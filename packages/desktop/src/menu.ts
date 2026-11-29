@@ -1,5 +1,5 @@
 import { app, Menu, shell, BrowserWindow } from 'electron';
-import { checkForUpdatesNow } from './updater.js';
+import { checkForUpdatesNow, getUpdateState, installUpdateNow } from './updater.js';
 import { getUiLocale } from './ui-locale.js';
 
 const IS_MAS = process.env['MARKUS_MAS'] === 'true';
@@ -24,6 +24,11 @@ export const i18n: Record<string, Record<string, string>> = {
     reportIssue: '反馈问题',
     accountBilling: '账户与订阅',
     checkForUpdates: '检查更新…',
+    restartToUpdate: '重启升级版本…',
+    downloadingUpdate: '正在下载更新…',
+    checkingForUpdates: '正在检查…',
+    upToDate: '已是最新版本',
+    checkFailed: '检查失败，点击重试',
     upgradeToFull: '升级到完整版',
     about: '关于 Markus',
     services: '服务',
@@ -63,6 +68,11 @@ export const i18n: Record<string, Record<string, string>> = {
     reportIssue: 'Report Issue',
     accountBilling: 'Account & Billing',
     checkForUpdates: 'Check for Updates…',
+    restartToUpdate: 'Restart to Upgrade…',
+    downloadingUpdate: 'Downloading Update…',
+    checkingForUpdates: 'Checking…',
+    upToDate: 'You are up to date',
+    checkFailed: 'Check failed — click to retry',
     upgradeToFull: 'Upgrade to Full Version',
     about: 'About Markus',
     services: 'Services',
@@ -102,6 +112,11 @@ export const i18n: Record<string, Record<string, string>> = {
     reportIssue: 'Informar de un problema',
     accountBilling: 'Cuenta y facturación',
     checkForUpdates: 'Buscar actualizaciones…',
+    restartToUpdate: 'Reiniciar para actualizar…',
+    downloadingUpdate: 'Descargando actualización…',
+    checkingForUpdates: 'Buscando…',
+    upToDate: 'Ya tienes la última versión',
+    checkFailed: 'No se pudo comprobar — pulsa para reintentar',
     upgradeToFull: 'Actualizar a la versión completa',
     about: 'Acerca de Markus',
     services: 'Servicios',
@@ -288,15 +303,48 @@ export function setupMenu(backendUrl: string): void {
         ...(IS_MAS ? [{
           label: t['upgradeToFull'],
           click: () => shell.openExternal('https://markus.global/#download'),
-        }] : [{
-          label: t['checkForUpdates'],
-          click: () => {
-            // Route through the updater state machine — importing electron-updater
-            // here would be a second writer of update state (and would bypass the
-            // MAS/unpackaged guards plus the renderer notification).
-            void checkForUpdatesNow();
-          },
-        }]),
+        }] : [(() => {
+          // The menu mirrors the SAME three states as the account-popover entry and
+          // the top banner: check → downloading → restart. It reads the state
+          // machine instead of guessing from a version comparison of its own; the
+          // menu is rebuilt by main.ts whenever that state changes.
+          const updateState = getUpdateState();
+          if (updateState.phase === 'ready') {
+            return {
+              label: t['restartToUpdate'],
+              click: () => { installUpdateNow(); },
+            };
+          }
+          if (updateState.phase === 'checking') {
+            // The click must visibly land; the answer is a network round trip and
+            // a silent 1-2s reads as a dead menu item.
+            return { label: t['checkingForUpdates'], enabled: false };
+          }
+          if (updateState.phase === 'downloading') {
+            return { label: t['downloadingUpdate'], enabled: false };
+          }
+          if (updateState.phase === 'error') {
+            // Clickable on purpose: the label says retry, so it must retry.
+            return {
+              label: t['checkFailed'],
+              click: () => { void checkForUpdatesNow(); },
+            };
+          }
+          if (updateState.phase === 'up-to-date') {
+            // Transient (see UP_TO_DATE_VISIBLE_MS): the main process hands the
+            // entry back to "Check for Updates" on its own.
+            return { label: t['upToDate'], enabled: false };
+          }
+          return {
+            label: t['checkForUpdates'],
+            click: () => {
+              // Route through the updater state machine — importing electron-updater
+              // here would be a second writer of update state (and would bypass the
+              // MAS/unpackaged guards plus the renderer notification).
+              void checkForUpdatesNow();
+            },
+          };
+        })()]),
       ],
     },
   ];

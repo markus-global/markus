@@ -1,8 +1,12 @@
 import { app, BrowserWindow } from 'electron';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { compareVersions } from '@markus/shared';
 import { setAppQuitting } from './app-lifecycle.js';
 import {
   INITIAL_CHECK_DELAY_MS,
+  UP_TO_DATE_VISIBLE_MS,
   channelNameFor,
   channelPolicy,
   type ChannelPolicy,
@@ -35,6 +39,15 @@ interface AutoUpdaterHandle {
    * `owner`/`repo`), so the fallback feed can be swapped in without a second type.
    */
   setFeedURL(options: { provider: string; url?: string; owner?: string; repo?: string }): void;
+  /**
+   * Where the provider config is read from. Defaults to
+   * `<resources>/app-update.yml`, which does not exist in builds packaged with
+   * `--publish never` — and its absence is fatal in the DOWNLOAD path, not in the
+   * check path: `getOrCreateDownloadHelper()` reads
+   * `(await configOnDisk.value).updaterCacheDirName`. So "check for updates"
+   * answers fine and the first real update dies.
+   */
+  updateConfigPath: string | null;
   /** Feed channel: `latest` for stable builds, `rc` for candidates. */
   channel: string;
   /** Follow the prerelease channel (GitHub provider only; harmless with generic). */
@@ -61,7 +74,44 @@ const UPDATE_FEED_URL = 'https://markus.global/releases/';
  */
 const GITHUB_FEED = { provider: 'github', owner: 'markus-global', repo: 'markus' };
 
+/**
+ * Guarantee a provider config on disk and return its path.
+ *
+ * Released builds get one from electron-builder. Locally packaged builds
+ * (`--publish never`) do not, and the resulting failure is quiet and misleading:
+ * the check says "up to date" happily, then the download helper cannot read
+ * `configOnDisk` and throws. Writing the file ourselves removes the difference
+ * between a release build and a self-built one.
+ */
+function ensureUpdateConfig(): string {
+  const dir = join(homedir(), '.markus');
+  const file = join(dir, 'app-update.yml');
+  const body = [
+    'provider: generic',
+    `url: ${UPDATE_FEED_URL}`,
+    // Must match electron-builder's value, or the download cache would move and
+    // every restart would forget a package it already downloaded.
+    "updaterCacheDirName: '@markusdesktop-updater'",
+    '',
+  ].join('\n');
+  try {
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    writeFileSync(file, body, 'utf-8');
+  } catch (err) {
+    log(`could not write updater config: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return file;
+}
+
 let state: UpdateState = initialUpdateState();
+/**
+ * Was the check in flight asked for by the user?
+ *
+ * "You are up to date" is an answer someone deserves only when they asked. The
+ * 4-hourly background pass must stay silent, or the menu would announce it at a
+ * user who never requested anything.
+ */
+let manualCheck = false;
 let updater: AutoUpdaterHandle | null = null;
 let consecutiveFailures = 0;
 let checkTimer: ReturnType<typeof setTimeout> | null = null;
@@ -69,6 +119,21 @@ let started = false;
 
 export function getUpdateState(): UpdateState {
   return state;
+}
+
+type UpdateStateListener = (state: UpdateState) => void;
+const stateListeners = new Set<UpdateStateListener>();
+
+/**
+ * Subscribe to update-state transitions inside the main process.
+ *
+ * The renderer gets these over IPC; the native menu cannot, so it subscribes
+ * here and rebuilds its item labels (check → downloading → restart). Same state,
+ * same transitions — a second *view*, never a second source.
+ */
+export function subscribeUpdateState(listener: UpdateStateListener): () => void {
+  stateListeners.add(listener);
+  return () => { stateListeners.delete(listener); };
 }
 
 function log(message: string): void {
@@ -86,6 +151,15 @@ function broadcast(): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed()) continue;
     win.webContents.send('update:state', state);
+  }
+  // In-process listeners (the native menu) follow the same state. Guarded so a
+  // listener throwing can never break the state machine.
+  for (const listener of stateListeners) {
+    try {
+      listener(state);
+    } catch (err) {
+      log(`state listener failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 
@@ -191,7 +265,20 @@ export async function checkForUpdatesNow(): Promise<UpdateState> {
   if (!updater) {
     return { ...state, error: state.error ?? 'updater-unavailable' };
   }
-  await runCheck();
+  manualCheck = true;
+  try {
+    await runCheck();
+  } finally {
+    manualCheck = false;
+  }
+  // "Up to date" is feedback about an action, not a state to live in: hand the
+  // entry back so it becomes clickable again without the user having to reopen
+  // the popover.
+  if (state.phase === 'up-to-date') {
+    setTimeout(() => {
+      if (state.phase === 'up-to-date') publish({ type: 'idle' });
+    }, UP_TO_DATE_VISIBLE_MS).unref?.();
+  }
   return state;
 }
 
@@ -277,14 +364,23 @@ async function start(): Promise<void> {
   // `provider: generic` silently produced no feed at all (rc.4). So the build
   // side stays on github and the READ side is redirected here — one writer, in
   // this file.
+  // Config first, then the feed override: the config supplies
+  // `updaterCacheDirName`, which the download path reads unconditionally, and a
+  // local `--publish never` build has no app-update.yml at all.
+  updater.updateConfigPath = ensureUpdateConfig();
   updater.setFeedURL({ provider: 'generic', url: UPDATE_FEED_URL });
-  log(`feed: ${UPDATE_FEED_URL}, channel: ${updater.channel}, installOnQuit=${policy.installOnQuit} (v${app.getVersion()})`);
 
   updater.on('checking-for-update', () => publish({ type: 'checking' }));
   updater.on('update-available', ((info: { version: string }) => {
     publish({ type: 'available', version: info.version });
   }) as (...args: never[]) => void);
-  updater.on('update-not-available', () => publish({ type: 'not-available' }));
+  updater.on('update-not-available', () => {
+    if (manualCheck) {
+      publish({ type: 'up-to-date' });
+    } else {
+      publish({ type: 'not-available' });
+    }
+  });
   updater.on('download-progress', ((progress: { percent: number }) => {
     publish({ type: 'progress', percent: progress.percent });
   }) as (...args: never[]) => void);
