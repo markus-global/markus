@@ -824,8 +824,10 @@ A patrol is **not** on a timer. `AgentClock` owns the process's only timers — 
 `mailbox-maintenance` (defer release / lease reclaim / stale cleanup) and `trigger-expiry`
 (`rest(wakeOn)` expiry and scheduled wakeups) — and no heartbeat source is registered on it.
 A patrol runs when the liveness fallback asks for one (`agent.triggerHeartbeat()`, reached
-from the manager / API server dirty-state check); the default resting behaviour is
-`rest(wakeOn)`, and the wake it waits for is delivered as a mailbox `system_event`. When a
+from the manager / API server dirty-state check); the default resting behaviour is `rest`:
+a match re-enters the agent on the item that arrived (no extra `woke` row is written), and
+an unmatched — or condition-less — wait comes back as a mailbox `system_event` when its
+window expires. The wake condition is optional, the wake is not. When a
 patrol does run:
 
 - Each run executes checks with `[HEARTBEAT CHECK-IN]` prompt under the "Patrol, Don't Build" principle

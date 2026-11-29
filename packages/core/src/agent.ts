@@ -9020,24 +9020,35 @@ export class Agent {
    * reachable from the wake turn instead of needing a second clock source.
    */
   private wakeForTriggerExpiry(sub: Subscription): void {
-    if (!sub.wakeOn) return;   // 无条件的等待只会到期，不会命中
-    const condition = sub.wakeOn.kind === 'mailbox-type'
-      ? `a \`${sub.wakeOn.sourceType}\` item`
-      : 'any new item';
+    // 【这里曾经有一行 `if (!sub.wakeOn) return;`，是从 `wakeForTriggerMatch` 抄过来的。】
+    // 「有没有条目可匹配」和「到期要不要叫醒」是两个问题，一行早退把它们粘死了：
+    // 不带条件的等待（`rest({ note, timeoutMs })`，以及 loop 收尾兜底
+    // `restOn({ note })` —— 见 handleMessage 的 fallback）到期后不投任何消息，于是那个
+    // agent 从此静默。这正是「睡下去就再也醒不来」——本机制存在的唯一理由。
+    // 条件是可选的，**唤醒不是**：没有条件时，deadline 本身就是唤醒原因。
+    const described = this.describeWakeCondition(sub);
     log.info('Subscription expired — delivering a wake instead of dropping the wait', {
       agentId: this.id,
       subscriptionId: sub.id,
-      wakeOn: sub.wakeOn,
+      wakeOn: sub.wakeOn ?? null,
       note: sub.note,
     });
     this.mailbox.enqueue('system_event', {
-      summary: `Your rest window expired (waiting for ${condition})`,
-      content: `[REST EXPIRED] Your wait for ${condition} expired without a match.`
+      summary: `Your rest window expired (${described})`,
+      content: `[REST EXPIRED] Your rest window expired (${described}).`
         + (sub.note ? ` Your note: ${sub.note}` : '')
         + '\nLook at the mailbox again and decide. If there is still nothing to do, `rest` again —'
         + ' ending the turn without declaring a new wait means this agent goes silent.',
-      extra: { triggerWake: true, expiredSubscriptionId: sub.id, wakeOn: sub.wakeOn, wakeCause: 'rest-expired' },
+      extra: { triggerWake: true, expiredSubscriptionId: sub.id, wakeOn: sub.wakeOn ?? null, wakeCause: 'rest-expired' },
     } as never);
+  }
+
+  /** What a wait was waiting for, in words — `null` condition means the deadline is the wake. */
+  private describeWakeCondition(sub: Subscription): string {
+    if (!sub.wakeOn) return 'no wake condition (deadline only)';
+    return sub.wakeOn.kind === 'mailbox-type'
+      ? `waiting for a \`${sub.wakeOn.sourceType}\` item`
+      : 'waiting for any new item';
   }
 
   /**
@@ -9058,9 +9069,9 @@ export class Agent {
     item: { id?: string; sourceType?: string },
   ): void {
     if (!sub.wakeOn) return;   // 无条件的等待只会到期，不会命中
-    const condition = sub.wakeOn.kind === 'mailbox-type'
-      ? `a \`${sub.wakeOn.sourceType}\` item`
-      : 'any new item';
+    // 【这里曾经还有一行 `const condition = ...`：H4 之后命中不再写队列消息，它就没有
+    // 读者了。删掉它是因为「复制粘贴」正是本次缺陷的来源 —— 原来那一行
+    // `if (!sub.wakeOn) return` 就是从这里被抄到到期路径上的。】
     // 【不再把“唤醒”写成一条队列消息】命中是一个**已经有载体**的事件：
     // 被匹配的那条 item 此刻就在队列里，而 `enqueue()` 已经调过 `wakeIdleLoop()`。
     // 再塞一条 `system_event` 等于同一件事写两遍：队列多一条、可能多占一轮，
