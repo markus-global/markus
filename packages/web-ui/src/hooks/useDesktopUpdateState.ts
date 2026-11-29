@@ -10,7 +10,15 @@ import { useCallback, useEffect, useState } from 'react';
  * this whole update path was rebuilt to remove. One subscription, one state.
  */
 
-export type DesktopUpdatePhase = 'idle' | 'checking' | 'downloading' | 'ready' | 'error';
+/**
+ * Wire format of the main-process update state.
+ *
+ * MIRROR of `packages/desktop/src/update-policy.ts#UpdatePhase` — it cannot be
+ * imported across the process boundary, so the two unions must be changed
+ * together. `up-to-date` was added on the desktop side first and this side went
+ * stale until tsc caught the dead comparison in the popover.
+ */
+export type DesktopUpdatePhase = 'idle' | 'checking' | 'downloading' | 'ready' | 'up-to-date' | 'error';
 
 export interface DesktopUpdateState {
   phase: DesktopUpdatePhase;

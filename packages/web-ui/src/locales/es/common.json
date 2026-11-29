@@ -598,6 +598,7 @@
     "restartFailed": "No se pudo instalar la actualización. Inténtalo más tarde o vuelve a descargarla desde el sitio web.",
     "moveToApplications": "Actualización descargada. Mueve Markus a la carpeta Aplicaciones y reinicia para actualizar.",
     "check": "Buscar actualizaciones",
+    "checking": "Buscando…",
     "downloadingShort": "Descargando actualización {{percent}}%",
     "restartApp": "Reiniciar para actualizar",
     "upToDate": "Ya tienes la última versión"

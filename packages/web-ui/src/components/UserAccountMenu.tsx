@@ -247,7 +247,7 @@ export function UserAccountMenu({
         {hasDesktopUpdater() && (
           <button
             type="button"
-            disabled={updateState?.phase === 'downloading'}
+            disabled={updateState?.phase === 'downloading' || updateState?.phase === 'checking'}
             onClick={() => {
               if (updateState?.phase === 'ready') {
                 setOpen(false);
@@ -263,11 +263,15 @@ export function UserAccountMenu({
               : 'M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5'} />
             {updateState?.phase === 'ready'
               ? t('common:update.restartApp')
-              : updateState?.phase === 'downloading'
-                ? t('common:update.downloadingShort', { percent: updateState.percent ?? 0 })
-                : updateState?.phase === 'up-to-date'
-                  ? t('common:update.upToDate')
-                  : t('common:update.check')}
+              : updateState?.phase === 'checking'
+                // Immediate feedback: the click must visibly do something before
+                // the (network-bound) answer arrives, or it reads as a dead button.
+                ? t('common:update.checking')
+                : updateState?.phase === 'downloading'
+                  ? t('common:update.downloadingShort', { percent: updateState.percent ?? 0 })
+                  : updateState?.phase === 'up-to-date'
+                    ? t('common:update.upToDate')
+                    : t('common:update.check')}
           </button>
         )}
         {onLogout && (
