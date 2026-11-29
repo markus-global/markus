@@ -16,6 +16,7 @@ import {
   SOUND_CUES,
   DEFAULT_SOUND_PREFERENCES,
   SoundGate,
+  advanceStreamSnapshot,
   cueForEvent,
   cuePeakGain,
   parseSoundPreferences,
@@ -154,6 +155,27 @@ describe('流状态迁移判定', () => {
       { streaming: true, source: 'server', agentId: 'agent-A' },
       { streaming: false, source: 'server', status: 'done', agentId: 'agent-A' },
     )).toBe('agent-reply-complete');
+  });
+
+  it('切走 agent 后原 agent 真结束，仍然会响（脏帧不进基线）', () => {
+    // 2026-11-29 Owner 追问：切到别的 agent 后，原 agent 真的讲完了会有提示吗？
+    // 它暴露了第二个漏洞：hook 以前每帧无条件更新基线，脏帧里的 streaming:false
+    // 一旦进基线，真结束时再也等不到 true→false → 漏响。advanceStreamSnapshot
+    // 把脏帧整条丢弃，所以下面第二步仍然能咬到跃迁。
+    type Entry = { sessionId: string; streaming: boolean; source: 'server' | 'local'; status?: string; agentId?: string };
+    const seed: Entry[] = [{ sessionId: 'S1', streaming: true, source: 'server', agentId: 'agent-A' }];
+    const baseline = new Map(seed.map((e) => [e.sessionId, e]));
+
+    // ① 切 agent 时产生的脏帧（拿 agent-B 的身份写 agent-A 的会话）：不响，且不进基线
+    const dirty: Entry = { sessionId: 'S1', streaming: false, source: 'server', status: 'done', agentId: 'agent-B' };
+    const step1 = advanceStreamSnapshot(baseline, [dirty]);
+    expect(step1.events).toEqual([]);
+    expect(step1.snapshot.get('S1')!.streaming, '脏帧不得污染基线').toBe(true);
+
+    // ② agent-A 真正结束：必须响
+    const realEnd: Entry = { sessionId: 'S1', streaming: false, source: 'server', status: 'done', agentId: 'agent-A' };
+    const step2 = advanceStreamSnapshot(step1.snapshot, [realEnd]);
+    expect(step2.events).toEqual(['agent-reply-complete']);
   });
 
   it('首帧（没有上一份快照）不响 —— 否则每次打开应用会响一串', () => {
