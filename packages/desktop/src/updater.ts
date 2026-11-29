@@ -71,6 +71,21 @@ export function getUpdateState(): UpdateState {
   return state;
 }
 
+type UpdateStateListener = (state: UpdateState) => void;
+const stateListeners = new Set<UpdateStateListener>();
+
+/**
+ * Subscribe to update-state transitions inside the main process.
+ *
+ * The renderer gets these over IPC; the native menu cannot, so it subscribes
+ * here and rebuilds its item labels (check → downloading → restart). Same state,
+ * same transitions — a second *view*, never a second source.
+ */
+export function subscribeUpdateState(listener: UpdateStateListener): () => void {
+  stateListeners.add(listener);
+  return () => { stateListeners.delete(listener); };
+}
+
 function log(message: string): void {
   // `MARKUS_UPDATE_DEBUG=1` is a permanent, switchable diagnostic facility (not
   // a temporary probe): when a user reports "update never arrives", this is the
@@ -86,6 +101,15 @@ function broadcast(): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed()) continue;
     win.webContents.send('update:state', state);
+  }
+  // In-process listeners (the native menu) follow the same state. Guarded so a
+  // listener throwing can never break the state machine.
+  for (const listener of stateListeners) {
+    try {
+      listener(state);
+    } catch (err) {
+      log(`state listener failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 

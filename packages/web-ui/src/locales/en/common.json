@@ -604,7 +604,10 @@
     "ready": "v{{version}} is ready — restart to apply",
     "restart": "Restart to update",
     "restartFailed": "Could not install the update. Try again later, or re-download from the website.",
-    "moveToApplications": "Update downloaded. Move Markus into the Applications folder, then restart to update."
+    "moveToApplications": "Update downloaded. Move Markus into the Applications folder, then restart to update.",
+    "check": "Check for updates",
+    "downloadingShort": "Downloading update {{percent}}%",
+    "restartApp": "Restart to upgrade"
   },
   "llmBanner": {
     "message": "No LLM provider configured — agents cannot process requests.",

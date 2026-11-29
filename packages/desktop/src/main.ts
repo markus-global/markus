@@ -8,7 +8,7 @@ import { createMainWindow, getMainWindow, restoreOrCreateWindow } from './window
 import { setupMenu } from './menu.js';
 import { setupTray, destroyTray } from './tray.js';
 import { setupIpcHandlers } from './ipc-handlers.js';
-import { setupAutoUpdater } from './updater.js';
+import { setupAutoUpdater, subscribeUpdateState } from './updater.js';
 import { registerProtocol, handleSecondInstanceArgs, consumePendingLaunchUrl, setProtocolBackendUrl } from './protocol.js';
 import { startNotificationBridge, stopNotificationBridge } from './notifications.js';
 import { ensureWindowsShortcuts } from './windows-shortcuts.js';
@@ -299,6 +299,9 @@ app.whenReady().then(async () => {
   }
 
   setupMenu(backendUrl);
+  // The native menu's update item follows the update state (check → downloading
+  // → restart), so it is rebuilt on every transition.
+  subscribeUpdateState(() => setupMenu(backendUrl));
   setupTray(backendUrl);
 
   if (!IS_MAS) {

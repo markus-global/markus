@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { type AuthUser, hubApi } from '../api.ts';
 import { useHubAccount } from '../hooks/useHubAccount.ts';
+import { hasDesktopUpdater, useDesktopUpdateState } from '../hooks/useDesktopUpdateState.ts';
 import { openExternal } from '../hooks/useElectron.ts';
 import { PAGE, PAGE_ICONS } from '../routes.ts';
 import { navBus } from '../navBus.ts';
@@ -44,6 +45,9 @@ export function UserAccountMenu({
   showVersion = false,
 }: Props) {
   const { t } = useTranslation(['nav', 'common']);
+  // Same state the top banner renders (single subscription, single owner in the
+  // main process) — this entry is a second *view*, never a second source.
+  const { state: updateState, install: installUpdate, check: checkForUpdate } = useDesktopUpdateState();
   const [open, setOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
@@ -236,17 +240,32 @@ export function UserAccountMenu({
             {t('settings')}
           </button>
         )}
-        {window.markusDesktop && (
+        {/* Update entry: one control that follows the real update state.
+            Replaces the old "open in browser" row — the desktop window already
+            IS the product, so that link earned its space only when there was
+            nothing better to put there. */}
+        {hasDesktopUpdater() && (
           <button
             type="button"
+            disabled={updateState?.phase === 'downloading'}
             onClick={() => {
-              setOpen(false);
-              window.markusDesktop?.openInBrowser();
+              if (updateState?.phase === 'ready') {
+                setOpen(false);
+                void installUpdate();
+                return;
+              }
+              void checkForUpdate();
             }}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-fg-secondary hover:bg-surface-overlay transition-colors"
+            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-fg-secondary hover:bg-surface-overlay transition-colors disabled:opacity-60 disabled:cursor-default"
           >
-            <MenuIcon d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3" />
-            {t('common:openInBrowser')}
+            <MenuIcon d={updateState?.phase === 'ready'
+              ? 'M21 12a9 9 0 1 1-3-6.7M21 3v6h-6'
+              : 'M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5'} />
+            {updateState?.phase === 'ready'
+              ? t('common:update.restartApp')
+              : updateState?.phase === 'downloading'
+                ? t('common:update.downloadingShort', { percent: updateState.percent ?? 0 })
+                : t('common:update.check')}
           </button>
         )}
         {onLogout && (

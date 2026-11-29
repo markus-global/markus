@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
+import { hasDesktopUpdater, useDesktopUpdateState } from '../hooks/useDesktopUpdateState.ts';
+
+export { hasDesktopUpdater };
+export type { DesktopUpdatePhase, DesktopUpdateState } from '../hooks/useDesktopUpdateState.ts';
 
 /**
  * Desktop update notice — the user-facing end of the auto-update chain.
@@ -19,29 +23,7 @@ import { useTranslation } from 'react-i18next';
  *     native installer to drive there.
  */
 
-export type DesktopUpdatePhase = 'idle' | 'checking' | 'downloading' | 'ready' | 'error';
-
-export interface DesktopUpdateState {
-  phase: DesktopUpdatePhase;
-  version: string | null;
-  percent: number | null;
-  /** macOS: bundle lives outside /Applications, so Squirrel cannot swap it. */
-  requiresMoveToApplications: boolean;
-  error: string | null;
-}
-
 const DISMISS_KEY = 'markus_native_update_dismissed';
-
-/**
- * True only when the main process can actually download and install an update.
- * MAS builds report `isMAS` and are excluded on purpose: Apple owns updates
- * there (and Squirrel.Mac cannot run inside the sandbox).
- */
-export function hasDesktopUpdater(api: MarkusDesktopAPI | undefined = window.markusDesktop): boolean {
-  if (!api) return false;
-  if (api.isMAS) return false;
-  return typeof api.onUpdateState === 'function' && typeof api.installUpdate === 'function';
-}
 
 function readDismissed(): string | null {
   try {
@@ -53,25 +35,12 @@ function readDismissed(): string | null {
 
 export function UpdateNotice(): ReactElement | null {
   const { t } = useTranslation('common');
-  const [state, setState] = useState<DesktopUpdateState | null>(null);
+  // One subscription for every surface that shows update state (this banner and
+  // the account-popover entry). Two subscriptions would mean two copies of the
+  // same fact — the exact shape this update path was rebuilt to remove.
+  const { state } = useDesktopUpdateState();
   const [dismissed, setDismissed] = useState<string | null>(readDismissed);
   const [installError, setInstallError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const api = window.markusDesktop;
-    if (!api || !hasDesktopUpdater(api)) return;
-    let cancelled = false;
-    // Read once for the case where the download finished before this mounted,
-    // then follow the stream. Both write the same state object shape.
-    api.getUpdateState?.()
-      .then((initial) => { if (!cancelled && initial) setState(initial); })
-      .catch(() => { /* main process not ready yet — the event stream will catch up */ });
-    const off = api.onUpdateState?.((next) => setState(next));
-    return () => {
-      cancelled = true;
-      off?.();
-    };
-  }, []);
 
   const dismiss = useCallback(() => {
     const version = state?.version ?? null;

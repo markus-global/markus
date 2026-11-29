@@ -1,5 +1,5 @@
 import { app, Menu, shell, BrowserWindow } from 'electron';
-import { checkForUpdatesNow } from './updater.js';
+import { checkForUpdatesNow, getUpdateState, installUpdateNow } from './updater.js';
 import { getUiLocale } from './ui-locale.js';
 
 const IS_MAS = process.env['MARKUS_MAS'] === 'true';
@@ -24,6 +24,8 @@ export const i18n: Record<string, Record<string, string>> = {
     reportIssue: '反馈问题',
     accountBilling: '账户与订阅',
     checkForUpdates: '检查更新…',
+    restartToUpdate: '重启升级版本…',
+    downloadingUpdate: '正在下载更新…',
     upgradeToFull: '升级到完整版',
     about: '关于 Markus',
     services: '服务',
@@ -63,6 +65,8 @@ export const i18n: Record<string, Record<string, string>> = {
     reportIssue: 'Report Issue',
     accountBilling: 'Account & Billing',
     checkForUpdates: 'Check for Updates…',
+    restartToUpdate: 'Restart to Upgrade…',
+    downloadingUpdate: 'Downloading Update…',
     upgradeToFull: 'Upgrade to Full Version',
     about: 'About Markus',
     services: 'Services',
@@ -102,6 +106,8 @@ export const i18n: Record<string, Record<string, string>> = {
     reportIssue: 'Informar de un problema',
     accountBilling: 'Cuenta y facturación',
     checkForUpdates: 'Buscar actualizaciones…',
+    restartToUpdate: 'Reiniciar para actualizar…',
+    downloadingUpdate: 'Descargando actualización…',
     upgradeToFull: 'Actualizar a la versión completa',
     about: 'Acerca de Markus',
     services: 'Servicios',
@@ -288,15 +294,31 @@ export function setupMenu(backendUrl: string): void {
         ...(IS_MAS ? [{
           label: t['upgradeToFull'],
           click: () => shell.openExternal('https://markus.global/#download'),
-        }] : [{
-          label: t['checkForUpdates'],
-          click: () => {
-            // Route through the updater state machine — importing electron-updater
-            // here would be a second writer of update state (and would bypass the
-            // MAS/unpackaged guards plus the renderer notification).
-            void checkForUpdatesNow();
-          },
-        }]),
+        }] : [(() => {
+          // The menu mirrors the SAME three states as the account-popover entry and
+          // the top banner: check → downloading → restart. It reads the state
+          // machine instead of guessing from a version comparison of its own; the
+          // menu is rebuilt by main.ts whenever that state changes.
+          const updateState = getUpdateState();
+          if (updateState.phase === 'ready') {
+            return {
+              label: t['restartToUpdate'],
+              click: () => { installUpdateNow(); },
+            };
+          }
+          if (updateState.phase === 'downloading') {
+            return { label: t['downloadingUpdate'], enabled: false };
+          }
+          return {
+            label: t['checkForUpdates'],
+            click: () => {
+              // Route through the updater state machine — importing electron-updater
+              // here would be a second writer of update state (and would bypass the
+              // MAS/unpackaged guards plus the renderer notification).
+              void checkForUpdatesNow();
+            },
+          };
+        })()]),
       ],
     },
   ];
