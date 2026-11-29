@@ -4783,7 +4783,15 @@ export class APIServer {
       }
       const streaming: Record<string, boolean> = {};
       for (const sid of sessionIds) {
-        streaming[sid] = this.activeStreams.getByAgentSession(agentId, sid)?.status === 'streaming';
+        // 只回答**知道的**。「查不到」≠「不在流」：registry 的 key 是
+        // `agentId:sessionId`，客户端切换 agent 的那一帧会拿错 agentId 来问
+        // （selectedAgent 已变、tab 列表还是旧的），此时查不到是必然的。
+        // 合成 false 会把这个「未知」说成「回合已结束」——客户端据此播「回复完成」
+        // 提示音，而会话实际还在流（2026-11-29 Owner 实遇）。
+        // 已结束的会话不会因此卡住：registry 在 done/error 后仍保留条目（TTL），
+        // 那种情况下这里会如实返回 false。
+        const entry = this.activeStreams.getByAgentSession(agentId, sid);
+        if (entry) streaming[sid] = entry.status === 'streaming';
       }
       // `at` = 服务端时钟：客户端据此排序（晚到的旧结果不得覆盖更新的权威状态）。
       this.json(res, 200, { agentId, streaming, at: Date.now() });
