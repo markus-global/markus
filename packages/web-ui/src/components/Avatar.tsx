@@ -110,10 +110,16 @@ interface AvatarUploadProps {
   size?: number;
   targetType?: 'user' | 'agent';
   targetId?: string;
+  /**
+   * Silhouette of the upload target. `circle` (default) is the avatar everywhere in the app;
+   * `rounded` matches a rounded-rect card, so an image can fill its container exactly instead of
+   * floating as a circle inside a rectangle.
+   */
+  shape?: 'circle' | 'rounded';
   onUploaded?: (url: string) => void;
 }
 
-export function AvatarUpload({ currentUrl, name, size = 64, targetType = 'user', targetId, onUploaded }: AvatarUploadProps) {
+export function AvatarUpload({ currentUrl, name, size = 64, targetType = 'user', targetId, shape = 'circle', onUploaded }: AvatarUploadProps) {
   const { t } = useTranslation('common');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -150,7 +156,7 @@ export function AvatarUpload({ currentUrl, name, size = 64, targetType = 'user',
   }, [targetType, targetId, onUploaded, t]);
 
   return (
-    <div className="relative inline-block group">
+    <div className={`relative inline-block group ${shape === 'rounded' ? 'w-full' : ''}`}>
       <input
         ref={fileRef}
         type="file"
@@ -161,8 +167,10 @@ export function AvatarUpload({ currentUrl, name, size = 64, targetType = 'user',
       <button
         type="button"
         onClick={() => fileRef.current?.click()}
-        className="relative rounded-full overflow-hidden focus:outline-none focus:ring-2 focus:ring-brand-500/50"
-        style={{ width: size, height: size }}
+        className={`relative overflow-hidden focus:outline-none focus:ring-2 focus:ring-brand-500/50 ${
+          shape === 'rounded' ? 'rounded-xl w-full block' : 'rounded-full'
+        }`}
+        style={shape === 'rounded' ? { height: size } : { width: size, height: size }}
         title={t('clickToSetAvatar', { defaultValue: 'Click to set avatar' })}
         aria-busy={uploading}
       >

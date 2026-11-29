@@ -733,8 +733,33 @@ html.electron-darwin .electron-mac-top-safe {
   border-image-slice: 1;
   animation: border-rotate 4s linear infinite;
 }
-@keyframes pulse-subtle {
-  0%, 100% { opacity: 1; }
+/* “工作中…” 的省略号：三点逐级显现。clip-path + steps(1) 让步进是离散的（不是把三点
+   抹出来），与 .streaming-ring 同一“正在产出”语义，只供 Team Chat 头部的标签使用。 */
+@keyframes working-dots {
+  0%        { clip-path: inset(0 100% 0 0); }
+  25%       { clip-path: inset(0 66% 0 0); }
+  50%       { clip-path: inset(0 33% 0 0); }
+  75%, 100% { clip-path: inset(0 0 0 0); }
+}
+.working-dots {
+  display: inline-block;
+  animation: working-dots 1.2s steps(1, end) infinite;
+}
+
+/* 窄宽度时名字优先：“工作中…”先让位。
+   用容器查询而不是媒体查询：头部宽度取决于侧栏是否展开，与视口宽度不是一回事。
+   阈值按实测几何定：标签 ≈55px + gap 8px + 名字最小可用 ~70px ⇒ 只在 <140px 时隐藏。
+   （名字行是头部的一个子区域，已扣掉 36px 头像与右侧按钮，不能拿聊天区宽度当参照。） */
+.header-name-row {
+  container-type: inline-size;
+}
+@container (max-width: 139px) {
+  .header-agent-working-label {
+    display: none;
+  }
+}
+
+@keyframes pulse-subtle {  0%, 100% { opacity: 1; }
   50% { opacity: 0.6; }
 }
 

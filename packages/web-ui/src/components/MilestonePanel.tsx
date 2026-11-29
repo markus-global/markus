@@ -147,31 +147,40 @@ export function MilestonePanel({ projectId, milestones, selected, onSelect, onCh
           const overdue = !!m.dueDate && m.dueDate < today;
           return (
             <div key={m.id} className={`group ${selected === m.id ? 'bg-surface-overlay rounded-md' : ''}`}>
-              <div className="flex items-start">
+              <div className="flex items-center">
                 <button type="button" onClick={() => onSelect(m.id)} className={`${rowClass(selected === m.id)} flex-1 min-w-0`}>
-                  <div className="flex items-center gap-1.5">
+                  {/* Line 1: name left, deadline right-aligned on the same line. */}
+                  <div className="flex items-center gap-2">
                     <span className="text-[13px] truncate flex-1">{m.name}</span>
-                    <span className="text-[11px] text-fg-tertiary tabular-nums shrink-0">{p.done}/{p.total}</span>
+                    <span className={`text-[11px] tabular-nums shrink-0 ${overdue ? 'text-status-danger' : 'text-fg-tertiary'}`}>
+                      {m.dueDate ?? t('work:milestone.noDeadline')}
+                    </span>
                   </div>
-                  <div className="mt-1 h-1 rounded-full bg-surface-elevated overflow-hidden">
-                    <div className={`h-full rounded-full transition-[width] ${p.percent === 100 ? 'bg-status-ok' : 'bg-brand-500'}`}
-                      style={{ width: `${p.percent}%` }} />
-                  </div>
-                  <div className="mt-1 flex items-center gap-1.5 text-[11px] text-fg-tertiary">
-                    {m.dueDate
-                      ? <span className={overdue ? 'text-status-danger' : ''}>{m.dueDate}</span>
-                      : <span>{t('work:milestone.noDeadline')}</span>}
+                  {/* Line 2: bar left, ratio + count on the same line. */}
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <div className="h-1 flex-1 rounded-full bg-surface-elevated overflow-hidden">
+                      <div className={`h-full rounded-full transition-[width] ${p.percent === 100 ? 'bg-status-ok' : 'bg-brand-500'}`}
+                        style={{ width: `${p.percent}%` }} />
+                    </div>
+                    <span className="text-[11px] text-fg-tertiary tabular-nums shrink-0">
+                      {p.percent}% · {p.done}/{p.total}
+                    </span>
                   </div>
                 </button>
+                {/* Row actions are always visible: hiding them behind :hover made the affordance
+                    undiscoverable, and unreachable on touch. 28px boxes keep the hit target
+                    comfortable without crowding the row. */}
                 {!previewMode && (
-                  <div className="flex items-center opacity-0 group-hover:opacity-100 transition-opacity pr-1">
+                  <div className="flex items-center gap-0.5 pl-1">
                     <button type="button" onClick={() => openEdit(m)} title={t('work:milestone.edit')}
-                      className="w-6 h-6 flex items-center justify-center rounded text-fg-tertiary hover:text-fg-primary hover:bg-surface-elevated">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                      aria-label={t('work:milestone.edit')}
+                      className="w-7 h-7 flex items-center justify-center rounded-md text-fg-tertiary hover:text-fg-primary hover:bg-surface-overlay transition-colors">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
                     </button>
                     <button type="button" onClick={() => { setError(''); setDeleteTarget(m); }} title={t('work:milestone.delete')}
-                      className="w-6 h-6 flex items-center justify-center rounded text-fg-tertiary hover:text-status-danger hover:bg-surface-elevated">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /></svg>
+                      aria-label={t('work:milestone.delete')}
+                      className="w-7 h-7 flex items-center justify-center rounded-md text-fg-tertiary hover:text-status-danger hover:bg-surface-overlay transition-colors">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /></svg>
                     </button>
                   </div>
                 )}
