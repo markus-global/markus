@@ -4406,6 +4406,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   // ── Derived ───────────────────────────────────────────────────────────────────
   const currentAgent = agents.find(a => a.id === selectedAgent);
+  /**
+   * "Working" as the HEADER means it, derived ONCE for the whole header.
+   *
+   * `resolveAgentStatus(status, streaming)` is the same derivation the L1 sidebar dot and the
+   * streaming bubble already use, so the avatar ring and the "工作中..." label cannot disagree
+   * (the 2026-10-03 ghost badge came from a second, message-derived source).
+   */
+  const headerAgentStreaming = useAgentSessionStreaming(currentAgent?.id);
+  const headerAgentWorking = !!currentAgent
+    && resolveAgentStatus(currentAgent.status, headerAgentStreaming).tone === 'busy';
   const l2TeamId = activeTeamId ?? (chatMode === 'direct' ? currentAgent?.teamId : undefined);
   /** Team context exists so L from L1 may enter L2 (even if Cmd+B currently hides rails). */
   const l2Navigable = !!(
@@ -5224,6 +5234,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                     </div>
                   ) : (
                     <div className="relative" ref={agentAvatarRef}>
+                      {/* 工作中的动态边框：复用流式气泡的 .streaming-ring（转子走合成层），
+                          不再另写一个静态 ring——同一个“正在产出”信号只允许一种表达。 */}
+                      {headerAgentWorking && (
+                        <span className="streaming-ring" aria-hidden="true"><span className="streaming-ring-spin" /></span>
+                      )}
                       <button
                         type="button"
                         onClick={() => setAgentAvatarEditing(v => !v)}
@@ -5237,12 +5252,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       {agentAvatarEditing && (
                         <div
                           data-no-drag
-                          className="absolute z-50 top-full left-0 mt-1.5 p-3 rounded-xl bg-surface-secondary border border-border-default shadow-2xl"
+                          className="absolute z-50 top-full left-0 mt-1.5 rounded-xl bg-surface-secondary border border-border-default shadow-2xl overflow-hidden w-60"
                         >
                           <AvatarUpload
                             currentUrl={headerAvatarUrl}
                             name={headerAvatarName}
-                            size={64}
+                            size={240}
+                            shape="rounded"
                             targetType="agent"
                             targetId={currentAgent?.id}
                             onUploaded={(url) => {
@@ -5262,7 +5278,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 {/* Name & Description (inline editable) */}
                 {showEntityInfo ? (
                   <div data-no-drag className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="header-name-row flex items-center gap-2 min-w-0">
                       {editingHeaderName ? (
                         <input
                           ref={headerNameRef}
@@ -5275,15 +5291,17 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                         />
                       ) : (
                         <span
-                          className="text-sm font-semibold truncate cursor-pointer hover:text-brand-500 transition-colors"
+                          className="text-sm font-semibold truncate cursor-pointer hover:text-brand-500 transition-colors min-w-0"
                           onClick={() => { setHeaderNameDraft(headerName ?? ''); setEditingHeaderName(true); }}
                           title={t('chat.clickToEditName')}
                         >
                           {headerName}
                         </span>
                       )}
-                      {chatMode === 'direct' && currentAgent && (
-                        <AgentStatusBadge agent={currentAgent} tasks={tasks} onViewProfile={handleViewProfile} />
+                      {headerAgentWorking && (
+                        <span className="header-agent-working-label text-xs font-normal text-fg-tertiary shrink-0" data-testid="header-agent-working">
+                          ({t('common:status.working')}<span className="working-dots" aria-hidden="true">...</span>)
+                        </span>
                       )}
                     </div>
                     {(chatMode === 'direct' || (chatMode === 'channel' && activeTeamId)) && (
@@ -6558,177 +6576,5 @@ function AgentStatusDot({ agent }: { agent: AgentInfo }) {
   );
 }
 
-function AgentStatusBadge({ agent, tasks, onViewProfile }: {
-  agent: AgentInfo;
-  tasks: TaskInfo[];
-  onViewProfile?: (agentId: string, opts?: { tab?: 'overview' }) => void;
-}) {
-  const { t } = useTranslation(['team', 'common']);
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  // 进程状态的呈现全部走共享表（与 Agent 资料页同一张）。原来的本地推导没有
-  // offline 分支，停止后的 agent 会落进默认的绿色「空闲」——状态说它空闲（即在跑），
-  // 可它已经被停掉了。
-  //
-  // 第二个坑：`agent.status` 与「此刻是否正在流式回复」是两个时钟。服务端只在它
-  // 自己认识的长期任务上才把进程状态翻到 working，聊天回复期间往往一直是 idle；
-  // 而「此刻是不是在流式回复」由**服务端权威**提供（lib/sessionStreamState.ts）。只按
-  // agent.status 推导时，同一个 agent 在同一瞬间会出现「L1 侧栏说工作中、聊天头部
-  // 说空闲」；统一走 resolveAgentStatus 后，头部与侧栏是同一个判据。
-  // 与侧栏同一个权威：服务端推送/轮询喂入的 sessionStreamState（不再是本地近似）。
-  const streamingHere = useAgentSessionStreaming(agent.id);
-  const status = resolveAgentStatus(agent.status, streamingHere);
-  const isWorking = status.tone === 'busy';
-  const isError = status.tone === 'danger';
-  // 未在运行（offline / paused）：不能拿它去展示「当前活动」。
-  const isStopped = !status.running;
-  const currentTask = isWorking ? tasks.find(t => t.assignedAgentId === agent.id && t.status === 'in_progress') : null;
-  const activity = agent.currentActivity;
 
-  useEffect(() => {
-    if (isError && agent.lastError && isMarkusCreditError(agent.lastError)) {
-      dispatchCreditNotification();
-    }
-  }, [isError, agent.lastError]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
-
-  useLayoutEffect(() => {
-    if (!open || !popoverRef.current) return;
-    const el = popoverRef.current;
-    const rect = el.getBoundingClientRect();
-    const vw = window.innerWidth;
-    if (rect.right > vw - 8) {
-      el.style.left = 'auto';
-      el.style.right = '0';
-    }
-    if (rect.left < 8) {
-      el.style.left = '0';
-      el.style.right = 'auto';
-    }
-    const maxW = vw - 16;
-    if (rect.width > maxW) {
-      el.style.width = `${maxW}px`;
-    }
-  }, [open]);
-
-  const label = status.labelKey ? t(status.labelKey) : (agent.status || '—');
-
-  const activityLabel = activity
-    ? activity.type === 'heartbeat' ? t('page.activityHeartbeat', { name: activity.heartbeatName ?? activity.label })
-    : activity.type === 'chat' ? activity.label
-    : activity.type === 'task' ? t('page.activityTask', { label: activity.label })
-    : activity.label
-    : t('page.processing');
-
-  return (
-    <div className="relative" ref={ref}>
-      <button
-        onClick={() => setOpen(o => !o)}
-        className={`flex items-center gap-1.5 px-2 py-0.5 rounded-full transition-colors hover:opacity-80 ${status.chipClass}`}
-      >
-        <span className={`w-2 h-2 rounded-full ${status.dotClass}`} />
-        <span className={`text-xs ${status.textClass}`}>{label}</span>
-        {agent.mailboxDepth != null && agent.mailboxDepth > 0 && (
-          <span className="text-[9px] bg-fg-tertiary/20 text-fg-tertiary rounded-full px-1.5">{agent.mailboxDepth}</span>
-        )}
-      </button>
-
-      {open && isError && (
-        <div ref={popoverRef} className="absolute top-full left-0 mt-1.5 bg-surface-secondary border border-red-500/30 rounded-xl shadow-2xl z-30 w-80 max-w-[calc(100vw-1rem)] p-3 space-y-2">
-          <p className="text-[10px] text-red-500 uppercase font-semibold">{t('page.errorDetails')}</p>
-          <div className="bg-red-500/10 border border-red-500/20 rounded-lg p-2.5">
-            <pre className="text-[10px] text-red-500/80 leading-relaxed whitespace-pre-wrap break-all font-mono line-clamp-6">
-              <LinkifiedText text={friendlyAgentError(agent.lastError, t) || agent.lastError || t('page.agentErrorFallback')} />
-            </pre>
-            {agent.lastErrorAt && <div className="text-[9px] text-red-500/50 mt-1.5 border-t border-red-500/10 pt-1">{new Date(agent.lastErrorAt).toLocaleString()}</div>}
-          </div>
-          <button
-            onClick={() => { setOpen(false); onViewProfile?.(agent.id); }}
-            className="w-full text-center text-[10px] text-red-500 hover:text-red-500 border border-red-500/30 hover:border-red-500/50 rounded-lg py-1 transition-colors"
-          >
-            {t('page.viewAgentProfileArrow')}
-          </button>
-        </div>
-      )}
-
-      {/* 未运行时也要有合理的展开：原来点「空闲」/「离线」徙标什么也不弹（两个
-          popover 分别是 isError 和 isWorking 条件），点下去像坏了。 */}
-      {open && isStopped && (
-        <div ref={popoverRef} className="absolute top-full left-0 mt-1.5 bg-surface-secondary border border-border-default rounded-xl shadow-2xl z-30 w-80 max-w-[calc(100vw-1rem)] p-3 space-y-2">
-          <p className="text-[10px] text-fg-tertiary uppercase font-semibold">{t('page.agentNotRunningTitle')}</p>
-          <p className="text-[11px] text-fg-secondary">{t('page.agentNotRunningHint')}</p>
-          <button
-            onClick={() => { setOpen(false); onViewProfile?.(agent.id, { tab: 'overview' }); }}
-            className="w-full text-center text-[10px] text-brand-500 hover:text-brand-500 border border-border-default hover:border-gray-600 rounded-lg py-1 transition-colors"
-          >
-            {t('page.viewAgentProfileArrow')}
-          </button>
-        </div>
-      )}
-
-      {open && !isWorking && !isError && !isStopped && (
-        <div ref={popoverRef} className="absolute top-full left-0 mt-1.5 bg-surface-secondary border border-border-default rounded-xl shadow-2xl z-30 w-80 max-w-[calc(100vw-1rem)] p-3 space-y-2">
-          <p className="text-[10px] text-fg-tertiary uppercase font-semibold">{t('page.agentIdleTitle')}</p>
-          <p className="text-[11px] text-fg-secondary">{t('page.agentIdleHint')}</p>
-          <button
-            onClick={() => { setOpen(false); onViewProfile?.(agent.id, { tab: 'overview' }); }}
-            className="w-full text-center text-[10px] text-brand-500 hover:text-brand-500 border border-border-default hover:border-gray-600 rounded-lg py-1 transition-colors"
-          >
-            {t('page.viewAgentProfileArrow')}
-          </button>
-        </div>
-      )}
-
-      {open && isWorking && (
-        <div ref={popoverRef} className="absolute top-full left-0 mt-1.5 bg-surface-secondary border border-border-default rounded-xl shadow-2xl z-30 w-80 max-w-[calc(100vw-1rem)] p-3 space-y-2">
-          <p className="text-[10px] text-fg-tertiary uppercase font-semibold">{t('page.currentActivity')}</p>
-          {currentTask ? (
-            <div
-              className="flex items-center gap-2 p-2 rounded-lg bg-brand-500/10 border border-brand-500/30 cursor-pointer hover:bg-brand-500/10 transition-colors"
-              onClick={() => { setOpen(false); navBus.navigate(PAGE.WORK, { openTask: currentTask.id }); }}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-brand-400 animate-pulse shrink-0" />
-              <div className="flex-1 min-w-0">
-                <div className="text-xs text-brand-500 truncate">{currentTask.title}</div>
-                <div className="text-[10px] text-fg-tertiary">{t('page.workingOnTaskHint')}</div>
-              </div>
-              <span className="text-[10px] text-fg-tertiary">→</span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 p-2 rounded-lg bg-surface-elevated/50">
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                activity?.type === 'heartbeat' ? 'bg-blue-400 animate-pulse'
-                : activity?.type === 'chat' ? 'bg-blue-400 animate-pulse'
-                : 'bg-blue-400 animate-pulse'
-              }`} />
-              <div className="flex-1 min-w-0">
-                <div className="text-xs text-fg-secondary">{activityLabel}</div>
-                <div className="text-[10px] text-fg-tertiary">
-                  {activity?.type === 'heartbeat' ? t('page.activityDescHeartbeat')
-                   : activity?.type === 'chat' ? t('page.activityDescChat')
-                   : t('page.activityDescFallback')}
-                </div>
-              </div>
-            </div>
-          )}
-          <button
-            onClick={() => { setOpen(false); onViewProfile?.(agent.id, { tab: 'overview' }); }}
-            className="w-full text-center text-[10px] text-brand-500 hover:text-brand-500 border border-border-default hover:border-gray-600 rounded-lg py-1.5 transition-colors"
-          >
-            {t('page.viewMindArrow')}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
 
