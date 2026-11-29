@@ -825,8 +825,11 @@ A patrol is **not** on a timer. `AgentClock` owns the process's only timers — 
 (`rest(wakeOn)` expiry and scheduled wakeups) — and no heartbeat source is registered on it.
 A patrol runs when the liveness fallback asks for one (`agent.triggerHeartbeat()`, reached
 from the manager / API server dirty-state check); the default resting behaviour is
-`rest(wakeOn)`, and the wake it waits for is delivered as a mailbox `system_event`. When a
-patrol does run:
+`rest(wakeOn)`: a match re-enters the agent on the very item that arrived (no extra
+`woke` row is written), and a wait that is never matched comes back as a mailbox
+`system_event` when it expires. Every wait therefore has to declare a `wakeOn`
+condition — an entry without one matches nothing *and* produces no expiry turn, so it
+could never wake the agent. When a patrol does run:
 
 - Each run executes checks with `[HEARTBEAT CHECK-IN]` prompt under the "Patrol, Don't Build" principle
 - **Active goals check**: injects standing objectives from requirements with `GoalConfig.loopEnabled`

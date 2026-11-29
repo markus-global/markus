@@ -46,7 +46,13 @@ export interface TriggerEvent {
 export interface Subscription {
   id: string;
   agentId: string;
-  /** 缺省 = **只等到期**：不匹配任何条目，只作为「定时唤醒」存在。 */
+  /**
+   * What this wait is matched against. **Required for the wait to ever produce a turn**:
+   * `Agent#wakeForTriggerExpiry` returns early when `wakeOn` is absent, so an entry
+   * without it matches nothing *and* wakes nobody on expiry — it is a registry record,
+   * not a timer wake. Timing belongs to `schedule_wakeup` (swept in `sweepDueWakeups`),
+   * and the `rest` tool requires a condition, so every production wait carries one.
+   */
   wakeOn?: WakeCondition;
   note?: string;
   createdAt: number;
@@ -61,7 +67,11 @@ export interface Subscription {
 
 export interface SubscribeInput {
   agentId: string;
-  /** 缺省 = 只等到期（定时唤醒），不因任何条目命中。 */
+  /**
+   * Omit only to record "this agent is waiting on nothing": such an entry never matches
+   * and never wakes on expiry (see `Subscription.wakeOn`). Any caller that wants a turn
+   * back must pass a condition.
+   */
   wakeOn?: WakeCondition;
   note?: string;
   now?: number;
