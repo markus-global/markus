@@ -609,7 +609,8 @@
     "checking": "Checking…",
     "downloadingShort": "Downloading update {{percent}}%",
     "restartApp": "Restart to upgrade",
-    "upToDate": "You are up to date"
+    "upToDate": "You are up to date",
+    "checkFailed": "Check failed — click to retry"
   },
   "llmBanner": {
     "message": "No LLM provider configured — agents cannot process requests.",

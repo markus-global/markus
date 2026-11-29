@@ -271,7 +271,11 @@ export function UserAccountMenu({
                   ? t('common:update.downloadingShort', { percent: updateState.percent ?? 0 })
                   : updateState?.phase === 'up-to-date'
                     ? t('common:update.upToDate')
-                    : t('common:update.check')}
+                    : updateState?.phase === 'error'
+                      // A failed check must say so; falling through to "Check for
+                      // updates" made the click look like it did nothing.
+                      ? t('common:update.checkFailed')
+                      : t('common:update.check')}
           </button>
         )}
         {onLogout && (

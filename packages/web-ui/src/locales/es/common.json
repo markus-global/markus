@@ -601,7 +601,8 @@
     "checking": "Buscando…",
     "downloadingShort": "Descargando actualización {{percent}}%",
     "restartApp": "Reiniciar para actualizar",
-    "upToDate": "Ya tienes la última versión"
+    "upToDate": "Ya tienes la última versión",
+    "checkFailed": "No se pudo comprobar — pulsa para reintentar"
   },
   "llmBanner": {
     "message": "No se configura ningún proveedor de LLM — los agentes no pueden procesar solicitudes.",

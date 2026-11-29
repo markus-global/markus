@@ -28,6 +28,7 @@ export const i18n: Record<string, Record<string, string>> = {
     downloadingUpdate: '正在下载更新…',
     checkingForUpdates: '正在检查…',
     upToDate: '已是最新版本',
+    checkFailed: '检查失败，点击重试',
     upgradeToFull: '升级到完整版',
     about: '关于 Markus',
     services: '服务',
@@ -71,6 +72,7 @@ export const i18n: Record<string, Record<string, string>> = {
     downloadingUpdate: 'Downloading Update…',
     checkingForUpdates: 'Checking…',
     upToDate: 'You are up to date',
+    checkFailed: 'Check failed — click to retry',
     upgradeToFull: 'Upgrade to Full Version',
     about: 'About Markus',
     services: 'Services',
@@ -114,6 +116,7 @@ export const i18n: Record<string, Record<string, string>> = {
     downloadingUpdate: 'Descargando actualización…',
     checkingForUpdates: 'Buscando…',
     upToDate: 'Ya tienes la última versión',
+    checkFailed: 'No se pudo comprobar — pulsa para reintentar',
     upgradeToFull: 'Actualizar a la versión completa',
     about: 'Acerca de Markus',
     services: 'Servicios',
@@ -319,6 +322,13 @@ export function setupMenu(backendUrl: string): void {
           }
           if (updateState.phase === 'downloading') {
             return { label: t['downloadingUpdate'], enabled: false };
+          }
+          if (updateState.phase === 'error') {
+            // Clickable on purpose: the label says retry, so it must retry.
+            return {
+              label: t['checkFailed'],
+              click: () => { void checkForUpdatesNow(); },
+            };
           }
           if (updateState.phase === 'up-to-date') {
             // Transient (see UP_TO_DATE_VISIBLE_MS): the main process hands the
