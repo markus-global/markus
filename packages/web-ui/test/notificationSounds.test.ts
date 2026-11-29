@@ -141,6 +141,21 @@ describe('流状态迁移判定', () => {
     expect(soundEventForStreamTransition({ streaming: true, source: 'server' }, { ...serverDone, status: 'cancelled' })).toBeNull();
   });
 
+  it('切换 agent 时的脏帧不算回合结束（同一会话的 agent 归属不可能变）', () => {
+    // 2026-11-29 实际缺陷：agent 还在流，切到另一个 agent 的页面却响了一声。
+    // 机制：切页那一帧 selectedAgent 已是新 agent、tab 列表还是旧的 → 拿新 agentId
+    // 去查旧会话 → 后端查不到 → 写回 server:false。归属 agent 变了就是脏帧。
+    expect(soundEventForStreamTransition(
+      { streaming: true, source: 'server', agentId: 'agent-A' },
+      { streaming: false, source: 'server', status: 'done', agentId: 'agent-B' },
+    )).toBeNull();
+    // 同一 agent 的真实结束仍然要响（别把守卫写成恒 null）。
+    expect(soundEventForStreamTransition(
+      { streaming: true, source: 'server', agentId: 'agent-A' },
+      { streaming: false, source: 'server', status: 'done', agentId: 'agent-A' },
+    )).toBe('agent-reply-complete');
+  });
+
   it('首帧（没有上一份快照）不响 —— 否则每次打开应用会响一串', () => {
     expect(soundEventForStreamTransition(undefined, serverDone)).toBeNull();
   });

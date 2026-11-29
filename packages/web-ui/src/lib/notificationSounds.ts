@@ -178,6 +178,8 @@ export interface StreamEntryLike {
   streaming: boolean;
   source: 'server' | 'local';
   status?: string;
+  /** 该会话归属的 agent。用于识别「用错 agentId 写入」的脏帧（见下方判定）。 */
+  agentId?: string;
 }
 
 /**
@@ -195,6 +197,10 @@ export function soundEventForStreamTransition(
   if (!prev || prev.streaming !== true) return null;
   if (next.streaming) return null;
   if (next.source !== 'server') return null;
+  // 同一个会话的归属 agent **不可能**变化。变了只说明有人用错 agentId 写入了这一帧
+  // （切 agent 时 selectedAgent 已变、tab 列表还是旧的 → 拿新 agent 的身份去查旧会话），
+  // 那是「我不知道」，不是「回合结束了」。否则切一次 agent 就误响一声（2026-11-29 实遇）。
+  if (prev.agentId && next.agentId && prev.agentId !== next.agentId) return null;
   const status = (next.status ?? '').toLowerCase();
   if (status === 'cancelled' || status === 'canceled' || status === 'stopped') return null;
   if (status === 'error' || status === 'failed') return 'agent-reply-error';
