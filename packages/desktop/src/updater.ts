@@ -3,6 +3,7 @@ import { compareVersions } from '@markus/shared';
 import { setAppQuitting } from './app-lifecycle.js';
 import {
   INITIAL_CHECK_DELAY_MS,
+  UP_TO_DATE_VISIBLE_MS,
   channelNameFor,
   channelPolicy,
   type ChannelPolicy,
@@ -62,6 +63,14 @@ const UPDATE_FEED_URL = 'https://markus.global/releases/';
 const GITHUB_FEED = { provider: 'github', owner: 'markus-global', repo: 'markus' };
 
 let state: UpdateState = initialUpdateState();
+/**
+ * Was the check in flight asked for by the user?
+ *
+ * "You are up to date" is an answer someone deserves only when they asked. The
+ * 4-hourly background pass must stay silent, or the menu would announce it at a
+ * user who never requested anything.
+ */
+let manualCheck = false;
 let updater: AutoUpdaterHandle | null = null;
 let consecutiveFailures = 0;
 let checkTimer: ReturnType<typeof setTimeout> | null = null;
@@ -215,7 +224,20 @@ export async function checkForUpdatesNow(): Promise<UpdateState> {
   if (!updater) {
     return { ...state, error: state.error ?? 'updater-unavailable' };
   }
-  await runCheck();
+  manualCheck = true;
+  try {
+    await runCheck();
+  } finally {
+    manualCheck = false;
+  }
+  // "Up to date" is feedback about an action, not a state to live in: hand the
+  // entry back so it becomes clickable again without the user having to reopen
+  // the popover.
+  if (state.phase === 'up-to-date') {
+    setTimeout(() => {
+      if (state.phase === 'up-to-date') publish({ type: 'idle' });
+    }, UP_TO_DATE_VISIBLE_MS).unref?.();
+  }
   return state;
 }
 
@@ -308,7 +330,13 @@ async function start(): Promise<void> {
   updater.on('update-available', ((info: { version: string }) => {
     publish({ type: 'available', version: info.version });
   }) as (...args: never[]) => void);
-  updater.on('update-not-available', () => publish({ type: 'not-available' }));
+  updater.on('update-not-available', () => {
+    if (manualCheck) {
+      publish({ type: 'up-to-date' });
+    } else {
+      publish({ type: 'not-available' });
+    }
+  });
   updater.on('download-progress', ((progress: { percent: number }) => {
     publish({ type: 'progress', percent: progress.percent });
   }) as (...args: never[]) => void);

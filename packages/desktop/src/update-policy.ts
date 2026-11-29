@@ -10,7 +10,7 @@
  * listener was registered.
  */
 
-export type UpdatePhase = 'idle' | 'checking' | 'downloading' | 'ready' | 'error';
+export type UpdatePhase = 'idle' | 'checking' | 'downloading' | 'ready' | 'up-to-date' | 'error';
 
 export interface UpdateState {
   phase: UpdatePhase;
@@ -31,6 +31,10 @@ export type UpdateEvent =
   | { type: 'checking' }
   | { type: 'available'; version: string }
   | { type: 'not-available' }
+  /** A check the USER asked for found nothing — worth saying, briefly. */
+  | { type: 'up-to-date' }
+  /** Transient states fall back to idle; 'ready' is never overwritten by this. */
+  | { type: 'idle' }
   | { type: 'progress'; percent: number }
   | { type: 'downloaded'; version: string }
   | { type: 'location-blocked' }
@@ -42,6 +46,8 @@ export const INITIAL_CHECK_DELAY_MS = 10_000;
 export const BASE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 /** A failing updater must not retry forever at full rate — cap at 24h. */
 export const MAX_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** How long "you are up to date" stays visible after a user-initiated check. */
+export const UP_TO_DATE_VISIBLE_MS = 8_000;
 
 export function initialUpdateState(): UpdateState {
   return {
@@ -96,6 +102,16 @@ export function reduceUpdateState(state: UpdateState, event: UpdateEvent): Updat
     case 'not-available':
       if (state.phase === 'ready') return state;
       return { ...state, phase: 'idle', version: null, percent: null, error: null };
+
+    case 'up-to-date':
+      // Only reachable from an explicit "check now": the automatic 4-hourly pass
+      // must not flash "up to date" at a user who never asked.
+      if (state.phase === 'ready') return state;
+      return { ...state, phase: 'up-to-date', version: null, percent: null, error: null };
+
+    case 'idle':
+      if (state.phase === 'ready') return state;
+      return { ...state, phase: 'idle', percent: null, error: null };
 
     case 'error':
       if (state.phase === 'ready') return state;

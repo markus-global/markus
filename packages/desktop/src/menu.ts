@@ -26,6 +26,7 @@ export const i18n: Record<string, Record<string, string>> = {
     checkForUpdates: '检查更新…',
     restartToUpdate: '重启升级版本…',
     downloadingUpdate: '正在下载更新…',
+    upToDate: '已是最新版本',
     upgradeToFull: '升级到完整版',
     about: '关于 Markus',
     services: '服务',
@@ -67,6 +68,7 @@ export const i18n: Record<string, Record<string, string>> = {
     checkForUpdates: 'Check for Updates…',
     restartToUpdate: 'Restart to Upgrade…',
     downloadingUpdate: 'Downloading Update…',
+    upToDate: 'You are up to date',
     upgradeToFull: 'Upgrade to Full Version',
     about: 'About Markus',
     services: 'Services',
@@ -108,6 +110,7 @@ export const i18n: Record<string, Record<string, string>> = {
     checkForUpdates: 'Buscar actualizaciones…',
     restartToUpdate: 'Reiniciar para actualizar…',
     downloadingUpdate: 'Descargando actualización…',
+    upToDate: 'Ya tienes la última versión',
     upgradeToFull: 'Actualizar a la versión completa',
     about: 'Acerca de Markus',
     services: 'Servicios',
@@ -308,6 +311,11 @@ export function setupMenu(backendUrl: string): void {
           }
           if (updateState.phase === 'downloading') {
             return { label: t['downloadingUpdate'], enabled: false };
+          }
+          if (updateState.phase === 'up-to-date') {
+            // Transient (see UP_TO_DATE_VISIBLE_MS): the main process hands the
+            // entry back to "Check for Updates" on its own.
+            return { label: t['upToDate'], enabled: false };
           }
           return {
             label: t['checkForUpdates'],

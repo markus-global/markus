@@ -58,6 +58,23 @@ describe('reduceUpdateState', () => {
     expect(s.version).toBe('0.13.0');
   });
 
+  it('reports "up to date" only as a transient state, and never over a ready update', () => {
+    const fresh = reduceUpdateState(initialUpdateState(), { type: 'up-to-date' });
+    expect(fresh.phase).toBe('up-to-date');
+    expect(fresh.version).toBeNull();
+
+    const back = reduceUpdateState(fresh, { type: 'idle' });
+    expect(back.phase).toBe('idle');
+
+    const ready = downloaded();
+    expect(reduceUpdateState(ready, { type: 'up-to-date' }).phase).toBe('ready');
+    expect(reduceUpdateState(ready, { type: 'idle' }).phase).toBe('ready');
+  });
+
+  it('never treats "up to date" as an actionable state (no restart button)', () => {
+    expect(isActionablePhase('up-to-date')).toBe(false);
+  });
+
   it('ignores a trailing progress frame after the download settled', () => {
     const s = reduceUpdateState(downloaded(), { type: 'progress', percent: 99 });
     expect(s.phase).toBe('ready');

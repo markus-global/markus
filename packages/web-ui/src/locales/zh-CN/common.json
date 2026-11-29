@@ -607,7 +607,8 @@
     "moveToApplications": "更新已下载。请先把 Markus 拖入「应用程序」文件夹，再重启更新。",
     "check": "检查更新版本",
     "downloadingShort": "正在下载更新 {{percent}}%",
-    "restartApp": "重启升级版本"
+    "restartApp": "重启升级版本",
+    "upToDate": "已是最新版本"
   },
   "llmBanner": {
     "message": "未配置 LLM 提供商 — 智能体无法处理请求。",

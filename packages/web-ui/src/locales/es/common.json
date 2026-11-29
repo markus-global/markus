@@ -599,7 +599,8 @@
     "moveToApplications": "Actualización descargada. Mueve Markus a la carpeta Aplicaciones y reinicia para actualizar.",
     "check": "Buscar actualizaciones",
     "downloadingShort": "Descargando actualización {{percent}}%",
-    "restartApp": "Reiniciar para actualizar"
+    "restartApp": "Reiniciar para actualizar",
+    "upToDate": "Ya tienes la última versión"
   },
   "llmBanner": {
     "message": "No se configura ningún proveedor de LLM — los agentes no pueden procesar solicitudes.",

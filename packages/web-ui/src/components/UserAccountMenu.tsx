@@ -265,7 +265,9 @@ export function UserAccountMenu({
               ? t('common:update.restartApp')
               : updateState?.phase === 'downloading'
                 ? t('common:update.downloadingShort', { percent: updateState.percent ?? 0 })
-                : t('common:update.check')}
+                : updateState?.phase === 'up-to-date'
+                  ? t('common:update.upToDate')
+                  : t('common:update.check')}
           </button>
         )}
         {onLogout && (
