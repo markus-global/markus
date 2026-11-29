@@ -1,4 +1,7 @@
 import { app, BrowserWindow } from 'electron';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { compareVersions } from '@markus/shared';
 import { setAppQuitting } from './app-lifecycle.js';
 import {
@@ -36,6 +39,15 @@ interface AutoUpdaterHandle {
    * `owner`/`repo`), so the fallback feed can be swapped in without a second type.
    */
   setFeedURL(options: { provider: string; url?: string; owner?: string; repo?: string }): void;
+  /**
+   * Where the provider config is read from. Defaults to
+   * `<resources>/app-update.yml`, which does not exist in builds packaged with
+   * `--publish never` — and its absence is fatal in the DOWNLOAD path, not in the
+   * check path: `getOrCreateDownloadHelper()` reads
+   * `(await configOnDisk.value).updaterCacheDirName`. So "check for updates"
+   * answers fine and the first real update dies.
+   */
+  updateConfigPath: string | null;
   /** Feed channel: `latest` for stable builds, `rc` for candidates. */
   channel: string;
   /** Follow the prerelease channel (GitHub provider only; harmless with generic). */
@@ -61,6 +73,35 @@ const UPDATE_FEED_URL = 'https://markus.global/releases/';
  * it, one CDN problem would mean no install can ever learn about an update.
  */
 const GITHUB_FEED = { provider: 'github', owner: 'markus-global', repo: 'markus' };
+
+/**
+ * Guarantee a provider config on disk and return its path.
+ *
+ * Released builds get one from electron-builder. Locally packaged builds
+ * (`--publish never`) do not, and the resulting failure is quiet and misleading:
+ * the check says "up to date" happily, then the download helper cannot read
+ * `configOnDisk` and throws. Writing the file ourselves removes the difference
+ * between a release build and a self-built one.
+ */
+function ensureUpdateConfig(): string {
+  const dir = join(homedir(), '.markus');
+  const file = join(dir, 'app-update.yml');
+  const body = [
+    'provider: generic',
+    `url: ${UPDATE_FEED_URL}`,
+    // Must match electron-builder's value, or the download cache would move and
+    // every restart would forget a package it already downloaded.
+    "updaterCacheDirName: '@markusdesktop-updater'",
+    '',
+  ].join('\n');
+  try {
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    writeFileSync(file, body, 'utf-8');
+  } catch (err) {
+    log(`could not write updater config: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return file;
+}
 
 let state: UpdateState = initialUpdateState();
 /**
@@ -323,8 +364,11 @@ async function start(): Promise<void> {
   // `provider: generic` silently produced no feed at all (rc.4). So the build
   // side stays on github and the READ side is redirected here — one writer, in
   // this file.
+  // Config first, then the feed override: the config supplies
+  // `updaterCacheDirName`, which the download path reads unconditionally, and a
+  // local `--publish never` build has no app-update.yml at all.
+  updater.updateConfigPath = ensureUpdateConfig();
   updater.setFeedURL({ provider: 'generic', url: UPDATE_FEED_URL });
-  log(`feed: ${UPDATE_FEED_URL}, channel: ${updater.channel}, installOnQuit=${policy.installOnQuit} (v${app.getVersion()})`);
 
   updater.on('checking-for-update', () => publish({ type: 'checking' }));
   updater.on('update-available', ((info: { version: string }) => {
