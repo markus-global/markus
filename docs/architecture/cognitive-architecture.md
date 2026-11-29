@@ -344,8 +344,10 @@ Reading the ledger afterwards answers three questions without guesswork: **which
 A patrol re-enters the cognitive cycle without external stimulus. Nothing schedules it on a
 timer: `AgentClock` owns the only timers (two sources, `mailbox-maintenance` and
 `trigger-expiry`), and a patrol runs only when the liveness fallback asks for one
-(`agent.triggerHeartbeat()` from the manager / API server). The resting default is
-`rest(wakeOn)`, whose wake arrives as a mailbox `system_event`. Each patrol checks:
+(`agent.triggerHeartbeat()` from the manager / API server). The resting default is `rest`:
+a match re-enters the cycle on the arriving item itself, and an unmatched — or
+condition-less — wait comes back as a mailbox `system_event` on expiry. The wake condition
+is optional, the wake is not. Each patrol checks:
 
 - Active goals (Goal/Loop — see below)
 - Timed-out `PendingCallbackRegistry` entries

@@ -46,7 +46,11 @@ export interface TriggerEvent {
 export interface Subscription {
   id: string;
   agentId: string;
-  /** 缺省 = **只等到期**：不匹配任何条目，只作为「定时唤醒」存在。 */
+  /**
+   * What this wait is matched against. **Optional** — omitting it does not remove the
+   * wake, only the early one: the deadline (`expiresAt`) still delivers a turn.
+   * 缺省 = 只等到期：不匹配任何条目，deadline 本身就是唤醒原因。
+   */
   wakeOn?: WakeCondition;
   note?: string;
   createdAt: number;
@@ -61,7 +65,10 @@ export interface Subscription {
 
 export interface SubscribeInput {
   agentId: string;
-  /** 缺省 = 只等到期（定时唤醒），不因任何条目命中。 */
+  /**
+   * Omit for a deadline-only wait: nothing matches it, and the deadline itself is the
+   * wake (see `Subscription.wakeOn`). Every wait has at least one wake cause.
+   */
   wakeOn?: WakeCondition;
   note?: string;
   now?: number;

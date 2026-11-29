@@ -15,14 +15,19 @@ import type { Subscription, WakeCondition } from '../trigger.js';
  */
 export interface TriggerToolContext {
   agentId: string;
-  rest(input: { wakeOn: WakeCondition; note?: string; timeoutMs?: number }): Subscription;
+  /** `wakeOn` optional: a wait with no condition is woken by its deadline alone. */
+  rest(input: { wakeOn?: WakeCondition; note?: string; timeoutMs?: number }): Subscription;
   list(): Subscription[];
   cancel(id: string): boolean;
 }
 
-function parseWakeOn(raw: unknown): WakeCondition | { error: string } {
-  if (!raw || typeof raw !== 'object') {
-    return { error: 'wakeOn must be an object: { kind: "mailbox-type", sourceType } or { kind: "mailbox-any" }' };
+function parseWakeOn(raw: unknown): WakeCondition | undefined | { error: string } {
+  // 没有条件 = 只有 deadline 叫醒（`timeoutMs`，缺省 8h 窗口）。
+  // 这不只是容错：loop 收尾兜底就是这种形状，agent 也应当能说「过 3 小时回来看看」
+  // 而不必编一个永远不会命中的条件（历史实测：编 `mailbox-any` 导致 20/20 空转唤醒）。
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'object') {
+    return { error: 'wakeOn must be omitted, or an object: { kind: "mailbox-type", sourceType } or { kind: "mailbox-any" }' };
   }
   const obj = raw as Record<string, unknown>;
   const kind = obj['kind'];
@@ -43,13 +48,15 @@ export function createTriggerTools(ctx: TriggerToolContext): AgentToolHandler[] 
       name: 'rest',
       description:
         'Declare the external event you are waiting for, then end your turn. You will be woken by the real event — ' +
-        'this does not poll, sleep or occupy a timer. Use it instead of repeatedly checking a queue.',
+        'this does not poll, sleep or occupy a timer. Use it instead of repeatedly checking a queue. ' +
+        'The wait always has a deadline wake: with `wakeOn` you come back when that signal arrives *or* at the ' +
+        'deadline; without `wakeOn` you come back at the deadline only.',
       inputSchema: {
         type: 'object',
         properties: {
           wakeOn: {
             type: 'object',
-            description: 'The event that should wake you.',
+            description: 'Optional. The event that should wake you early; omit to be woken by the deadline alone.',
             properties: {
               kind: { type: 'string', enum: ['mailbox-type', 'mailbox-any'] },
               sourceType: {
@@ -62,11 +69,11 @@ export function createTriggerTools(ctx: TriggerToolContext): AgentToolHandler[] 
           note: { type: 'string', description: 'Why you are waiting — shown when the wait fires or expires.' },
           timeoutMs: { type: 'number', description: 'Optional lifetime. Omit for the default window; 0 = no expiry.' },
         },
-        required: ['wakeOn'],
+        required: [],
       },
       async execute(args: Record<string, unknown>): Promise<string> {
         const parsed = parseWakeOn(args['wakeOn']);
-        if ('error' in parsed) {
+        if (parsed && 'error' in parsed) {
           return JSON.stringify({ status: 'error', error: parsed.error });
         }
         const note = typeof args['note'] === 'string' ? args['note'] : undefined;

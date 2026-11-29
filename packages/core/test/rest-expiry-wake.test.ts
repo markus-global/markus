@@ -149,6 +149,83 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     await agent.stop();
   });
 
+  /**
+   * A rest may declare **no** wake condition — the deadline alone is the wake.
+   *
+   * `timeoutMs` is the second of the two wake causes the loop contract offers the agent
+   * (`wakeOn` = "tell me when a signal arrives", `timeoutMs` = "at the latest, come back
+   * and look"). The expiry handler used to open with `if (!sub.wakeOn) return`, copied
+   * from the *match* path where "nothing to match" is true: the answer to "does this item
+   * match?" is not the answer to "does this deadline wake?". With that guard an
+   * unconditional wait expired into nothing — an agent that parked without a condition
+   * could never come back, which is the exact silent death the expiry wake exists to
+   * prevent. The loop close-out fallback (`Agent#handleMessage` → `restOn({ note })`)
+   * declares precisely this shape, so the guard also disabled the platform's own fallback.
+   */
+  it('an unconditional rest (no wakeOn) still wakes at its deadline', async () => {
+    const agent = createAgent();
+    await agent.start();
+
+    const sub = agent.restOn({ note: 'no condition, deadline only', timeoutMs: 1 });
+    await sleep(10);
+
+    clockOf(agent).tick(Date.now() + 10 * 60_000);
+
+    const wake = wakeItems(agent);
+    expect(wake).toHaveLength(1);
+    expect(wake[0].payload.extra?.['expiredSubscriptionId']).toBe(sub.id);
+    expect(String(wake[0].payload.content)).toContain('expire');
+    expect(agent.getSubscriptions()).toHaveLength(0);
+    await agent.stop();
+  });
+
+  it('the loop close-out fallback (8h window, note only) wakes when its window elapses', async () => {
+    const agent = createAgent();
+    await agent.start();
+
+    // Register the exact shape the fallback registers, backdated so the 8h window has
+    // already elapsed — real time cannot be advanced in a unit test, the deadline can.
+    const triggers = (agent as unknown as {
+      triggers: { subscribe(i: Record<string, unknown>): { id: string } };
+    }).triggers;
+    const note = '平台兜底：回合未声明等待（默认 8 小时，不因无关消息叫醒）';
+    const sub = triggers.subscribe({
+      agentId: agent.id,
+      note,
+      now: Date.now() - 9 * 3_600_000,
+      timeoutMs: 8 * 3_600_000,
+    });
+
+    clockOf(agent).tick(Date.now());
+
+    const wake = wakeItems(agent);
+    expect(wake).toHaveLength(1);
+    expect(wake[0].payload.extra?.['expiredSubscriptionId']).toBe(sub.id);
+    expect(String(wake[0].payload.content)).toContain('no wake condition');
+    await agent.stop();
+  });
+
+  it('rest({ timeoutMs }) with no wake condition is accepted by the tool and wakes at the deadline', async () => {
+    const agent = createAgent();
+    await agent.start();
+
+    const rest = agent.getTools().get('rest');
+    expect(rest).toBeDefined();
+    const raw = await rest!.execute({ timeoutMs: 1, note: 'tool path, deadline only' });
+    const out = JSON.parse(String(raw));
+    expect(out.status).toBe('resting');
+    expect(out.subscriptionId).toBeTruthy();
+    // No condition declared — the schema must not force a fake one (agents used to write
+    // `mailbox-any` just to satisfy `required: ['wakeOn']`, which then woke them for
+    // irrelevant traffic: 20/20 empty wakes in the loop fallback).
+    expect(out.wakeOn).toBeUndefined();
+
+    await sleep(10);
+    clockOf(agent).tick(Date.now() + 10 * 60_000);
+    expect(wakeItems(agent)).toHaveLength(1);
+    await agent.stop();
+  });
+
   it('the same expiry is not re-delivered on the next tick (one wake per wait)', async () => {
     const agent = createAgent();
     await agent.start();
