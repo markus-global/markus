@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 export interface SlashCommand {
   name: string;
   description: string;
-  icon: string;
   action: (args: string) => void;
 }
 
@@ -77,7 +76,6 @@ export function SlashCommandMenu({ commands, query, onSelect, onClose, anchorRec
               i === selectedIdx ? 'bg-brand-600/15 text-fg-primary' : 'text-fg-secondary hover:bg-surface-elevated/30'
             }`}
           >
-            <span className="text-base shrink-0">{cmd.icon}</span>
             <div className="min-w-0">
               <div className="text-sm font-medium">/{cmd.name}</div>
               <div className="text-[11px] text-fg-tertiary truncate">{cmd.description}</div>
