@@ -20,6 +20,7 @@
     "installed": "Installed"
   },
   "discover": {
+    "viewAll": "View all",
     "title": "Markus Plaza",
     "subtitle": "Discover agents, AI squads, skills and connectors shared by the community — an open ecosystem built by creators.",
     "trending": "Trending",

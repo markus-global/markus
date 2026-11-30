@@ -21,7 +21,8 @@ interface StoreDiscoveryProps {
 
 const TYPE_ORDER: AssetType[] = ['agent', 'team', 'skill', 'connector'];
 
-function SectionHeader({ title, subtitle, onMore, moreLabel }: { title: string; subtitle?: string; onMore?: () => void; moreLabel?: string }) {
+function SectionHeader({ title, subtitle, onMore }: { title: string; subtitle?: string; onMore?: () => void }) {
+  const { t } = useTranslation(['store', 'common']);
   return (
     <div className="flex items-end justify-between mb-3">
       <div>
@@ -29,7 +30,7 @@ function SectionHeader({ title, subtitle, onMore, moreLabel }: { title: string; 
         {subtitle && <p className="section-subtitle">{subtitle}</p>}
       </div>
       {onMore && (
-        <button className="section-link" onClick={onMore}>{moreLabel ?? 'View all'} →</button>
+        <button className="section-link" onClick={onMore}>{t('discover.viewAll')} →</button>
       )}
     </div>
   );
