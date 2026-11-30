@@ -10,10 +10,6 @@
 export type AssetType = 'agent' | 'team' | 'skill' | 'connector';
 
 export interface AssetTypeMeta {
-  /** English label */
-  label: string;
-  /** Chinese label (creator-facing vocabulary) */
-  labelZh: string;
   /** Tailwind gradient classes for badges/accents */
   gradient: string;
   /** Base accent hex (used for glows, rings) */
@@ -24,8 +20,6 @@ export interface AssetTypeMeta {
 
 export const ASSET_TYPE_META: Record<AssetType, AssetTypeMeta> = {
   agent: {
-    label: 'Agent',
-    labelZh: '智能体',
     gradient: 'from-violet-500 to-indigo-600',
     accent: '#8b5cf6',
     covers: [
@@ -36,8 +30,6 @@ export const ASSET_TYPE_META: Record<AssetType, AssetTypeMeta> = {
     ],
   },
   team: {
-    label: 'Team',
-    labelZh: 'AI 小队',
     gradient: 'from-cyan-500 to-blue-600',
     accent: '#06b6d4',
     covers: [
@@ -48,8 +40,6 @@ export const ASSET_TYPE_META: Record<AssetType, AssetTypeMeta> = {
     ],
   },
   skill: {
-    label: 'Skill',
-    labelZh: '技能',
     gradient: 'from-amber-500 to-orange-600',
     accent: '#f59e0b',
     covers: [
@@ -60,8 +50,6 @@ export const ASSET_TYPE_META: Record<AssetType, AssetTypeMeta> = {
     ],
   },
   connector: {
-    label: 'Connector',
-    labelZh: '连接器',
     gradient: 'from-emerald-500 to-teal-600',
     accent: '#10b981',
     covers: [
@@ -71,6 +59,20 @@ export const ASSET_TYPE_META: Record<AssetType, AssetTypeMeta> = {
       ['#16a34a', '#0f766e'],
     ],
   },
+};
+
+/**
+ * 资产类型的**唯一**人类可读名字来源：i18n（`store:tabs.*`）。
+ *
+ * 以前这里还存了 `label` / `labelZh`，探索页就把中英文并排画出来（"智能体 Agent"）——
+ * 同一事实两个写者，且英文那份绕过了字典。数据层现在只留机器可用的事实
+ * （渐变、字形、封面配色），名字一律交给 i18n。
+ */
+export const ASSET_TYPE_I18N: Record<AssetType, string> = {
+  agent: 'tabs.agents',
+  team: 'tabs.teams',
+  skill: 'tabs.skills',
+  connector: 'tabs.connectors',
 };
 
 /** Normalize any incoming type-ish string to a known AssetType. */

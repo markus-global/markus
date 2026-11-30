@@ -1,5 +1,7 @@
+import { useTranslation } from 'react-i18next';
 import { useMemo, useState } from 'react';
 import {
+  ASSET_TYPE_I18N,
   type AssetType,
   ASSET_TYPE_META,
   assetCoverGradient,
@@ -201,13 +203,14 @@ export function CreatorAvatar({
 
 /** Small pill showing the asset type with its brand color. */
 export function AssetTypeBadge({ type, className = '' }: { type?: string; className?: string }) {
+  const { t: tr } = useTranslation(['store', 'common']);
   const t = normalizeAssetType(type);
   const meta = ASSET_TYPE_META[t];
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide text-white bg-gradient-to-r ${meta.gradient} ${className}`}
     >
-      {meta.label}
+      {tr(`store:${ASSET_TYPE_I18N[t]}`)}
     </span>
   );
 }

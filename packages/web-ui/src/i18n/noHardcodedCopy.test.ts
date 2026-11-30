@@ -73,8 +73,6 @@ function isExemptLiteral(node: ts.Node): boolean {
     const name = p.name.getText();
     // `t(key, { defaultValue: '…' })` — the dictionary is authoritative.
     if (name === 'defaultValue') return true;
-    // Explicit bilingual field: the zh half of a deliberate en/zh pair.
-    if (name === 'labelZh') return true;
     // `{ key: 'runStatusRunning', label: '运行中' }` — label is t(key, label)'s fallback.
     if (name === 'label' && ts.isObjectLiteralExpression(p.parent)
       && p.parent.properties.some(x => ts.isPropertyAssignment(x) && x.name.getText() === 'key')) return true;
