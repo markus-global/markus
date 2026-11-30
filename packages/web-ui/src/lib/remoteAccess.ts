@@ -75,9 +75,6 @@ export const MAX_ENDPOINTS_PER_USER = 5;
 /** Entry host suffix: the shareable entry is `https://{username}.<suffix>`. */
 export const ENTRY_HOST_SUFFIX = 'remote.markus.global';
 
-/** Hub web origin — used for the login redirect that precedes the entry gate. */
-export const HUB_WEB_ORIGIN = 'https://www.markus.global';
-
 /**
  * Payload of the `remote:status` WebSocket event (field-extended V2).
  * Mirrors `RemoteStatusV2` (contract §6).
@@ -627,13 +624,6 @@ function legacyStateToV2(legacyState: string, connected: boolean): RemoteState {
 export function entryUrlFor(username: string | null | undefined): string | null {
   if (!username) return null;
   return `https://${username}.${ENTRY_HOST_SUFFIX}`;
-}
-
-/** Hub login URL that returns to the entry after auth (the entry gate's redirect). */
-export function hubLoginUrl(redirect?: string | null): string {
-  const base = `${HUB_WEB_ORIGIN}/auth/login`;
-  if (!redirect) return base;
-  return `${base}?redirect=${encodeURIComponent(redirect)}`;
 }
 
 /** Best-effort platform from a user-agent string (defaults to linux). */

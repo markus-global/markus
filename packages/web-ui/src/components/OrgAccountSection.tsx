@@ -17,10 +17,8 @@
 import { Icon } from './Icon.tsx';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, hubApi, getHubUser, getHubToken } from '../api';
+import { api, hubApi, getHubUser, getHubToken, ensureHubAuth } from '../api';
 import type { AuthUser } from '../api';
-import { openExternal } from '../hooks/useElectron.ts';
-import { hubLoginUrl } from '../lib/remoteAccess.ts';
 
 interface OrgIdentityState {
   orgSlug: string | null;
@@ -112,6 +110,7 @@ export function OrgSummarySection({ authUser }: { authUser?: AuthUser }) {
   );
   const loading = view === 'loading';
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [connecting, setConnecting] = useState(false);
 
   const loadOrgs = useCallback(() => {
     api.hubOrgs
@@ -126,11 +125,8 @@ export function OrgSummarySection({ authUser }: { authUser?: AuthUser }) {
       });
   }, [t]);
 
-  useEffect(() => {
-    if (!getHubUser() && !getHubToken()) {
-      setView('not-connected');
-      return;
-    }
+  // 首次进入「已连接」与连接成功后的重载走同一条路径：只有一个实现点。
+  const loadConnected = useCallback(() => {
     loadOrgs();
     hubApi.user
       .plan()
@@ -138,6 +134,45 @@ export function OrgSummarySection({ authUser }: { authUser?: AuthUser }) {
       .catch(() => {})
       .finally(() => setView('ready'));
   }, [loadOrgs]);
+
+  useEffect(() => {
+    if (!getHubUser() && !getHubToken()) {
+      setView('not-connected');
+      return;
+    }
+    loadConnected();
+  }, [loadConnected]);
+
+  /**
+   * 「连接 Markus Hub」——唯一一条 Hub 登录通道。
+   *
+   * `ensureHubAuth` 负责建 connect session、用系统浏览器打开
+   * `{HUB}/auth/connect?session=…&redirect=markus://auth`，并轮询
+   * `/auth/connect-status` 取回 token（桌面端还有 markus://auth 深链加速）。
+   *
+   * 不要自己拼 Hub 页面 URL：Hub 的登录页是 SPA 路由 `/login`，`/auth/login`
+   * 在 Hub 上**不存在**——`/auth/*` 被 Vercel 重写到 serverless 函数，而函数包里
+   * 没有 SPA build，于是生产上直接回 503「Client build is missing on this
+   * deployment.」（2026-11-30 事故：Windows 桌面「账户」页的连接按钮打开了这个
+   * 不存在的地址，浏览器停在 503 纯文本页）。
+   */
+  const handleConnect = async () => {
+    if (connecting) return;
+    setConnecting(true);
+    setMsg(null);
+    try {
+      await ensureHubAuth({ force: true });
+      setView('loading');
+      loadConnected();
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '';
+      // 用户主动取消不是错误：静默收起，不报红。
+      if (message.includes('cancelled')) return;
+      setMsg({ type: 'err', text: message || t('org.connectFailed') });
+    } finally {
+      setConnecting(false);
+    }
+  };
 
   const handleAcceptInvite = async (orgId: string) => {
     try {
@@ -226,10 +261,11 @@ export function OrgSummarySection({ authUser }: { authUser?: AuthUser }) {
               <p className="text-xs leading-relaxed text-fg-tertiary">{t('orgSummary.notConnectedDesc')}</p>
               <button
                 type="button"
-                onClick={() => void openExternal(hubLoginUrl('markus://auth'))}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-xs font-medium text-on-brand transition-colors hover:bg-brand-500"
+                onClick={() => void handleConnect()}
+                disabled={connecting}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-xs font-medium text-on-brand transition-colors hover:bg-brand-500 disabled:opacity-60"
               >
-                {t('orgSummary.connectHub')}
+                {connecting ? t('org.connecting') : t('orgSummary.connectHub')}
               </button>
             </div>
           ) : (

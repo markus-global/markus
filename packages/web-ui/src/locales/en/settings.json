@@ -876,6 +876,7 @@
     "loginCancelled": "Login cancelled.",
     "connecting": "Connecting…",
     "loadFailed": "Failed to load organizations. Please check your network.",
+    "connectFailed": "Failed to connect to Markus Hub. Please try again.",
     "noOrgAfterConnect": "Connected successfully, but no organizations found. You may need to create one on Markus Hub.",
     "switchOrg": "Switch Organization:",
     "roleUpdated": "Role updated",

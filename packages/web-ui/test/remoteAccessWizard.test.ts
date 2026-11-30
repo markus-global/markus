@@ -26,7 +26,6 @@ import {
   connectionMethod,
   detectPlatform,
   entryUrlFor,
-  hubLoginUrl,
   initialWizardState,
   phaseFromRemoteState,
   setupCommands,
@@ -346,13 +345,6 @@ describe('helpers', () => {
     expect(entryUrlFor('bob')).toBe('https://bob.remote.markus.global');
     expect(entryUrlFor(null)).toBeNull();
     expect(entryUrlFor('')).toBeNull();
-  });
-
-  it('builds the Hub login URL with an encoded redirect', () => {
-    expect(hubLoginUrl()).toBe('https://www.markus.global/auth/login');
-    expect(hubLoginUrl('https://bob.remote.markus.global')).toBe(
-      'https://www.markus.global/auth/login?redirect=https%3A%2F%2Fbob.remote.markus.global',
-    );
   });
 
   it('detects the platform from a user-agent', () => {
