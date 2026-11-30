@@ -18,9 +18,9 @@ import { useEffect } from 'react';
 import { wsClient } from '../api.ts';
 import { sessionStreamState } from '../lib/sessionStreamState.ts';
 import {
+  advanceStreamSnapshot,
   playNotificationSound,
   soundEventForNotification,
-  soundEventForStreamTransition,
   soundEventForTaskUpdate,
   type StreamEntryLike,
 } from '../lib/notificationSounds.ts';
@@ -43,12 +43,13 @@ export function useNotificationSounds(active: boolean): void {
     );
 
     const unsubscribeStream = sessionStreamState.subscribe(() => {
-      const next = sessionStreamState.entriesSnapshot();
-      for (const entry of next) {
-        const event = soundEventForStreamTransition(snapshot.get(entry.sessionId), entry);
-        if (event) playNotificationSound(event);
-      }
-      snapshot = new Map(next.map((e) => [e.sessionId, e]));
+      // 时间序判定全在 `advanceStreamSnapshot`（纯函数，可单测）。
+      // 它同时负责「脏帧不进基线」：切 agent 时用错身份写入的那一帧若进了基线，
+      // 基线就被污染成 streaming:false，原 agent 真正结束时再也等不到
+      // true→false 的跃迁 —— 用户会以为「切走之后它讲完了没提示」。
+      const advanced = advanceStreamSnapshot(snapshot, sessionStreamState.entriesSnapshot());
+      for (const event of advanced.events) playNotificationSound(event);
+      snapshot = advanced.snapshot;
     });
 
     const unsubscribeNotification = wsClient.on('notification', (event: unknown) => {

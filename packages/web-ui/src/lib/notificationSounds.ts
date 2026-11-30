@@ -178,6 +178,42 @@ export interface StreamEntryLike {
   streaming: boolean;
   source: 'server' | 'local';
   status?: string;
+  /** 该会话归属的 agent。用于识别「用错 agentId 写入」的脏帧（见下方判定）。 */
+  agentId?: string;
+}
+
+/**
+ * 这一帧是否是「用错身份写入」的脏帧。
+ *
+ * 一个会话的归属 agent **不可能**变化。出现变化只说明调用方把 agentId 和
+ * sessionId 来自不同时刻的快照了（切 agent 时 selectedAgent 已变、tab 列表还是旧的）。
+ *
+ * 两处调用，同一条判据：①分类器用它拦掉误响；②快照推进用它把脏帧**整条丢弃**——
+ * 否则它的 streaming=false 会污染基线，真结束时再也等不到 true→false 的跃迁 → 漏响。
+ */
+export function isDirtyStreamFrame(prev: StreamEntryLike | undefined, next: StreamEntryLike): boolean {
+  return Boolean(prev?.agentId && next.agentId && prev.agentId !== next.agentId);
+}
+
+/**
+ * 推进快照：比较前后两帧，返回「应播的事件」与「下一帧基线」。
+ *
+ * 纯函数 —— hook 只负责接线，时间序判定全在这里，因此可以直接单测（无需 React）。
+ * 脏帧不进基线：它既不是真实状态迁移，也不该影响下一次判定。
+ */
+export function advanceStreamSnapshot<T extends StreamEntryLike & { sessionId: string }>(
+  prev: Map<string, T>,
+  next: readonly T[],
+): { snapshot: Map<string, T>; events: NotificationSoundEvent[] } {
+  const snapshot = new Map<string, T>();
+  const events: NotificationSoundEvent[] = [];
+  for (const entry of next) {
+    const before = prev.get(entry.sessionId);
+    const event = soundEventForStreamTransition(before, entry);
+    if (event) events.push(event);
+    snapshot.set(entry.sessionId, isDirtyStreamFrame(before, entry) && before ? before : entry);
+  }
+  return { snapshot, events };
 }
 
 /**
@@ -195,6 +231,7 @@ export function soundEventForStreamTransition(
   if (!prev || prev.streaming !== true) return null;
   if (next.streaming) return null;
   if (next.source !== 'server') return null;
+  if (isDirtyStreamFrame(prev, next)) return null;
   const status = (next.status ?? '').toLowerCase();
   if (status === 'cancelled' || status === 'canceled' || status === 'stopped') return null;
   if (status === 'error' || status === 'failed') return 'agent-reply-error';
