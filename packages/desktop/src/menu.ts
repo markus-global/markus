@@ -29,6 +29,7 @@ export const i18n: Record<string, Record<string, string>> = {
     checkingForUpdates: '正在检查…',
     upToDate: '已是最新版本',
     checkFailed: '检查失败，点击重试',
+    moveToAppShort: '先移到「应用程序」',
     upgradeToFull: '升级到完整版',
     about: '关于 Markus',
     services: '服务',
@@ -73,6 +74,7 @@ export const i18n: Record<string, Record<string, string>> = {
     checkingForUpdates: 'Checking…',
     upToDate: 'You are up to date',
     checkFailed: 'Check failed — click to retry',
+    moveToAppShort: 'Move to Applications first',
     upgradeToFull: 'Upgrade to Full Version',
     about: 'About Markus',
     services: 'Services',
@@ -117,6 +119,7 @@ export const i18n: Record<string, Record<string, string>> = {
     checkingForUpdates: 'Buscando…',
     upToDate: 'Ya tienes la última versión',
     checkFailed: 'No se pudo comprobar — pulsa para reintentar',
+    moveToAppShort: 'Mueve a Aplicaciones primero',
     upgradeToFull: 'Actualizar a la versión completa',
     about: 'Acerca de Markus',
     services: 'Servicios',
@@ -311,7 +314,7 @@ export function setupMenu(backendUrl: string): void {
           const updateState = getUpdateState();
           if (updateState.phase === 'ready') {
             return {
-              label: t['restartToUpdate'],
+              label: updateState.requiresMoveToApplications ? t['moveToAppShort'] : t['restartToUpdate'],
               click: () => { installUpdateNow(); },
             };
           }

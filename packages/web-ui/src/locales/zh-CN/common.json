@@ -610,7 +610,8 @@
     "downloadingShort": "正在下载更新 {{percent}}%",
     "restartApp": "重启升级版本",
     "upToDate": "已是最新版本",
-    "checkFailed": "检查失败，点击重试"
+    "checkFailed": "检查失败，点击重试",
+    "moveToAppShort": "先移到应用程序"
   },
   "llmBanner": {
     "message": "未配置 LLM 提供商 — 智能体无法处理请求。",
