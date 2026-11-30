@@ -24,8 +24,6 @@ export interface DesktopUpdateState {
   phase: DesktopUpdatePhase;
   version: string | null;
   percent: number | null;
-  /** macOS: bundle lives outside /Applications, so Squirrel cannot swap it. */
-  requiresMoveToApplications: boolean;
   error: string | null;
 }
 

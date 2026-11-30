@@ -43,7 +43,6 @@ function state(over: Partial<DesktopUpdateState> = {}): DesktopUpdateState {
     phase: 'downloading',
     version: '0.13.0',
     percent: 42,
-    requiresMoveToApplications: false,
     error: null,
     ...over,
   };
@@ -155,15 +154,6 @@ describe('UpdateNotice', () => {
     // One call per click — never a third from a re-render, which would race two
     // quitAndInstall invocations against each other.
     expect(screen.queryByText(/Could not install/)).toBeNull();
-  });
-
-  it('asks the user to move the app into /Applications instead of offering a dead button', () => {
-    const h = harness();
-    render(<UpdateNotice />);
-    h.emit(state({ phase: 'ready', percent: 100, requiresMoveToApplications: true }));
-
-    expect(screen.getByText(/Applications folder/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Restart to update' })).toBeNull();
   });
 
   it('surfaces a failed install without losing the banner', async () => {

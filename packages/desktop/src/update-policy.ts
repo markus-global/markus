@@ -18,12 +18,6 @@ export interface UpdateState {
   version: string | null;
   /** Download progress 0–100, or null when not downloading. */
   percent: number | null;
-  /**
-   * macOS only: the bundle is not in /Applications, so Squirrel.Mac cannot swap
-   * it (the app runs translocated from the DMG or from a read-only location).
-   * The download is still valid — the user just has to move the app first.
-   */
-  requiresMoveToApplications: boolean;
   error: string | null;
 }
 
@@ -37,7 +31,6 @@ export type UpdateEvent =
   | { type: 'idle' }
   | { type: 'progress'; percent: number }
   | { type: 'downloaded'; version: string }
-  | { type: 'location-blocked' }
   | { type: 'error'; message: string };
 
 /** First check after launch — long enough not to compete with startup work. */
@@ -54,7 +47,6 @@ export function initialUpdateState(): UpdateState {
     phase: 'idle',
     version: null,
     percent: null,
-    requiresMoveToApplications: false,
     error: null,
   };
 }
@@ -95,9 +87,6 @@ export function reduceUpdateState(state: UpdateState, event: UpdateEvent): Updat
 
     case 'downloaded':
       return { ...state, phase: 'ready', version: event.version, percent: 100, error: null };
-
-    case 'location-blocked':
-      return { ...state, requiresMoveToApplications: true };
 
     case 'not-available':
       if (state.phase === 'ready') return state;
@@ -145,17 +134,27 @@ export function nextCheckIntervalMs(consecutiveFailures: number): number {
  */
 export type UpdaterSupport =
   | { supported: true }
-  | { supported: false; reason: 'mas' | 'unpackaged' | 'no-appimage-env' | 'unsupported-platform' };
+  | { supported: false; reason: 'mas' | 'unpackaged' | 'not-installed' | 'no-appimage-env' | 'unsupported-platform' };
 
 export function resolveUpdaterSupport(options: {
   platform: string;
   isMas: boolean;
   isPackaged: boolean;
   appImagePath?: string | undefined;
+  /** macOS: false when the bundle does not live in /Applications. */
+  isInApplicationsFolder?: boolean | undefined;
 }): UpdaterSupport {
   if (options.isMas) return { supported: false, reason: 'mas' };
   if (!options.isPackaged) return { supported: false, reason: 'unpackaged' };
-  if (options.platform === 'darwin' || options.platform === 'win32') return { supported: true };
+  if (options.platform === 'darwin') {
+    // Squirrel.Mac can only replace a bundle inside /Applications. Running from a
+    // build directory or a read-only DMG means installs are impossible — so the
+    // updater is not offered at all rather than downloading a package it can
+    // never apply and then asking the user to move files around.
+    if (options.isInApplicationsFolder === false) return { supported: false, reason: 'not-installed' };
+    return { supported: true };
+  }
+  if (options.platform === 'win32') return { supported: true };
   if (options.platform === 'linux') {
     return options.appImagePath ? { supported: true } : { supported: false, reason: 'no-appimage-env' };
   }

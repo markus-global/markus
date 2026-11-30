@@ -63,21 +63,19 @@ export function UpdateNotice(): ReactElement | null {
   if (state.phase !== 'downloading' && state.phase !== 'ready') return null;
   if (dismissed === state.version) return null;
 
-  const { version, percent, requiresMoveToApplications } = state;
+  const { version, percent } = state;
   const isReady = state.phase === 'ready';
 
   return (
     <div className="flex items-center justify-between px-4 py-2 bg-brand-500/10 border-b border-brand-500/30 text-brand-400 text-sm shrink-0">
       <span className="text-xs">
-        {requiresMoveToApplications
-          ? t('update.moveToApplications')
-          : isReady
-            ? t('update.ready', { version })
-            : t('update.downloading', { version, percent: percent ?? 0 })}
+        {isReady
+          ? t('update.ready', { version })
+          : t('update.downloading', { version, percent: percent ?? 0 })}
         {installError && <span className="ml-2 text-amber-500">{t('update.restartFailed')}</span>}
       </span>
       <span className="flex items-center gap-3 shrink-0">
-        {isReady && !requiresMoveToApplications && (
+        {isReady && (
           <button
             type="button"
             onClick={install}

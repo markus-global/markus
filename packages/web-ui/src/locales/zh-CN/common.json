@@ -604,7 +604,6 @@
     "ready": "v{{version}} 已下载完成，重启后生效",
     "restart": "重启更新",
     "restartFailed": "更新安装失败，请稍后重试，或到官网重新下载。",
-    "moveToApplications": "更新已下载。请先把 Markus 拖入「应用程序」文件夹，再重启更新。",
     "check": "检查更新",
     "checking": "正在检查…",
     "downloadingShort": "正在下载更新 {{percent}}%",

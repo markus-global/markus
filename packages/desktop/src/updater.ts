@@ -171,17 +171,13 @@ function publish(event: UpdateEvent): void {
   broadcast();
 }
 
-/**
- * macOS cannot swap a bundle that is not in /Applications: Squirrel.Mac fails
- * when the app runs translocated from a mounted DMG. We surface it instead of
- * letting the install fail silently at quit time.
- */
-function isOutsideApplicationsFolder(): boolean {
-  if (process.platform !== 'darwin') return false;
+/** macOS: is the bundle somewhere Squirrel.Mac can actually replace it? */
+function bundleIsInApplications(): boolean | undefined {
+  if (process.platform !== 'darwin') return undefined;
   try {
-    return app.isInApplicationsFolder() === false;
+    return app.isInApplicationsFolder();
   } catch {
-    return false;
+    return undefined; // API unavailable → behave as "unknown", not "no"
   }
 }
 
@@ -284,7 +280,7 @@ export async function checkForUpdatesNow(): Promise<UpdateState> {
 
 export interface InstallResult {
   ok: boolean;
-  error?: 'updater-unavailable' | 'no-update-ready' | 'move-to-applications-required';
+  error?: 'updater-unavailable' | 'no-update-ready';
 }
 
 /**
@@ -295,7 +291,6 @@ export interface InstallResult {
 export function installUpdateNow(): InstallResult {
   if (!updater) return { ok: false, error: 'updater-unavailable' };
   if (state.phase !== 'ready') return { ok: false, error: 'no-update-ready' };
-  if (state.requiresMoveToApplications) return { ok: false, error: 'move-to-applications-required' };
   log('install requested by user → quitAndInstall');
   // Mark the app as quitting BEFORE Electron starts terminating. The main window
   // hides itself on 'close' while `isAppQuitting()` is false, so without this the
@@ -331,6 +326,9 @@ async function start(): Promise<void> {
     // electron-updater only updates Linux via AppImageUpdater, which needs this
     // to know which file to replace. A deb/rpm install has no writable AppImage.
     appImagePath: process.env['APPIMAGE'],
+    // macOS: a bundle outside /Applications cannot be replaced by Squirrel, so the
+    // updater is not offered at all there (checked by resolveUpdaterSupport).
+    isInApplicationsFolder: bundleIsInApplications(),
   });
   if (!support.supported) {
     log(`skipped: ${support.reason}`);
@@ -386,10 +384,6 @@ async function start(): Promise<void> {
   }) as (...args: never[]) => void);
   updater.on('update-downloaded', ((info: { version: string }) => {
     publish({ type: 'downloaded', version: info.version });
-    if (isOutsideApplicationsFolder()) {
-      log('downloaded but bundle is outside /Applications — install will need a move');
-      publish({ type: 'location-blocked' });
-    }
   }) as (...args: never[]) => void);
   updater.on('error', ((err: Error) => {
     consecutiveFailures += 1;
