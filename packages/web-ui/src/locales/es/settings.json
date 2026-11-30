@@ -862,6 +862,7 @@
     "loginCancelled": "Acceso cancelado.",
     "connecting": "Conexión…",
     "loadFailed": "Failed to load organizations. Por favor, revise su red.",
+    "connectFailed": "No se pudo conectar a Markus Hub. Inténtalo de nuevo.",
     "noOrgAfterConnect": "Conectado con éxito, pero no se encontraron organizaciones. Es posible que necesite crear uno en Markus Hub.",
     "switchOrg": "Switch Organization:",
     "roleUpdated": "Función actualizada",
