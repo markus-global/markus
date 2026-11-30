@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { AssetGlyph, CreatorAvatar, AssetTypeBadge, resolveIconSrc } from './AssetIdentity.tsx';
-import { ASSET_TYPE_META, assetCoverGradient, formatCount, formatPrice, normalizeAssetType } from '../lib/assetIdentity.ts';
+import { useTranslation } from 'react-i18next';
+import { ASSET_TYPE_I18N, ASSET_TYPE_META, assetCoverGradient, formatCount, formatPrice, normalizeAssetType } from '../lib/assetIdentity.ts';
 
 export interface AssetCardProps {
   type?: string;
@@ -85,6 +86,7 @@ export function AssetCard(props: AssetCardProps) {
     className = '',
   } = props;
 
+  const { t: tr } = useTranslation(['store', 'common']);
   const t = normalizeAssetType(type);
   const meta = ASSET_TYPE_META[t];
   const identitySeed = seed || name;
@@ -254,7 +256,7 @@ export function AssetCard(props: AssetCardProps) {
                 {showTypeBadge && (
                   <>
                     {subtitle && <span className="text-fg-muted">·</span>}
-                    <span className="font-semibold shrink-0" style={{ color: meta.accent }}>{meta.label}</span>
+                    <span className="font-semibold shrink-0" style={{ color: meta.accent }}>{tr(`store:${ASSET_TYPE_I18N[t]}`)}</span>
                   </>
                 )}
               </div>

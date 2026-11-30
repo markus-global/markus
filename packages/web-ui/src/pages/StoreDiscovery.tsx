@@ -6,6 +6,7 @@ import { AssetCard } from '../components/AssetCard.tsx';
 import { Masonry } from '../components/Masonry.tsx';
 import { CreatorAvatar } from '../components/AssetIdentity.tsx';
 import {
+  ASSET_TYPE_I18N,
   assetCoverGradient,
   formatCount,
   normalizeAssetType,
@@ -51,7 +52,7 @@ function FeaturedHero({ item, onOpen }: { item: HubItem; onOpen: () => void }) {
       </svg>
       <div className="relative h-full flex flex-col justify-end p-5 md:p-6">
         <span className="inline-flex w-fit items-center gap-1 rounded-full bg-white/20 backdrop-blur px-2.5 py-0.5 text-[11px] font-semibold text-white mb-2">
-          {t('discover.featured', { type: meta.label })}
+          {t('discover.featured', { type: t(`store:${ASSET_TYPE_I18N[type]}`) })}
         </span>
         <h2 className="text-xl md:text-2xl font-bold text-white drop-shadow-sm">{item.name}</h2>
         <p className="text-sm text-white/85 truncate max-w-lg mt-1">{item.description}</p>
@@ -173,8 +174,7 @@ export function StoreDiscovery({ onOpenType }: StoreDiscoveryProps) {
               onClick={() => onOpenType(tp)}
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-white bg-gradient-to-r ${ASSET_TYPE_META[tp].gradient} hover:opacity-90 transition-opacity`}
             >
-              {ASSET_TYPE_META[tp].labelZh}
-              <span className="opacity-70">{ASSET_TYPE_META[tp].label}</span>
+              {t(`store:${ASSET_TYPE_I18N[tp]}`)}
             </button>
           ))}
         </div>
