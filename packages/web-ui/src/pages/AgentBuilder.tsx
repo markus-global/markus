@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, type ReactNode } from 'react';
+import { Icon, type IconName } from '../components/Icon.tsx';
 import { useTranslation } from 'react-i18next';
 import { api, hubApi, toPackageSlug, type AgentInfo, type AuthUser, type HubVisibility, type HubModerationStatus, type HubOrg, type HubItem } from '../api.ts';
 import { navBus } from '../navBus.ts';
@@ -18,7 +19,13 @@ function shortenPath(p: string): string {
   return idx >= 0 ? '~/' + p.slice(idx) : p;
 }
 
-const BUILDER_PROMPTS = [
+const BUILDER_PROMPTS: Array<{
+  id: 'hireAgent' | 'buildTeam' | 'createSkill';
+  icon: IconName;
+  color: string;
+  borderColor: string;
+  bgColor: string;
+}> = [
   {
     id: 'hireAgent' as const,
     icon: 'spark',
@@ -28,7 +35,7 @@ const BUILDER_PROMPTS = [
   },
   {
     id: 'buildTeam' as const,
-    icon: '◈',
+    icon: 'users',
     color: 'from-blue-500 to-blue-600',
     borderColor: 'border-blue-500/30 hover:border-blue-400/50',
     bgColor: 'bg-blue-500/10',
@@ -480,8 +487,8 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
                 className={`group text-left w-full rounded-xl border ${b.borderColor} bg-surface-secondary/60 p-4 transition-all hover:bg-surface-secondary/80 hover:shadow-lg`}
               >
                 <div className="flex items-start gap-3">
-                  <div className={`w-10 h-10 text-xl rounded-lg ${b.bgColor} flex items-center justify-center shrink-0`}>
-                    {b.icon}
+                  <div className={`w-10 h-10 rounded-lg ${b.bgColor} flex items-center justify-center shrink-0`}>
+                    <Icon name={b.icon} size={20} />
                   </div>
                   <div className="flex-1 min-w-0">
                     <h3 className={`text-sm font-semibold bg-gradient-to-r ${b.color} bg-clip-text text-transparent`}>
@@ -936,22 +943,22 @@ function VisibilitySelect({ onCancel, onConfirm }: {
   // Public / unlisted items go through moderation before others can see them.
   const isPublicLike = selected === 'public' || selected === 'unlisted';
 
-  const options: Array<{ value: HubVisibility; icon: ReactNode; label: string; desc: string }> = [
+  const options: Array<{ value: HubVisibility; iconNode: ReactNode; label: string; desc: string }> = [
     {
       value: 'public',
-      icon: <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>,
+      iconNode: <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>,
       label: t('visibility.public'),
       desc: t('visibility.publicDesc'),
     },
     {
       value: 'org',
-      icon: <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 21h18"/><path d="M9 8h1"/><path d="M9 12h1"/><path d="M9 16h1"/><path d="M14 8h1"/><path d="M14 12h1"/><path d="M14 16h1"/><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"/></svg>,
+      iconNode: <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 21h18"/><path d="M9 8h1"/><path d="M9 12h1"/><path d="M9 16h1"/><path d="M14 8h1"/><path d="M14 12h1"/><path d="M14 16h1"/><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"/></svg>,
       label: t('visibility.org'),
       desc: t('visibility.orgDesc'),
     },
     {
       value: 'unlisted',
-      icon: <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>,
+      iconNode: <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>,
       label: t('visibility.unlisted'),
       desc: t('visibility.unlistedDesc'),
     },
@@ -964,7 +971,7 @@ function VisibilitySelect({ onCancel, onConfirm }: {
         {options.map(opt => (
           <label key={opt.value} className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${selected === opt.value ? 'border-brand-500 bg-brand-500/10' : 'border-border-default hover:border-gray-600'}`}>
             <input type="radio" name="visibility" checked={selected === opt.value} onChange={() => setSelected(opt.value)} className="accent-brand-500" />
-            <div className="flex items-center gap-2 text-fg-secondary">{opt.icon}</div>
+            <div className="flex items-center gap-2 text-fg-secondary">{opt.iconNode}</div>
             <div>
               <div className="text-sm font-medium text-fg-primary">{opt.label}</div>
               <div className="text-[11px] text-fg-tertiary">{opt.desc}</div>

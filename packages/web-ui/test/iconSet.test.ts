@@ -133,3 +133,34 @@ describe('图标名字不得被当文本渲染', () => {
     expect(offenders, `这些调用点把图标名字当文本渲染了：\n${offenders.join('\n')}`).toEqual([]);
   });
 });
+
+/**
+ * 多行 JSX 里的裸 `{x.icon}` 也要拦。
+ *
+ * 2026-11-30 实证：`AgentBuilder` 的三张「创建」卡把图标名字直接当子节点渲染
+ * （`<div>…{b.icon}</div>`，且表达式独占一行），上一版守卫只扫单行 `>{x.icon}<`，
+ * 于是资产页上印出了 "spark" / "hexagon" 两个单词。这一条补上那个形态。
+ */
+describe('不许把 .icon 当 JSX 文本子节点渲染', () => {
+  it('src 里没有独占一行的 {xxx.icon} 或单行 >{xxx.icon}<', () => {
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === 'locales' || entry.name === 'node_modules') continue;
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) { walk(full); continue; }
+        if (!full.endsWith('.tsx') || full.endsWith('.test.tsx')) continue;
+        const lines = readFileSync(full, 'utf8').split('\n');
+        lines.forEach((line, idx) => {
+          const t = line.trim();
+          if (t.startsWith('//') || t.startsWith('*') || line.includes('<Icon name=')) return;
+          const bare = /^\{[A-Za-z_$][\w$.]*\.icon\}$/.test(t);
+          const inline = />\s*\{[A-Za-z_$][\w$.]*\.icon\}\s*</.test(line);
+          if (bare || inline) offenders.push(`${full.replace(process.cwd(), '')}:${idx + 1}: ${t.slice(0, 80)}`);
+        });
+      }
+    };
+    walk(resolve(import.meta.dirname, '../src'));
+    expect(offenders, `这些地方把图标当文字画：\n${offenders.join('\n')}`).toEqual([]);
+  });
+});
