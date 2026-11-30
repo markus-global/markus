@@ -9,6 +9,21 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.12.5-rc.10
+
+**预发布（rc）** — 一条登录链路纠正：**桌面端不再自己拼 Hub 登录页地址**。上一版设置页「账户 → 连接 Markus Hub」打开的 `https://www.markus.global/auth/login?redirect=markus://auth` 在 Hub 上根本不存在，浏览器停在一页 503 纯文本（`Client build is missing on this deployment.`）——全新安装的 Windows 用户必然撞上；你的 Mac 早就连好了，所以一直没暴露。
+
+> rc.9 的条目随其发布提交位于 tag `v0.12.5-rc.9`（`release/v0.12.5-rc.9` 分支，只有版本号与日志，无代码），尚未并入 main，因此此处从 rc.8 直接接续。
+
+### 修复
+- **连接按钮改走唯一登录通道**：`ensureHubAuth()` 建 connect session → 系统浏览器打开 `/auth/connect?session=…&redirect=markus://auth` → 轮询 `connect-status` 取回 token（深链加速、轮询兜底），成功后自动重载组织与套餐。桌面端与网页端共用同一套机制，登录页走的也是它。
+- **删掉第二套 URL 建造点**：`hubLoginUrl` 与 `HUB_WEB_ORIGIN` 一并移除。Hub 的登录页是 SPA 路由 `/login`，而 `/auth/*` 由 Vercel 重写到 serverless 函数（函数包按设计不带 SPA build）——任何手拼的 `/auth/login` 在生产上都只有 503 一种结果，让这类字符串无处可生比加守卫更可靠。
+- **参数语义本就错**：页面读 `return_to`，按钮传的是 `redirect`；即使页面存在，浏览器里的登录也换不来桌面端可用的 token。
+- 用户主动取消登录不再渲染成红色错误；`org.connectFailed` 三语补齐。
+
+### 回归
+- 新增 `packages/web-ui/test/orgConnectHub.test.tsx`：断言点击调用 `ensureHubAuth`、且不打开任何 `/auth/login` 地址（撤掉修复验证过为红）。
+
 ## v0.12.5-rc.8
 
 **预发布（rc）** — 把"更新"这件事的两个入口做成**跟随真实状态**的控件，而不是各说各话的按钮。三条线：账号浮窗与系统菜单的更新入口统一为六态、点击即刻反馈、并修掉一个"检查永远成功、真下载必崩"的隐患。
