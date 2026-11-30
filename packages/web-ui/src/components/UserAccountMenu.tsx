@@ -262,11 +262,7 @@ export function UserAccountMenu({
               ? 'M21 12a9 9 0 1 1-3-6.7M21 3v6h-6'
               : 'M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5'} />
             {updateState?.phase === 'ready'
-              ? updateState.requiresMoveToApplications
-                // The install is impossible from a non-/Applications bundle; the
-                // label must not promise a restart that cannot happen.
-                ? t('common:update.moveToAppShort')
-                : t('common:update.restartApp')
+              ? t('common:update.restartApp')
               : updateState?.phase === 'checking'
                 // Immediate feedback: the click must visibly do something before
                 // the (network-bound) answer arrives, or it reads as a dead button.

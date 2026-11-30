@@ -1,5 +1,4 @@
-import { app, BrowserWindow, dialog, shell } from 'electron';
-import { getUiLocale } from './ui-locale.js';
+import { app, BrowserWindow } from 'electron';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -172,17 +171,13 @@ function publish(event: UpdateEvent): void {
   broadcast();
 }
 
-/**
- * macOS cannot swap a bundle that is not in /Applications: Squirrel.Mac fails
- * when the app runs translocated from a mounted DMG. We surface it instead of
- * letting the install fail silently at quit time.
- */
-function isOutsideApplicationsFolder(): boolean {
-  if (process.platform !== 'darwin') return false;
+/** macOS: is the bundle somewhere Squirrel.Mac can actually replace it? */
+function bundleIsInApplications(): boolean | undefined {
+  if (process.platform !== 'darwin') return undefined;
   try {
-    return app.isInApplicationsFolder() === false;
+    return app.isInApplicationsFolder();
   } catch {
-    return false;
+    return undefined; // API unavailable → behave as "unknown", not "no"
   }
 }
 
@@ -285,7 +280,7 @@ export async function checkForUpdatesNow(): Promise<UpdateState> {
 
 export interface InstallResult {
   ok: boolean;
-  error?: 'updater-unavailable' | 'no-update-ready' | 'move-to-applications-required';
+  error?: 'updater-unavailable' | 'no-update-ready';
 }
 
 /**
@@ -293,40 +288,9 @@ export interface InstallResult {
  * where the platform has one; `isForceRunAfter=true` relaunches the app so the
  * user lands back where they were.
  */
-/** Tell the user why "restart to upgrade" cannot work, and what to do about it. */
-async function showMoveToApplicationsDialog(): Promise<void> {
-  const zh = getUiLocale() === 'zh-CN';
-  try {
-    const { response } = await dialog.showMessageBox({
-      type: 'info',
-      message: zh ? '请先把 Markus 移到「应用程序」文件夹' : 'Move Markus into Applications first',
-      detail: zh
-        ? '当前运行的是开发构建（不在「应用程序」中），系统无法替换它，所以更新装不上。\n\n把 Markus.app 拖进「应用程序」后再点一次「重启升级版本」。'
-        : 'This copy runs from a build directory, so macOS cannot replace it and the update cannot be installed.\n\nMove Markus.app into Applications, then click "Restart to upgrade" again.',
-      buttons: zh ? ['在访达中显示', '知道了'] : ['Show in Finder', 'OK'],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (response === 0) {
-      shell.showItemInFolder(app.getPath('exe'));
-    }
-  } catch (err) {
-    log(`could not show move-to-applications dialog: ${err instanceof Error ? err.message : String(err)}`);
-  }
-}
-
 export function installUpdateNow(): InstallResult {
   if (!updater) return { ok: false, error: 'updater-unavailable' };
   if (state.phase !== 'ready') return { ok: false, error: 'no-update-ready' };
-  if (state.requiresMoveToApplications) {
-    // Squirrel.Mac can only replace an app in /Applications. When the bundle runs
-    // from a build directory (dist-electron, a DMG mount, a temp copy) the install
-    // is impossible — and refusing silently is what makes the menu item look like
-    // a dead button. Say it, and offer the one action that unblocks it.
-    log('install refused: bundle is outside /Applications');
-    void showMoveToApplicationsDialog();
-    return { ok: false, error: 'move-to-applications-required' };
-  }
   log('install requested by user → quitAndInstall');
   // Mark the app as quitting BEFORE Electron starts terminating. The main window
   // hides itself on 'close' while `isAppQuitting()` is false, so without this the
@@ -362,6 +326,9 @@ async function start(): Promise<void> {
     // electron-updater only updates Linux via AppImageUpdater, which needs this
     // to know which file to replace. A deb/rpm install has no writable AppImage.
     appImagePath: process.env['APPIMAGE'],
+    // macOS: a bundle outside /Applications cannot be replaced by Squirrel, so the
+    // updater is not offered at all there (checked by resolveUpdaterSupport).
+    isInApplicationsFolder: bundleIsInApplications(),
   });
   if (!support.supported) {
     log(`skipped: ${support.reason}`);
@@ -417,10 +384,6 @@ async function start(): Promise<void> {
   }) as (...args: never[]) => void);
   updater.on('update-downloaded', ((info: { version: string }) => {
     publish({ type: 'downloaded', version: info.version });
-    if (isOutsideApplicationsFolder()) {
-      log('downloaded but bundle is outside /Applications — install will need a move');
-      publish({ type: 'location-blocked' });
-    }
   }) as (...args: never[]) => void);
   updater.on('error', ((err: Error) => {
     consecutiveFailures += 1;

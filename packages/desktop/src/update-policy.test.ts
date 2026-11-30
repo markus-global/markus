@@ -88,12 +88,6 @@ describe('reduceUpdateState', () => {
     expect(s).toMatchObject({ phase: 'checking', error: null });
   });
 
-  it('never drops requiresMoveToApplications once set', () => {
-    let s = reduceUpdateState(downloaded(), { type: 'location-blocked' });
-    expect(s.requiresMoveToApplications).toBe(true);
-    s = reduceUpdateState(s, { type: 'checking' });
-    expect(s.requiresMoveToApplications).toBe(true);
-  });
 });
 
 describe('normalizePercent', () => {
@@ -146,6 +140,17 @@ describe('resolveUpdaterSupport', () => {
 
   it('refuses platforms electron-updater cannot drive', () => {
     expect(resolveUpdaterSupport({ ...base, platform: 'freebsd' })).toEqual({ supported: false, reason: 'unsupported-platform' });
+  });
+
+  it('does not offer updates on macOS when the bundle is outside /Applications', () => {
+    // Squirrel.Mac can only replace a bundle inside /Applications. Offering an
+    // update there means downloading a package that can never be applied — and
+    // then asking the user to move files, which is not their problem.
+    expect(resolveUpdaterSupport({ ...base, isInApplicationsFolder: false }))
+      .toEqual({ supported: false, reason: 'not-installed' });
+    expect(resolveUpdaterSupport({ ...base, isInApplicationsFolder: true })).toEqual({ supported: true });
+    // Unknown must not be treated as "no": older Electron builds lack the API.
+    expect(resolveUpdaterSupport({ ...base, isInApplicationsFolder: undefined })).toEqual({ supported: true });
   });
 });
 

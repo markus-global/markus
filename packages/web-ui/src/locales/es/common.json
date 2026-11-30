@@ -596,14 +596,12 @@
     "ready": "v{{version}} está lista: reinicia para aplicarla",
     "restart": "Reiniciar para actualizar",
     "restartFailed": "No se pudo instalar la actualización. Inténtalo más tarde o vuelve a descargarla desde el sitio web.",
-    "moveToApplications": "Actualización descargada. Mueve Markus a la carpeta Aplicaciones y reinicia para actualizar.",
     "check": "Buscar actualizaciones",
     "checking": "Buscando…",
     "downloadingShort": "Descargando actualización {{percent}}%",
     "restartApp": "Reiniciar para actualizar",
     "upToDate": "Ya tienes la última versión",
-    "checkFailed": "No se pudo comprobar — pulsa para reintentar",
-    "moveToAppShort": "Mueve a Aplicaciones primero"
+    "checkFailed": "No se pudo comprobar — pulsa para reintentar"
   },
   "llmBanner": {
     "message": "No se configura ningún proveedor de LLM — los agentes no pueden procesar solicitudes.",
