@@ -6,6 +6,7 @@ import { navBus } from '../navBus.ts';
 import { PAGE } from '../routes.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
 import { Avatar } from '../components/Avatar.tsx';
+import { waitLabel, waitPresentation } from '../lib/agentWait.ts';
 import { MobileMenuButton } from '../components/MobileMenuButton.tsx';
 import { ClaimFreeCreditsModal } from '../components/ClaimFreeCreditsModal.tsx';
 import { ShortcutLessonModal } from '../components/ShortcutLessonModal.tsx';
@@ -1455,8 +1456,13 @@ function agentRuntimeSubtitle(a: AgentInfo, t: TFunction): string {
   const r = a.runtime;
   const parts: string[] = [];
   if (r) {
+    // R9-3：「在等什么 + 最迟何时回来」优先于任何笼统进度 —— 在等待的 agent 不是「空闲」，
+    // 用户第一眼要看到的是一个会回来的时间点（或红色的「无限期等待」）。
+    const waitP = waitPresentation(r.wait);
+    if (waitP) {
+      parts.push(waitLabel(waitP, t as unknown as (key: string, opts?: Record<string, unknown>) => string));
     // OB-2：疑似卡死 —— 优先给出明确「卡在这」提示，而非笼统进度。
-    if (r.stall?.stalled) {
+    } else if (r.stall?.stalled) {
       if (r.stall.stallKind === 'dead-dependency') {
         parts.push(t('agentFocus.stallDeadDep', { title: r.stall.stuckOnTitle ?? r.stall.stuckOnTaskId ?? '' }));
       } else {

@@ -906,5 +906,24 @@
   "searchResults": {
     "workflowMeta": "{{n}} pasos · v{{version}}"
   },
-  "readFailed": "Error de lectura"
+  "readFailed": "Error de lectura",
+  "agentWait": {
+    "bounded": "Esperando「{{what}}」· vuelve a las {{time}}",
+    "unbounded": "Esperando indefinidamente「{{what}}」",
+    "conditionMailboxAny": "cualquier mensaje nuevo",
+    "conditionMailboxType": "un elemento nuevo de tipo {{sourceType}}",
+    "conditionDeadlineOnly": "sin condición: el plazo mismo",
+    "panelWhat": "Esperando",
+    "panelCondition": "Condición de activación",
+    "panelDeadline": "Vuelve a más tardar",
+    "panelNoDeadline": "Sin plazo",
+    "panelSince": "Esperando desde",
+    "panelEscalation": "Qué pasa después",
+    "escalationBounded": "Al vencer el plazo la plataforma lo despierta y sigue trabajando.",
+    "escalationUnbounded": "Sin plazo: nada lo despertará automáticamente. Solo un mensaje nuevo; es el caso de silencio permanente y debe corregirse.",
+    "superseded": "{{n}} espera(s) anterior(es) sustituida(s)",
+    "rawTitle": "Registros de suscripción",
+    "rawRecord": "Registro {{n}}",
+    "rawIdHidden": "id de suscripción oculto"
+  }
 }
