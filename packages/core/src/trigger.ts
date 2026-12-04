@@ -21,6 +21,10 @@
  *     subscription does not fire.
  *  3. **One registry per agent, one writer.** `subscribe` adds, `dispatch` matches and
  *     consumes (`once`), `sweepExpired` drops. No other code mutates a subscription.
+ *  4. **A wait always has a deadline.** `Subscription.expiresAt` is a finite number —
+ *     "never expires" is not representable, and `expiresAt = ttl > 0 ? … : null` used to
+ *     offer exactly that (R9-1). The deadline is validated in `subscribe`, the single
+ *     construction entry; expiry is judged in `sweepExpired` only, never in `dispatch`.
  */
 import type { MailboxItemType } from '@markus/shared';
 
@@ -54,8 +58,13 @@ export interface Subscription {
   wakeOn?: WakeCondition;
   note?: string;
   createdAt: number;
-  /** Absolute epoch ms; `null` = never expires. */
-  expiresAt: number | null;
+  /**
+   * Absolute epoch ms. **Always a finite number** (R9-1): an unbounded wait would let an
+   * agent promise "I am waiting" and never come back, so the type does not offer it. The
+   * deadline is one of the wake causes — with `wakeOn` it is the fallback, without it the
+   * only one.
+   */
+  expiresAt: number;
   /** Default true: a subscription is a one-shot wait unless the caller asks otherwise. */
   once: boolean;
   /** Last time it matched. For `once` subscriptions the entry is removed on match, so
@@ -72,8 +81,34 @@ export interface SubscribeInput {
   wakeOn?: WakeCondition;
   note?: string;
   now?: number;
+  /**
+   * Lifetime in ms. Omit for {@link SUBSCRIPTION_DEFAULT_TTL_MS}. When present it must be
+   * a finite number greater than 0 — there is no "sleep forever" value any more (R9-1).
+   */
   timeoutMs?: number;
   once?: boolean;
+}
+
+/** What the single construction entry produced: the live wait and what it replaced. */
+export interface SubscribeResult {
+  subscription: Subscription;
+  /**
+   * Waits this declaration replaced. A `rest` is a statement of *current* intent, so a new
+   * one supersedes the previous wait of the same agent (at most one entry today). Reported
+   * rather than dropped silently so the caller can log it.
+   */
+  superseded: Subscription[];
+}
+
+/**
+ * A wait that could never be woken was requested (no usable deadline). Thrown at
+ * construction — the caller must not get a subscription it can never come back from.
+ */
+export class InvalidWaitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidWaitError';
+  }
 }
 
 /** Default lifetime of a wait: long enough for a human-scale follow-up, short enough to
@@ -108,20 +143,46 @@ export class TriggerRegistry {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  subscribe(input: SubscribeInput): Subscription {
+  /**
+   * The ONE construction entry. Validates the deadline here so no caller can create a wait
+   * that never comes back, and replaces the agent's previous wait (one wait per agent).
+   *
+   * Throws {@link InvalidWaitError} for a non-positive / non-finite lifetime instead of
+   * clamping: silently substituting a window would let the platform rewrite what the agent
+   * asked for, and the agent would never learn the rule.
+   */
+  subscribe(input: SubscribeInput): SubscribeResult {
     const at = input.now ?? this.now();
     const ttl = input.timeoutMs ?? SUBSCRIPTION_DEFAULT_TTL_MS;
+    if (!Number.isFinite(ttl) || ttl <= 0) {
+      throw new InvalidWaitError(
+        `timeoutMs must be a finite number greater than 0 (got ${String(input.timeoutMs)}) — `
+        + 'a wait always has a deadline. Omit timeoutMs to use the default window.',
+      );
+    }
+
+    // One wait per agent: the newest statement of intent replaces the old one. Without this
+    // an agent could register a storm of waits in one turn (measured: 5 in 11s) and only one
+    // of them could ever be the agent's actual intent.
+    const superseded: Subscription[] = [];
+    for (const [id, existing] of this.subs) {
+      if (existing.agentId === input.agentId) {
+        superseded.push(existing);
+        this.subs.delete(id);
+      }
+    }
+
     const sub: Subscription = {
       id: nextId(),
       agentId: input.agentId,
       wakeOn: input.wakeOn,
       note: input.note,
       createdAt: at,
-      expiresAt: ttl > 0 ? at + ttl : null,
+      expiresAt: at + ttl,
       once: input.once ?? true,
     };
     this.subs.set(sub.id, sub);
-    return sub;
+    return { subscription: sub, superseded };
   }
 
   /**
@@ -129,13 +190,19 @@ export class TriggerRegistry {
    *
    * Synchronous and side-effect-light on purpose: the caller decides what "waking" the
    * agent means, and there is exactly one place (this method) that decides a match.
+   *
+   * **Matching never judges expiry** (R9-1): "does this event satisfy the condition" and
+   * "has the deadline passed" are different questions, and a second expiry judgment here
+   * is exactly the duplicate execution point this cut removes. `sweepExpired` is the only
+   * owner of expiry. A wait whose deadline passed in the last ≤60s (before the sweep runs)
+   * still matches — a real event arriving then is a better wake than the expiry notice, and
+   * `once` means it can only happen once.
    */
   dispatch(event: TriggerEvent): Subscription[] {
     const at = this.now();
     const matched: Subscription[] = [];
     for (const sub of this.subs.values()) {
       if (sub.agentId !== event.agentId) continue;
-      if (sub.expiresAt !== null && at >= sub.expiresAt) continue;
       if (!sub.wakeOn || !matchesWakeCondition(sub.wakeOn, event)) continue;
       sub.firedAt = at;
       matched.push(sub);
@@ -173,11 +240,15 @@ export class TriggerRegistry {
    * Drop expired subscriptions. Called by the agent's clock source — this is why the
    * registry needs no timer of its own. Returns what was dropped so the caller can log
    * "this wait expired" instead of leaving a silent hole.
+   *
+   * **The only place that judges expiry** (R9-1). Every subscription has a finite
+   * `expiresAt`, so `now >= expiresAt` is the whole rule — no null branch, no second
+   * comparison elsewhere in the class.
    */
   sweepExpired(now: number = this.now()): Subscription[] {
     const expired: Subscription[] = [];
     for (const [id, sub] of this.subs) {
-      if (sub.expiresAt !== null && now >= sub.expiresAt) {
+      if (now >= sub.expiresAt) {
         expired.push(sub);
         this.subs.delete(id);
       }

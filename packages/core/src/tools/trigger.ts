@@ -50,7 +50,8 @@ export function createTriggerTools(ctx: TriggerToolContext): AgentToolHandler[] 
         'Declare the external event you are waiting for, then end your turn. You will be woken by the real event — ' +
         'this does not poll, sleep or occupy a timer. Use it instead of repeatedly checking a queue. ' +
         'The wait always has a deadline wake: with `wakeOn` you come back when that signal arrives *or* at the ' +
-        'deadline; without `wakeOn` you come back at the deadline only.',
+        'deadline; without `wakeOn` you come back at the deadline only. There is no "wait forever": every wait ' +
+        'expires. Calling `rest` again replaces your previous wait — you can only have one at a time.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -67,7 +68,11 @@ export function createTriggerTools(ctx: TriggerToolContext): AgentToolHandler[] 
             required: ['kind'],
           },
           note: { type: 'string', description: 'Why you are waiting — shown when the wait fires or expires.' },
-          timeoutMs: { type: 'number', description: 'Optional lifetime. Omit for the default window; 0 = no expiry.' },
+          timeoutMs: {
+            type: 'number',
+            description: 'Optional lifetime in milliseconds; must be greater than 0. Omit for the default window (8h). '
+              + 'A wait always has a deadline — "no expiry" / "0" is not supported.',
+          },
         },
         required: [],
       },
@@ -78,12 +83,22 @@ export function createTriggerTools(ctx: TriggerToolContext): AgentToolHandler[] 
         }
         const note = typeof args['note'] === 'string' ? args['note'] : undefined;
         const timeoutMs = typeof args['timeoutMs'] === 'number' ? args['timeoutMs'] : undefined;
-        const sub = ctx.rest({ wakeOn: parsed, note, timeoutMs });
+        let sub: Subscription;
+        try {
+          sub = ctx.rest({ wakeOn: parsed, note, timeoutMs });
+        } catch (err) {
+          // Construction-time rejection (R9-1): the wait would have had no wake cause.
+          // Return it to the agent instead of pretending it is resting.
+          return JSON.stringify({
+            status: 'error',
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
         return JSON.stringify({
           status: 'resting',
           subscriptionId: sub.id,
           wakeOn: sub.wakeOn,
-          expiresAt: sub.expiresAt === null ? null : new Date(sub.expiresAt).toISOString(),
+          expiresAt: new Date(sub.expiresAt).toISOString(),
           note: sub.note ?? null,
           hint: 'End your turn now. You will be woken when the event arrives; nothing is polled in the meantime.',
         });
@@ -100,7 +115,7 @@ export function createTriggerTools(ctx: TriggerToolContext): AgentToolHandler[] 
             subscriptionId: s.id,
             wakeOn: s.wakeOn,
             note: s.note ?? null,
-            expiresAt: s.expiresAt === null ? null : new Date(s.expiresAt).toISOString(),
+            expiresAt: new Date(s.expiresAt).toISOString(),
           })),
         });
       },

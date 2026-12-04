@@ -104,7 +104,7 @@ describe('matchesWakeCondition (pure)', () => {
 describe('TriggerRegistry — match, once, expire (no timers)', () => {
   it('fires once by default and reports the match', () => {
     const reg = new TriggerRegistry(() => 1000);
-    const sub = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' } });
+    const { subscription: sub } = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' } });
 
     const first = reg.dispatch(event('human_chat'));
     expect(first.map(s => s.id)).toEqual([sub.id]);
@@ -131,7 +131,7 @@ describe('TriggerRegistry — match, once, expire (no timers)', () => {
   it('sweepExpired drops and reports expired waits', () => {
     let now = 1000;
     const reg = new TriggerRegistry(() => now);
-    const sub = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
+    const { subscription: sub } = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
 
     now = 1600;
     const expired = reg.sweepExpired();

@@ -186,10 +186,10 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     // Register the exact shape the fallback registers, backdated so the 8h window has
     // already elapsed — real time cannot be advanced in a unit test, the deadline can.
     const triggers = (agent as unknown as {
-      triggers: { subscribe(i: Record<string, unknown>): { id: string } };
+      triggers: { subscribe(i: Record<string, unknown>): { subscription: { id: string } } };
     }).triggers;
     const note = '平台兜底：回合未声明等待（默认 8 小时，不因无关消息叫醒）';
-    const sub = triggers.subscribe({
+    const { subscription: sub } = triggers.subscribe({
       agentId: agent.id,
       note,
       now: Date.now() - 9 * 3_600_000,

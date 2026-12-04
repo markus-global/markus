@@ -9068,7 +9068,11 @@ export class Agent {
     sub: Subscription,
     item: { id?: string; sourceType?: string },
   ): void {
-    if (!sub.wakeOn) return;   // 无条件的等待只会到期，不会命中
+    // 无条件的等待只会**命中**不到，不会“到期不到”：这是 match 语义（“有没有可匹配的
+    // 条件”），不是 expiry 语义（“是否已到期”）。**不要把这一行抄到到期路径** —— 抄过去
+    // 会让无条件的等待到期后不投任何消息，agent 从此静默（#516 的真实缺陷，见
+    // `wakeForTriggerExpiry` 的注释）。
+    if (!sub.wakeOn) return;
     // 【这里曾经还有一行 `const condition = ...`：H4 之后命中不再写队列消息，它就没有
     // 读者了。删掉它是因为「复制粘贴」正是本次缺陷的来源 —— 原来那一行
     // `if (!sub.wakeOn) return` 就是从这里被抄到到期路径上的。】
@@ -9114,7 +9118,7 @@ export class Agent {
       // 读不到健康度不影响睡眠：退回普通 dream tick。
       void this.runDreamTick();
     }
-    const sub = this.triggers.subscribe({
+    const { subscription: sub, superseded } = this.triggers.subscribe({
       agentId: this.id,
       wakeOn: input.wakeOn,
       note: input.note,
@@ -9123,6 +9127,16 @@ export class Agent {
       // Owner 2026-11-16：rest 默认睡 **8 小时**（不再跟 heartbeatIntervalMs）。
       timeoutMs: input.timeoutMs ?? DEFAULT_REST_WINDOW_MS,
     });
+    // R9-1: one wait per agent — a new declaration supersedes the previous one. Logged so
+    // a replaced wait is never invisible (the rest storm used to leave five live waits).
+    if (superseded.length > 0) {
+      log.info('rest superseded the previous wait (one wait per agent)', {
+        agentId: this.id,
+        subscriptionId: sub.id,
+        supersededIds: superseded.map(s => s.id),
+        supersededNotes: superseded.map(s => s.note ?? null),
+      });
+    }
     log.info('Agent is resting on a condition', {
       agentId: this.id,
       subscriptionId: sub.id,

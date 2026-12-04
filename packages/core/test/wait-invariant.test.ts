@@ -1,0 +1,217 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { Agent } from '../src/agent.js';
+import { TriggerRegistry, SUBSCRIPTION_DEFAULT_TTL_MS } from '../src/trigger.js';
+import type { LLMRouter } from '../src/llm/router.js';
+import type { RoleTemplate } from '@markus/shared';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+/**
+ * R9-1 — "this wait must come back" has exactly ONE execution point.
+ *
+ * Root cause this locks down: `expiresAt = ttl > 0 ? at + ttl : null` offered an
+ * unbounded wait while the module header claimed every wait has at least one wake
+ * cause, and `dispatch()` kept a SECOND expiry judgment next to `sweepExpired()`.
+ * The fix deletes the capability instead of guarding it:
+ *
+ *   · `Subscription.expiresAt` is always a finite number (the type cannot say "never");
+ *   · `TriggerRegistry.subscribe()` is the only writer and validates the deadline at
+ *     construction (rejecting `0`, negative, NaN, Infinity — not clamping: the platform
+ *     must not rewrite the agent's stated window);
+ *   · a new wait supersedes the previous one for the same agent (rest storm);
+ *   · `dispatch()` is a pure match predicate and never judges expiry — `sweepExpired()`
+ *     is the only place that compares `now >= expiresAt`.
+ *
+ * These assertions are red before the change: `timeoutMs: 0` used to produce a
+ * `status: 'resting'` wait with `expiresAt: null`, two `rest` calls left two waits, and
+ * `dispatch()` dropped an expired-but-unswept wait (a second expiry execution point).
+ */
+
+let tempDir: string;
+
+const MOCK_ROLE: RoleTemplate = {
+  id: 'r9-1-wait-invariant-role',
+  name: 'R9-1 Wait Invariant Role',
+  description: 'R9-1 regression: a wait always has a deadline',
+  category: 'engineering',
+  systemPrompt: 'You are an R9-1 wait-invariant test agent.',
+  defaultSkills: [],
+  heartbeatChecklist: '- Check inbox',
+  defaultPolicies: [],
+  builtIn: false,
+};
+
+function makeMockRouter(): LLMRouter {
+  return {
+    chat: vi.fn(async () => ({ content: 'ok', finishReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } })),
+    chatStream: vi.fn(async () => ({ content: 'ok', finishReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } })),
+    getActiveModelContextWindow: () => 200000,
+    getActiveModelName: () => 'test-model',
+    getActiveModelMaxOutput: () => 8000,
+    getModelContextWindow: () => 200000,
+    getModelMaxOutput: () => 8000,
+    getModelCost: () => undefined,
+    isCompactionSupported: () => true,
+    modelSupportsVision: () => false,
+    listProviders: () => ['test'],
+    getProvider: () => undefined,
+    getDefaultProvider: () => 'test',
+    defaultProviderName: 'test',
+    resolveModalityCandidates: vi.fn(() => []),
+  } as unknown as LLMRouter;
+}
+
+/** Real assembly: Agent constructor wires createTriggerTools → restOn → TriggerRegistry. */
+function createAgent(): Agent {
+  return new Agent({
+    config: {
+      id: 'r9-1-wait-agent',
+      name: 'R9-1 Wait Agent',
+      roleId: 'worker',
+      llmConfig: { modelMode: 'custom', primary: 'anthropic' },
+      createdAt: new Date().toISOString(),
+    } as never,
+    role: MOCK_ROLE,
+    llmRouter: makeMockRouter(),
+    dataDir: tempDir,
+  });
+}
+
+beforeEach(() => {
+  tempDir = mkdtempSync(join(tmpdir(), 'markus-r9-1-wait-'));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(tempDir, { recursive: true, force: true });
+});
+
+describe('TriggerRegistry — an unbounded wait cannot be constructed', () => {
+  it('rejects timeoutMs: 0 (the retired unbounded-wait capability) with an actionable error', () => {
+    const reg = new TriggerRegistry(() => 1000);
+    expect(() => reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 0 }))
+      .toThrow(/greater than 0/);
+    expect(reg.size()).toBe(0);
+  });
+
+  it('rejects negative, NaN and Infinity lifetimes', () => {
+    const reg = new TriggerRegistry(() => 1000);
+    for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: bad }))
+        .toThrow(/greater than 0/);
+    }
+    expect(reg.size()).toBe(0);
+  });
+
+  it('an omitted lifetime takes the default window — never "no expiry"', () => {
+    const reg = new TriggerRegistry(() => 1000);
+    const { subscription } = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' } });
+    expect(subscription.expiresAt).toBe(1000 + SUBSCRIPTION_DEFAULT_TTL_MS);
+    expect(Number.isFinite(subscription.expiresAt)).toBe(true);
+  });
+
+  it('every wait the registry produces carries a finite deadline', () => {
+    const reg = new TriggerRegistry(() => 5000);
+    const a = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' } }).subscription;
+    const b = reg.subscribe({ agentId: 'a2', timeoutMs: 1000 }).subscription;
+    for (const sub of [a, b]) {
+      expect(typeof sub.expiresAt).toBe('number');
+      expect(Number.isFinite(sub.expiresAt)).toBe(true);
+    }
+    // A wait with no condition still has exactly one wake cause: its deadline.
+    expect(b.expiresAt).toBe(6000);
+  });
+});
+
+describe('TriggerRegistry — at most one wait per agent (new declaration supersedes)', () => {
+  it('a second declaration replaces the first and reports what it replaced', () => {
+    const reg = new TriggerRegistry(() => 1000);
+    const first = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' }, timeoutMs: 1000 });
+    const second = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-type', sourceType: 'task_status_update' }, timeoutMs: 2000 });
+
+    expect(reg.list('a1')).toHaveLength(1);
+    expect(reg.list('a1')[0].id).toBe(second.subscription.id);
+    expect(reg.get(first.subscription.id)).toBeUndefined();
+    expect(second.superseded.map(s => s.id)).toEqual([first.subscription.id]);
+    // Other agents are untouched by a1's replacement.
+    reg.subscribe({ agentId: 'a2', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1000 });
+    expect(reg.list('a2')).toHaveLength(1);
+  });
+});
+
+describe('rest tool on the real assembly chain', () => {
+  it('timeoutMs: 0 is refused and nothing is registered', async () => {
+    const agent = createAgent();
+    const rest = agent.getTools().get('rest');
+    expect(rest).toBeDefined();
+
+    const out = JSON.parse(String(await rest!.execute({ timeoutMs: 0, note: 'sleep forever' }))) as Record<string, unknown>;
+    expect(out['status']).toBe('error');
+    expect(String(out['error'])).toMatch(/greater than 0/);
+    expect(agent.getSubscriptions()).toHaveLength(0);
+  });
+
+  it('two rest calls in one turn leave exactly one wait — the last one declared', async () => {
+    const agent = createAgent();
+    const rest = agent.getTools().get('rest')!;
+
+    await rest.execute({ wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' }, note: 'first' });
+    const second = JSON.parse(String(await rest.execute({
+      wakeOn: { kind: 'mailbox-type', sourceType: 'task_status_update' },
+      note: 'second',
+    }))) as Record<string, unknown>;
+
+    const live = agent.getSubscriptions();
+    expect(live).toHaveLength(1);
+    expect(live[0].id).toBe(second['subscriptionId']);
+    expect(live[0].note).toBe('second');
+
+    // The superseded condition no longer matches; the live one does.
+    const matched: unknown[] = [];
+    agent.getEventBus().on('trigger:matched', e => matched.push(e));
+    agent.enqueueToMailbox('human_chat', { summary: 'stale condition', content: 'hi' });
+    expect(matched).toHaveLength(0);
+    agent.enqueueToMailbox('task_status_update', { summary: 'review ready', content: 'go' });
+    expect(matched).toHaveLength(1);
+  });
+
+  it('no rest call ever produces an unbounded wait through the tool', async () => {
+    const agent = createAgent();
+    const rest = agent.getTools().get('rest')!;
+    const out = JSON.parse(String(await rest.execute({ note: 'deadline only' }))) as Record<string, unknown>;
+    expect(out['status']).toBe('resting');
+    expect(typeof out['expiresAt']).toBe('string');
+    expect(out['expiresAt']).not.toBeNull();
+    const [sub] = agent.getSubscriptions();
+    expect(Number.isFinite(sub.expiresAt)).toBe(true);
+  });
+});
+
+describe('expiry has exactly one execution point', () => {
+  it('dispatch never judges expiry: an expired-but-unswept wait still matches', () => {
+    let now = 1000;
+    const reg = new TriggerRegistry(() => now);
+    const { subscription } = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
+
+    now = 1600; // past the deadline, sweep has not run yet
+    // Matching asks "does this event satisfy the condition"; expiry asks "is it due".
+    // A second expiry judgment inside dispatch is exactly the defect this asserts against.
+    expect(reg.dispatch({ type: 'mailbox:new-item', agentId: 'a1', sourceType: 'human_chat', itemId: 'm1' })
+      .map(s => s.id)).toEqual([subscription.id]);
+  });
+
+  it('sweepExpired is the only expiry judge and reports what it dropped', () => {
+    let now = 1000;
+    const reg = new TriggerRegistry(() => now);
+    const { subscription } = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
+
+    now = 1499;
+    expect(reg.sweepExpired()).toHaveLength(0);
+    now = 1500;
+    expect(reg.sweepExpired().map(s => s.id)).toEqual([subscription.id]);
+    expect(reg.size()).toBe(0);
+    // Once swept, nothing can match it any more.
+    expect(reg.dispatch({ type: 'mailbox:new-item', agentId: 'a1', sourceType: 'human_chat', itemId: 'm2' })).toEqual([]);
+  });
+});
