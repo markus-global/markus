@@ -2338,6 +2338,10 @@ export class APIServer {
       },
       settle: (ref, opts) => units.settle(ref, opts),
     });
+    // R9-2：等待（rest/wakeOn）的持久写者。装配在 `setStorage` 里：任何启动路径都必先
+    // setStorage（CLI start / 桌面 backend），写在具体启动文件里必有一条路径漏掉。
+    // 未接 storage ⇒ 纯内存，行为与 R9-1 一致（端口惰性读，不冻成 null）。
+    manager.setSubscriptionPersistence(storage?.subscriptionRepo ?? undefined);
     // C10-C: trust-boundary ceiling port — org/policy decision lives here; core
     // derives only the INPUT (unverified agent-origin senders of queued mail).
     // 'auto' (human-approved, audited) lifts the ceiling; same-org senders never

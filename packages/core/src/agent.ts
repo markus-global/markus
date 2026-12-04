@@ -80,7 +80,7 @@ import { createTokenCounter, type SmartTokenCounter } from './token-counter.js';
 import { GuardrailPipeline } from './guardrails.js';
 import { ToolHookRegistry, generateIdempotencyKey, type ToolHook } from './tool-hooks.js';
 import { heartbeatStateFingerprint } from './heartbeat.js';
-import { TriggerRegistry, type Subscription, type TriggerEvent, type WakeCondition } from './trigger.js';
+import { TriggerRegistry, type Subscription, type SubscriptionPersistence, type TriggerEvent, type WakeCondition } from './trigger.js';
 import { createTriggerTools } from './tools/trigger.js';
 import { AgentClock } from './clock.js';
 import type { LLMRouter } from './llm/router.js';import { stripToolNoise, computeCacheHitRate } from './llm/provider-helpers.js';
@@ -794,6 +794,16 @@ export class Agent {
 
   /** C7-B：设置委派 WU 端口（AgentManager 在装配时调用）。 */
   setWorkUnitPort(port: DelegationWorkUnitPort | undefined): void {    this.workUnitPort = port;
+  }
+
+  /**
+   * R9-2：等待的持久化端口（AgentManager 装配时注入）。装上即从库里恢复未到期等待。
+   *
+   * 与 `setWorkUnitPort` 同一装配纪律：未注入 ⇒ 纯内存，行为与 R9-1 完全一致。
+   */
+  setSubscriptionPersistence(port: SubscriptionPersistence | undefined): void {
+    if (!port) return;
+    this.triggers.setPersistence(port);
   }
 
   /**
@@ -1898,7 +1908,10 @@ export class Agent {
     this._heartbeatUnsub?.();
     this._triggerUnsub?.();
     this._triggerUnsub = undefined;
-    this.clearSubscriptions();
+    // R9-2：stop 是「本进程不再服务」，**不是**「agent 不再等待」。等待已持久化：
+    // 行留到下次 start 恢复；在这里清空曾让 agent 说完「我在等」后永久静默。
+    // 真实取消仍然存在（`clearSubscriptions`），调用点在 agent 本身消失的地方
+    // （`AgentManager.removeAgent`），而不是停止服务的地方。
     // Synchronous notebook persist on shutdown
     if (this.notebookSaveTimer) {
       clearTimeout(this.notebookSaveTimer);
@@ -9152,7 +9165,12 @@ export class Agent {
     return this.triggers.list(this.id);
   }
 
-  /** Drop every subscription — used on stop so a restarted agent starts from a clean slate. */
+  /**
+   * Drop every wait of this agent — the **explicit cancellation** API (agent removed).
+   *
+   * R9-2: not called on `stop()` any more. Stopping a process must not revoke the promise
+   * represented by a durable wait; the row survives and the next start restores it.
+   */
   clearSubscriptions(): number {
     return this.triggers.clearAgent(this.id);
   }

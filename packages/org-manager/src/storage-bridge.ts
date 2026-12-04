@@ -79,6 +79,8 @@ export interface StorageBridge {
   workflowRunRepo?: any;
   workflowScheduleRepo?: any;
   pendingCallbackRepo?: any;
+  /** R9-2：等待（rest/wakeOn）的唯一持久写者；装配点把它接到每个 agent 的 TriggerRegistry。 */
+  subscriptionRepo?: any;
   integrationRepo?: any;
   /** Messaging gateway: bot instances + channel bindings (G1 tables). */
   platformInstanceRepo?: any;
@@ -313,6 +315,7 @@ async function initSqliteStorage(url?: string): Promise<StorageBridge | null> {
       addressBindingRepo: new storage.SqliteAddressBindingRepo(db),
       externalSourceRepo: new storage.SqliteExternalSourceRepo(db),
       pendingCallbackRepo: new storage.SqlitePendingCallbackRepo(db),
+      subscriptionRepo: new storage.SqliteSubscriptionRepo(db),
     };
     log.info('SQLite storage initialized', { path: dbPath });
     return bridge;

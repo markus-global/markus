@@ -25,8 +25,15 @@
  *     "never expires" is not representable, and `expiresAt = ttl > 0 ? … : null` used to
  *     offer exactly that (R9-1). The deadline is validated in `subscribe`, the single
  *     construction entry; expiry is judged in `sweepExpired` only, never in `dispatch`.
+ *  5. **A wait outlives the process that declared it** (R9-2). The registry is still the
+ *     only writer; if a persistence port is installed, every mutation writes through it.
+ *     Recovery re-enters `subscribe`, so a restored wait is validated, matched and swept
+ *     by exactly the same code as a freshly declared one — there is no recovery path with
+ *     its own rules.
  */
-import type { MailboxItemType } from '@markus/shared';
+import { createLogger, type MailboxItemType } from '@markus/shared';
+
+const log = createLogger('trigger');
 
 /**
  * What an agent is waiting for.
@@ -87,6 +94,12 @@ export interface SubscribeInput {
    */
   timeoutMs?: number;
   once?: boolean;
+  /**
+   * Restore-only: re-enter a wait recovered from durable storage under its original id.
+   * Nothing else should pass it — a fresh declaration gets a fresh id, and the deadline
+   * rules are identical either way (this field cannot make an unbounded wait legal).
+   */
+  id?: string;
 }
 
 /** What the single construction entry produced: the live wait and what it replaced. */
@@ -98,6 +111,39 @@ export interface SubscribeResult {
    * rather than dropped silently so the caller can log it.
    */
   superseded: Subscription[];
+}
+
+/**
+ * Storage-facing shape of a wait (R9-2).
+ *
+ * Deliberately plain: the storage package stays decoupled from core's union types and
+ * only mirrors columns. `wakeOn` stays structurally identical to {@link WakeCondition};
+ * a deadline-only wait simply has none.
+ */
+export interface PersistedSubscription {
+  id: string;
+  agentId: string;
+  wakeOn?: WakeCondition;
+  note?: string;
+  createdAt: number;
+  expiresAt: number;
+  once: boolean;
+  /** Last match time; only observable on repeating waits. */
+  firedAt?: number;
+}
+
+/**
+ * Write-through durability for waits (R9-2). Same shape and discipline as
+ * `CallbackPersistence`: the registry / agent is the only writer, the port is a mirror.
+ *
+ * `save` must be an upsert keyed by agent: the durable form of "one wait per agent" is
+ * the table's primary key, so recovery never has to de-duplicate (a rule invented at
+ * recovery time would be a second interpretation of the invariant).
+ */
+export interface SubscriptionPersistence {
+  save(sub: PersistedSubscription): void;
+  remove(id: string): void;
+  loadAll(): PersistedSubscription[];
 }
 
 /**
@@ -140,8 +186,54 @@ export function matchesWakeCondition(cond: WakeCondition, event: TriggerEvent): 
 
 export class TriggerRegistry {
   private readonly subs = new Map<string, Subscription>();
+  /** Write-through mirror of `subs` (R9-2). Absent = memory-only, exactly as before. */
+  private persistence?: SubscriptionPersistence;
 
   constructor(private readonly now: () => number = Date.now) {}
+
+  /**
+   * Install the durable mirror and recover what is already in it (R9-2).
+   *
+   * Recovery re-enters {@link subscribe} with the row's own `createdAt` / `expiresAt`, so a
+   * restored wait passes the SAME deadline validation and lands in the SAME map that the
+   * matcher and the sweep read. A row that cannot be honoured (`expiresAt <= createdAt`) is
+   * refused with a warning and dropped — never resurrected as a wait that can never end.
+   */
+  setPersistence(p: SubscriptionPersistence): void {
+    this.persistence = p;
+    const rows = p.loadAll();
+    for (const row of rows) {
+      try {
+        const { subscription } = this.subscribe({
+          agentId: row.agentId,
+          wakeOn: row.wakeOn,
+          note: row.note,
+          now: row.createdAt,
+          timeoutMs: row.expiresAt - row.createdAt,
+          once: row.once,
+          id: row.id,
+        });
+        if (row.firedAt !== undefined) {
+          // Informational only; keep the value instead of pretending the wait never fired —
+          // and write it back so storage does not drift from memory.
+          subscription.firedAt = row.firedAt;
+          this.persist(subscription);
+        }
+      } catch (err) {
+        log.warn('Refusing a persisted wait that could never be honoured', {
+          subscriptionId: row.id,
+          agentId: row.agentId,
+          createdAt: row.createdAt,
+          expiresAt: row.expiresAt,
+          error: String(err),
+        });
+        p.remove(row.id);
+      }
+    }
+    if (rows.length > 0) {
+      log.info('Restored waits from durable storage', { rows: rows.length, live: this.subs.size });
+    }
+  }
 
   /**
    * The ONE construction entry. Validates the deadline here so no caller can create a wait
@@ -173,7 +265,8 @@ export class TriggerRegistry {
     }
 
     const sub: Subscription = {
-      id: nextId(),
+      // A restore supplies its own id; a fresh declaration always gets a new one.
+      id: input.id ?? nextId(),
       agentId: input.agentId,
       wakeOn: input.wakeOn,
       note: input.note,
@@ -182,6 +275,8 @@ export class TriggerRegistry {
       once: input.once ?? true,
     };
     this.subs.set(sub.id, sub);
+    // Single writer discipline: the map and the mirror are updated here and only here.
+    this.persist(sub);
     return { subscription: sub, superseded };
   }
 
@@ -206,7 +301,13 @@ export class TriggerRegistry {
       if (!sub.wakeOn || !matchesWakeCondition(sub.wakeOn, event)) continue;
       sub.firedAt = at;
       matched.push(sub);
-      if (sub.once) this.subs.delete(sub.id);
+      if (sub.once) {
+        this.subs.delete(sub.id);
+        this.persistence?.remove(sub.id);
+      } else {
+        // A repeating wait keeps living; mirror the new `firedAt` so storage does not drift.
+        this.persist(sub);
+      }
     }
     return matched;
   }
@@ -222,7 +323,9 @@ export class TriggerRegistry {
 
   /** Drop one subscription (agent cancelled the wait). Returns whether it existed. */
   consume(id: string): boolean {
-    return this.subs.delete(id);
+    const existed = this.subs.delete(id);
+    if (existed) this.persistence?.remove(id);
+    return existed;
   }
 
   clearAgent(agentId: string): number {
@@ -230,6 +333,7 @@ export class TriggerRegistry {
     for (const [id, sub] of this.subs) {
       if (sub.agentId === agentId) {
         this.subs.delete(id);
+        this.persistence?.remove(id);
         n += 1;
       }
     }
@@ -251,9 +355,26 @@ export class TriggerRegistry {
       if (now >= sub.expiresAt) {
         expired.push(sub);
         this.subs.delete(id);
+        this.persistence?.remove(id);
       }
     }
     return expired;
+  }
+
+  /** Write one live wait through to the mirror (no-op when no port is installed). */
+  private persist(sub: Subscription): void {
+    if (!this.persistence) return;
+    const row: PersistedSubscription = {
+      id: sub.id,
+      agentId: sub.agentId,
+      createdAt: sub.createdAt,
+      expiresAt: sub.expiresAt,
+      once: sub.once,
+    };
+    if (sub.wakeOn !== undefined) row.wakeOn = sub.wakeOn;
+    if (sub.note !== undefined) row.note = sub.note;
+    if (sub.firedAt !== undefined) row.firedAt = sub.firedAt;
+    this.persistence.save(row);
   }
 
   size(): number {

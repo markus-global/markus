@@ -29,6 +29,7 @@ import {
   type SignalAddressLookup,
 } from '@markus/shared';
 import { Agent, type AgentToolHandler, type AgentOptions } from './agent.js';
+import type { SubscriptionPersistence } from './trigger.js';
 import type { DelegationWorkUnitPort } from './tools/subagent.js';
 import type { MailboxIdentityPort } from './mailbox.js';
 import { AgentStoppedByHumanError, decideStart, type StartCause } from './agent-start-cause.js';
@@ -3633,6 +3634,9 @@ export class AgentManager {
     const agent = this.agents.get(agentId);
     if (agent) {
       try { await agent.stop(); } catch (err) { log.warn('Agent stop failed during removal, proceeding', { agentId, error: String(err) }); }
+      // R9-2：agent 本体消失时才真正撤销它的等待（stop 不再代劳）。**必须显式做**：
+      // 否则库里会留下「已不存在的 agent 仍在等」的行，每次启动都被恢复。
+      try { agent.clearSubscriptions(); } catch (err) { log.warn('Failed to cancel waits during removal', { agentId, error: String(err) }); }
       this.cancelMcpRelease(agentId);
       this.browserSessionManager.cleanupAgent(agentId);
       this.terminalSessionManager.cleanupAgent(agentId);
@@ -3988,6 +3992,23 @@ export class AgentManager {
   private applyWorkUnitPort(agent: Agent): void {
     if (this.workUnitPort) agent.setWorkUnitPort(this.workUnitPort);
     if (this.mailboxIdentityPort) agent.setMailboxIdentityPort(this.mailboxIdentityPort);
+    // R9-2：等待的持久化端口。同一守卫纪律（未注入 ⇒ 不触碰 agent）：测试替身
+    // 没有新 setter 时必须能活——装配惰性 = 依赖缺席，不是崩溃。
+    if (this.subscriptionPersistence) agent.setSubscriptionPersistence(this.subscriptionPersistence);
+  }
+
+  /**
+   * R9-2：等待持久化的接入口（org-manager 在 `setStorage` 时注入）。
+   *
+   * 与 `setWorkUnitPort` 同一方向：core 只认最小端口（save/remove/loadAll），不认识
+   * SqliteSubscriptionRepo。注入时对已存在的 agent 逐个补装（并从库里恢复等待），
+   * 此后新建的 agent 在建时接上（`applyWorkUnitPort`）——两条建 Agent 路径都要走。
+   */
+  private subscriptionPersistence?: SubscriptionPersistence;
+  setSubscriptionPersistence(port: SubscriptionPersistence | undefined): void {
+    if (!port) return;
+    this.subscriptionPersistence = port;
+    for (const agent of this.agents.values()) agent.setSubscriptionPersistence(port);
   }
 
   /**
