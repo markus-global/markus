@@ -13,6 +13,7 @@ import {
 } from '../api.ts';
 import { MarkdownMessage, ImagePreviewModal } from '../components/MarkdownMessage.tsx';
 import { LinkifiedText } from '../components/LinkifiedText.tsx';
+import { AgentWaitBadge } from '../components/AgentWaitBadge.tsx';
 import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
 import { UserInputModal } from '../components/UserInputModal.tsx';
 import { ToolApprovalModal } from '../components/ToolApprovalModal.tsx';
@@ -5082,7 +5083,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <div className="flex-1 min-w-0 flex items-center justify-center gap-1.5">
                   <span className="font-semibold text-sm truncate min-w-0">{modeTitle}</span>
                   {chatMode === 'direct' && currentAgent && (
-                    <AgentStatusDot agent={currentAgent} />
+                    <>
+                      <AgentWaitBadge wait={currentAgent.runtime?.wait} className="max-w-[260px]" />
+                      <AgentStatusDot agent={currentAgent} />
+                    </>
                   )}
                 </div>
                 <button

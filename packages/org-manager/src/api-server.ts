@@ -124,6 +124,7 @@ import { isDmMisdirectedRelay, isDmPureAcknowledgment } from './dm-ack-guard.js'
 import { AgentDelivery, newChainId, NULL_WORK_UNITS } from './agent-delivery.js';
 import { WorkUnitService, WORK_UNIT_REF } from './work-unit-service.js';
 import { buildAgentRuntimeInfo } from './agent-runtime.js';
+import { toWaitRecordViews, type WaitRecordLike } from './agent-waits.js';
 import {
   AgentConservator,
   evaluateConservator,
@@ -466,6 +467,30 @@ export const WEBHOOK_MAX_BODY_BYTES = 64 * 1024;
 /** 按路径选上限 —— 唯一分派点，路由里不要再写第二份判断。 */
 export function maxBodyBytesForPath(path: string): number {
   return path.startsWith('/api/webhooks/') ? WEBHOOK_MAX_BODY_BYTES : DEFAULT_MAX_BODY_BYTES;
+}
+
+/**
+ * R9-3: live wait records for a status payload.
+ *
+ * The records come from the agent instance's own TriggerRegistry — the single
+ * source of "waiting for what / back by when". A stopped or unloaded agent has
+ * no live records, which is a legitimate `[]` (not waiting), never a failed
+ * status payload.
+ */
+function safeLiveWaits(
+  server: {
+    orgService?: {
+      getAgentManager?(): { getAgent?(id: string): { getSubscriptions?(): unknown } | undefined };
+    };
+  },
+  agentId: string,
+): WaitRecordLike[] {
+  try {
+    const subs = server.orgService?.getAgentManager?.().getAgent?.(agentId)?.getSubscriptions?.();
+    return Array.isArray(subs) ? (subs as WaitRecordLike[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 export class APIServer {
@@ -5430,6 +5455,10 @@ export class APIServer {
             lastErrorAt: listItem.lastErrorAt,
             tokensUsedToday: (a as any).tokensUsedToday,
             activeTaskIds: (a as any).activeTaskIds,
+            // R9-3: the live subscription records are the ONLY source for
+            // "waiting for what / back by when"; the summary is derived from
+            // them here so list and detail share one derivation.
+            waits: safeLiveWaits(this, listItem.id),
           },
           taskLookup,
         );
@@ -8049,6 +8078,23 @@ EXPLANATION_END`;
       try {
         const agent = this.orgService.getAgentManager().getAgent(agentId);
         const state = agent.getState();
+        // R9-3: the detail payload carries the derived eye layer (runtime.wait) and
+        // the raw records (waits) for the explicit raw disclosure — one source, two views.
+        const liveWaits = safeLiveWaits(this, agent.id);
+        const runtime = buildAgentRuntimeInfo({
+          agentId: agent.id,
+          status: state.status,
+          activeTaskCount: state.activeTaskCount,
+          activeTaskIds: state.activeTaskIds,
+          currentTaskId: state.currentTaskId,
+          currentActivity: state.currentActivity,
+          lastHeartbeat: state.lastHeartbeat,
+          lastProgressAt: state.lastProgressAt,
+          tokensUsedToday: state.tokensUsedToday,
+          lastError: state.lastError,
+          lastErrorAt: state.lastErrorAt,
+          waits: liveWaits,
+        });
         const tools = (
           agent as unknown as { tools: Map<string, { name: string; description: string }> }
         ).tools;
@@ -8084,6 +8130,9 @@ EXPLANATION_END`;
           agentRole: agent.config.agentRole,
           avatarUrl: storedAgent?.avatarUrl ?? undefined,
           state,
+          runtime,
+          /** R9-3 raw layer — full subscription records (id kept for debugging only; the UI never renders it). */
+          waits: toWaitRecordViews(liveWaits),
           activeTaskCount: state.activeTaskCount,
           activeTaskIds: state.activeTaskIds,
           skills: agent.getActiveSkillNames(),

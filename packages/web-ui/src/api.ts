@@ -825,10 +825,49 @@ export interface AgentRuntimeInfo {
   tokensUsedToday: number;
   lastError?: string;
   lastErrorAt?: string;
+  /** R9-3：后端从唯一等待记录派生的「在等什么 / 最迟何时回来」；null = 没有在等。 */
+  wait?: AgentWaitSummary | null;
   /** OB-2：疑似卡死定位（stall-heartbeat / dead-dependency） */
   stall?: AgentRuntimeStall;
   /** OB-3：无真实任务却标记 processing 的遗留脏态判定（纯派生，供概览提示）。 */
   dirty?: { dirty: true; agentId: string; reason: string; criterion: 'no-live-task' | 'stale-activity' | 'no-heartbeat'; recovery: 'reconcile-idle' | 'trigger-heartbeat' | 'human-review'; suggestions: string[] } | { dirty: false; reason: string };
+}
+
+/**
+ * R9-3 — 等待的界面视图。唯一来源是后端的等待记录：`expiresAt` 是记录自己的绝对时间，
+ * 前端只做格式化，**不另算到期**；`unbounded` 为 true 时界面必须标红「无限期等待」。
+ * 注意：摘要没有订阅 id —— 默认界面在类型上就拿不到它。
+ */
+export interface AgentWaitSummary {
+  /** 等待原因（agent 自己写的话，原样展示，不解析） */
+  note?: string;
+  /** 结构化等待条件（由后端从 wakeOn 派生，绝不从 note 推断） */
+  condition: AgentWaitCondition;
+  /** 后端记录的绝对截止时间（ISO）；null = 无截止时间 */
+  expiresAt: string | null;
+  /** 无截止时间的等待 —— 必须显式标红，不得显示为普通「空闲/休息中」 */
+  unbounded: boolean;
+  /** 何时开始等待（ISO） */
+  since: string;
+  /** 被这条取代的旧等待数（>0 只可能出现在 R9-1 之前的运行时） */
+  supersededCount: number;
+}
+
+export type AgentWaitCondition =
+  | { kind: 'mailbox-any' }
+  | { kind: 'mailbox-type'; sourceType: string }
+  | { kind: 'deadline-only' };
+
+/** R9-3 原始层：完整订阅记录（仅供显式的原始层展示 / 排障；界面默认不渲染 id）。 */
+export interface AgentWaitRecord {
+  id: string;
+  note?: string;
+  condition: AgentWaitCondition;
+  since: string;
+  expiresAt: string | null;
+  unbounded: boolean;
+  once: boolean;
+  firedAt?: string;
 }
 
 export interface AgentRuntimeStall {
@@ -1410,7 +1449,11 @@ export interface AgentDetail {
     lastErrorAt?: string;
     stall?: boolean;
     dirty?: boolean;
+    /** R9-3：与 list 同源的等待摘要 */
+    wait?: AgentWaitSummary | null;
   };
+  /** R9-3 原始层：完整订阅记录（id 仅为排障保留，默认界面不渲染） */
+  waits?: AgentWaitRecord[];
 }
 
 export interface TeamTemplateInfo {

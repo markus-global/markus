@@ -1,0 +1,136 @@
+/**
+ * R9-3 · DOM 级取证：默认界面必须回答「在等什么、最迟什么时候回来」，
+ * 无截止时间的等待必须显式标红为「无限期等待」，且默认**不露出订阅 id**。
+ *
+ * 断言用 `data-*` 结构事实（`data-agent-wait` / `data-wait-expires-at`），
+ * 不用文案字面量 —— 否则测试会成为第二作者，文案一改就假红。
+ */
+import { describe, it, expect, beforeAll } from 'vitest';
+import React from 'react';
+import { render } from '@testing-library/react';
+import i18next from 'i18next';
+import { initReactI18next } from 'react-i18next';
+import { AgentWaitBadge } from './AgentWaitBadge.tsx';
+import { AgentWaitPanel } from './AgentWaitPanel.tsx';
+import type { AgentWaitRecord, AgentWaitSummary } from '../api.ts';
+import zhCommon from '../locales/zh-CN/common.json';
+
+beforeAll(async () => {
+  await i18next.use(initReactI18next).init({
+    lng: 'zh-CN',
+    fallbackLng: 'zh-CN',
+    defaultNS: 'common',
+    ns: ['common'],
+    resources: { 'zh-CN': { common: zhCommon } },
+    interpolation: { escapeValue: false },
+  });
+});
+
+function wait(over: Partial<AgentWaitSummary> = {}): AgentWaitSummary {
+  return {
+    condition: { kind: 'mailbox-any' },
+    expiresAt: '2026-12-04T20:00:00.000Z',
+    unbounded: false,
+    since: '2026-12-04T12:00:00.000Z',
+    supersededCount: 0,
+    note: '等审批结果',
+    ...over,
+  };
+}
+
+function record(over: Partial<AgentWaitRecord> = {}): AgentWaitRecord {
+  return {
+    id: 'sub_mx44f0x2_2',
+    condition: { kind: 'mailbox-any' },
+    since: '2026-12-04T12:00:00.000Z',
+    expiresAt: '2026-12-04T20:00:00.000Z',
+    unbounded: false,
+    once: true,
+    note: '等审批结果',
+    ...over,
+  };
+}
+
+describe('AgentWaitBadge — 一眼层', () => {
+  it('有截止时间：暴露后端原始 deadline，并渲染「在等什么」', () => {
+    const { container } = render(<AgentWaitBadge wait={wait()} />);
+    const el = container.querySelector('[data-agent-wait]')!;
+    expect(el.getAttribute('data-agent-wait')).toBe('bounded');
+    expect(el.getAttribute('data-wait-expires-at')).toBe('2026-12-04T20:00:00.000Z');
+    expect(el.getAttribute('data-wait-has-note')).toBe('true');
+    expect(el.textContent).toContain('等审批结果');
+    expect(el.textContent).toContain('最迟');
+  });
+
+  it('无截止时间：标红为「无限期等待」，且不显示任何假的时间点', () => {
+    const { container } = render(<AgentWaitBadge wait={wait({ expiresAt: null, unbounded: true })} />);
+    const el = container.querySelector('[data-agent-wait]')!;
+    expect(el.getAttribute('data-agent-wait')).toBe('unbounded');
+    expect(el.getAttribute('data-wait-expires-at')).toBe('');
+    expect(el.textContent).toContain('无限期等待');
+    expect(el.className).toContain('red');
+  });
+
+  it('不在等待 → 什么都不渲染（不能给空闲 agent 编一条等待）', () => {
+    const { container } = render(<AgentWaitBadge wait={null} />);
+    expect(container.querySelector('[data-agent-wait]')).toBeNull();
+    expect(container.textContent).toBe('');
+  });
+});
+
+describe('AgentWaitPanel — 展开层 + 原始层', () => {
+  it('展开层给出原因/条件/最迟时间/升级路径，同源取自后端 deadline', () => {
+    const { container } = render(<AgentWaitPanel wait={wait()} records={[record()]} />);
+    const panel = container.querySelector('[data-agent-wait-panel]')!;
+    expect(panel.getAttribute('data-agent-wait-panel')).toBe('bounded');
+    expect(panel.querySelector('[data-wait-field="what"]')!.textContent).toContain('等审批结果');
+    expect(panel.querySelector('[data-wait-field="condition"]')!.textContent).toContain('任意新消息');
+    expect(panel.querySelector('[data-wait-field="deadline"]')!.textContent).not.toBe('');
+    expect(panel.querySelector('[data-wait-field="escalation"]')!.textContent).not.toBe('');
+  });
+
+  it('证伪：把后端 deadline 改坏，界面读数随之变化（不是硬编码/第二套判据）', () => {
+    const a = render(<AgentWaitPanel wait={wait()} records={[record()]} />);
+    const b = render(
+      <AgentWaitPanel
+        wait={wait({ expiresAt: '2026-12-07T09:15:00.000Z' })}
+        records={[record({ expiresAt: '2026-12-07T09:15:00.000Z' })]}
+      />,
+    );
+    const da = a.container.querySelector('[data-wait-field="deadline"]')!.textContent;
+    const db = b.container.querySelector('[data-wait-field="deadline"]')!.textContent;
+    expect(da).not.toBe(db);
+  });
+
+  it('原始层列出订阅记录，但默认界面不出现订阅 id', () => {
+    const { container } = render(
+      <AgentWaitPanel wait={wait()} records={[record(), record({ id: 'sub_other_9', note: '旧等待' })]} />,
+    );
+    const raw = container.querySelector('[data-wait-raw]')!;
+    expect(raw).not.toBeNull();
+    expect(container.querySelectorAll('[data-wait-record]').length).toBe(2);
+    // 结构事实：id 从未进入 DOM
+    expect(container.innerHTML).not.toContain('sub_mx44f0x2_2');
+    expect(container.innerHTML).not.toContain('sub_other_9');
+  });
+
+  it('无截止时间：面板标红且升级路径说明「不会自动唤醒」', () => {
+    const { container } = render(
+      <AgentWaitPanel
+        wait={wait({ expiresAt: null, unbounded: true })}
+        records={[record({ expiresAt: null, unbounded: true })]}
+      />,
+    );
+    const panel = container.querySelector('[data-agent-wait-panel]')!;
+    expect(panel.getAttribute('data-agent-wait-panel')).toBe('unbounded');
+    expect(panel.textContent).toContain('无截止时间');
+    expect(panel.className).toContain('red');
+  });
+
+  it('被取代的旧等待会如实报数（不掩盖多写历史）', () => {
+    const { container } = render(
+      <AgentWaitPanel wait={wait({ supersededCount: 4 })} records={[record()]} />,
+    );
+    expect(container.querySelector('[data-wait-superseded]')!.getAttribute('data-wait-superseded')).toBe('4');
+  });
+});
