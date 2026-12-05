@@ -5307,6 +5307,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                           ({t('common:status.working')}<span className="working-dots" aria-hidden="true">...</span>)
                         </span>
                       )}
+                      {/* R9-3 eye layer on the desktop header too: the mobile branch already
+                          renders it, and a wait that is only visible after opening 概览 is
+                          not an eye layer at all. */}
+                      {chatMode === 'direct' && currentAgent && (
+                        <AgentWaitBadge wait={currentAgent.runtime?.wait} className="max-w-[260px]" />
+                      )}
                     </div>
                     {(chatMode === 'direct' || (chatMode === 'channel' && activeTeamId)) && (
                       editingHeaderDesc ? (

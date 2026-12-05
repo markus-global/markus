@@ -221,15 +221,21 @@ describe('API response optimizations', () => {
   });
 
   describe('agents lean', () => {
-    it('lean omits the derived runtime block; default includes it', async () => {
+    it('lean carries the wait summary but omits the heavy runtime derivation', async () => {
       const full = await request(ctx.server, 'GET', '/api/agents');
       const lean = await request(ctx.server, 'GET', '/api/agents?lean=1');
       expect(full.status).toBe(200);
       expect(lean.status).toBe(200);
       const fullAgent = (full.json.agents as Array<Record<string, unknown>>)[0]!;
       const leanAgent = (lean.json.agents as Array<Record<string, unknown>>)[0]!;
+      // A picker that renders a wait needs "waiting for what, back by when". Without it a
+      // lean surface silently shows nothing — the failure this pins down.
+      const leanRuntime = leanAgent.runtime as Record<string, unknown> | undefined;
+      expect(leanRuntime).toBeDefined();
+      expect('wait' in (leanRuntime ?? {})).toBe(true);
+      // The heavy per-agent derivation stays skipped: no phase / conservator fields.
+      expect('phase' in (leanRuntime ?? {})).toBe(false);
       expect('runtime' in fullAgent).toBe(true);
-      expect('runtime' in leanAgent).toBe(false);
       // Identity fields survive lean so pickers still render.
       expect(leanAgent.id).toBe(fullAgent.id);
       expect(leanAgent.name).toBe(fullAgent.name);

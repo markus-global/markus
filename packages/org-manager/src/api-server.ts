@@ -124,7 +124,7 @@ import { isDmMisdirectedRelay, isDmPureAcknowledgment } from './dm-ack-guard.js'
 import { AgentDelivery, newChainId, NULL_WORK_UNITS } from './agent-delivery.js';
 import { WorkUnitService, WORK_UNIT_REF } from './work-unit-service.js';
 import { buildAgentRuntimeInfo } from './agent-runtime.js';
-import { toWaitRecordViews, type WaitRecordLike } from './agent-waits.js';
+import { summarizeWait, toWaitRecordViews, type WaitRecordLike } from './agent-waits.js';
 import {
   AgentConservator,
   evaluateConservator,
@@ -5392,6 +5392,7 @@ export class APIServer {
       // Skips the per-agent runtime + conservator derivation and skill-warning lookups
       // below — the bulk of this endpoint's CPU cost and payload. Live-status views keep
       // the default; full detail is also available on GET /api/agents/:id.
+      // It still carries `runtime.wait` (the eye-layer summary) — see the lean branch.
       const lean = url.searchParams.get('lean') === '1';
       let agents = this.orgService.getAgentManager().listAgents() as Array<Record<string, unknown>>;
       // Merge avatarUrl from storage
@@ -5430,7 +5431,16 @@ export class APIServer {
         );
       }
       if (lean) {
-        this.json(res, 200, { agents });
+        // A picker that renders a wait still needs "waiting for what, back by when". The
+        // summary is derived by the SAME function the full list and the detail endpoint
+        // use, so a lean surface can never show "not waiting" for a resting agent. The
+        // heavy per-agent derivation (phase / conservator / skill warnings) stays skipped.
+        this.json(res, 200, {
+          agents: agents.map(a => ({
+            ...a,
+            runtime: { wait: summarizeWait(safeLiveWaits(this, a.id as string)) },
+          })),
+        });
         return;
       }
       // OB-1: 把「笼统的思考中」展开为可读运行阶段 —— idle/thinking/running/
