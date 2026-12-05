@@ -8,6 +8,7 @@ import { mailboxTypeIcon } from '../lib/mailboxTypeMeta.ts';
 import { PAGE } from '../routes.ts';
 import { ExecEntryRow, StreamingText, filterCompletedStarts, attachSubagentLogsToEntries, type ExecEntry, type ToolCallInfo, type ExecutionStreamEntryUI } from '../components/ExecutionTimeline.tsx';
 import { PageLoading } from '../components/AsyncState.tsx';
+import { AgentWaitPanel } from '../components/AgentWaitPanel.tsx';
 import { taskLogToStreamEntry, activityLogToStreamEntry } from '../api.ts';
 import { RunningWorkUnits } from '../components/RunningWorkUnits.tsx';
 import { isActivityLive, liveRefSet } from '../lib/workUnitLiveness.ts';
@@ -556,6 +557,14 @@ function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailbox
           启停按钮已按 Owner 要求移除（启停仍可在团队侧栏 / 团队详情面板操作，行为未删）。
           剩下的两个块只在**真有事**时才出现，所以外层卡片也一起条件渲染 —— 否则页面会
           多出一个只有 padding 的空盒子。 */}
+      {/* R9-3 等待呈现：agent 说「在等」时，界面必须能回答「在等什么、最迟什么时候回来」；
+          无截止时间的等待在此标红为「无限期等待」，不显示成普通空闲。 */}
+      {agent.runtime?.wait && (
+        <div className="bg-surface-elevated rounded-xl px-4 py-3">
+          <AgentWaitPanel wait={agent.runtime.wait} records={agent.waits} />
+        </div>
+      )}
+
       {(agent.state.status === 'error' || (agent.state.status === 'working' && (activeN > 0 || queuedCount > 0 || agent.runtime?.activityLabel))) && (
       <div className="bg-surface-elevated rounded-xl px-4 py-3 space-y-3">
         {agent.state.status === 'error' && (

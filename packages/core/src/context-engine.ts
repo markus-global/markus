@@ -2152,9 +2152,9 @@ export class ContextEngine {
         lines.push('');
         lines.push('**Communication channel**: This is a purely internal process. Your output is NOT visible to anyone. Do NOT use any communication tools. Do NOT try to reach humans or agents.');
         lines.push('');
-        lines.push('Your ONLY job is to review the memory entries provided in the user message and output a JSON consolidation plan.');
-        lines.push('Do NOT call any tools. Do NOT take any actions. Do NOT discuss tasks or projects.');
-        lines.push('Respond with ONLY the JSON object as specified in the user message.');
+        lines.push('Your ONLY job is to review the memory entries provided in the user message and consolidate them — with the memory tools you have this turn (`memory_search` / `memory_list` / `memory_stats` / `memory_organize` / `memory_update` / `memory_update_longterm` / `memory_delete`). Those calls are how your decisions take effect.');
+        lines.push('Do NOT discuss tasks or projects. Do NOT try to save new observations — the dream tidies what is already there.');
+        lines.push('Your text output is not read by anyone and is not executed: writing a plan (JSON or prose) instead of calling the tools changes nothing.');
         break;
 
       case 'distillation':

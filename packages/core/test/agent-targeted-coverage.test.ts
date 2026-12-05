@@ -257,7 +257,7 @@ describe('executeTool meta-tools', () => {
 });
 
 describe('memory consolidation and dream cycle', () => {
-  it('dreamConsolidateMemory removes merges and promotes entries', async () => {
+  it('dreamConsolidateMemory runs one LLM turn and parses nothing out of the reply', async () => {
     const entryIds: string[] = [];
     for (let i = 0; i < 55; i++) {
       entryIds.push(`mem_${i}`);
@@ -300,9 +300,11 @@ describe('memory consolidation and dream cycle', () => {
     await agent.start();
     await (agent as unknown as PrivateAgent).dreamConsolidateMemory(agent.getMemory().getEntries());
     await agent.stop();
-    // dreamConsolidateMemory should run without throwing; actual memory changes
-    // depend on LLM response parsing which may not handle all mock formats
+    // 方案 A：回复里的 JSON **不再**被执行（旧实现会照它删/合并/提升）。这个回合只跑一次
+    // LLM；真正的整理靠工具调用，工具集另有 dream-memory-tools.test.ts 覆盖。
     expect(router.chat).toHaveBeenCalled();
+    expect(agent.getMemory().getEntries()).toHaveLength(55);
+    expect(agent.getMemory().getLongTermSection('procedures')).toBeFalsy();
   });
 
   it('consolidateMemory runs the dream cycle but does NOT prune curated content (§24/R4)', async () => {

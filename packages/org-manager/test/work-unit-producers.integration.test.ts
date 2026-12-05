@@ -565,6 +565,9 @@ describe('C10-0A：身份端口接线 —— 声明的 ref 在装配点必须有
       setMailboxIdentityPort: (p: IdentityPort) => {
         port = p;
       },
+      // R9-2：等待持久化端口也在 `wireWorkUnits` 里装配；替身必须镜像真实接口，
+      // 否则装配点抛 TypeError —— 与其余 setter 同一纪律。
+      setSubscriptionPersistence: () => {},
       hasAgent: (id: string) =>
         ['agt_a', 'agt_b', 'agt_x', 'agt_y', 'agt_p', 'agt_q'].includes(id),
     };

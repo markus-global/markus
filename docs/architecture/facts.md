@@ -185,8 +185,9 @@ that a row alone cannot close:
 1. **Who confirms it** — a verdict written by somebody other than the assertor, through the one
    write path, and impossible to write for oneself.
 2. **When a claim must exist** — the two terminal hooks at which prose used to be enough.
-3. **Where the dream's advisory output goes** — into `memory.consolidation_suggestion` facts
-   instead of prose in `knowledge.md` (closes DR7).
+3. **Where the dream's advisory output goes** — (C9-E) into `memory.consolidation_suggestion`
+   facts instead of prose in `knowledge.md`. **Superseded in 方案 A**: the dream turn now has the
+   memory tools and consolidates directly, so the predicate and its machinery are deleted (§10).
 
 Nothing here adds a second writer. Every new write goes through `FactService` and therefore the
 same single SQL file (`packages/org-manager/src/fact-service.ts`) that §2 already pins, which is
@@ -261,96 +262,45 @@ facts port leaves both hooks inert, and submission/rejection behave exactly as b
 It is not `FACTS_ENABLED`, which was deleted on 2026-11-15 and cannot be executed — there is
 no reader left to notice it. Measured, not assumed — see `cut9-runtime-probe-2026-11-19.md` §7.
 
-### 10. dream output: seven suggestion actions land as facts (closes DR7)
+### 10. dream output: the agent consolidates memory **with the memory tools** (mechanism deleted)
 
-DR7's authority is master plan §3.3: the seven advisory actions in `learning-loop.md §5` had no
-landing place other than prose in `knowledge.md`, so they were unqueryable, unreviewable, and
-could not be superseded. Target shape is master plan §4.5 line 784.
+**Status: removed (方案 A).** C9-E used to land the dream's seven advisory actions as
+`memory.consolidation_suggestion` facts. That mechanism is gone, and the reason is the shape of
+the turn that produced it:
 
-The **closed set of exactly seven** (an eighth is a schema violation, a missing one is a test
-failure — both are mechanical):
+- the dream turn ran with an **empty tool allow-list** (`allowedTools: new Set()`), so the model
+  could not touch memory — it could only emit text shaped like
+  `{ "remove": [...], "merge": [...], "promote": [...], "suggestions": [...] }`;
+- the platform then recovered that structure from the payload with
+  `response.match(/\{[\s\S]*\}/)` + `JSON.parse`. Greedy regex: one brace inside the model's
+  explanatory prose aborted the whole cycle (a `warn`, and the window key was still recorded —
+  a dream that silently did nothing); conversely, a *valid* JSON object written in prose was
+  executed, so authorization to delete memory came from a regex coincidence, not a validated
+  call;
+- `suggestions` had **no reader anywhere**: it cost a closed-set schema in
+  `@markus/shared`, a pure derivation module, a recorder, and a predicate — to produce one fact
+  per agent that only rendered as a display name in the UI.
 
-| # | action | what it advises | `target_refs` |
-|---|---|---|---|
-| 1 | `archive` | a skill with no usage and age > 30 days | skill ids |
-| 2 | `revise` | a skill whose success/usage < 0.5 (usage ≥ 3) | skill ids |
-| 3 | `merge` | duplicate skill names / tags | colliding skill ids |
-| 4 | `ttl` | notebook entries past their tier TTL | entry ids / tier keys |
-| 5 | `promote` | 3+ observations sharing a theme | observation ids |
-| 6 | `negative_feedback` | ≥ 3 negative feedback on a skill → revision task | skill ids + feedback ids |
-| 7 | `team_skill` | ≥ 3 agents independently recorded the same theme | agent ids + observation ids |
+What replaced it: `Agent.dreamConsolidateMemory` now runs the turn with exactly the memory tools
+(`DREAM_MEMORY_TOOLS`: `memory_search` / `memory_list` / `memory_stats` / `memory_organize` /
+`memory_update` / `memory_update_longterm` / `memory_delete`; **not** `memory_save`, because the
+dream tidies what exists rather than adding observations; **not** `memory_curate`, because it
+overlaps update+organize and two tools for one intent makes behavior unpredictable). Deleting an
+observation, merging a cluster into a curated section, and writing curated knowledge are all
+**tool calls** now, each validated by the same argument schema and the same write path as any
+other turn. Nothing parses the reply.
 
-Landing: **one active `memory.consolidation_suggestion` fact per agent**, whose value is the
-current suggestion set:
+Consequences worth stating:
 
-```json
-{ "suggestions": [ { "action": "archive", "target_refs": ["skl_…"] },
-                   { "action": "promote", "target_refs": ["obs_…", "obs_…", "obs_…"] } ] }
-```
-
-Why a set-valued fact and not seven rows: §1 invariant 4 pins **at most one active row per
-subject+predicate** (partial unique index `ux_facts_active`). Seven active rows for one agent would
-need either a second index change (C9-A's table, out of scope) or a synthetic subject id that
-encodes the action — structure inferred from a payload, which is R3. One row per agent also gives
-the audit page the thing that actually matters: last cycle's suggestion set → this cycle's, with
-who/when on both.
-
-Each dream cycle therefore **supersedes** the previous snapshot (or asserts the first one), which
-is the same lifecycle as any other conclusion; `supersede` keeps the old row, so history is never
-rewritten.
-
-**`knowledge.md` must not receive these seven as prose.** The writer is `writeKnowledgeMd` (single
-physical writer, unchanged); the dream's suggestion stage calls `FactService`, never the memory
-store. Two guards keep that from drifting back:
-
-- the dream prompt says these are emitted as `suggestions` and **must not** be written as prose;
-- a test runs the suggestion stage against a real memory store and asserts the `knowledge.md`
-  bytes are unchanged (a reintroduced prose write turns it red).
-
-The 7 actions are **computed** by a **pure** function
-(`packages/core/src/facts/consolidation-suggestions.ts`): it takes structural inputs (skill
-usage/success, notebook ages vs tier TTL, observation clusters, negative-feedback counts, peer
-themes) and returns suggestions. No clock, no IO — the caller passes `now`. That is what makes
-"all seven have a landing point" a unit test rather than a hope, and it keeps the platform from
-inventing advice: a rule with no signal emits nothing.
-
-#### 10.1 What the platform derives today, and what the model must declare
-
-The pure function's input **type** is wider than what the dream actually supplies. Today the
-production caller (`Agent.recordDreamSuggestions`) passes **exactly one** signal:
-
-| action | derived by the platform at dream time? | signal / where it comes from |
-|---|---|---|
-| `promote` | **yes** | `plan.promote` — the clusters the dream's own consolidation step formed (3+ observations, one theme) |
-| `archive` · `revise` · `merge` · `negative_feedback` | **no** | only the model's `suggestions` declaration |
-| `ttl` | **no** | only the model's `suggestions` declaration |
-| `team_skill` | **no** | only the model's `suggestions` declaration |
-
-So in production, six of the seven land **only when the model declares them** in its `suggestions`
-array; the closed-set parser drops anything that is not one of the seven, and drops an item with no
-`target_refs`. Nothing is derived for them and nothing is written as prose instead.
-
-What the dream prompt shows the model (built in `Agent.dream`): the current memory entries, a
-preview of curated `knowledge.md` sections, and the seven action definitions with their thresholds.
-What it does **not** show: per-skill usage/success counters, notebook tier TTLs, other agents'
-observations. So the model's declarations are bounded by what it can see.
-
-Why the other six are not derived — the signals have no producer today:
-
-- **`archive` / `revise` / `merge`** need per-skill `usage_count` / `success_count` / `name` /
-  `tags` / age. `recordSkillActivation` is wired (`Agent`, skill activation path), but the
-  counters that make a *rate* are not: `recordSkillTaskSuccess` and `recordSkillTaskRejection`
-  have no production caller (`packages/core/src/learning-loop.ts`), so `success_count` stays 0 —
-  a derived `revise` would read a permanent 0/N and fire on every used skill. That is the platform
-  manufacturing advice (R4), worse than emitting nothing.
-- **`ttl`** would be a permanently empty branch: entries past their tier TTL are already removed by
-  `pruneNotebookEntries` (per-tier TTL pass) before the dream reads the notebook, so there is never
-  an expired entry left to report.
-- **`team_skill`** needs a cross-agent view of observations; the core `Agent` has no such source.
-
-The row that says "no" is a contract: any change that starts deriving one of those six must update
-this table in the same commit. And the `negative_feedback` signal likewise needs a real feedback
-producer before it can be derived rather than declared.
+- The agent's judgment is still conservative by prompt (only confident redundancy/outdated items
+  are removed; a merge must preserve every unique detail; promotion needs 3+ observations on one
+  theme; avoid duplicating curated text) — but the *decision* is now recorded as a tool call,
+  so it is auditable per call instead of as one opaque snapshot.
+- **History is not migrated.** Real deployments still hold `memory.consolidation_suggestion` rows
+  (~82 in the reference database). They are left untouched: the row is inert once the predicate
+  leaves the closed set (nothing validates on read), and the audit page falls back to printing the
+  raw predicate id for them. Deleting production history to tidy a schema would be the wrong
+  trade.
 
 ### 11. Read-only audit page `/#/audit/facts`
 
@@ -377,11 +327,13 @@ and it covers five surfaces, all measured in `cut9-runtime-probe-2026-11-19.md` 
 3. `GET /api/facts` answers "facts unavailable" for that deployment (the page then shows the
    disabled state rather than an empty table — an empty table would look like "no data");
 4. `task_submit_review` and reviewer rejection behave exactly as they did before C9-E;
-5. the dream cycle runs, but asserts no suggestion fact (it never writes prose either way).
+5. the dream cycle runs with its seven memory tools (it does not depend on the facts layer at all
+   since 方案 A — §10).
 
 Both `AgentManager.factService` and `TaskService.factService` must read `null` in that state.
 They are two independent injection points (`api-server.ts:2099` / `:2101`); verifying only
-"the tools disappeared" would leave a half-wired instance undetected.
+"the tools disappeared" would leave a half-wired instance undetected. (`Agent` no longer holds a
+facts handle: its only use was the dream's suggestion write, deleted with the mechanism.)
 
 Gate for this document itself:
 

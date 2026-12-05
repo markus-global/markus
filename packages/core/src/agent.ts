@@ -58,15 +58,6 @@ import {
 } from '@markus/shared';
 import { AGENT_MEMORY_RESOURCE_DOMAIN, memoryResourceForPath, memoryResourceLock, type AgentMemoryResource } from './lock-resources.js';
 import { shouldRunDreamCycle, dreamWindowKey } from './memory/dream-trigger.js';
-// 第九刀 C9-E：dream 的七条建议动作落 facts（关闭 DR7）—— 纯派生 + 唯一写者端口。
-import type { FactService } from './facts/fact-service.js';
-import {
-  parseConsolidationSuggestions,
-  deriveConsolidationSuggestions,
-  mergeSuggestions,
-  describeDropped,
-} from './facts/consolidation-suggestions.js';
-import { recordConsolidationSuggestions } from './facts/consolidation-recorder.js';
 import { contextGateRefusal } from './context-gate.js';
 import { shouldPersistRecoveredReply } from './recovered-reply-persist.js';
 import { summarizeForMailbox, displayLabelOf, turnContentOf } from './mailbox-summary.js';
@@ -80,7 +71,7 @@ import { createTokenCounter, type SmartTokenCounter } from './token-counter.js';
 import { GuardrailPipeline } from './guardrails.js';
 import { ToolHookRegistry, generateIdempotencyKey, type ToolHook } from './tool-hooks.js';
 import { heartbeatStateFingerprint } from './heartbeat.js';
-import { TriggerRegistry, type Subscription, type TriggerEvent, type WakeCondition } from './trigger.js';
+import { TriggerRegistry, type SubscribeResult, type Subscription, type SubscriptionPersistence, type TriggerEvent, type WakeCondition } from './trigger.js';
 import { createTriggerTools } from './tools/trigger.js';
 import { AgentClock } from './clock.js';
 import type { LLMRouter } from './llm/router.js';import { stripToolNoise, computeCacheHitRate } from './llm/provider-helpers.js';
@@ -250,6 +241,50 @@ const log = createLogger('agent');
 function dreamPathMode(): 'clock' | 'dual' {
   return process.env['MARKUS_DREAM_PATH'] === 'dual' ? 'dual' : 'clock';
 }
+
+/**
+ * dream 回合的工具白名单 —— **恰好这 7 个 memory 工具，不多不少**。
+ *
+ * dream 的职责是**整理既有记忆**，不是往里写新东西，所以白名单按「读 → 合并 → 删」三段挑：
+ *
+ *  · 读（先看清再动手）：`memory_search`、`memory_list`、`memory_stats` —— 观察缓冲区、
+ *    curated 段、以及注入预算还剩多少，三份都要看；
+ *  · 合并（观察 → curated）：`memory_organize`（把一簇观察合并进一段并归档源观察）、
+ *    `memory_update` / `memory_update_longterm`（自己写/改写 curated 段）；
+ *  · 删（只删确信冗余/过时的）：`memory_delete`。
+ *
+ * 为什么**排除** `memory_save`：dream 的输入是「已有的观察」，它的产出应当只落在 curated
+ * 段或“更少的观察”上。给了 save，一个回合就能既删又加、净增噪声，而且新观察没有经过
+ * 「经历」——那正是观察缓冲区的语义（见 memory_save 的描述）。
+ * 为什么**排除** `memory_curate`：它是 curator 的批量口（跨 knowledge + notebook 的
+ * forget/replace），能力上与 `memory_update` + `memory_organize` 重叠；白名单里留两个能做
+ * 同一件事的工具，只会让模型的行为不可预测（同一个意图两条路径，审计也分不清走了哪条）。
+ *
+ * 这份清单是**授权**，不是建议：`allowedTools` 是权威白名单（`handleMessage` 里既过滤
+ * 关键字选择，也补上“已注册但没被选中”的工具），所以这里少写一个工具，dream 就真的没有它。
+ */
+export const DREAM_MEMORY_TOOLS = [
+  'memory_search',
+  'memory_list',
+  'memory_stats',
+  'memory_organize',
+  'memory_update',
+  'memory_update_longterm',
+  'memory_delete',
+] as const;
+
+/**
+ * dream 回合的工具循环上限。
+ *
+ * 为什么需要它：改成工具驱动后，dream 会真的跑工具循环，而交互回合的默认上限是 200
+ * （`DEFAULT_MAX_TOOL_ITERATIONS`）。dream 是**无人值守的内部回合**，一次记忆整理用不到那个
+ * 量级；不给上限时，一个每轮都要工具的模型能把回合一路跑到 200。
+ *
+ * 这是资源边界，不是替模型决定内容：到顶时回合结束，已经落地的写入保留，下一个 dream 窗口
+ * 接着整理。它与 `ToolLoopDetector` 不重复：探测器管「无进展」（重复 / 乒乓 / 同结果），
+ * 这条管「总量」。
+ */
+export const DREAM_MAX_TOOL_ITERATIONS = 25;
 
 /**
  * 把文件路径归一化为稳定的锁键（供资源域锁使用）。
@@ -590,7 +625,6 @@ export const MAX_SUBMIT_REMINDER_TURNS = 3;
  *  - 必须给出唯一可接受的替代出口（blocked / failed），避免模型用「沉默」收尾。
  */
 /** rest 的默认休息窗口（Owner 2026-11-16 定：8 小时）。 */
-export const DEFAULT_REST_WINDOW_MS = 8 * 3600_000;
 
 
 
@@ -797,6 +831,16 @@ export class Agent {
   }
 
   /**
+   * R9-2：等待的持久化端口（AgentManager 装配时注入）。装上即从库里恢复未到期等待。
+   *
+   * 与 `setWorkUnitPort` 同一装配纪律：未注入 ⇒ 纯内存，行为与 R9-1 完全一致。
+   */
+  setSubscriptionPersistence(port: SubscriptionPersistence | undefined): void {
+    if (!port) return;
+    this.triggers.setPersistence(port);
+  }
+
+  /**
    * C10-C：信任边界端口 —— 自主轴天花板 INPUT 的唯一来源（装配：api-server，
    * 镜像 setWorkUnitPort）。未注入 ⇒ 无天花板（单组织/内嵌部署没有跨组织知识；
    * 权限轴本身照常咬人）。
@@ -814,17 +858,6 @@ export class Agent {
   /** C10-B：地址簿只读端口转发给 mailbox（外部信号路由跟绑定走，D8；装配唯一入口）。 */
   setAddressLookup(lookup: SignalAddressLookup | undefined): void {
     this.mailbox.setAddressLookup(lookup);
-  }
-
-  /**
-   * 第九刀 C9-E：dream 的建议动作要落成 `memory.consolidation_suggestion` 事实，
-   * 而 dream 跑在 Agent 内部（不再绕 mailbox），所以 Agent 需要同一个唯一写者端口。
-   *
-   * 传 `null` 与不调用等价：dream 照跑，但不写建议事实（也不会改回写口语）。
-   */
-  private factService?: FactService | null;
-  setFactService(service: FactService | null): void {
-    this.factService = service;
   }
 
   /**
@@ -1208,8 +1241,12 @@ export class Agent {
    * C8-C: the one place that holds "what am I waiting for". Matching is a pure predicate
    * over events that already exist; expiry is swept by the agent's single clock. No timer
    * per wait, and no second queue.
+   *
+   * R9-2': NOT a field initializer — the registry's owner is `this.id`, which is assigned
+   * in the constructor body; a field initializer would capture `undefined`. Constructed
+   * right after `id` is assigned (see the constructor). One registry = one agent.
    */
-  private readonly triggers = new TriggerRegistry();
+  private readonly triggers!: TriggerRegistry;
   /**
    * C8-C: one patrol at a time. The old "heartbeat folding" inside `Mailbox.enqueue`
    * existed only because the row path let a second tick start right after the first
@@ -1319,6 +1356,9 @@ export class Agent {
   constructor(options: AgentOptions) {
     this.id = options.config.id || genAgentId();
     this.config = { ...options.config, id: this.id };
+    // R9-2': the wait registry belongs to this agent — constructed here, after `id`,
+    // because ownership is a construction fact (see the field's comment).
+    this.triggers = new TriggerRegistry(this.id);
     this.role = options.role;
     this.llmRouter = options.llmRouter;
     this.orgContext = options.orgContext;
@@ -1431,7 +1471,7 @@ export class Agent {
       if (!item?.id || !item.sourceType) return;
       // H4 -- do not let a trigger-generated wake item re-enter the matcher. The wake
       // below is itself a mailbox item, so without this guard a repeating
-      // `mailbox-any` subscription would match its own wake in an unbounded loop.
+      // subscription could match its own wake (the item it just enqueued) in a loop.
       // `once: true` is the default and would self-delete, but depending on a default
       // for loop-freedom is exactly the kind of implicit invariant that breaks later.
       if (item.payload?.extra?.['triggerWake'] === true) return;
@@ -1898,7 +1938,10 @@ export class Agent {
     this._heartbeatUnsub?.();
     this._triggerUnsub?.();
     this._triggerUnsub = undefined;
-    this.clearSubscriptions();
+    // R9-2：stop 是「本进程不再服务」，**不是**「agent 不再等待」。等待已持久化：
+    // 行留到下次 start 恢复；在这里清空曾让 agent 说完「我在等」后永久静默。
+    // 真实取消仍然存在（`clearSubscriptions`），调用点在 agent 本身消失的地方
+    // （`AgentManager.removeAgent`），而不是停止服务的地方。
     // Synchronous notebook persist on shutdown
     if (this.notebookSaveTimer) {
       clearTimeout(this.notebookSaveTimer);
@@ -3472,10 +3515,6 @@ export class Agent {
           const sysScenario = (extra.callbackType !== undefined
             ? asAgentScenario(extra.scenario)
             : undefined) ?? 'heartbeat';
-          // rest 是「声明一个新的等待」：调用 `restOn` 会新增一条订阅。
-          // 所以「这一轮有没有真的 rest」的判据 = 订阅数是否增加 ——
-          // 不用布尔字段，避免并发回合互相污染。
-          const subsBefore = this.triggers.list(this.id).length;
           let reply = await this.handleMessage(
             item.payload.content,
             undefined,
@@ -3490,13 +3529,9 @@ export class Agent {
           // 他趴在桌上就睡着了。旧实现在**持有 worker 和实体锁的情况下**再跑最多 3 轮
           // 模型去催它 rest，把一件本该跨回合的事压进同一个回合：worker 被白占，
           // 而终局与直接兜底完全相同（实测夹具从不 rest，每轮都烧满 3 轮催办）。
-          // 默认窗口只有 8h deadline、不设唤醒条件 —— 早先兜底用 `mailbox-any`，
+          // 默认窗口只有 8h deadline、不设唤醒条件 —— 早先兜底编了个「任意新消息都叫醒」的条件（该形状已从类型里删除），
           // 实测 20/20 唤醒都是"有新消息"且醒来无事可做，那是空转的直接来源。
-          if (isLoopSession(sysSessionId) && this.triggers.list(this.id).length <= subsBefore) {
-            try {
-              this.restOn({ note: '平台兜底：回合未声明等待（默认 8 小时，不因无关消息叫醒）' });
-            } catch { /* 兜底失败也不影响收口 */ }
-          }
+          this.closeOutLoopTurn(sysSessionId);
           if (needsTurnCompletion) reply = this.acceptTurnReply(await this.ensureTurnCompleted(reply, sysSessionId), item);
           resolveResponse(reply);
           return reply;
@@ -9012,7 +9047,7 @@ export class Agent {
    * The wake is a real mailbox signal, not an event: it rides the attention loop like every
    * other item, so the turn has a stated reason and the agent keeps ONE normal path. The
    * item carries `extra.triggerWake`, which the matcher skips — an expiry wake can never
-   * satisfy another `mailbox-any` wait and wake the agent in a loop.
+   * satisfy another wait and wake the agent in a loop.
    *
    * The text deliberately tells the agent what to do next: look again, then rest again if
    * there is still nothing. Expiring is not "nothing left to wait for" — it is "look, then
@@ -9046,9 +9081,7 @@ export class Agent {
   /** What a wait was waiting for, in words — `null` condition means the deadline is the wake. */
   private describeWakeCondition(sub: Subscription): string {
     if (!sub.wakeOn) return 'no wake condition (deadline only)';
-    return sub.wakeOn.kind === 'mailbox-type'
-      ? `waiting for a \`${sub.wakeOn.sourceType}\` item`
-      : 'waiting for any new item';
+    return `waiting for a \`${sub.wakeOn.sourceType}\` item`;
   }
 
   /**
@@ -9061,14 +9094,18 @@ export class Agent {
    * so it does not have to infer it from whatever item happened to arrive.
    *
    * The enqueued item carries `extra.triggerWake`, which the matcher skips, so a
-   * repeating `mailbox-any` subscription cannot match its own wake. The loop is
+   * repeating subscription cannot match its own wake. The loop is
    * broken structurally rather than by relying on `once` defaulting to true.
    */
   private wakeForTriggerMatch(
     sub: Subscription,
     item: { id?: string; sourceType?: string },
   ): void {
-    if (!sub.wakeOn) return;   // 无条件的等待只会到期，不会命中
+    // 无条件的等待只会**命中**不到，不会“到期不到”：这是 match 语义（“有没有可匹配的
+    // 条件”），不是 expiry 语义（“是否已到期”）。**不要把这一行抄到到期路径** —— 抄过去
+    // 会让无条件的等待到期后不投任何消息，agent 从此静默（#516 的真实缺陷，见
+    // `wakeForTriggerExpiry` 的注释）。
+    if (!sub.wakeOn) return;
     // 【这里曾经还有一行 `const condition = ...`：H4 之后命中不再写队列消息，它就没有
     // 读者了。删掉它是因为「复制粘贴」正是本次缺陷的来源 —— 原来那一行
     // `if (!sub.wakeOn) return` 就是从这里被抄到到期路径上的。】
@@ -9098,7 +9135,7 @@ export class Agent {
    * agent's bus. Nothing polls, and no timer is created per wait — expiry is swept by the
    * `trigger-expiry` clock source.
    */
-  restOn(input: { wakeOn?: WakeCondition; note?: string; timeoutMs?: number }): Subscription {
+  restOn(input: { wakeOn?: WakeCondition; note?: string; timeoutMs?: number }): SubscribeResult {
     // Dream is a **pre-sleep** act: consolidate what happened, then park.
     // 但「睡前只看日窗口」不够——记忆预算快爆时要优先整理，而不是抽签等下一个窗口。
     // 这就是「主动」的具体含义：自己发现预算压力并处置，而不是等定时器。
@@ -9114,15 +9151,32 @@ export class Agent {
       // 读不到健康度不影响睡眠：退回普通 dream tick。
       void this.runDreamTick();
     }
-    const sub = this.triggers.subscribe({
-      agentId: this.id,
+    // The registry owns the window (8h default) and clamps an unusable lifetime to it —
+    // `rest` must never fail, or the agent ends its turn with no wait at all.
+    const { subscription: sub, superseded, clamped } = this.triggers.subscribe({
       wakeOn: input.wakeOn,
       note: input.note,
-      // `heartbeatIntervalMs` is the default rest window (M5): the old periodic patrol
-      // cadence becomes how long the agent is willing to stay parked before looking again.
-      // Owner 2026-11-16：rest 默认睡 **8 小时**（不再跟 heartbeatIntervalMs）。
-      timeoutMs: input.timeoutMs ?? DEFAULT_REST_WINDOW_MS,
+      timeoutMs: input.timeoutMs,
     });
+    if (clamped) {
+      log.warn('rest lifetime was unusable — clamped to a window that can end', {
+        agentId: this.id,
+        subscriptionId: sub.id,
+        requested: clamped.requested,
+        appliedMs: clamped.appliedMs,
+        reason: clamped.reason,
+      });
+    }
+    // R9-1: one wait per agent — a new declaration supersedes the previous one. Logged so
+    // a replaced wait is never invisible (the rest storm used to leave five live waits).
+    if (superseded.length > 0) {
+      log.info('rest superseded the previous wait (one wait per agent)', {
+        agentId: this.id,
+        subscriptionId: sub.id,
+        supersededIds: superseded.map(s => s.id),
+        supersededNotes: superseded.map(s => s.note ?? null),
+      });
+    }
     log.info('Agent is resting on a condition', {
       agentId: this.id,
       subscriptionId: sub.id,
@@ -9130,7 +9184,26 @@ export class Agent {
       expiresAt: sub.expiresAt,
       note: sub.note,
     });
-    return sub;
+    return { subscription: sub, superseded, clamped };
+  }
+
+  /**
+   * Loop 回合的收口规则：回合结束后这个 agent 必须有一条等待，否则它静默了。
+   *
+   * 兜底只补「一条都没有」这一种情况，**绝不覆盖已有等待**。这里有两个不同的事实：
+   * 「当前有没有等待」和「这一回合有没有声明」。旧判据用「订阅数是否增加」去代理后者，
+   * 而一个 agent 只保留一条等待（R9-1 supersede），声明不会让数量变大——于是回合开始时
+   * 若已有等待，即使这一回合正确调用了 `rest`，旧判据仍然成立，并把它刚声明的唤醒条件
+   * 覆盖成 8 小时死等（实测：dream 回合输出纯 JSON、无法声明等待，它的兜底覆盖了上一回合
+   * 显式声明的唤醒条件）。已有等待本身已经满足「不会静默」；它的唤醒条件是 agent 的
+   * 意图，平台不改。
+   */
+  private closeOutLoopTurn(sysSessionId: string): void {
+    if (!isLoopSession(sysSessionId)) return;
+    if (this.triggers.list(this.id).length > 0) return;
+    try {
+      this.restOn({ note: '平台兜底：回合未声明等待（默认 8 小时，不因无关消息叫醒）' });
+    } catch { /* 兜底失败也不影响收口 */ }
   }
 
   /** Live subscriptions of this agent (read-only view for status surfaces / tests). */
@@ -9138,7 +9211,12 @@ export class Agent {
     return this.triggers.list(this.id);
   }
 
-  /** Drop every subscription — used on stop so a restarted agent starts from a clean slate. */
+  /**
+   * Drop every wait of this agent — the **explicit cancellation** API (agent removed).
+   *
+   * R9-2: not called on `stop()` any more. Stopping a process must not revoke the promise
+   * represented by a durable wait; the row survives and the next start restores it.
+   */
   clearSubscriptions(): number {
     return this.triggers.clearAgent(this.id);
   }
@@ -11302,8 +11380,25 @@ export class Agent {
   }
 
   /**
-   * "Dream" cycle: send memory entries to the LLM to identify duplicates,
-   * outdated items, and merge opportunities. Apply changes programmatically.
+   * "Dream" cycle: hand the observation buffer to the LLM and let it consolidate **with the
+   * memory tools themselves** — 白名单见 {@link DREAM_MEMORY_TOOLS}。
+   *
+   * 为什么是工具，而不是「吐一段 JSON，平台再解析」：旧写法把这个回合的工具全剥夺
+   * （`allowedTools: new Set()`），于是结构只能靠**载荷**携带 —— 模型必须回一段
+   * 「Respond with ONLY a JSON object」，平台再用 `response.match(/\{[\s\S]*\}/)` + `JSON.parse`
+   * 抠回来。那条通道两头都脆：
+   *  · 贪婪正则撞上模型在解释文字里夹的一个花括号 → `JSON.parse` 抛错 → 整轮作废，只留一条
+   *    warn（一次 dream 静默丢失，而 dream 的窗口键随后照记，等于这次整理没发生）；
+   *  · 反过来，模型在散文里写出一段**合法** JSON → 平台照着它删记忆/写 curated 段。删除的
+   *    授权来自一次正则命中的巧合，而不是一次经过校验的工具调用（R4：平台不替 Agent 决定
+   *    记忆该长什么样，更不该从散文中猜测）。
+   *
+   * 工具通道本来就在，且覆盖全部三种能力：删观察 `memory_delete`、合并进 curated 段
+   * `memory_organize`、写 curated 段 `memory_update` / `memory_update_longterm`。所以这次是
+   * 删掉一条载荷通道，不是删能力：模型想改记忆只能调用工具，每次调用都走同一套参数校验与
+   * 写入路径，回合结束后留下的是工具审计记录，而不是一条被正则捞出来的对象。
+   *
+   * 保留的：触发/信号量/window-key 由调用方（`consolidateMemory`）负责；这里只做「一次回合」。
    */
   private async dreamConsolidateMemory(entries: MemoryEntry[], windowKey = ''): Promise<void> {
     const MAX_ENTRIES_FOR_LLM = 500;
@@ -11317,6 +11412,7 @@ export class Agent {
 
     log.info('Dream cycle starting', {
       agentId: this.id,
+      windowKey,
       totalEntries: entries.length,
       batchSize: batch.length,
       truncated,
@@ -11328,57 +11424,31 @@ export class Agent {
     const prompt = [
       '[MEMORY CONSOLIDATION — Dream Cycle]',
       '',
-      `You have ${batch.length} observation entries from knowledge.md ## _observations${truncated ? ` (showing most recent ${MAX_ENTRIES_FOR_LLM} of ${entries.length} total)` : ''}. Review them and:`,
+      `You have ${batch.length} observation entries from knowledge.md ## _observations${truncated ? ` (showing most recent ${MAX_ENTRIES_FOR_LLM} of ${entries.length} total)` : ''}.`,
       '',
-      '**Phase 1 — Clean up observations:**',
-      '1. **Duplicates**: entries saying essentially the same thing → remove',
-      '2. **Outdated**: entries superseded by newer information → remove',
-      '3. **Merge candidates**: multiple entries about the same topic → combine into one',
+      'Consolidate them **by calling the memory tools you have in this turn** — those calls are the only way your decisions take effect. Your text output is not a plan anyone executes: plain prose, and any JSON you write inside it, changes nothing.',
       '',
-      '**Phase 2 — Promote recurring patterns to curated knowledge.md sections:**',
-      '4. **Pattern promotion**: If 3+ observations share a common theme (e.g., same type of mistake, same tool approach),',
-      '   synthesize them into a consolidated insight and mark the source entries for removal.',
-      '   Use the `section` field to specify which curated knowledge.md section the promoted content belongs to.',
-      '   The agent organizes their own sections — use whatever section name fits the content.',
-      '   Promoted content becomes persistent long-term knowledge above ## _observations.',
+      '**What to look for:**',
+      '1. **Duplicates**: entries saying essentially the same thing.',
+      '2. **Outdated**: entries superseded by newer information.',
+      '3. **Merge candidates**: several entries about the same topic that belong in one place.',
+      '4. **Recurring patterns**: 3+ observations sharing a common theme (same kind of mistake, same tool approach, same lesson).',
+      '',
+      '**How to act (each one is a tool call, by entry id):**',
+      '- `memory_search` / `memory_list` / `memory_stats` — look before you cut: what is actually in the buffer, what the curated sections already say, and how close the injected payload is to its ceiling.',
+      '- `memory_delete` — remove observations you are confident are redundant or outdated: `{ ids: ["...", "..."] }`.',
+      '- `memory_organize` — merge a cluster of observations into one curated section in a single call: `{ ids: [...], target_section: "procedures" }` (or `{ query, target_section }`). The merged text lands in the section and the source observations are archived out of the buffer.',
+      '- `memory_update` / `memory_update_longterm` — write or reword the synthesized insight into a curated section yourself; `memory_update` with `mode: "forget"` drops a section that is no longer true.',
+      '',
+      '**Rules:**',
+      '- Be conservative. Only remove entries you are confident are redundant or outdated.',
+      '- When merging, preserve all unique information from the originals — a merge that silently drops a unique detail is worse than leaving two entries.',
+      '- Promote only when 3+ entries point to the same pattern.',
+      '- Section names are YOUR own knowledge.md section names (agent-organized, not fixed).',
+      '- Avoid duplicating what the curated knowledge below already says; extend it instead.',
+      '- If nothing needs consolidation, call no tool and reply with one short line saying so.',
       '',
       knowledgePreview ? `## Existing Curated Knowledge (for reference — avoid duplicating)\n${knowledgePreview}\n` : '',
-      '',
-      'Respond with ONLY a JSON object (no markdown fences):',
-      '{',
-      '  "remove": ["id1", "id2"],',
-      '  "merge": [',
-      '    { "removeIds": ["id3", "id4"], "mergedContent": "combined text", "tags": ["insight"] }',
-      '  ],',
-      '  "promote": [',
-      '    { "sourceIds": ["id5", "id6", "id7"], "section": "procedures", "content": "synthesized insight" }',
-      '  ],',
-      '  "suggestions": [',
-      '    { "action": "archive", "target_refs": ["skill_or_observation_id"] }',
-      '  ]',
-      '}',
-      '',
-      'Rules:',
-      '- Be conservative. Only remove entries you are confident are redundant or outdated.',
-      '- When merging, preserve all unique information from the originals.',
-      '- Promote only when 3+ entries point to the same pattern.',
-      '- The `section` field uses the agent\'s own knowledge.md section names (agent-organized, not fixed).',
-      '- If nothing needs consolidation, return { "remove": [], "merge": [], "promote": [] }',
-      '',
-      '**Phase 3 — Suggestion actions (structured, NOT prose):**',
-      'Add a `suggestions` array with the advisory actions below. Each item is',
-      '`{ "action": "<one of the seven>", "target_refs": ["<ids>"] }`. Emit an item ONLY when the',
-      'entries above actually support it, and never invent a target id. These become',
-      '`memory.consolidation_suggestion` facts — do NOT write them into knowledge.md, a notebook, or prose.',
-      '  1. archive — a skill with no usage and age > 30 days',
-      '  2. revise — a skill whose success/usage rate < 0.5 (usage >= 3)',
-      '  3. merge — duplicate skill names or colliding tags',
-      '  4. ttl — notebook entries past their tier TTL',
-      '  5. promote — 3+ observations sharing one theme',
-      '  6. negative_feedback — >= 3 negative feedback on a skill (needs a revision task)',
-      '  7. team_skill — >= 3 agents independently recorded the same theme',
-      'Return "suggestions": [] when none apply. An eighth action is not allowed.',
-      '',
       '## Current Memory Entries',
       '',
       entryList,
@@ -11396,209 +11466,23 @@ export class Agent {
       const response = await this.handleMessage(prompt, undefined, undefined, {
         sessionId: `sys_${this.id}_${Date.now()}`,
         scenario: 'memory_consolidation',
-        allowedTools: new Set<string>(),
+        // 白名单而不是空集：整理靠工具调用落地（见本方法头部的说明）。
+        allowedTools: new Set(DREAM_MEMORY_TOOLS),
+        // 无人值守回合的总量上限（见 DREAM_MAX_TOOL_ITERATIONS）。
+        maxToolIterations: DREAM_MAX_TOOL_ITERATIONS,
       });
 
-      const jsonMatch = response.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) {
-        log.debug('Dream cycle: no valid JSON in response, skipping');
-        return;
-      }
-
-      const rawPlan = JSON.parse(jsonMatch[0]) as {
-        remove?: string[];
-        merge?: Array<{ removeIds: string[]; mergedContent: string; tags?: string[] }>;
-        promote?: Array<{ sourceIds: string[]; section: string; content: string }>;
-        suggestions?: unknown;
-      };
-
-      // Guardrails: cap operations and validate IDs
-      const MAX_REMOVE_PER_CYCLE = 50;
-      const MAX_MERGE_PER_CYCLE = 20;
-      const entryIds = new Set(batch.map(e => e.id));
-
-      const plan = {
-        remove: (rawPlan.remove ?? []).filter(id => entryIds.has(id)).slice(0, MAX_REMOVE_PER_CYCLE),
-        merge: (rawPlan.merge ?? []).filter(m =>
-          m.removeIds.every(id => entryIds.has(id)) && m.mergedContent?.length > 0
-        ).slice(0, MAX_MERGE_PER_CYCLE),
-        promote: (rawPlan.promote ?? []).filter(p =>
-          p.sourceIds.every(id => entryIds.has(id)) && p.content?.length > 0 && p.section?.length > 0
-        ).slice(0, MAX_MERGE_PER_CYCLE),
-      };
-
-      if ((rawPlan.remove?.length ?? 0) > MAX_REMOVE_PER_CYCLE) {
-        log.warn('Dream cycle: remove list truncated', {
-          requested: rawPlan.remove!.length, cap: MAX_REMOVE_PER_CYCLE,
-        });
-      }
-
-      // Audit log: full plan before application
-      log.info('Dream cycle plan (audited)', {
+      // 审计：这一轮**实际**改了什么，由工具的写入结果决定，日志只读事实（不解析文本）。
+      log.info('Dream cycle completed', {
         agentId: this.id,
-        toRemove: plan.remove.length,
-        toMerge: plan.merge.length,
-        toPromote: plan.promote.length,
-        removeIds: plan.remove,
-        mergeGroups: plan.merge.map(g => ({ removeIds: g.removeIds, contentPreview: g.mergedContent.slice(0, 80) })),
-        promoteGroups: plan.promote.map(p => ({ sourceIds: p.sourceIds, section: p.section, contentPreview: p.content.slice(0, 80) })),
+        windowKey,
+        entriesBefore: entries.length,
+        entriesAfter: this.memory.getEntries().length,
+        // 纯文本回复不做任何解析：它不携带结构（这正是本回合改成工具驱动的原因）。
+        replyPreview: response.slice(0, 200),
       });
-
-      let removedCount = 0;
-      let mergedCount = 0;
-      let promotedCount = 0;
-
-      if (plan.remove.length > 0) {
-        removedCount = this.memory.removeEntries(plan.remove);
-        if (this.semanticSearch?.isEnabled()) {
-          for (const id of plan.remove) {
-            this.semanticSearch.deleteMemory(id).catch(() => {});
-          }
-        }
-      }
-
-      if (plan.merge?.length) {
-        for (const group of plan.merge) {
-          if (!group.removeIds?.length || !group.mergedContent) continue;
-          const newEntry = {
-            id: `merged_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            timestamp: new Date().toISOString(),
-            type: 'note' as const,
-            content: group.mergedContent,
-            metadata: { tags: group.tags ?? ['consolidated'], dreamCycle: true },
-          };
-          this.memory.replaceEntries(group.removeIds, newEntry);
-          if (this.semanticSearch?.isEnabled()) {
-            for (const id of group.removeIds) {
-              this.semanticSearch.deleteMemory(id).catch(() => {});
-            }
-            this.semanticSearch.indexMemory(newEntry, this.id).catch(() => {});
-          }
-          mergedCount++;
-        }
-      }
-
-      // Phase 2: Promote recurring patterns to knowledge.md and prune source entries
-      if (plan.promote?.length) {
-        for (const promo of plan.promote) {
-          if (!promo.sourceIds?.length || !promo.content || !promo.section) continue;
-          const section = promo.section.toLowerCase().replace(/[^a-z0-9-]/g, '-');
-          const existing = this.memory.getLongTermSection(section);
-          const merged = existing ? `${existing}\n${promo.content}` : promo.content;
-          this.memory.addLongTermMemory(section, merged);
-
-          // Remove source entries from intake buffer
-          const removed = this.memory.removeEntries(promo.sourceIds);
-          if (this.semanticSearch?.isEnabled()) {
-            for (const id of promo.sourceIds) {
-              this.semanticSearch.deleteMemory(id).catch(() => {});
-            }
-          }
-          promotedCount++;
-          log.debug('Dream cycle: promoted pattern to knowledge.md', {
-            section, sourceCount: promo.sourceIds.length, removed,
-            contentPreview: promo.content.slice(0, 100),
-          });
-        }
-      }
-
-      if (removedCount > 0 || mergedCount > 0 || promotedCount > 0) {
-        log.info('Dream cycle completed', {
-          agentId: this.id,
-          entriesBefore: entries.length,
-          removed: removedCount,
-          merged: mergedCount,
-          promoted: promotedCount,
-          entriesAfter: this.memory.getEntries().length,
-        });
-      } else {
-        log.debug('Dream cycle: no changes needed', { agentId: this.id });
-      }
-
-      // 第九刀 C9-E（关闭 DR7）：七条建议动作落结构。
-      //
-      // 两源合并：模型自己声明的 `suggestions`（闭集校验，非法动作/空目标**丢弃并留下日志**，
-      // 不静默改写成邻近动作）+ 代码从 promete 分组派生的 `promote`（>=3 条观察同一主题）。
-      // 两者都是「建议」，所以它们**不写 knowledge.md** —— 只落一条
-      // `memory.consolidation_suggestion` 事实（每 agent 一个当前快照，下次 dream supersede）。
-      // 没有 FactService（未接线）时跳过写事实，但也**不**退回写口语。
-      this.recordDreamSuggestions(plan, rawPlan.suggestions, windowKey);
     } catch (error) {
       log.warn('Dream cycle failed', { agentId: this.id, error: String(error) });
-    }
-  }
-
-  /**
-   * dream 的建议动作 → `memory.consolidation_suggestion` 事实（C9-E）。
-   *
-   * 为什么要单独一个方法而不是塞在两行之间：它必须是**纯策略 + 一个唯一写者**的组合，
-   * 而策略本身已经在 `consolidation-suggestions.ts` 里（纯函数、逐条可测）；这里只做
-   * “从本轮 plan 收集结构信号 → 写一条事实”。任何写 knowledge.md 的代码都不得出现在这里。
-   */
-  private recordDreamSuggestions(
-    plan: { promote?: Array<{ sourceIds: string[]; section: string; content: string }> },
-    declared: unknown,
-    windowKey: string,
-  ): void {
-    const facts = this.factService;
-    try {
-      const parsed = parseConsolidationSuggestions(declared);
-      if (parsed.dropped.length > 0) {
-        log.info('Dream cycle: suggestion items dropped', {
-          agentId: this.id,
-          dropped: parsed.dropped.length,
-          detail: describeDropped(parsed.dropped),
-        });
-      }
-
-      // **今天平台派生的只有 promote 一条**：只看「同主题 >=3 条观察」。
-      // 其余 6 条（archive / revise / merge / ttl / negative_feedback / team_skill）**没有**派生源，
-      // 只有模型自己在 `suggestions` 里声明时才落结构 —— 别在这里加「顺手猜一条」的规则：
-      //   · archive/revise/merge 需要每技能的 usage/success/name/tags/age，而 `learning-loop.ts`
-      //     里只有 `recordSkillActivation` 接了生产调用（agent.ts 技能激活路径），
-      //     `recordSkillTaskSuccess`/`recordSkillTaskRejection` 无生产调用者 ⇒ success_count 恒 0，
-      //     派生 revise 会对每个用过的技能误报（平台替 Agent 编建议 = R4）。
-      //   · ttl 是**永远的**空分支：过期条目在这之前已被 `pruneNotebookEntries` 按 tier TTL 删掉。
-      //   · team_skill 需要跨 agent 的观察视图，core `Agent` 没有这个源。
-      // 对应的确定事实写在 `docs/architecture/facts.md §10`（那张表就是契约）。
-      const clusters = (plan.promote ?? [])
-        .filter(p => Array.isArray(p.sourceIds) && p.sourceIds.length > 0)
-        .map(p => ({ theme: p.section, observationIds: p.sourceIds }));
-      const derived = deriveConsolidationSuggestions({ observationClusters: clusters });
-
-      const merged = mergeSuggestions(derived, parsed.suggestions);
-      if (merged.length === 0) return;
-
-      if (!facts) {
-        log.info('Dream cycle: suggestions not recorded (facts layer not wired)', {
-          agentId: this.id, count: merged.length,
-        });
-        return;
-      }
-
-      const res = recordConsolidationSuggestions({
-        facts,
-        agentId: this.id,
-        suggestions: merged,
-        // dream 跑在时钟源上，没有回合 WU（C8-C：它不再是 mailbox item）。
-        // 身份用**本窗口的 dream 运行标识**：稳定、可反查、重复周期会 supersede 而不是叠加。
-        workUnitRef: `dream:${this.id}:${windowKey || 'adhoc'}`,
-        sourceRefs: merged.flatMap(s => s.target_refs),
-      });
-
-      if (res.status === 'rejected') {
-        log.warn('Dream cycle: suggestion fact rejected', {
-          agentId: this.id, code: res.code, message: res.message,
-        });
-      } else {
-        log.info('Dream cycle: suggestions recorded as fact', {
-          agentId: this.id, status: res.status, count: res.count, factId: res.factId,
-          actions: merged.map(s => s.action),
-        });
-      }
-    } catch (error) {
-      // 建议落结构失败不得使整个 dream 失败：记忆整理本身已经完成。但必须留痕。
-      log.warn('Dream cycle: recording suggestions failed', { agentId: this.id, error: String(error) });
     }
   }
 }

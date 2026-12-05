@@ -63,6 +63,8 @@ export {
   SqliteWorkflowRunRepo,
   SqliteWorkflowScheduleRepo,
   SqlitePendingCallbackRepo,
+  SqliteSubscriptionRepo,
+  type AgentSubscriptionRow,
   migrateToExecutionStreamLogs,
   type SqliteExternalAgentRegistration,
   type ActivityRecord,

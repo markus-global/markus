@@ -112,7 +112,7 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     const agent = createAgent();
     await agent.start();
 
-    const sub = agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1 });
+    const { subscription: sub } = agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 1 });
     await sleep(10); // let it expire (real clock, 1ms TTL)
 
     const before = agent.getMailbox().depth;
@@ -139,7 +139,7 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     const agent = createAgent();
     await agent.start();
 
-    agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 3_600_000 });
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 3_600_000 });
     const before = agent.getMailbox().depth;
     clockOf(agent).tick(Date.now() + 60_000);
 
@@ -166,7 +166,7 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     const agent = createAgent();
     await agent.start();
 
-    const sub = agent.restOn({ note: 'no condition, deadline only', timeoutMs: 1 });
+    const { subscription: sub } = agent.restOn({ note: 'no condition, deadline only', timeoutMs: 1 });
     await sleep(10);
 
     clockOf(agent).tick(Date.now() + 10 * 60_000);
@@ -186,11 +186,10 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     // Register the exact shape the fallback registers, backdated so the 8h window has
     // already elapsed — real time cannot be advanced in a unit test, the deadline can.
     const triggers = (agent as unknown as {
-      triggers: { subscribe(i: Record<string, unknown>): { id: string } };
+      triggers: { subscribe(i: Record<string, unknown>): { subscription: { id: string } } };
     }).triggers;
     const note = '平台兜底：回合未声明等待（默认 8 小时，不因无关消息叫醒）';
-    const sub = triggers.subscribe({
-      agentId: agent.id,
+    const { subscription: sub } = triggers.subscribe({
       note,
       now: Date.now() - 9 * 3_600_000,
       timeoutMs: 8 * 3_600_000,
@@ -217,7 +216,8 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     expect(out.subscriptionId).toBeTruthy();
     // No condition declared — the schema must not force a fake one (agents used to write
     // `mailbox-any` just to satisfy `required: ['wakeOn']`, which then woke them for
-    // irrelevant traffic: 20/20 empty wakes in the loop fallback).
+    // irrelevant traffic: 20/20 empty wakes in the loop fallback). That variant no longer
+    // exists; the deadline-only shape above is the only "no condition" form.
     expect(out.wakeOn).toBeUndefined();
 
     await sleep(10);
@@ -230,7 +230,7 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     const agent = createAgent();
     await agent.start();
 
-    agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1 });
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 1 });
     await sleep(10);
 
     const clock = clockOf(agent);

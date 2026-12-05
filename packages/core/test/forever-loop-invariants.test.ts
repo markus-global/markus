@@ -98,7 +98,7 @@ describe('single clock — AgentClock is the only periodic driver (M6)', () => {
     // adds zero timers (the old heartbeat/`wakeup-sweep` shape).
     const timersAfterStart = setIntervalSpy.mock.calls.length;
     for (let i = 0; i < 5; i += 1) {
-      agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 3_600_000 });
+      agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 3_600_000 });
     }
     expect(setIntervalSpy.mock.calls.length).toBe(timersAfterStart);
     await agent.stop();
@@ -127,7 +127,7 @@ describe('dream has exactly one producer (M5)', () => {
     const agent = createAgent();
     const dreamSpy = vi.spyOn(agent as unknown as { consolidateMemory: () => Promise<unknown> }, 'consolidateMemory');
 
-    agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1 });
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 1 });
     await flush();
     // A call count, not a symbol check: rest must be the ONE producer.
     expect(dreamSpy).toHaveBeenCalledTimes(1);
@@ -158,9 +158,9 @@ describe('dream has exactly one producer (M5)', () => {
     );
     vi.spyOn(mem, 'getMemoryHealth').mockReturnValue({ observationPercent: 99 });
 
-    agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 3_600_000 });
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 3_600_000 });
     await new Promise(r => setTimeout(r, 50));
-    agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 3_600_000 });
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 3_600_000 });
     await new Promise(r => setTimeout(r, 50));
 
     expect(runSpy.mock.calls.length).toBeLessThanOrEqual(1);
@@ -172,7 +172,7 @@ describe('an expiry wake is a turn the agent can rest from again (B2)', () => {
   it('the wake item is an LLM turn and its text tells the agent to rest again', async () => {
     const agent = createAgent();
     await agent.start();
-    agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1 });
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 1 });
     await new Promise(r => setTimeout(r, 10));
     clockOf(agent).tick(Date.now() + 10 * 60_000);
 

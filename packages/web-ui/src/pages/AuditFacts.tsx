@@ -65,7 +65,6 @@ const KNOWN_PREDICATES = [
   'requirement.acceptance_met',
   'work.defect_class',
   'agent.capability_claim',
-  'memory.consolidation_suggestion',
 ] as const;
 
 type RangePreset = 'all' | '24h' | '7d' | '30d' | 'custom';

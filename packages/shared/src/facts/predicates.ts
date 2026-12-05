@@ -139,62 +139,6 @@ const validateCapabilityClaim = objectWith(
   obj => nonEmptyString(obj['capability'], '/capability') ?? stringArray(obj['evidence_refs'], '/evidence_refs', 0),
 );
 
-/**
- * The **seven** dream-cycle suggestion actions (C9-E, closes DR7).
- *
- * Closed on purpose and in code: `learning-loop.md §5` lists exactly these seven,
- * and DR7's failure mode was advice that nobody could count. An eighth action is a
- * schema violation; a missing one is a failing test (`consolidation-suggestions.test.ts`).
- * Order is the documentation order from `learning-loop.md §5`, not a priority order.
- */
-export const CONSOLIDATION_ACTIONS = [
-  'archive',
-  'revise',
-  'merge',
-  'ttl',
-  'promote',
-  'negative_feedback',
-  'team_skill',
-] as const;
-
-export type ConsolidationAction = (typeof CONSOLIDATION_ACTIONS)[number];
-
-export function isConsolidationAction(value: unknown): value is ConsolidationAction {
-  return typeof value === 'string' && (CONSOLIDATION_ACTIONS as readonly string[]).includes(value);
-}
-
-/** Per-dream-cycle cap. One active snapshot per agent, so this bounds the value, not rows. */
-export const MAX_SUGGESTIONS_PER_CYCLE = 20;
-
-const validateConsolidationSuggestion = (value: unknown): FactValueValidation => {
-  const shape = requireObject(value, ['suggestions']);
-  if (!shape.ok) return shape;
-  const list = (value as Record<string, unknown>)['suggestions'];
-  if (!Array.isArray(list)) return fail('/suggestions', 'must be an array of suggestions');
-  if (list.length === 0) return fail('/suggestions', 'needs at least one suggestion');
-  if (list.length > MAX_SUGGESTIONS_PER_CYCLE) {
-    return fail('/suggestions', `at most ${MAX_SUGGESTIONS_PER_CYCLE} suggestions per cycle`);
-  }
-  for (let i = 0; i < list.length; i += 1) {
-    const item = list[i];
-    if (!isPlainObject(item)) return fail(`/suggestions/${i}`, 'must be an object');
-    const extra = Object.keys(item).filter(k => !['action', 'target_refs'].includes(k));
-    if (extra.length > 0) {
-      return fail(`/suggestions/${i}/${extra[0]}`, `unknown field "${extra[0]}"`);
-    }
-    const action = item['action'];
-    if (typeof action !== 'string' || !isConsolidationAction(action)) {
-      return fail(
-        `/suggestions/${i}/action`,
-        `must be one of the seven consolidation actions: ${CONSOLIDATION_ACTIONS.join(' | ')}`,
-      );
-    }
-    const refs = stringArray(item['target_refs'], `/suggestions/${i}/target_refs`, 1);
-    if (refs) return { ok: false, issue: refs };
-  }
-  return ok();
-};
-
 // ─── the closed set ──────────────────────────────────────────────────────────
 
 const ALL_SUBJECTS: readonly FactSubjectKind[] = [
@@ -240,13 +184,6 @@ export const FACT_PREDICATES: readonly FactPredicateSpec[] = [
     summary: 'A capability the agent claims, with the evidence for it.',
     assertor: 'any',
     validate: validateCapabilityClaim,
-  },
-  {
-    predicate: 'memory.consolidation_suggestion',
-    subjectKinds: ['agent', 'task'],
-    summary: 'A dream-cycle consolidation suggestion (closes DR7).',
-    assertor: 'any',
-    validate: validateConsolidationSuggestion,
   },
 ];
 /** The names, in dictionary order — the one list gates and prompts read. */
