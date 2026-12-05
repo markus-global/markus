@@ -3491,10 +3491,6 @@ export class Agent {
           const sysScenario = (extra.callbackType !== undefined
             ? asAgentScenario(extra.scenario)
             : undefined) ?? 'heartbeat';
-          // rest 是「声明一个新的等待」：调用 `restOn` 会新增一条订阅。
-          // 所以「这一轮有没有真的 rest」的判据 = 订阅数是否增加 ——
-          // 不用布尔字段，避免并发回合互相污染。
-          const subsBefore = this.triggers.list(this.id).length;
           let reply = await this.handleMessage(
             item.payload.content,
             undefined,
@@ -3511,11 +3507,7 @@ export class Agent {
           // 而终局与直接兜底完全相同（实测夹具从不 rest，每轮都烧满 3 轮催办）。
           // 默认窗口只有 8h deadline、不设唤醒条件 —— 早先兜底用 `mailbox-any`，
           // 实测 20/20 唤醒都是"有新消息"且醒来无事可做，那是空转的直接来源。
-          if (isLoopSession(sysSessionId) && this.triggers.list(this.id).length <= subsBefore) {
-            try {
-              this.restOn({ note: '平台兜底：回合未声明等待（默认 8 小时，不因无关消息叫醒）' });
-            } catch { /* 兜底失败也不影响收口 */ }
-          }
+          this.closeOutLoopTurn(sysSessionId);
           if (needsTurnCompletion) reply = this.acceptTurnReply(await this.ensureTurnCompleted(reply, sysSessionId), item);
           resolveResponse(reply);
           return reply;
@@ -9171,6 +9163,25 @@ export class Agent {
       note: sub.note,
     });
     return { subscription: sub, superseded, clamped };
+  }
+
+  /**
+   * Loop 回合的收口规则：回合结束后这个 agent 必须有一条等待，否则它静默了。
+   *
+   * 兜底只补「一条都没有」这一种情况，**绝不覆盖已有等待**。这里有两个不同的事实：
+   * 「当前有没有等待」和「这一回合有没有声明」。旧判据用「订阅数是否增加」去代理后者，
+   * 而一个 agent 只保留一条等待（R9-1 supersede），声明不会让数量变大——于是回合开始时
+   * 若已有等待，即使这一回合正确调用了 `rest`，旧判据仍然成立，并把它刚声明的唤醒条件
+   * 覆盖成 8 小时死等（实测：dream 回合输出纯 JSON、无法声明等待，它的兜底覆盖了上一回合
+   * 显式声明的 mailbox-any）。已有等待本身已经满足「不会静默」；它的唤醒条件是 agent 的
+   * 意图，平台不改。
+   */
+  private closeOutLoopTurn(sysSessionId: string): void {
+    if (!isLoopSession(sysSessionId)) return;
+    if (this.triggers.list(this.id).length > 0) return;
+    try {
+      this.restOn({ note: '平台兜底：回合未声明等待（默认 8 小时，不因无关消息叫醒）' });
+    } catch { /* 兜底失败也不影响收口 */ }
   }
 
   /** Live subscriptions of this agent (read-only view for status surfaces / tests). */
