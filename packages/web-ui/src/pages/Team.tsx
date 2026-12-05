@@ -5084,7 +5084,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   <span className="font-semibold text-sm truncate min-w-0">{modeTitle}</span>
                   {chatMode === 'direct' && currentAgent && (
                     <>
-                      <AgentWaitBadge wait={currentAgent.runtime?.wait} className="max-w-[260px]" />
+                      <AgentWaitBadge wait={currentAgent.runtime?.wait} onClick={() => { if (!isProfileTab(mainTabRef.current)) switchToProfile(); }} />
                       <AgentStatusDot agent={currentAgent} />
                     </>
                   )}
@@ -5311,7 +5311,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                           renders it, and a wait that is only visible after opening 概览 is
                           not an eye layer at all. */}
                       {chatMode === 'direct' && currentAgent && (
-                        <AgentWaitBadge wait={currentAgent.runtime?.wait} className="max-w-[260px]" />
+                        <AgentWaitBadge wait={currentAgent.runtime?.wait} onClick={() => { if (!isProfileTab(mainTabRef.current)) switchToProfile(); }} />
                       )}
                     </div>
                     {(chatMode === 'direct' || (chatMode === 'channel' && activeTeamId)) && (

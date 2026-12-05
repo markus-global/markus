@@ -5,9 +5,9 @@
  * 断言用 `data-*` 结构事实（`data-agent-wait` / `data-wait-expires-at`），
  * 不用文案字面量 —— 否则测试会成为第二作者，文案一改就假红。
  */
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import React from 'react';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { AgentWaitBadge } from './AgentWaitBadge.tsx';
@@ -51,24 +51,31 @@ function record(over: Partial<AgentWaitRecord> = {}): AgentWaitRecord {
   };
 }
 
-describe('AgentWaitBadge — 一眼层', () => {
-  it('有截止时间：暴露后端原始 deadline，并渲染「在等什么」', () => {
-    const { container } = render(<AgentWaitBadge wait={wait()} />);
+describe('AgentWaitBadge — 一眼层（信息按钮）', () => {
+  it('有截止时间：按钮本身不带长文案，信息在悬停提示里，点击回调被调用', () => {
+    const onClick = vi.fn();
+    const { container } = render(<AgentWaitBadge wait={wait()} onClick={onClick} />);
     const el = container.querySelector('[data-agent-wait]')!;
+    expect(el.tagName).toBe('BUTTON');
     expect(el.getAttribute('data-agent-wait')).toBe('bounded');
     expect(el.getAttribute('data-wait-expires-at')).toBe('2026-12-04T20:00:00.000Z');
     expect(el.getAttribute('data-wait-has-note')).toBe('true');
-    expect(el.textContent).toContain('等审批结果');
-    expect(el.textContent).toContain('最迟');
+    // 悬停提示 = 同一句「在等什么 · 最迟何时」，但它不进 header 的可见文本。
+    const tip = el.getAttribute('title');
+    expect(tip).toBeTruthy();
+    expect(el.getAttribute('aria-label')).toBe(tip);
+    expect((el.textContent || '').trim()).toBe('');
+    fireEvent.click(el);
+    expect(onClick).toHaveBeenCalledTimes(1);
   });
 
-  it('无截止时间：标红为「无限期等待」，且不显示任何假的时间点', () => {
+  it('无截止时间：标红，且不显示任何假的时间点', () => {
     const { container } = render(<AgentWaitBadge wait={wait({ expiresAt: null, unbounded: true })} />);
     const el = container.querySelector('[data-agent-wait]')!;
     expect(el.getAttribute('data-agent-wait')).toBe('unbounded');
     expect(el.getAttribute('data-wait-expires-at')).toBe('');
-    expect(el.textContent).toContain('无限期等待');
     expect(el.className).toContain('red');
+    expect(el.getAttribute('title')).toBeTruthy();
   });
 
   it('不在等待 → 什么都不渲染（不能给空闲 agent 编一条等待）', () => {
