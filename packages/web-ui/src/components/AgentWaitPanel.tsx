@@ -33,14 +33,10 @@ export function AgentWaitPanel({
   const raw = Array.isArray(records) ? records : [];
 
   function conditionText(r: { condition: AgentWaitRecord['condition'] }): string {
-    switch (r.condition.kind) {
-      case 'mailbox-any':
-        return tt('common:agentWait.conditionMailboxAny');
-      case 'mailbox-type':
-        return tt('common:agentWait.conditionMailboxType', { sourceType: r.condition.sourceType });
-      default:
-        return tt('common:agentWait.conditionDeadlineOnly');
-    }
+    const sourceType = r.condition?.sourceType;
+    return sourceType
+      ? tt('common:agentWait.conditionMailboxType', { sourceType })
+      : tt('common:agentWait.conditionDeadlineOnly');
   }
 
   return (

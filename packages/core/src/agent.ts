@@ -1447,7 +1447,7 @@ export class Agent {
       if (!item?.id || !item.sourceType) return;
       // H4 -- do not let a trigger-generated wake item re-enter the matcher. The wake
       // below is itself a mailbox item, so without this guard a repeating
-      // `mailbox-any` subscription would match its own wake in an unbounded loop.
+      // subscription could match its own wake (the item it just enqueued) in a loop.
       // `once: true` is the default and would self-delete, but depending on a default
       // for loop-freedom is exactly the kind of implicit invariant that breaks later.
       if (item.payload?.extra?.['triggerWake'] === true) return;
@@ -3505,7 +3505,7 @@ export class Agent {
           // 他趴在桌上就睡着了。旧实现在**持有 worker 和实体锁的情况下**再跑最多 3 轮
           // 模型去催它 rest，把一件本该跨回合的事压进同一个回合：worker 被白占，
           // 而终局与直接兜底完全相同（实测夹具从不 rest，每轮都烧满 3 轮催办）。
-          // 默认窗口只有 8h deadline、不设唤醒条件 —— 早先兜底用 `mailbox-any`，
+          // 默认窗口只有 8h deadline、不设唤醒条件 —— 早先兜底编了个「任意新消息都叫醒」的条件（该形状已从类型里删除），
           // 实测 20/20 唤醒都是"有新消息"且醒来无事可做，那是空转的直接来源。
           this.closeOutLoopTurn(sysSessionId);
           if (needsTurnCompletion) reply = this.acceptTurnReply(await this.ensureTurnCompleted(reply, sysSessionId), item);
@@ -9023,7 +9023,7 @@ export class Agent {
    * The wake is a real mailbox signal, not an event: it rides the attention loop like every
    * other item, so the turn has a stated reason and the agent keeps ONE normal path. The
    * item carries `extra.triggerWake`, which the matcher skips — an expiry wake can never
-   * satisfy another `mailbox-any` wait and wake the agent in a loop.
+   * satisfy another wait and wake the agent in a loop.
    *
    * The text deliberately tells the agent what to do next: look again, then rest again if
    * there is still nothing. Expiring is not "nothing left to wait for" — it is "look, then
@@ -9057,9 +9057,7 @@ export class Agent {
   /** What a wait was waiting for, in words — `null` condition means the deadline is the wake. */
   private describeWakeCondition(sub: Subscription): string {
     if (!sub.wakeOn) return 'no wake condition (deadline only)';
-    return sub.wakeOn.kind === 'mailbox-type'
-      ? `waiting for a \`${sub.wakeOn.sourceType}\` item`
-      : 'waiting for any new item';
+    return `waiting for a \`${sub.wakeOn.sourceType}\` item`;
   }
 
   /**
@@ -9072,7 +9070,7 @@ export class Agent {
    * so it does not have to infer it from whatever item happened to arrive.
    *
    * The enqueued item carries `extra.triggerWake`, which the matcher skips, so a
-   * repeating `mailbox-any` subscription cannot match its own wake. The loop is
+   * repeating subscription cannot match its own wake. The loop is
    * broken structurally rather than by relying on `once` defaulting to true.
    */
   private wakeForTriggerMatch(
@@ -9173,7 +9171,7 @@ export class Agent {
    * 而一个 agent 只保留一条等待（R9-1 supersede），声明不会让数量变大——于是回合开始时
    * 若已有等待，即使这一回合正确调用了 `rest`，旧判据仍然成立，并把它刚声明的唤醒条件
    * 覆盖成 8 小时死等（实测：dream 回合输出纯 JSON、无法声明等待，它的兜底覆盖了上一回合
-   * 显式声明的 mailbox-any）。已有等待本身已经满足「不会静默」；它的唤醒条件是 agent 的
+   * 显式声明的唤醒条件）。已有等待本身已经满足「不会静默」；它的唤醒条件是 agent 的
    * 意图，平台不改。
    */
   private closeOutLoopTurn(sysSessionId: string): void {

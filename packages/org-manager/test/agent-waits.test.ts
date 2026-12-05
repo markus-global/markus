@@ -23,7 +23,7 @@ function rec(over: Partial<WaitRecordLike> = {}): WaitRecordLike {
     id: 'sub_test_1',
     createdAt: T0,
     expiresAt: T0 + 8 * 3600_000,
-    wakeOn: { kind: 'mailbox-any' },
+    wakeOn: { sourceType: 'human_chat' },
     note: '等审批结果',
     ...over,
   };
@@ -38,7 +38,7 @@ describe('summarizeWait — wait record → eye layer', () => {
     expect(s.expiresAt).toBe(new Date(r.expiresAt as number).toISOString());
     expect(s.expiresAt).toBe('2026-12-04T20:00:00.000Z');
     expect(s.note).toBe('等审批结果');
-    expect(s.condition).toEqual({ kind: 'mailbox-any' });
+    expect(s.condition).toEqual({ sourceType: 'human_chat' });
     expect(s.since).toBe('2026-12-04T12:00:00.000Z');
     expect(s.supersededCount).toBe(0);
   });
@@ -77,17 +77,18 @@ describe('summarizeWait — wait record → eye layer', () => {
   });
 
   it('condition is derived from the structured wakeOn, never parsed from the note', () => {
-    expect(summarizeWait([rec({ wakeOn: { kind: 'mailbox-type', sourceType: 'task' } })])!.condition)
-      .toEqual({ kind: 'mailbox-type', sourceType: 'task' });
-    // No wakeOn = deadline-only (the deadline itself is the wake cause).
-    expect(summarizeWait([rec({ wakeOn: undefined })])!.condition)
-      .toEqual({ kind: 'deadline-only' });
-    // An unknown future condition kind stays visible, semantics not invented.
-    expect(summarizeWait([rec({ wakeOn: { kind: 'time-machine' } })])!.condition)
-      .toEqual({ kind: 'deadline-only' });
+    expect(summarizeWait([rec({ wakeOn: { sourceType: 'task' } })])!.condition)
+      .toEqual({ sourceType: 'task' });
+    // No wakeOn = deadline-only: no condition object at all (the deadline is the wake cause).
+    // There is no catch-all value left to confuse it with — `mailbox-any` was deleted.
+    expect(summarizeWait([rec({ wakeOn: undefined })])!.condition).toBeNull();
+    // A shape this build cannot read (e.g. a row from an older build) is NOT invented into
+    // a condition: it degrades to deadline-only, which is what the runtime does with it.
+    expect(summarizeWait([rec({ wakeOn: { kind: 'time-machine' } as never })])!.condition)
+      .toBeNull();
     // The note never influences the condition.
     expect(summarizeWait([rec({ note: '{"kind":"mailbox-any","sourceType":"task"}' })])!.condition)
-      .toEqual({ kind: 'mailbox-any' });
+      .toEqual({ sourceType: 'human_chat' });
   });
 });
 

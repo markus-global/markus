@@ -42,13 +42,47 @@ const log = createLogger('trigger');
 /**
  * What an agent is waiting for.
  *
- * Deliberately small: this is the minimum that can be matched without asking the
- * platform to interpret content (R4 — the platform must not decide what an agent's
- * message means). More condition kinds get added only when a real caller needs one.
+ * **One variant, on purpose.** A wait either names the mailbox item type it is matched
+ * against, or it has no condition at all (deadline-only — see `Subscription.wakeOn`).
+ * There is no "any new item" catch-all: as a condition it is a tautology on the event
+ * dimension (it says nothing about *what* the agent is waiting for), so it could only
+ * ever wake the agent for irrelevant traffic while looking like a real condition in the
+ * type. Measured: every wake it produced was "there is some new message, and nothing to
+ * do about it" — the empty-wake source this module exists to remove. Because the shape
+ * itself now has no room for it, no discriminator (`kind`) is needed either: a constant
+ * discriminator would just be the door it comes back through.
+ *
+ * Deliberately small otherwise: this is the minimum that can be matched without asking
+ * the platform to interpret content (R4 — the platform must not decide what an agent's
+ * message means). More conditions get added only when a real caller needs one.
  */
-export type WakeCondition =
-  | { kind: 'mailbox-type'; sourceType: MailboxItemType }
-  | { kind: 'mailbox-any' };
+export type WakeCondition = { sourceType: MailboxItemType };
+
+/**
+ * Normalize an untrusted `wakeOn` (tool input, persisted row) into a condition, or into
+ * "no condition" — the ONE reading of that shape in the codebase.
+ *
+ * The rule is deliberately forgiving on the way in and strict about what it produces:
+ * any object carrying a non-empty `sourceType` string is adopted (extra fields ignored, so
+ * a row or call written by an older build — `{ kind: 'mailbox-type', sourceType }` — still
+ * means what it said), and **everything else** degrades to "no condition" plus a reason.
+ *
+ * Why never throw: `rest` means "I am done, wake me later". A caller that gets an error
+ * back ends its turn with no wait at all — the silent death this module exists to remove.
+ * A deadline-only wait is a worse wake than a named one and an infinitely better one than
+ * no wait, so an unreadable condition is downgraded and *reported*, not rejected.
+ */
+export function normalizeWakeCondition(raw: unknown): { wakeOn?: WakeCondition; ignored?: string } {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ignored: 'wakeOn must be an object with a non-empty `sourceType` string — nothing matches a wait without one' };
+  }
+  const sourceType = (raw as Record<string, unknown>)['sourceType'];
+  if (typeof sourceType !== 'string' || sourceType.trim() === '') {
+    return { ignored: 'wakeOn must carry a non-empty `sourceType` string (e.g. "human_chat") — nothing matches a wait without one' };
+  }
+  return { wakeOn: { sourceType: sourceType as MailboxItemType } };
+}
 
 /** An event the registry can be matched against. Today the only source is the mailbox. */
 export interface TriggerEvent {
@@ -212,17 +246,13 @@ function nextId(): string {
 /**
  * Pure predicate: does this event satisfy that condition?
  * Kept pure so the matching rule is unit-testable without a registry, a bus or timers.
+ *
+ * One comparison, because there is one condition: the event's `sourceType` is the
+ * condition's `sourceType`. Non-mailbox events never match.
  */
 export function matchesWakeCondition(cond: WakeCondition, event: TriggerEvent): boolean {
   if (event.type !== 'mailbox:new-item') return false;
-  switch (cond.kind) {
-    case 'mailbox-any':
-      return true;
-    case 'mailbox-type':
-      return event.sourceType === cond.sourceType;
-    default:
-      return false;
-  }
+  return event.sourceType === cond.sourceType;
 }
 
 export class TriggerRegistry {
@@ -242,8 +272,12 @@ export class TriggerRegistry {
    *
    * Recovery re-enters {@link subscribe} with the row's own `createdAt` / `expiresAt`, so a
    * restored wait passes the SAME deadline validation and lands in the SAME map that the
-   * matcher and the sweep read. A row that cannot be honoured (`expiresAt <= createdAt`) is
-   * refused with a warning and dropped — never resurrected as a wait that can never end.
+   * matcher and the sweep read. Two things a row can get wrong, handled differently:
+   * a deadline that cannot be honoured (`expiresAt <= createdAt`) is refused with a warning
+   * and dropped — never resurrected as a wait that can never end; an unreadable `wakeOn`
+   * (written by a build that had a condition shape this one does not) is **kept** and
+   * normalised to a deadline-only wait, because the deadline alone still keeps the agent's
+   * promise to come back.
    */
   setPersistence(p: SubscriptionPersistence): void {
     this.persistence = p;
@@ -270,8 +304,22 @@ export class TriggerRegistry {
         continue;
       }
       try {
+        // A persisted row was written by SOME build, not necessarily this one: normalise
+        // its condition instead of trusting it. A row this build cannot read (e.g. the
+        // deleted `mailbox-any` catch-all) becomes a deadline-only wait plus a warning —
+        // never a dropped row (that would lose the agent's promise to come back) and never
+        // an event matcher (a resurrected tautology is the empty-wake source again).
+        const restored = normalizeWakeCondition(row.wakeOn);
+        if (restored.ignored) {
+          log.warn('Persisted wait carries an unrecognised wake condition — restoring it as deadline-only', {
+            subscriptionId: row.id,
+            agentId: row.agentId,
+            persistedWakeOn: row.wakeOn,
+            reason: restored.ignored,
+          });
+        }
         const { subscription } = this.subscribe({
-          wakeOn: row.wakeOn,
+          wakeOn: restored.wakeOn,
           note: row.note,
           now: row.createdAt,
           timeoutMs: ttl,
@@ -359,6 +407,9 @@ export class TriggerRegistry {
     const matched: Subscription[] = [];
     for (const sub of this.subs.values()) {
       if (sub.agentId !== event.agentId) continue;
+      // `!sub.wakeOn` has exactly ONE meaning here: this is a deadline-only wait, and a
+      // deadline-only wait matches no event (the deadline is its only wake cause). It is
+      // not "match everything" — that reading was the deleted `mailbox-any` catch-all.
       if (!sub.wakeOn || !matchesWakeCondition(sub.wakeOn, event)) continue;
       sub.firedAt = at;
       matched.push(sub);

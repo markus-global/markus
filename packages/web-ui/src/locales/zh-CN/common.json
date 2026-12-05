@@ -910,7 +910,6 @@
   "agentWait": {
     "bounded": "等待「{{what}}」· 最迟 {{time}}",
     "unbounded": "无限期等待「{{what}}」",
-    "conditionMailboxAny": "任意新消息",
     "conditionMailboxType": "新的 {{sourceType}} 类型消息",
     "conditionDeadlineOnly": "无匹配条件——到期即唤醒",
     "panelWhat": "在等什么",

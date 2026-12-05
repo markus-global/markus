@@ -112,7 +112,7 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     const agent = createAgent();
     await agent.start();
 
-    const { subscription: sub } = agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1 });
+    const { subscription: sub } = agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 1 });
     await sleep(10); // let it expire (real clock, 1ms TTL)
 
     const before = agent.getMailbox().depth;
@@ -139,7 +139,7 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     const agent = createAgent();
     await agent.start();
 
-    agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 3_600_000 });
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 3_600_000 });
     const before = agent.getMailbox().depth;
     clockOf(agent).tick(Date.now() + 60_000);
 
@@ -216,7 +216,8 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     expect(out.subscriptionId).toBeTruthy();
     // No condition declared — the schema must not force a fake one (agents used to write
     // `mailbox-any` just to satisfy `required: ['wakeOn']`, which then woke them for
-    // irrelevant traffic: 20/20 empty wakes in the loop fallback).
+    // irrelevant traffic: 20/20 empty wakes in the loop fallback). That variant no longer
+    // exists; the deadline-only shape above is the only "no condition" form.
     expect(out.wakeOn).toBeUndefined();
 
     await sleep(10);
@@ -229,7 +230,7 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     const agent = createAgent();
     await agent.start();
 
-    agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1 });
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 1 });
     await sleep(10);
 
     const clock = clockOf(agent);

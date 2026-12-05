@@ -90,7 +90,7 @@ describe('R9-2 (agent level): a declared wait survives the agent being stopped',
     // ── process 1: declare a short wait, then stop (nothing else is called) ──
     const first = createAgent();
     first.setSubscriptionPersistence(port);
-    const { subscription: declared } = first.restOn({ wakeOn: { kind: 'mailbox-any' }, note: 'I will be back', timeoutMs: 5_000 });
+    const { subscription: declared } = first.restOn({ wakeOn: { sourceType: 'human_chat' }, note: 'I will be back', timeoutMs: 5_000 });
     expect(port.rows.size).toBe(1);
 
     await first.stop();

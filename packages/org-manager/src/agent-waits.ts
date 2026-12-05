@@ -36,7 +36,7 @@
 export interface WaitRecordLike {
   id: string;
   note?: string;
-  wakeOn?: { kind: string; sourceType?: string };
+  wakeOn?: { sourceType?: string };
   createdAt: number;
   /** Absolute epoch ms; `null` = no deadline. */
   expiresAt: number | null;
@@ -44,11 +44,13 @@ export interface WaitRecordLike {
   firedAt?: number;
 }
 
-/** What the wait is matched against. `deadline-only` = no condition, the deadline is the wake. */
-export type WaitConditionView =
-  | { kind: 'mailbox-any' }
-  | { kind: 'mailbox-type'; sourceType: string }
-  | { kind: 'deadline-only' };
+/**
+ * What the wait is matched against: exactly one mailbox item type, or `null` for a
+ * deadline-only wait (the deadline is the wake). Mirrors core's single-variant
+ * `WakeCondition` — the deleted "any new message" catch-all has no representation here,
+ * so a surface cannot render a condition the runtime no longer has.
+ */
+export type WaitConditionView = { sourceType: string } | null;
 
 /** Eye-layer summary. **No `id` by construction.** */
 export interface AgentWaitSummary {
@@ -78,13 +80,10 @@ export interface AgentWaitRecord {
 }
 
 function conditionView(wakeOn: WaitRecordLike['wakeOn']): WaitConditionView {
-  if (!wakeOn) return { kind: 'deadline-only' };
-  if (wakeOn.kind === 'mailbox-type' && wakeOn.sourceType) {
-    return { kind: 'mailbox-type', sourceType: wakeOn.sourceType };
-  }
-  if (wakeOn.kind === 'mailbox-any') return { kind: 'mailbox-any' };
-  // Unknown future condition kind: keep the wait visible, do not invent semantics.
-  return { kind: 'deadline-only' };
+  // One condition shape, so one question: does it name a mailbox item type? If not (absent,
+  // or a shape this build cannot read — e.g. a row written before the catch-all variant was
+  // deleted) the wait is deadline-only. Semantics are never invented for an unreadable shape.
+  return wakeOn?.sourceType ? { sourceType: wakeOn.sourceType } : null;
 }
 
 /**

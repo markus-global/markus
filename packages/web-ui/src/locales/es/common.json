@@ -910,7 +910,6 @@
   "agentWait": {
     "bounded": "Esperando「{{what}}」· vuelve a las {{time}}",
     "unbounded": "Esperando indefinidamente「{{what}}」",
-    "conditionMailboxAny": "cualquier mensaje nuevo",
     "conditionMailboxType": "un elemento nuevo de tipo {{sourceType}}",
     "conditionDeadlineOnly": "sin condición: el plazo mismo",
     "panelWhat": "Esperando",

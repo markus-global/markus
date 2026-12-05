@@ -90,7 +90,7 @@ afterEach(() => {
 describe('TriggerRegistry — a wait always has a deadline (an unusable lifetime is clamped, never rejected)', () => {
   it('timeoutMs: 0 still registers a wait — clamped to the default window', () => {
     const reg = new TriggerRegistry('a1', () => 1000);
-    const { subscription, clamped } = reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 0 });
+    const { subscription, clamped } = reg.subscribe({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 0 });
     // The point of R9: the agent asked to sleep, so a wait MUST exist. Rejecting the call
     // would hand the failure back to the model, which then ends its turn with no wait —
     // the silent death this requirement exists to kill, one turn later.
@@ -102,7 +102,7 @@ describe('TriggerRegistry — a wait always has a deadline (an unusable lifetime
   it('negative, NaN and Infinity lifetimes are clamped the same way', () => {
     for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
       const reg = new TriggerRegistry('a1', () => 1000);
-      const { subscription, clamped } = reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: bad });
+      const { subscription, clamped } = reg.subscribe({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: bad });
       expect(reg.size()).toBe(1);
       expect(Number.isFinite(subscription.expiresAt)).toBe(true);
       expect(subscription.expiresAt).toBe(1000 + SUBSCRIPTION_DEFAULT_TTL_MS);
@@ -119,7 +119,7 @@ describe('TriggerRegistry — a wait always has a deadline (an unusable lifetime
 
   it('an omitted lifetime takes the default window — never "no expiry"', () => {
     const reg = new TriggerRegistry('a1', () => 1000);
-    const { subscription, clamped } = reg.subscribe({ wakeOn: { kind: 'mailbox-any' } });
+    const { subscription, clamped } = reg.subscribe({ wakeOn: { sourceType: 'human_chat' } });
     // Literal 8h, not `SUBSCRIPTION_DEFAULT_TTL_MS`: a self-referential assertion stays
     // green if the constant itself is changed to something wrong.
     expect(subscription.expiresAt).toBe(1000 + 8 * 3600_000);
@@ -132,7 +132,7 @@ describe('TriggerRegistry — a wait always has a deadline (an unusable lifetime
     // two-agent case lives in two registries, not in one shared map.
     const regA = new TriggerRegistry('a1', () => 5000);
     const regB = new TriggerRegistry('a2', () => 5000);
-    const a = regA.subscribe({ wakeOn: { kind: 'mailbox-any' } }).subscription;
+    const a = regA.subscribe({ wakeOn: { sourceType: 'human_chat' } }).subscription;
     const b = regB.subscribe({ timeoutMs: 1000 }).subscription;
     for (const sub of [a, b]) {
       expect(typeof sub.expiresAt).toBe('number');
@@ -149,8 +149,8 @@ describe('TriggerRegistry — a wait always has a deadline (an unusable lifetime
 describe('TriggerRegistry — at most one wait per agent (new declaration supersedes)', () => {
   it('a second declaration replaces the first and reports what it replaced', () => {
     const reg = new TriggerRegistry('a1', () => 1000);
-    const first = reg.subscribe({ wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' }, timeoutMs: 1000 });
-    const second = reg.subscribe({ wakeOn: { kind: 'mailbox-type', sourceType: 'task_status_update' }, timeoutMs: 2000 });
+    const first = reg.subscribe({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 1000 });
+    const second = reg.subscribe({ wakeOn: { sourceType: 'task_status_update' }, timeoutMs: 2000 });
 
     expect(reg.list()).toHaveLength(1);
     expect(reg.list()[0]!.id).toBe(second.subscription.id);
@@ -159,7 +159,7 @@ describe('TriggerRegistry — at most one wait per agent (new declaration supers
     // Other agents are untouched by a1's replacement — structurally: a2's wait lives in
     // a2's OWN registry (R9-2' ownership); a1's replacement cannot reach across.
     const regB = new TriggerRegistry('a2', () => 1000);
-    regB.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1000 });
+    regB.subscribe({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 1000 });
     expect(regB.list()).toHaveLength(1);
     expect(reg.list()[0]!.id).toBe(second.subscription.id); // still a1's second wait
   });
@@ -184,9 +184,9 @@ describe('rest tool on the real assembly chain', () => {
     const agent = createAgent();
     const rest = agent.getTools().get('rest')!;
 
-    await rest.execute({ wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' }, note: 'first' });
+    await rest.execute({ wakeOn: { sourceType: 'human_chat' }, note: 'first' });
     const second = JSON.parse(String(await rest.execute({
-      wakeOn: { kind: 'mailbox-type', sourceType: 'task_status_update' },
+      wakeOn: { sourceType: 'task_status_update' },
       note: 'second',
     }))) as Record<string, unknown>;
 
@@ -220,7 +220,7 @@ describe('expiry has exactly one execution point', () => {
   it('dispatch never judges expiry: an expired-but-unswept wait still matches', () => {
     let now = 1000;
     const reg = new TriggerRegistry('a1', () => now);
-    const { subscription } = reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
+    const { subscription } = reg.subscribe({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 500 });
 
     now = 1600; // past the deadline, sweep has not run yet
     // Matching asks "does this event satisfy the condition"; expiry asks "is it due".
@@ -232,7 +232,7 @@ describe('expiry has exactly one execution point', () => {
   it('sweepExpired is the only expiry judge and reports what it dropped', () => {
     let now = 1000;
     const reg = new TriggerRegistry('a1', () => now);
-    const { subscription } = reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
+    const { subscription } = reg.subscribe({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 500 });
 
     now = 1499;
     expect(reg.sweepExpired()).toHaveLength(0);

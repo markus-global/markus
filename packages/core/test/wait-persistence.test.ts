@@ -14,7 +14,8 @@
  *     recovery replays only the owner's rows, and a sweep touches only the owner's rows.
  *     Asserted with UNFILTERED `list()` / `size()`: the filtered read is what hid the leak.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { Logger } from '@markus/shared';
 import {
   TriggerRegistry,
   type PersistedSubscription,
@@ -66,7 +67,7 @@ describe('R9-2: write-through — the registry is the only writer', () => {
     const reg = registryWith(port, 'agt_a', () => 1000);
 
     const { subscription } = reg.subscribe({
-      wakeOn: { kind: 'mailbox-any' },
+      wakeOn: { sourceType: 'human_chat' },
       note: 'wake me when the review lands',
       timeoutMs: 60_000,
     });
@@ -76,7 +77,7 @@ describe('R9-2: write-through — the registry is the only writer', () => {
     expect(row.id).toBe(subscription.id);
     expect(row.expiresAt).toBe(61_000);
     expect(row.createdAt).toBe(1000);
-    expect(row.wakeOn).toEqual({ kind: 'mailbox-any' });
+    expect(row.wakeOn).toEqual({ sourceType: 'human_chat' });
     expect(row.note).toBe('wake me when the review lands');
   });
 
@@ -96,7 +97,7 @@ describe('R9-2: write-through — the registry is the only writer', () => {
   it('a matched one-shot wait removes its durable row', () => {
     const port = new FakePersistence();
     const reg = registryWith(port, 'agt_a', () => 1000);
-    reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 60_000 });
+    reg.subscribe({ wakeOn: { sourceType: 'a2a_message' }, timeoutMs: 60_000 });
 
     const matched = reg.dispatch({
       type: 'mailbox:new-item',
@@ -152,7 +153,7 @@ describe('R9-2: recovery goes through the one construction entry', () => {
     const port = new FakePersistence();
     const writer = registryWith(port, 'agt_a', () => 1000);
     const written = writer.subscribe({
-      wakeOn: { kind: 'mailbox-type', sourceType: 'task_assignment' },
+      wakeOn: { sourceType: 'task_assignment' },
       note: 'waiting for the task card',
       timeoutMs: 120_000,
     }).subscription;
@@ -187,7 +188,7 @@ describe('R9-2: recovery goes through the one construction entry', () => {
   it('a restored wait still matches real events (same dispatch predicate)', () => {
     const port = new FakePersistence();
     registryWith(port, 'agt_a', () => 1000).subscribe({
-      wakeOn: { kind: 'mailbox-type', sourceType: 'a2a_message' },
+      wakeOn: { sourceType: 'a2a_message' },
       timeoutMs: 60_000,
     });
 
@@ -221,6 +222,49 @@ describe('R9-2: recovery goes through the one construction entry', () => {
     expect(() => reborn.subscribe({ timeoutMs: 1_000 })).not.toThrow();
   });
 
+  it('a legacy `mailbox-any` row is restored as deadline-only (warned), never dropped', () => {
+    const port = new FakePersistence();
+    // A row written by a build that still had the deleted catch-all variant. It cannot be
+    // honoured as an event matcher any more ("any new item" is not a condition this build
+    // has), but the agent's promise to come back must survive: the deadline still wakes it.
+    port.plant({
+      id: 'sub_legacy',
+      agentId: 'agt_a',
+      wakeOn: { kind: 'mailbox-any' } as unknown as WakeCondition,
+      note: 'written by an older build',
+      createdAt: 1000,
+      expiresAt: 61_000,
+      once: true,
+    });
+    const warn = vi.spyOn(Logger.prototype, 'warn');
+
+    let now = 2_000;
+    const reborn = registryWith(port, 'agt_a', () => now);
+
+    // ① Not dropped, and named as the one row it was.
+    const live = reborn.list();
+    expect(live).toHaveLength(1);
+    expect(live[0]!.id).toBe('sub_legacy');
+    expect(live[0]!.note).toBe('written by an older build');
+    // ② Normalised to "no condition" — NOT resurrected as an event matcher.
+    expect(live[0]!.wakeOn).toBeUndefined();
+    for (const t of ['human_chat', 'task_status_update', 'review_request'] as const) {
+      expect(reborn.dispatch({ type: 'mailbox:new-item', agentId: 'agt_a', sourceType: t, itemId: `m_${t}` }))
+        .toHaveLength(0);
+    }
+    // ③ The normalisation is loud (one warn naming the row) and mirrored back to storage.
+    expect(warn.mock.calls.some(([msg, data]) =>
+      /wake condition/i.test(String(msg))
+      && JSON.stringify(data ?? {}).includes('sub_legacy'))).toBe(true);
+    expect(warn.mock.calls.length).toBeGreaterThan(0);
+    expect(port.rows.get('agt_a')!.wakeOn).toBeUndefined();
+    // ④ With a deadline, the agent still comes back.
+    now = 61_000;
+    expect(reborn.sweepExpired().map(s => s.id)).toEqual(['sub_legacy']);
+
+    warn.mockRestore();
+  });
+
   it('an unusable lifetime is clamped and still persisted after persistence is wired', () => {
     const port = new FakePersistence();
     const reg = registryWith(port, 'agt_a', () => 1000);
@@ -239,7 +283,7 @@ describe('R9-2: no port configured — behaviour unchanged', () => {
   it('subscribe / dispatch / sweep work with no persistence at all', () => {
     const reg = new TriggerRegistry('agt_a', () => 1000);
     const { subscription } = reg.subscribe({
-      wakeOn: { kind: 'mailbox-any' },
+      wakeOn: { sourceType: 'human_chat' },
       timeoutMs: 1_000,
     });
     expect(subscription.expiresAt).toBe(2_000);
@@ -254,8 +298,8 @@ describe("R9-2': ownership — a registry holds only its own agent's waits", () 
     const regA = registryWith(port, 'agt_a', () => 1000);
     const regB = registryWith(port, 'agt_b', () => 1000);
 
-    const a = regA.subscribe({ wakeOn: { kind: 'mailbox-any' }, note: 'A waits', timeoutMs: 60_000 }).subscription;
-    regB.subscribe({ wakeOn: { kind: 'mailbox-any' }, note: 'B waits', timeoutMs: 60_000 });
+    const a = regA.subscribe({ wakeOn: { sourceType: 'human_chat' }, note: 'A waits', timeoutMs: 60_000 }).subscription;
+    regB.subscribe({ wakeOn: { sourceType: 'human_chat' }, note: 'B waits', timeoutMs: 60_000 });
 
     // UNFILTERED on purpose: `list(agentId)` would hide the leak — the filtered read is
     // exactly what kept every single-agent test green while A's registry held B's row.

@@ -85,26 +85,29 @@ afterEach(() => {
 
 describe('matchesWakeCondition (pure)', () => {
   it('mailbox-type matches only that type', () => {
-    const cond = { kind: 'mailbox-type', sourceType: 'human_chat' } as const;
+    const cond = { sourceType: 'human_chat' } as const;
     expect(matchesWakeCondition(cond, event('human_chat'))).toBe(true);
     expect(matchesWakeCondition(cond, event('task_status_update'))).toBe(false);
   });
 
-  it('mailbox-any matches any mailbox item', () => {
-    expect(matchesWakeCondition({ kind: 'mailbox-any' }, event('review_request'))).toBe(true);
-    expect(matchesWakeCondition({ kind: 'mailbox-any' }, event('human_chat'))).toBe(true);
+  it('a condition names exactly one mailbox type — "any item" is not expressible', () => {
+    // `mailbox-any` was a tautology on the event dimension: it said nothing about what
+    // the agent is waiting for, so it could only ever wake it for irrelevant traffic.
+    // With one variant there is no catch-all: a wait names a type, or it is deadline-only.
+    expect(matchesWakeCondition({ sourceType: 'human_chat' }, event('review_request'))).toBe(false);
+    expect(matchesWakeCondition({ sourceType: 'human_chat' }, event('human_chat'))).toBe(true);
   });
 
   it('ignores non-mailbox events', () => {
     const other = { type: 'clock:tick', agentId: 'a1', sourceType: 'human_chat', itemId: 'x' } as unknown as TriggerEvent;
-    expect(matchesWakeCondition({ kind: 'mailbox-any' }, other)).toBe(false);
+    expect(matchesWakeCondition({ sourceType: 'human_chat' }, other)).toBe(false);
   });
 });
 
 describe('TriggerRegistry — match, once, expire (no timers)', () => {
   it('fires once by default and reports the match', () => {
     const reg = new TriggerRegistry('a1', () => 1000);
-    const { subscription: sub } = reg.subscribe({ wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' } });
+    const { subscription: sub } = reg.subscribe({ wakeOn: { sourceType: 'human_chat' } });
 
     const first = reg.dispatch(event('human_chat'));
     expect(first.map(s => s.id)).toEqual([sub.id]);
@@ -116,14 +119,27 @@ describe('TriggerRegistry — match, once, expire (no timers)', () => {
 
   it('stays subscribed while once=false', () => {
     const reg = new TriggerRegistry('a1', () => 1000);
-    reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, once: false });
+    reg.subscribe({ wakeOn: { sourceType: 'human_chat' }, once: false });
     expect(reg.dispatch(event('human_chat'))).toHaveLength(1);
-    expect(reg.dispatch(event('task_status_update'))).toHaveLength(1);
+    expect(reg.dispatch(event('human_chat'))).toHaveLength(1);
+    // Repeating is not "any type": the condition still names ONE source type.
+    expect(reg.dispatch(event('task_status_update'))).toHaveLength(0);
+  });
+
+  it('a deadline-only wait is not a catch-all: no event ever matches it', () => {
+    // The other half of deleting `mailbox-any`: "no condition" must mean "nothing matches
+    // me early", never "everything wakes me".
+    const reg = new TriggerRegistry('a1', () => 1000);
+    const { subscription } = reg.subscribe({ timeoutMs: 60_000 });
+    for (const t of ['human_chat', 'task_status_update', 'review_request'] as const) {
+      expect(reg.dispatch(event(t))).toHaveLength(0);
+    }
+    expect(reg.get(subscription.id)).toBeDefined();
   });
 
   it('never fires for another agent', () => {
     const reg = new TriggerRegistry('a1', () => 1000);
-    reg.subscribe({ wakeOn: { kind: 'mailbox-any' } });
+    reg.subscribe({ wakeOn: { sourceType: 'human_chat' } });
     const foreign = { ...event('human_chat'), agentId: 'a2' };
     expect(reg.dispatch(foreign)).toEqual([]);
   });
@@ -131,7 +147,7 @@ describe('TriggerRegistry — match, once, expire (no timers)', () => {
   it('sweepExpired drops and reports expired waits', () => {
     let now = 1000;
     const reg = new TriggerRegistry('a1', () => now);
-    const { subscription: sub } = reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
+    const { subscription: sub } = reg.subscribe({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 500 });
 
     now = 1600;
     const expired = reg.sweepExpired();
@@ -145,7 +161,7 @@ describe('TriggerRegistry — match, once, expire (no timers)', () => {
     vi.useFakeTimers();
     const reg = new TriggerRegistry('a1');
     for (let i = 0; i < 25; i++) {
-      reg.subscribe({ wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' } });
+      reg.subscribe({ wakeOn: { sourceType: 'human_chat' } });
     }
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -158,29 +174,57 @@ describe('rest(wakeOn) tool on a live Agent', () => {
     expect(rest).toBeDefined();
 
     const out = JSON.parse(await rest!.execute({
-      wakeOn: { kind: 'mailbox-type', sourceType: 'task_status_update' },
+      wakeOn: { sourceType: 'task_status_update' },
       note: 'waiting for the review of C8-C',
     })) as Record<string, unknown>;
 
     expect(out['status']).toBe('resting');
-    expect(out['wakeOn']).toEqual({ kind: 'mailbox-type', sourceType: 'task_status_update' });
+    expect(out['wakeOn']).toEqual({ sourceType: 'task_status_update' });
     expect(typeof out['subscriptionId']).toBe('string');
     expect(out['note']).toBe('waiting for the review of C8-C');
     expect(agent.getSubscriptions()).toHaveLength(1);
   });
 
-  it('rejects an unusable condition instead of claiming to rest', async () => {
+  it('an unusable wakeOn is downgraded to deadline-only and reported — never an error', async () => {
+    // The deleted `mailbox-any` variant, an unknown kind, a bare object, a bad type: all of
+    // them mean "I cannot tell what you are waiting for". Failing `rest` here would hand
+    // the failure back to the agent, which then ends its turn with no wait at all — the
+    // silent death this module exists to remove. So: register a deadline-only wait and SAY so.
+    for (const bad of [{ kind: 'mailbox-any' }, { kind: 'bogus' }, {}, { sourceType: '' }, { sourceType: 42 }, 'human_chat', 7]) {
+      const agent = createAgent();
+      const rest = agent.getTools().get('rest')!;
+      const out = JSON.parse(await rest.execute({ wakeOn: bad })) as Record<string, unknown>;
+
+      expect(out['status'], `wakeOn=${JSON.stringify(bad)} must still rest`).toBe('resting');
+      expect(out['wakeOn']).toBeUndefined();
+      expect(typeof out['wakeOnIgnored']).toBe('string');
+      expect(out['wakeOnIgnored'] as string).toMatch(/sourceType/);
+
+      // The wait EXISTS and is a deadline-only one: the deadline is its only wake cause.
+      const live = agent.getSubscriptions();
+      expect(live).toHaveLength(1);
+      expect(live[0]!.wakeOn).toBeUndefined();
+      expect(Number.isFinite(live[0]!.expiresAt)).toBe(true);
+    }
+  });
+
+  it('a pre-removal shape that DOES name a sourceType is adopted (extra fields ignored)', async () => {
     const agent = createAgent();
     const rest = agent.getTools().get('rest')!;
-    const out = JSON.parse(await rest.execute({ wakeOn: { kind: 'bogus' } })) as Record<string, unknown>;
-    expect(out['status']).toBe('error');
-    expect(agent.getSubscriptions()).toHaveLength(0);
+    const out = JSON.parse(await rest.execute({
+      wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' },
+    })) as Record<string, unknown>;
+
+    expect(out['status']).toBe('resting');
+    expect(out['wakeOn']).toEqual({ sourceType: 'human_chat' });
+    expect(out['wakeOnIgnored']).toBeUndefined();
+    expect(agent.getSubscriptions()[0]!.wakeOn).toEqual({ sourceType: 'human_chat' });
   });
 
   it('a matching mailbox item fires trigger:matched once, a non-matching one never', async () => {
     const agent = createAgent();
     const rest = agent.getTools().get('rest')!;
-    await rest.execute({ wakeOn: { kind: 'mailbox-type', sourceType: 'task_status_update' } });
+    await rest.execute({ wakeOn: { sourceType: 'task_status_update' } });
 
     const matched: unknown[] = [];
     agent.getEventBus().on('trigger:matched', e => matched.push(e));
@@ -204,7 +248,7 @@ describe('rest(wakeOn) tool on a live Agent', () => {
     const list = agent.getTools().get('list_waits')!;
     const cancel = agent.getTools().get('cancel_wait')!;
 
-    const created = JSON.parse(await rest.execute({ wakeOn: { kind: 'mailbox-any' } })) as Record<string, unknown>;
+    const created = JSON.parse(await rest.execute({ wakeOn: { sourceType: 'human_chat' } })) as Record<string, unknown>;
 
     const listed = JSON.parse(await list.execute({})) as { waits: Array<{ subscriptionId: string }> };
     expect(listed.waits).toHaveLength(1);

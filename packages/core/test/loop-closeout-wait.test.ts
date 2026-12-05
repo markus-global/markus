@@ -75,7 +75,7 @@ afterEach(() => { vi.restoreAllMocks(); rmSync(tempDir, { recursive: true, force
 describe('loop close-out — the fallback never overwrites an existing wait', () => {
   it('an existing wait survives the close-out untouched (same id, same wake condition)', () => {
     const agent = createAgent();
-    const declared = agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 3_600_000 }).subscription;
+    const declared = agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 3_600_000 }).subscription;
 
     // The shape that broke in production: a turn that cannot declare a wait (the dream turn
     // outputs pure JSON) runs while the previous turn's wait is still pending.
@@ -84,7 +84,7 @@ describe('loop close-out — the fallback never overwrites an existing wait', ()
     const live = agent.getSubscriptions();
     expect(live).toHaveLength(1);
     expect(live[0]!.id).toBe(declared.id);
-    expect(live[0]!.wakeOn).toEqual({ kind: 'mailbox-any' });
+    expect(live[0]!.wakeOn).toEqual({ sourceType: 'human_chat' });
   });
 
   it('with no wait at all the fallback registers an 8h deadline-only wait', () => {

@@ -853,10 +853,11 @@ export interface AgentWaitSummary {
   supersededCount: number;
 }
 
-export type AgentWaitCondition =
-  | { kind: 'mailbox-any' }
-  | { kind: 'mailbox-type'; sourceType: string }
-  | { kind: 'deadline-only' };
+/**
+ * 结构化等待条件：只有一种形状（一个 `sourceType`）。`null` = 无条件（deadline-only）。
+ * 「任意新消息都会叫醒我」这种恒真条件已从两端类型里删除 —— 它把「在等什么」的信息量降为 0。
+ */
+export type AgentWaitCondition = { sourceType: string } | null;
 
 /** R9-3 原始层：完整订阅记录（仅供显式的原始层展示 / 排障；界面默认不渲染 id）。 */
 export interface AgentWaitRecord {

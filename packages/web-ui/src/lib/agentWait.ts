@@ -37,12 +37,6 @@ export interface AgentWaitPresentation {
   conditionParams?: Record<string, unknown>;
 }
 
-const CONDITION_KEYS: Record<string, string> = {
-  'mailbox-any': 'common:agentWait.conditionMailboxAny',
-  'mailbox-type': 'common:agentWait.conditionMailboxType',
-  'deadline-only': 'common:agentWait.conditionDeadlineOnly',
-};
-
 /** Format an absolute ISO deadline for display. Formatting only — no arithmetic. */
 export function formatWaitDeadline(iso: string): string {
   const d = new Date(iso);
@@ -65,12 +59,15 @@ export function waitPresentation(
 ): AgentWaitPresentation | null {
   if (!wait) return null;
   const unbounded = wait.unbounded === true || wait.expiresAt === null;
-  const kind = wait.condition?.kind ?? '';
-  const conditionKey = CONDITION_KEYS[kind] ?? CONDITION_KEYS['deadline-only']!;
+  // One condition shape ⇒ one question, no lookup table: is a mailbox item type named?
+  // No (null / unreadable) ⇒ the deadline-only sentence. The per-`kind` key table existed
+  // only to hold the deleted catch-all, so it went with it.
+  const sourceType = wait.condition?.sourceType;
+  const conditionKey = sourceType
+    ? 'common:agentWait.conditionMailboxType'
+    : 'common:agentWait.conditionDeadlineOnly';
   const conditionParams: Record<string, unknown> | undefined =
-    kind === 'mailbox-type' && wait.condition && 'sourceType' in wait.condition
-      ? { sourceType: wait.condition.sourceType }
-      : undefined;
+    sourceType ? { sourceType } : undefined;
   return {
     kind: unbounded ? 'unbounded' : 'bounded',
     tone: unbounded ? 'danger' : 'waiting',

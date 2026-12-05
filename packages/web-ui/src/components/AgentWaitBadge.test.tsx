@@ -28,7 +28,7 @@ beforeAll(async () => {
 
 function wait(over: Partial<AgentWaitSummary> = {}): AgentWaitSummary {
   return {
-    condition: { kind: 'mailbox-any' },
+    condition: { sourceType: 'human_chat' },
     expiresAt: '2026-12-04T20:00:00.000Z',
     unbounded: false,
     since: '2026-12-04T12:00:00.000Z',
@@ -41,7 +41,7 @@ function wait(over: Partial<AgentWaitSummary> = {}): AgentWaitSummary {
 function record(over: Partial<AgentWaitRecord> = {}): AgentWaitRecord {
   return {
     id: 'sub_mx44f0x2_2',
-    condition: { kind: 'mailbox-any' },
+    condition: { sourceType: 'human_chat' },
     since: '2026-12-04T12:00:00.000Z',
     expiresAt: '2026-12-04T20:00:00.000Z',
     unbounded: false,
@@ -91,7 +91,10 @@ describe('AgentWaitPanel — 展开层 + 原始层', () => {
     const panel = container.querySelector('[data-agent-wait-panel]')!;
     expect(panel.getAttribute('data-agent-wait-panel')).toBe('bounded');
     expect(panel.querySelector('[data-wait-field="what"]')!.textContent).toContain('等审批结果');
-    expect(panel.querySelector('[data-wait-field="condition"]')!.textContent).toContain('任意新消息');
+    // The condition is one named mailbox type — its own copy, interpolated with the
+    // backend's `sourceType`. ("任意新消息" is gone with the deleted catch-all variant:
+    // its locale key `conditionMailboxAny` no longer exists.)
+    expect(panel.querySelector('[data-wait-field="condition"]')!.textContent).toContain('新的 human_chat 类型消息');
     expect(panel.querySelector('[data-wait-field="deadline"]')!.textContent).not.toBe('');
     expect(panel.querySelector('[data-wait-field="escalation"]')!.textContent).not.toBe('');
   });

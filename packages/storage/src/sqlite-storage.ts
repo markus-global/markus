@@ -7910,7 +7910,7 @@ export class SqlitePendingCallbackRepo {
 export interface AgentSubscriptionRow {
   id: string;
   agentId: string;
-  wakeOn?: { kind: string; sourceType?: string };
+  wakeOn?: { sourceType?: string };
   note?: string;
   createdAt: number;
   expiresAt: number;

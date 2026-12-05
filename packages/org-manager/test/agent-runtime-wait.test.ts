@@ -23,7 +23,7 @@ describe('buildAgentRuntimeInfo — wait (R9-3)', () => {
           id: 'sub_1',
           createdAt: T0,
           expiresAt: T0 + 8 * 3600_000,
-          wakeOn: { kind: 'mailbox-any' },
+          wakeOn: { sourceType: 'human_chat' },
           note: '等审批',
         },
       ],
@@ -45,7 +45,7 @@ describe('buildAgentRuntimeInfo — wait (R9-3)', () => {
     const info = buildAgentRuntimeInfo({
       agentId: 'a1',
       status: 'idle',
-      waits: [{ id: 'sub_1', createdAt: T0, expiresAt: null, wakeOn: { kind: 'mailbox-any' } }],
+      waits: [{ id: 'sub_1', createdAt: T0, expiresAt: null, wakeOn: { sourceType: 'human_chat' } }],
     });
     expect(info.phase).toBe('idle');
     expect(info.wait!.unbounded).toBe(true);

@@ -12,7 +12,7 @@ import { formatWaitDeadline, waitPresentation } from './agentWait.ts';
 
 function summary(over: Partial<AgentWaitSummary> = {}): AgentWaitSummary {
   return {
-    condition: { kind: 'mailbox-any' },
+    condition: { sourceType: 'human_chat' },
     expiresAt: '2026-12-04T20:00:00.000Z',
     unbounded: false,
     since: '2026-12-04T12:00:00.000Z',
@@ -58,12 +58,15 @@ describe('waitPresentation', () => {
     expect(p.expiresAt).toBeNull();
   });
 
-  it('condition comes from the structured field; mailbox-type passes its sourceType', () => {
-    const p = waitPresentation(summary({ condition: { kind: 'mailbox-type', sourceType: 'task' } }))!;
+  it('condition comes from the structured field; a named condition passes its sourceType', () => {
+    const p = waitPresentation(summary({ condition: { sourceType: 'task' } }))!;
     expect(p.conditionKey).toBe('common:agentWait.conditionMailboxType');
     expect(p.conditionParams).toEqual({ sourceType: 'task' });
-    expect(waitPresentation(summary({ condition: { kind: 'deadline-only' } }))!.conditionKey)
+    // No condition = deadline-only copy. Indexing by a discriminator is gone with the
+    // deleted `mailbox-any` variant; the presence of a `sourceType` is the whole rule.
+    expect(waitPresentation(summary({ condition: null }))!.conditionKey)
       .toBe('common:agentWait.conditionDeadlineOnly');
+    expect(waitPresentation(summary({ condition: null }))!.conditionParams).toBeUndefined();
   });
 
   it('the summary type has no subscription id to render', () => {

@@ -65,7 +65,7 @@ describe('rest-hit wake: no extra mailbox row, but the loop is still woken', () 
     const mailbox = agent.getMailbox();
     const pokeSpy = vi.spyOn(mailbox, 'pokeIdle');
 
-    agent.restOn({ wakeOn: { kind: 'mailbox-any' }, note: 'waiting for a human' });
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, note: 'waiting for a human' });
     const before = mailbox.getQueuedItems().length;
 
     // 走生产路径：new-item 事件 → 订阅匹配 → 唤醒

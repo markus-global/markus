@@ -910,7 +910,6 @@
   "agentWait": {
     "bounded": "Waiting「{{what}}」· back by {{time}}",
     "unbounded": "Waiting indefinitely「{{what}}」",
-    "conditionMailboxAny": "any new message",
     "conditionMailboxType": "a new {{sourceType}} item",
     "conditionDeadlineOnly": "no condition — the deadline itself",
     "panelWhat": "Waiting for",
