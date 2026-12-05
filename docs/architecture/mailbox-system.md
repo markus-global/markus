@@ -1472,7 +1472,7 @@ there is one tier, it costs zero tokens, and it is decidable from the queue alon
 | **Observability** | Every decision lands in the `attention:decision` ledger with the rule's reasoning and the queue context that produced it |
 | **Interaction cost** | 0 model calls and 0 added latency per interrupt — the agent's budget goes to the work, not to deciding what the work is |
 | **Working Memory / Episodic Buffer** (Baddeley, 2000) | The `## Notebook` block carries keyed, agent-authored context across processing cycles |
-| **Prospective Memory** (Einstein & McDaniel, 2005) | `rest(wakeOn)` declares a wait and gets a turn back when it matches or expires — the mailbox, not a poll loop, is the reminder |
+| **Prospective Memory** (Einstein & McDaniel, 2005) | `rest(wakeOn)` declares a wait and gets a turn back when it matches or expires (contract: `agent-runtime.md` §12.1) — the mailbox, not a poll loop, is the reminder |
 
 ### Design Rationale
 

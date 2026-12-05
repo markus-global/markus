@@ -75,11 +75,6 @@ export function AgentWaitPanel({
             : tt('common:agentWait.escalationBounded')}
         </dd>
       </dl>
-      {(wait?.supersededCount ?? 0) > 0 && (
-        <p data-wait-superseded={wait!.supersededCount} className="mt-2 text-fg-tertiary">
-          {tt('common:agentWait.superseded', { n: wait!.supersededCount })}
-        </p>
-      )}
       {raw.length > 0 && (
         <details data-wait-raw="true" className="mt-2">
           <summary className="cursor-pointer text-fg-tertiary">
@@ -97,9 +92,6 @@ export function AgentWaitPanel({
                 {r.unbounded
                   ? tt('common:agentWait.panelNoDeadline')
                   : new Date(r.expiresAt as string).toLocaleString()}
-                {' · '}
-                {/* 原始层也不渲染订阅 id（默认不露出的契约） */}
-                {tt('common:agentWait.rawIdHidden')}
               </li>
             ))}
           </ul>

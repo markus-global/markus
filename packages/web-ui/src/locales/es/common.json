@@ -921,9 +921,7 @@
     "panelEscalation": "Qué pasa después",
     "escalationBounded": "Al vencer el plazo la plataforma lo despierta y sigue trabajando.",
     "escalationUnbounded": "Sin plazo: nada lo despertará automáticamente. Solo un mensaje nuevo; es el caso de silencio permanente y debe corregirse.",
-    "superseded": "{{n}} espera(s) anterior(es) sustituida(s)",
     "rawTitle": "Registros de suscripción",
-    "rawRecord": "Registro {{n}}",
-    "rawIdHidden": "id de suscripción oculto"
+    "rawRecord": "Registro {{n}}"
   }
 }

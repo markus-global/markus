@@ -190,7 +190,6 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     }).triggers;
     const note = '平台兜底：回合未声明等待（默认 8 小时，不因无关消息叫醒）';
     const { subscription: sub } = triggers.subscribe({
-      agentId: agent.id,
       note,
       now: Date.now() - 9 * 3_600_000,
       timeoutMs: 8 * 3_600_000,

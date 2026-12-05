@@ -921,9 +921,7 @@
     "panelEscalation": "接下来会怎样",
     "escalationBounded": "到期时平台会唤醒它，它会继续工作。",
     "escalationUnbounded": "没有截止时间：不会自动唤醒，只有新信箱消息才会——这就是「静默死亡」形态，应尽快修正。",
-    "superseded": "已取代 {{n}} 条旧等待",
     "rawTitle": "原始订阅记录",
-    "rawRecord": "记录 {{n}}",
-    "rawIdHidden": "订阅 id 已隐藏"
+    "rawRecord": "记录 {{n}}"
   }
 }

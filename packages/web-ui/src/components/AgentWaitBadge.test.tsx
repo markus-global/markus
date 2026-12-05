@@ -126,11 +126,4 @@ describe('AgentWaitPanel — 展开层 + 原始层', () => {
     expect(panel.textContent).toContain('无截止时间');
     expect(panel.className).toContain('red');
   });
-
-  it('被取代的旧等待会如实报数（不掩盖多写历史）', () => {
-    const { container } = render(
-      <AgentWaitPanel wait={wait({ supersededCount: 4 })} records={[record()]} />,
-    );
-    expect(container.querySelector('[data-wait-superseded]')!.getAttribute('data-wait-superseded')).toBe('4');
-  });
 });
