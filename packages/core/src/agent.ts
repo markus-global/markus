@@ -58,15 +58,6 @@ import {
 } from '@markus/shared';
 import { AGENT_MEMORY_RESOURCE_DOMAIN, memoryResourceForPath, memoryResourceLock, type AgentMemoryResource } from './lock-resources.js';
 import { shouldRunDreamCycle, dreamWindowKey } from './memory/dream-trigger.js';
-// 第九刀 C9-E：dream 的七条建议动作落 facts（关闭 DR7）—— 纯派生 + 唯一写者端口。
-import type { FactService } from './facts/fact-service.js';
-import {
-  parseConsolidationSuggestions,
-  deriveConsolidationSuggestions,
-  mergeSuggestions,
-  describeDropped,
-} from './facts/consolidation-suggestions.js';
-import { recordConsolidationSuggestions } from './facts/consolidation-recorder.js';
 import { contextGateRefusal } from './context-gate.js';
 import { shouldPersistRecoveredReply } from './recovered-reply-persist.js';
 import { summarizeForMailbox, displayLabelOf, turnContentOf } from './mailbox-summary.js';
@@ -250,6 +241,50 @@ const log = createLogger('agent');
 function dreamPathMode(): 'clock' | 'dual' {
   return process.env['MARKUS_DREAM_PATH'] === 'dual' ? 'dual' : 'clock';
 }
+
+/**
+ * dream 回合的工具白名单 —— **恰好这 7 个 memory 工具，不多不少**。
+ *
+ * dream 的职责是**整理既有记忆**，不是往里写新东西，所以白名单按「读 → 合并 → 删」三段挑：
+ *
+ *  · 读（先看清再动手）：`memory_search`、`memory_list`、`memory_stats` —— 观察缓冲区、
+ *    curated 段、以及注入预算还剩多少，三份都要看；
+ *  · 合并（观察 → curated）：`memory_organize`（把一簇观察合并进一段并归档源观察）、
+ *    `memory_update` / `memory_update_longterm`（自己写/改写 curated 段）；
+ *  · 删（只删确信冗余/过时的）：`memory_delete`。
+ *
+ * 为什么**排除** `memory_save`：dream 的输入是「已有的观察」，它的产出应当只落在 curated
+ * 段或“更少的观察”上。给了 save，一个回合就能既删又加、净增噪声，而且新观察没有经过
+ * 「经历」——那正是观察缓冲区的语义（见 memory_save 的描述）。
+ * 为什么**排除** `memory_curate`：它是 curator 的批量口（跨 knowledge + notebook 的
+ * forget/replace），能力上与 `memory_update` + `memory_organize` 重叠；白名单里留两个能做
+ * 同一件事的工具，只会让模型的行为不可预测（同一个意图两条路径，审计也分不清走了哪条）。
+ *
+ * 这份清单是**授权**，不是建议：`allowedTools` 是权威白名单（`handleMessage` 里既过滤
+ * 关键字选择，也补上“已注册但没被选中”的工具），所以这里少写一个工具，dream 就真的没有它。
+ */
+export const DREAM_MEMORY_TOOLS = [
+  'memory_search',
+  'memory_list',
+  'memory_stats',
+  'memory_organize',
+  'memory_update',
+  'memory_update_longterm',
+  'memory_delete',
+] as const;
+
+/**
+ * dream 回合的工具循环上限。
+ *
+ * 为什么需要它：改成工具驱动后，dream 会真的跑工具循环，而交互回合的默认上限是 200
+ * （`DEFAULT_MAX_TOOL_ITERATIONS`）。dream 是**无人值守的内部回合**，一次记忆整理用不到那个
+ * 量级；不给上限时，一个每轮都要工具的模型能把回合一路跑到 200。
+ *
+ * 这是资源边界，不是替模型决定内容：到顶时回合结束，已经落地的写入保留，下一个 dream 窗口
+ * 接着整理。它与 `ToolLoopDetector` 不重复：探测器管「无进展」（重复 / 乒乓 / 同结果），
+ * 这条管「总量」。
+ */
+export const DREAM_MAX_TOOL_ITERATIONS = 25;
 
 /**
  * 把文件路径归一化为稳定的锁键（供资源域锁使用）。
@@ -823,17 +858,6 @@ export class Agent {
   /** C10-B：地址簿只读端口转发给 mailbox（外部信号路由跟绑定走，D8；装配唯一入口）。 */
   setAddressLookup(lookup: SignalAddressLookup | undefined): void {
     this.mailbox.setAddressLookup(lookup);
-  }
-
-  /**
-   * 第九刀 C9-E：dream 的建议动作要落成 `memory.consolidation_suggestion` 事实，
-   * 而 dream 跑在 Agent 内部（不再绕 mailbox），所以 Agent 需要同一个唯一写者端口。
-   *
-   * 传 `null` 与不调用等价：dream 照跑，但不写建议事实（也不会改回写口语）。
-   */
-  private factService?: FactService | null;
-  setFactService(service: FactService | null): void {
-    this.factService = service;
   }
 
   /**
@@ -11356,8 +11380,25 @@ export class Agent {
   }
 
   /**
-   * "Dream" cycle: send memory entries to the LLM to identify duplicates,
-   * outdated items, and merge opportunities. Apply changes programmatically.
+   * "Dream" cycle: hand the observation buffer to the LLM and let it consolidate **with the
+   * memory tools themselves** — 白名单见 {@link DREAM_MEMORY_TOOLS}。
+   *
+   * 为什么是工具，而不是「吐一段 JSON，平台再解析」：旧写法把这个回合的工具全剥夺
+   * （`allowedTools: new Set()`），于是结构只能靠**载荷**携带 —— 模型必须回一段
+   * 「Respond with ONLY a JSON object」，平台再用 `response.match(/\{[\s\S]*\}/)` + `JSON.parse`
+   * 抠回来。那条通道两头都脆：
+   *  · 贪婪正则撞上模型在解释文字里夹的一个花括号 → `JSON.parse` 抛错 → 整轮作废，只留一条
+   *    warn（一次 dream 静默丢失，而 dream 的窗口键随后照记，等于这次整理没发生）；
+   *  · 反过来，模型在散文里写出一段**合法** JSON → 平台照着它删记忆/写 curated 段。删除的
+   *    授权来自一次正则命中的巧合，而不是一次经过校验的工具调用（R4：平台不替 Agent 决定
+   *    记忆该长什么样，更不该从散文中猜测）。
+   *
+   * 工具通道本来就在，且覆盖全部三种能力：删观察 `memory_delete`、合并进 curated 段
+   * `memory_organize`、写 curated 段 `memory_update` / `memory_update_longterm`。所以这次是
+   * 删掉一条载荷通道，不是删能力：模型想改记忆只能调用工具，每次调用都走同一套参数校验与
+   * 写入路径，回合结束后留下的是工具审计记录，而不是一条被正则捞出来的对象。
+   *
+   * 保留的：触发/信号量/window-key 由调用方（`consolidateMemory`）负责；这里只做「一次回合」。
    */
   private async dreamConsolidateMemory(entries: MemoryEntry[], windowKey = ''): Promise<void> {
     const MAX_ENTRIES_FOR_LLM = 500;
@@ -11371,6 +11412,7 @@ export class Agent {
 
     log.info('Dream cycle starting', {
       agentId: this.id,
+      windowKey,
       totalEntries: entries.length,
       batchSize: batch.length,
       truncated,
@@ -11382,57 +11424,31 @@ export class Agent {
     const prompt = [
       '[MEMORY CONSOLIDATION — Dream Cycle]',
       '',
-      `You have ${batch.length} observation entries from knowledge.md ## _observations${truncated ? ` (showing most recent ${MAX_ENTRIES_FOR_LLM} of ${entries.length} total)` : ''}. Review them and:`,
+      `You have ${batch.length} observation entries from knowledge.md ## _observations${truncated ? ` (showing most recent ${MAX_ENTRIES_FOR_LLM} of ${entries.length} total)` : ''}.`,
       '',
-      '**Phase 1 — Clean up observations:**',
-      '1. **Duplicates**: entries saying essentially the same thing → remove',
-      '2. **Outdated**: entries superseded by newer information → remove',
-      '3. **Merge candidates**: multiple entries about the same topic → combine into one',
+      'Consolidate them **by calling the memory tools you have in this turn** — those calls are the only way your decisions take effect. Your text output is not a plan anyone executes: plain prose, and any JSON you write inside it, changes nothing.',
       '',
-      '**Phase 2 — Promote recurring patterns to curated knowledge.md sections:**',
-      '4. **Pattern promotion**: If 3+ observations share a common theme (e.g., same type of mistake, same tool approach),',
-      '   synthesize them into a consolidated insight and mark the source entries for removal.',
-      '   Use the `section` field to specify which curated knowledge.md section the promoted content belongs to.',
-      '   The agent organizes their own sections — use whatever section name fits the content.',
-      '   Promoted content becomes persistent long-term knowledge above ## _observations.',
+      '**What to look for:**',
+      '1. **Duplicates**: entries saying essentially the same thing.',
+      '2. **Outdated**: entries superseded by newer information.',
+      '3. **Merge candidates**: several entries about the same topic that belong in one place.',
+      '4. **Recurring patterns**: 3+ observations sharing a common theme (same kind of mistake, same tool approach, same lesson).',
+      '',
+      '**How to act (each one is a tool call, by entry id):**',
+      '- `memory_search` / `memory_list` / `memory_stats` — look before you cut: what is actually in the buffer, what the curated sections already say, and how close the injected payload is to its ceiling.',
+      '- `memory_delete` — remove observations you are confident are redundant or outdated: `{ ids: ["...", "..."] }`.',
+      '- `memory_organize` — merge a cluster of observations into one curated section in a single call: `{ ids: [...], target_section: "procedures" }` (or `{ query, target_section }`). The merged text lands in the section and the source observations are archived out of the buffer.',
+      '- `memory_update` / `memory_update_longterm` — write or reword the synthesized insight into a curated section yourself; `memory_update` with `mode: "forget"` drops a section that is no longer true.',
+      '',
+      '**Rules:**',
+      '- Be conservative. Only remove entries you are confident are redundant or outdated.',
+      '- When merging, preserve all unique information from the originals — a merge that silently drops a unique detail is worse than leaving two entries.',
+      '- Promote only when 3+ entries point to the same pattern.',
+      '- Section names are YOUR own knowledge.md section names (agent-organized, not fixed).',
+      '- Avoid duplicating what the curated knowledge below already says; extend it instead.',
+      '- If nothing needs consolidation, call no tool and reply with one short line saying so.',
       '',
       knowledgePreview ? `## Existing Curated Knowledge (for reference — avoid duplicating)\n${knowledgePreview}\n` : '',
-      '',
-      'Respond with ONLY a JSON object (no markdown fences):',
-      '{',
-      '  "remove": ["id1", "id2"],',
-      '  "merge": [',
-      '    { "removeIds": ["id3", "id4"], "mergedContent": "combined text", "tags": ["insight"] }',
-      '  ],',
-      '  "promote": [',
-      '    { "sourceIds": ["id5", "id6", "id7"], "section": "procedures", "content": "synthesized insight" }',
-      '  ],',
-      '  "suggestions": [',
-      '    { "action": "archive", "target_refs": ["skill_or_observation_id"] }',
-      '  ]',
-      '}',
-      '',
-      'Rules:',
-      '- Be conservative. Only remove entries you are confident are redundant or outdated.',
-      '- When merging, preserve all unique information from the originals.',
-      '- Promote only when 3+ entries point to the same pattern.',
-      '- The `section` field uses the agent\'s own knowledge.md section names (agent-organized, not fixed).',
-      '- If nothing needs consolidation, return { "remove": [], "merge": [], "promote": [] }',
-      '',
-      '**Phase 3 — Suggestion actions (structured, NOT prose):**',
-      'Add a `suggestions` array with the advisory actions below. Each item is',
-      '`{ "action": "<one of the seven>", "target_refs": ["<ids>"] }`. Emit an item ONLY when the',
-      'entries above actually support it, and never invent a target id. These become',
-      '`memory.consolidation_suggestion` facts — do NOT write them into knowledge.md, a notebook, or prose.',
-      '  1. archive — a skill with no usage and age > 30 days',
-      '  2. revise — a skill whose success/usage rate < 0.5 (usage >= 3)',
-      '  3. merge — duplicate skill names or colliding tags',
-      '  4. ttl — notebook entries past their tier TTL',
-      '  5. promote — 3+ observations sharing one theme',
-      '  6. negative_feedback — >= 3 negative feedback on a skill (needs a revision task)',
-      '  7. team_skill — >= 3 agents independently recorded the same theme',
-      'Return "suggestions": [] when none apply. An eighth action is not allowed.',
-      '',
       '## Current Memory Entries',
       '',
       entryList,
@@ -11450,209 +11466,23 @@ export class Agent {
       const response = await this.handleMessage(prompt, undefined, undefined, {
         sessionId: `sys_${this.id}_${Date.now()}`,
         scenario: 'memory_consolidation',
-        allowedTools: new Set<string>(),
+        // 白名单而不是空集：整理靠工具调用落地（见本方法头部的说明）。
+        allowedTools: new Set(DREAM_MEMORY_TOOLS),
+        // 无人值守回合的总量上限（见 DREAM_MAX_TOOL_ITERATIONS）。
+        maxToolIterations: DREAM_MAX_TOOL_ITERATIONS,
       });
 
-      const jsonMatch = response.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) {
-        log.debug('Dream cycle: no valid JSON in response, skipping');
-        return;
-      }
-
-      const rawPlan = JSON.parse(jsonMatch[0]) as {
-        remove?: string[];
-        merge?: Array<{ removeIds: string[]; mergedContent: string; tags?: string[] }>;
-        promote?: Array<{ sourceIds: string[]; section: string; content: string }>;
-        suggestions?: unknown;
-      };
-
-      // Guardrails: cap operations and validate IDs
-      const MAX_REMOVE_PER_CYCLE = 50;
-      const MAX_MERGE_PER_CYCLE = 20;
-      const entryIds = new Set(batch.map(e => e.id));
-
-      const plan = {
-        remove: (rawPlan.remove ?? []).filter(id => entryIds.has(id)).slice(0, MAX_REMOVE_PER_CYCLE),
-        merge: (rawPlan.merge ?? []).filter(m =>
-          m.removeIds.every(id => entryIds.has(id)) && m.mergedContent?.length > 0
-        ).slice(0, MAX_MERGE_PER_CYCLE),
-        promote: (rawPlan.promote ?? []).filter(p =>
-          p.sourceIds.every(id => entryIds.has(id)) && p.content?.length > 0 && p.section?.length > 0
-        ).slice(0, MAX_MERGE_PER_CYCLE),
-      };
-
-      if ((rawPlan.remove?.length ?? 0) > MAX_REMOVE_PER_CYCLE) {
-        log.warn('Dream cycle: remove list truncated', {
-          requested: rawPlan.remove!.length, cap: MAX_REMOVE_PER_CYCLE,
-        });
-      }
-
-      // Audit log: full plan before application
-      log.info('Dream cycle plan (audited)', {
+      // 审计：这一轮**实际**改了什么，由工具的写入结果决定，日志只读事实（不解析文本）。
+      log.info('Dream cycle completed', {
         agentId: this.id,
-        toRemove: plan.remove.length,
-        toMerge: plan.merge.length,
-        toPromote: plan.promote.length,
-        removeIds: plan.remove,
-        mergeGroups: plan.merge.map(g => ({ removeIds: g.removeIds, contentPreview: g.mergedContent.slice(0, 80) })),
-        promoteGroups: plan.promote.map(p => ({ sourceIds: p.sourceIds, section: p.section, contentPreview: p.content.slice(0, 80) })),
+        windowKey,
+        entriesBefore: entries.length,
+        entriesAfter: this.memory.getEntries().length,
+        // 纯文本回复不做任何解析：它不携带结构（这正是本回合改成工具驱动的原因）。
+        replyPreview: response.slice(0, 200),
       });
-
-      let removedCount = 0;
-      let mergedCount = 0;
-      let promotedCount = 0;
-
-      if (plan.remove.length > 0) {
-        removedCount = this.memory.removeEntries(plan.remove);
-        if (this.semanticSearch?.isEnabled()) {
-          for (const id of plan.remove) {
-            this.semanticSearch.deleteMemory(id).catch(() => {});
-          }
-        }
-      }
-
-      if (plan.merge?.length) {
-        for (const group of plan.merge) {
-          if (!group.removeIds?.length || !group.mergedContent) continue;
-          const newEntry = {
-            id: `merged_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            timestamp: new Date().toISOString(),
-            type: 'note' as const,
-            content: group.mergedContent,
-            metadata: { tags: group.tags ?? ['consolidated'], dreamCycle: true },
-          };
-          this.memory.replaceEntries(group.removeIds, newEntry);
-          if (this.semanticSearch?.isEnabled()) {
-            for (const id of group.removeIds) {
-              this.semanticSearch.deleteMemory(id).catch(() => {});
-            }
-            this.semanticSearch.indexMemory(newEntry, this.id).catch(() => {});
-          }
-          mergedCount++;
-        }
-      }
-
-      // Phase 2: Promote recurring patterns to knowledge.md and prune source entries
-      if (plan.promote?.length) {
-        for (const promo of plan.promote) {
-          if (!promo.sourceIds?.length || !promo.content || !promo.section) continue;
-          const section = promo.section.toLowerCase().replace(/[^a-z0-9-]/g, '-');
-          const existing = this.memory.getLongTermSection(section);
-          const merged = existing ? `${existing}\n${promo.content}` : promo.content;
-          this.memory.addLongTermMemory(section, merged);
-
-          // Remove source entries from intake buffer
-          const removed = this.memory.removeEntries(promo.sourceIds);
-          if (this.semanticSearch?.isEnabled()) {
-            for (const id of promo.sourceIds) {
-              this.semanticSearch.deleteMemory(id).catch(() => {});
-            }
-          }
-          promotedCount++;
-          log.debug('Dream cycle: promoted pattern to knowledge.md', {
-            section, sourceCount: promo.sourceIds.length, removed,
-            contentPreview: promo.content.slice(0, 100),
-          });
-        }
-      }
-
-      if (removedCount > 0 || mergedCount > 0 || promotedCount > 0) {
-        log.info('Dream cycle completed', {
-          agentId: this.id,
-          entriesBefore: entries.length,
-          removed: removedCount,
-          merged: mergedCount,
-          promoted: promotedCount,
-          entriesAfter: this.memory.getEntries().length,
-        });
-      } else {
-        log.debug('Dream cycle: no changes needed', { agentId: this.id });
-      }
-
-      // 第九刀 C9-E（关闭 DR7）：七条建议动作落结构。
-      //
-      // 两源合并：模型自己声明的 `suggestions`（闭集校验，非法动作/空目标**丢弃并留下日志**，
-      // 不静默改写成邻近动作）+ 代码从 promete 分组派生的 `promote`（>=3 条观察同一主题）。
-      // 两者都是「建议」，所以它们**不写 knowledge.md** —— 只落一条
-      // `memory.consolidation_suggestion` 事实（每 agent 一个当前快照，下次 dream supersede）。
-      // 没有 FactService（未接线）时跳过写事实，但也**不**退回写口语。
-      this.recordDreamSuggestions(plan, rawPlan.suggestions, windowKey);
     } catch (error) {
       log.warn('Dream cycle failed', { agentId: this.id, error: String(error) });
-    }
-  }
-
-  /**
-   * dream 的建议动作 → `memory.consolidation_suggestion` 事实（C9-E）。
-   *
-   * 为什么要单独一个方法而不是塞在两行之间：它必须是**纯策略 + 一个唯一写者**的组合，
-   * 而策略本身已经在 `consolidation-suggestions.ts` 里（纯函数、逐条可测）；这里只做
-   * “从本轮 plan 收集结构信号 → 写一条事实”。任何写 knowledge.md 的代码都不得出现在这里。
-   */
-  private recordDreamSuggestions(
-    plan: { promote?: Array<{ sourceIds: string[]; section: string; content: string }> },
-    declared: unknown,
-    windowKey: string,
-  ): void {
-    const facts = this.factService;
-    try {
-      const parsed = parseConsolidationSuggestions(declared);
-      if (parsed.dropped.length > 0) {
-        log.info('Dream cycle: suggestion items dropped', {
-          agentId: this.id,
-          dropped: parsed.dropped.length,
-          detail: describeDropped(parsed.dropped),
-        });
-      }
-
-      // **今天平台派生的只有 promote 一条**：只看「同主题 >=3 条观察」。
-      // 其余 6 条（archive / revise / merge / ttl / negative_feedback / team_skill）**没有**派生源，
-      // 只有模型自己在 `suggestions` 里声明时才落结构 —— 别在这里加「顺手猜一条」的规则：
-      //   · archive/revise/merge 需要每技能的 usage/success/name/tags/age，而 `learning-loop.ts`
-      //     里只有 `recordSkillActivation` 接了生产调用（agent.ts 技能激活路径），
-      //     `recordSkillTaskSuccess`/`recordSkillTaskRejection` 无生产调用者 ⇒ success_count 恒 0，
-      //     派生 revise 会对每个用过的技能误报（平台替 Agent 编建议 = R4）。
-      //   · ttl 是**永远的**空分支：过期条目在这之前已被 `pruneNotebookEntries` 按 tier TTL 删掉。
-      //   · team_skill 需要跨 agent 的观察视图，core `Agent` 没有这个源。
-      // 对应的确定事实写在 `docs/architecture/facts.md §10`（那张表就是契约）。
-      const clusters = (plan.promote ?? [])
-        .filter(p => Array.isArray(p.sourceIds) && p.sourceIds.length > 0)
-        .map(p => ({ theme: p.section, observationIds: p.sourceIds }));
-      const derived = deriveConsolidationSuggestions({ observationClusters: clusters });
-
-      const merged = mergeSuggestions(derived, parsed.suggestions);
-      if (merged.length === 0) return;
-
-      if (!facts) {
-        log.info('Dream cycle: suggestions not recorded (facts layer not wired)', {
-          agentId: this.id, count: merged.length,
-        });
-        return;
-      }
-
-      const res = recordConsolidationSuggestions({
-        facts,
-        agentId: this.id,
-        suggestions: merged,
-        // dream 跑在时钟源上，没有回合 WU（C8-C：它不再是 mailbox item）。
-        // 身份用**本窗口的 dream 运行标识**：稳定、可反查、重复周期会 supersede 而不是叠加。
-        workUnitRef: `dream:${this.id}:${windowKey || 'adhoc'}`,
-        sourceRefs: merged.flatMap(s => s.target_refs),
-      });
-
-      if (res.status === 'rejected') {
-        log.warn('Dream cycle: suggestion fact rejected', {
-          agentId: this.id, code: res.code, message: res.message,
-        });
-      } else {
-        log.info('Dream cycle: suggestions recorded as fact', {
-          agentId: this.id, status: res.status, count: res.count, factId: res.factId,
-          actions: merged.map(s => s.action),
-        });
-      }
-    } catch (error) {
-      // 建议落结构失败不得使整个 dream 失败：记忆整理本身已经完成。但必须留痕。
-      log.warn('Dream cycle: recording suggestions failed', { agentId: this.id, error: String(error) });
     }
   }
 }

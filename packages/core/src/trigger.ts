@@ -35,7 +35,7 @@
  *     agentId, and recovery replays only the owner's rows. Another agent's wait is not
  *     filtered out of this registry — it is unrepresentable in it.
  */
-import { createLogger, type MailboxItemType } from '@markus/shared';
+import { createLogger, MAILBOX_TYPE_REGISTRY, type MailboxItemType } from '@markus/shared';
 
 const log = createLogger('trigger');
 
@@ -62,15 +62,24 @@ export type WakeCondition = { sourceType: MailboxItemType };
  * Normalize an untrusted `wakeOn` (tool input, persisted row) into a condition, or into
  * "no condition" — the ONE reading of that shape in the codebase.
  *
- * The rule is deliberately forgiving on the way in and strict about what it produces:
- * any object carrying a non-empty `sourceType` string is adopted (extra fields ignored, so
- * a row or call written by an older build — `{ kind: 'mailbox-type', sourceType }` — still
- * means what it said), and **everything else** degrades to "no condition" plus a reason.
+ * The rule is forgiving about *shape* and strict about *type*: any object carrying a
+ * non-empty `sourceType` string naming a **real** mailbox item type is adopted (extra fields
+ * ignored, so a row or call written by an older build — `{ kind: 'mailbox-type', sourceType }`
+ * — still means what it said), and **everything else** degrades to "no condition" plus a reason.
+ *
+ * Why the type has to be checked against `MAILBOX_TYPE_REGISTRY` and not merely "non-empty":
+ * a `sourceType` that is not a real item type (`mailbox_item` — a row like that exists in the
+ * real database) can never match an event, because `TriggerEvent.sourceType` is always a
+ * registry key. Such a wait is *unsatisfiable*, i.e. functionally identical to deadline-only —
+ * but it **claims** to know what it is waiting for. That is the exact confusion this module
+ * exists to remove, and it is cheap to catch here: the registry is the closed set of types.
  *
  * Why never throw: `rest` means "I am done, wake me later". A caller that gets an error
  * back ends its turn with no wait at all — the silent death this module exists to remove.
  * A deadline-only wait is a worse wake than a named one and an infinitely better one than
- * no wait, so an unreadable condition is downgraded and *reported*, not rejected.
+ * no wait, so an unreadable condition is downgraded and *reported*, not rejected. The same
+ * applies to an unknown type: the row is kept (deadline still wakes the agent) and the
+ * downgrade is reported, never thrown away.
  */
 export function normalizeWakeCondition(raw: unknown): { wakeOn?: WakeCondition; ignored?: string } {
   if (raw === undefined || raw === null) return {};
@@ -80,6 +89,11 @@ export function normalizeWakeCondition(raw: unknown): { wakeOn?: WakeCondition; 
   const sourceType = (raw as Record<string, unknown>)['sourceType'];
   if (typeof sourceType !== 'string' || sourceType.trim() === '') {
     return { ignored: 'wakeOn must carry a non-empty `sourceType` string (e.g. "human_chat") — nothing matches a wait without one' };
+  }
+  if (!Object.prototype.hasOwnProperty.call(MAILBOX_TYPE_REGISTRY, sourceType)) {
+    return {
+      ignored: `unknown sourceType "${sourceType}" — not a mailbox item type; wait is deadline-only`,
+    };
   }
   return { wakeOn: { sourceType: sourceType as MailboxItemType } };
 }

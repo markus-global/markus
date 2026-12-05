@@ -129,8 +129,7 @@
         "task_rejection_reason": "Motivo del rechazo",
         "requirement_acceptance_met": "Aceptación cumplida",
         "work_defect_class": "Clase de defecto",
-        "agent_capability_claim": "Declaración de capacidad",
-        "memory_consolidation_suggestion": "Sugerencia de consolidación de memoria"
+        "agent_capability_claim": "Declaración de capacidad"
       },
       "verification": {
         "pass": "Verificado",
@@ -815,8 +814,7 @@
       "task_rejection_reason": "Motivo del rechazo",
       "requirement_acceptance_met": "Aceptación cumplida",
       "work_defect_class": "Clase de defecto",
-      "agent_capability_claim": "Declaración de capacidad",
-      "memory_consolidation_suggestion": "Sugerencia de consolidación de memoria"
+      "agent_capability_claim": "Declaración de capacidad"
     },
     "reset": "Restablecer",
     "superseded": "Reemplazado",

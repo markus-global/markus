@@ -153,7 +153,7 @@ describe('R9-2: recovery goes through the one construction entry', () => {
     const port = new FakePersistence();
     const writer = registryWith(port, 'agt_a', () => 1000);
     const written = writer.subscribe({
-      wakeOn: { sourceType: 'task_assignment' },
+      wakeOn: { sourceType: 'task_status_update' },
       note: 'waiting for the task card',
       timeoutMs: 120_000,
     }).subscription;

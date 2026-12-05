@@ -56,7 +56,6 @@ const KNOWN_PREDICATES = new Set([
   'requirement.acceptance_met',
   'work.defect_class',
   'agent.capability_claim',
-  'memory.consolidation_suggestion',
 ]);
 
 /** 超过这个字符数才折叠，避免短摘要也被「展开全文」打断阅读。 */

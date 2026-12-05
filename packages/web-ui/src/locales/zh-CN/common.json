@@ -129,8 +129,7 @@
         "task_rejection_reason": "驳回原因",
         "requirement_acceptance_met": "验收已达成",
         "work_defect_class": "缺陷归类",
-        "agent_capability_claim": "能力声明",
-        "memory_consolidation_suggestion": "记忆整理建议"
+        "agent_capability_claim": "能力声明"
       },
       "verification": {
         "pass": "已验证",
@@ -815,8 +814,7 @@
       "task_rejection_reason": "驳回原因",
       "requirement_acceptance_met": "验收已达成",
       "work_defect_class": "缺陷归类",
-      "agent_capability_claim": "能力声明",
-      "memory_consolidation_suggestion": "记忆整理建议"
+      "agent_capability_claim": "能力声明"
     },
     "reset": "重置",
     "superseded": "已被取代",

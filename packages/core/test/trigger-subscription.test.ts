@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Agent } from '../src/agent.js';
-import { TriggerRegistry, matchesWakeCondition } from '../src/trigger.js';
+import { TriggerRegistry, matchesWakeCondition, normalizeWakeCondition } from '../src/trigger.js';
 import type { TriggerEvent } from '../src/trigger.js';
 import type { LLMRouter } from '../src/llm/router.js';
 import type { RoleTemplate } from '@markus/shared';
@@ -256,5 +256,37 @@ describe('rest(wakeOn) tool on a live Agent', () => {
     const cancelled = JSON.parse(await cancel.execute({ subscriptionId: created['subscriptionId'] })) as Record<string, unknown>;
     expect(cancelled['status']).toBe('cancelled');
     expect(agent.getSubscriptions()).toHaveLength(0);
+  });
+});
+
+/**
+ * R9：等待条件的**类型**校验洞。
+ *
+ * 旧实现只要求 `sourceType` 是**非空字符串**，于是 `mailbox_item` 这种根本不存在的类型
+ * （真库里就有一行）被当成有效条件存下来 —— 它永远不会匹配任何事件（`TriggerEvent` 的
+ * `sourceType` 恒是注册表里的键），却让这行等待看起来在「等 X」。条件不可满足 ≠ 无条件：
+ * 一个永远不匹配的条件只能靠 deadline 唤醒，与「只等到期」在行为上相同，但前者谎称知道
+ * 自己在等什么。所以：**不在 `MAILBOX_TYPE_REGISTRY` 里的 → 降级成 deadline-only + 原因**。
+ */
+describe('normalizeWakeCondition — 只接受注册表里真实存在的 sourceType', () => {
+  it('不存在的类型（真库里的 `mailbox_item`）降级成 deadline-only 并给出原因', () => {
+    for (const bogus of ['mailbox_item', 'task_status_updates', 'Human_Chat', '']) {
+      const r = normalizeWakeCondition({ sourceType: bogus });
+      expect(r.wakeOn, `${bogus} 不该被当成有效条件`).toBeUndefined();
+      expect(r.ignored, `${bogus} 的降级必须带原因`).toBeTruthy();
+    }
+  });
+
+  it('注册表里的真实类型正常采用，且不报 ignored', () => {
+    for (const real of ['human_chat', 'task_status_update', 'system_event']) {
+      const r = normalizeWakeCondition({ sourceType: real });
+      expect(r.wakeOn).toEqual({ sourceType: real });
+      expect(r.ignored).toBeUndefined();
+    }
+  });
+
+  it('降级路径与现有形状一致：不抛错、结构仍可持久化（只有 ignored）', () => {
+    const r = normalizeWakeCondition({ sourceType: 'mailbox_item' });
+    expect(Object.keys(r).every(k => k === 'wakeOn' || k === 'ignored')).toBe(true);
   });
 });

@@ -3903,14 +3903,12 @@ export class AgentManager {
    */
   setFactService(service: FactService | null): void {
     this.factService = service;
-    // C9-E：dream 的建议动作落事实需要 Agent 自己也拿得到同一个写者（dream 跑在
-    // Agent 内部，不绕 mailbox）。注入时对**已存在**的 agent 逐个补装，此后新建的
-    // agent 在建时就接上（`applyFactService`）。
+    // 注入时对**已存在**的 agent 逐个补装，此后新建的 agent 在建时就接上（`applyFactService`）。
     for (const agent of this.agents.values()) this.applyFactService(agent);
   }
 
   /**
-   * C9-E：把同一个 facts 写者交给 Agent（dream 的建议动作落结构，以及回滚通道）。
+   * C9-E：把 facts 能力装到**已存在**的 agent 上（工具 + `[FACTS:…]`）。
    *
    * `null`/未注入 ⇒ **不触碰** agent：与 `setFactService` 的「不调用等价」口径一致，
    * 也让未接 facts 的部署里 agent 完全不知道这一层存在。
@@ -3918,10 +3916,14 @@ export class AgentManager {
    * 注：`FACTS_ENABLED=0` 开关已于 2026-11-15 删除（Owner 决定）。事实层是核心能力，
    * “关掉事实层”不该是长期可选的运行形态——开关存本身就是技术债：多 4 处分支、
    * 多一条为回退而存在的测试，并给了一个“出问题就关掉”的错误出口。
+   *
+   * 注（方案 A）：这里曾经还要 `agent.setFactService(...)`，唯一用途是 dream 回合把建议动作
+   * 落成 `memory.consolidation_suggestion` 事实。那条机制已经整条删除（dream 现在直接用
+   * memory 工具整理记忆），所以 Agent 侧不再持有 facts 写者 —— 写者只留在本类里，服务于
+   * **工具**（`[FACTS:…]` 注入与四个 fact 工具）。
    */
   private applyFactService(agent: Agent): void {
     if (!this.factService) return;
-    agent.setFactService(this.factService);
     // 写者与入口必须同行：补装只给 service、不给工具时，已存在的 agent 有写者却
     // 没有任何调用入口，而终态钩子仍在要求它先断言事实 —— 任务流转会死锁
     // （2026-11-15 真机事故：重启后全体存量 agent 没有任何 fact 工具）。
