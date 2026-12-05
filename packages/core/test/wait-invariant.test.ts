@@ -89,36 +89,42 @@ afterEach(() => {
 
 describe('TriggerRegistry — an unbounded wait cannot be constructed', () => {
   it('rejects timeoutMs: 0 (the retired unbounded-wait capability) with an actionable error', () => {
-    const reg = new TriggerRegistry(() => 1000);
-    expect(() => reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 0 }))
+    const reg = new TriggerRegistry('a1', () => 1000);
+    expect(() => reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 0 }))
       .toThrow(/greater than 0/);
     expect(reg.size()).toBe(0);
   });
 
   it('rejects negative, NaN and Infinity lifetimes', () => {
-    const reg = new TriggerRegistry(() => 1000);
+    const reg = new TriggerRegistry('a1', () => 1000);
     for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(() => reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: bad }))
+      expect(() => reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: bad }))
         .toThrow(/greater than 0/);
     }
     expect(reg.size()).toBe(0);
   });
 
   it('an omitted lifetime takes the default window — never "no expiry"', () => {
-    const reg = new TriggerRegistry(() => 1000);
-    const { subscription } = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' } });
+    const reg = new TriggerRegistry('a1', () => 1000);
+    const { subscription } = reg.subscribe({ wakeOn: { kind: 'mailbox-any' } });
     expect(subscription.expiresAt).toBe(1000 + SUBSCRIPTION_DEFAULT_TTL_MS);
     expect(Number.isFinite(subscription.expiresAt)).toBe(true);
   });
 
   it('every wait the registry produces carries a finite deadline', () => {
-    const reg = new TriggerRegistry(() => 5000);
-    const a = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' } }).subscription;
-    const b = reg.subscribe({ agentId: 'a2', timeoutMs: 1000 }).subscription;
+    // Ownership (R9-2'): "every wait the registry produces" is per owner now — the
+    // two-agent case lives in two registries, not in one shared map.
+    const regA = new TriggerRegistry('a1', () => 5000);
+    const regB = new TriggerRegistry('a2', () => 5000);
+    const a = regA.subscribe({ wakeOn: { kind: 'mailbox-any' } }).subscription;
+    const b = regB.subscribe({ timeoutMs: 1000 }).subscription;
     for (const sub of [a, b]) {
       expect(typeof sub.expiresAt).toBe('number');
       expect(Number.isFinite(sub.expiresAt)).toBe(true);
     }
+    // The owner is stamped by the registry's identity, never claimed by the caller.
+    expect(a.agentId).toBe('a1');
+    expect(b.agentId).toBe('a2');
     // A wait with no condition still has exactly one wake cause: its deadline.
     expect(b.expiresAt).toBe(6000);
   });
@@ -126,17 +132,20 @@ describe('TriggerRegistry — an unbounded wait cannot be constructed', () => {
 
 describe('TriggerRegistry — at most one wait per agent (new declaration supersedes)', () => {
   it('a second declaration replaces the first and reports what it replaced', () => {
-    const reg = new TriggerRegistry(() => 1000);
-    const first = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' }, timeoutMs: 1000 });
-    const second = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-type', sourceType: 'task_status_update' }, timeoutMs: 2000 });
+    const reg = new TriggerRegistry('a1', () => 1000);
+    const first = reg.subscribe({ wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' }, timeoutMs: 1000 });
+    const second = reg.subscribe({ wakeOn: { kind: 'mailbox-type', sourceType: 'task_status_update' }, timeoutMs: 2000 });
 
-    expect(reg.list('a1')).toHaveLength(1);
-    expect(reg.list('a1')[0].id).toBe(second.subscription.id);
+    expect(reg.list()).toHaveLength(1);
+    expect(reg.list()[0]!.id).toBe(second.subscription.id);
     expect(reg.get(first.subscription.id)).toBeUndefined();
     expect(second.superseded.map(s => s.id)).toEqual([first.subscription.id]);
-    // Other agents are untouched by a1's replacement.
-    reg.subscribe({ agentId: 'a2', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1000 });
-    expect(reg.list('a2')).toHaveLength(1);
+    // Other agents are untouched by a1's replacement — structurally: a2's wait lives in
+    // a2's OWN registry (R9-2' ownership); a1's replacement cannot reach across.
+    const regB = new TriggerRegistry('a2', () => 1000);
+    regB.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1000 });
+    expect(regB.list()).toHaveLength(1);
+    expect(reg.list()[0]!.id).toBe(second.subscription.id); // still a1's second wait
   });
 });
 
@@ -191,8 +200,8 @@ describe('rest tool on the real assembly chain', () => {
 describe('expiry has exactly one execution point', () => {
   it('dispatch never judges expiry: an expired-but-unswept wait still matches', () => {
     let now = 1000;
-    const reg = new TriggerRegistry(() => now);
-    const { subscription } = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
+    const reg = new TriggerRegistry('a1', () => now);
+    const { subscription } = reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
 
     now = 1600; // past the deadline, sweep has not run yet
     // Matching asks "does this event satisfy the condition"; expiry asks "is it due".
@@ -203,8 +212,8 @@ describe('expiry has exactly one execution point', () => {
 
   it('sweepExpired is the only expiry judge and reports what it dropped', () => {
     let now = 1000;
-    const reg = new TriggerRegistry(() => now);
-    const { subscription } = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
+    const reg = new TriggerRegistry('a1', () => now);
+    const { subscription } = reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
 
     now = 1499;
     expect(reg.sweepExpired()).toHaveLength(0);

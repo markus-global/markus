@@ -30,6 +30,10 @@
  *     Recovery re-enters `subscribe`, so a restored wait is validated, matched and swept
  *     by exactly the same code as a freshly declared one — there is no recovery path with
  *     its own rules.
+ *  6. **A registry owns exactly one agent** (R9-2'). The owner is a construction fact,
+ *     not a caller's claim: `subscribe` stamps every wait with the registry's own
+ *     agentId, and recovery replays only the owner's rows. Another agent's wait is not
+ *     filtered out of this registry — it is unrepresentable in it.
  */
 import { createLogger, type MailboxItemType } from '@markus/shared';
 
@@ -79,8 +83,12 @@ export interface Subscription {
   firedAt?: number;
 }
 
+/**
+ * What a wait declares. NOTE: there is no `agentId` — the wait belongs to the registry
+ * that constructs it (R9-2' ownership). "Whose wait is this" is a construction fact,
+ * not a caller's claim, so it has exactly one writer.
+ */
 export interface SubscribeInput {
-  agentId: string;
   /**
    * Omit for a deadline-only wait: nothing matches it, and the deadline itself is the
    * wake (see `Subscription.wakeOn`). Every wait has at least one wake cause.
@@ -189,7 +197,12 @@ export class TriggerRegistry {
   /** Write-through mirror of `subs` (R9-2). Absent = memory-only, exactly as before. */
   private persistence?: SubscriptionPersistence;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  /**
+   * One registry = one agent (R9-2'). The owner is fixed at construction: every wait
+   * this registry produces belongs to `agentId`, and recovery replays only rows of that
+   * agent. A foreign row is not excluded by a guard — it cannot be expressed here.
+   */
+  constructor(private readonly agentId: string, private readonly now: () => number = Date.now) {}
 
   /**
    * Install the durable mirror and recover what is already in it (R9-2).
@@ -201,11 +214,16 @@ export class TriggerRegistry {
    */
   setPersistence(p: SubscriptionPersistence): void {
     this.persistence = p;
-    const rows = p.loadAll();
+    // Ownership filter (R9-2'): this registry belongs to ONE agent. Every other agent's
+    // rows belong to their own registries — AgentManager installs the port on each. The
+    // old unfiltered loadAll() was the second reading of "one wait per agent" ("every row
+    // enters every registry"): A's clock woke B's wait into A's own mailbox and deleted
+    // B's row from under B. The filter IS the owner's identity, not a new rule — the port
+    // stays a plain mirror (`loadAll` still means "every persisted wait").
+    const rows = p.loadAll().filter(row => row.agentId === this.agentId);
     for (const row of rows) {
       try {
         const { subscription } = this.subscribe({
-          agentId: row.agentId,
           wakeOn: row.wakeOn,
           note: row.note,
           now: row.createdAt,
@@ -253,21 +271,22 @@ export class TriggerRegistry {
       );
     }
 
-    // One wait per agent: the newest statement of intent replaces the old one. Without this
-    // an agent could register a storm of waits in one turn (measured: 5 in 11s) and only one
-    // of them could ever be the agent's actual intent.
+    // One wait per agent = one wait per registry: the owner's newest statement of intent
+    // replaces the previous one. Without this an agent could register a storm of waits in
+    // one turn (measured: 5 in 11s) and only one of them could ever be the agent's actual
+    // intent. Ownership makes the condition structural — every entry in this map already
+    // IS the owner's wait, so there is nothing left to filter by agentId (R9-2').
     const superseded: Subscription[] = [];
     for (const [id, existing] of this.subs) {
-      if (existing.agentId === input.agentId) {
-        superseded.push(existing);
-        this.subs.delete(id);
-      }
+      superseded.push(existing);
+      this.subs.delete(id);
     }
 
     const sub: Subscription = {
       // A restore supplies its own id; a fresh declaration always gets a new one.
       id: input.id ?? nextId(),
-      agentId: input.agentId,
+      // The registry's identity stamps the owner — a caller cannot declare a foreign wait.
+      agentId: this.agentId,
       wakeOn: input.wakeOn,
       note: input.note,
       createdAt: at,

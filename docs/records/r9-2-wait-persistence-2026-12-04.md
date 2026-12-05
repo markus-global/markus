@@ -183,3 +183,96 @@ is required from a human — the restart happens on the next deploy.
   surfaces (`R9-3`) will read the same in-memory registry, now restorable.
 - Does not change `clearSubscriptions()` semantics as the explicit cancellation API.
 - No `merge` to main, no tag, no publish.
+
+## 7. R9-2' — Ownership: a registry holds only its own agent's waits
+
+### 7.1 Symptom (found by the R9-2 round-2 review, not by a test)
+
+Every `Agent` has its own `TriggerRegistry`, and `AgentManager.setSubscriptionPersistence()`
+installs the port on each. But `setPersistence()` called `p.loadAll()` — **every agent's
+rows** — and subscribed them into **this** registry. The review probe (built `dist`,
+read-only):
+
+```
+registry of agent-A holds: [ 'agent-A/sub_A', 'agent-B/sub_B' ]   ← A's registry held B's wait
+agent-A sees via list(agent-A): [ 'sub_A' ]                        ← filtered read hid it
+A-sweep returned: [ 'agent-B/sub_B' ]                              ← A's clock judged B's wait
+storage after A swept: [ 'agent-A/sub_A' ]
+B row still durable? false                                         ← A deleted B's row
+```
+
+Production consequences: ① any agent's clock tick woke **every** expired wait of **every**
+agent into that agent's own mailbox; ② the first agent to sweep deleted the others' rows,
+orphaning their in-memory copies — the "lost wait" this card exists to kill; ③ N×N memory
+copies. Every existing test and probe was single-agent, so nothing went red.
+
+### 7.2 Root cause (R1 — a second reading of the same invariant)
+
+"One wait per agent" was read at recovery time as "every row of the store enters every
+registry, without omission". The ownership fact (whose wait is this) therefore had two
+writers: the row's `agent_id` column and whatever registry happened to load it. The fix
+removes the second reading instead of guarding the symptom: **a registry owns exactly one
+agent**, and another agent's row becomes unrepresentable in it.
+
+### 7.3 Design
+
+- `TriggerRegistry`'s constructor takes the owner: `new TriggerRegistry(agentId, now?)`.
+  `Agent` constructs it in the constructor body — a field initializer would run before
+  `this.id` is assigned and capture `undefined`.
+- `SubscribeInput.agentId` is **removed**: `subscribe` stamps every wait with the registry's
+  own agentId. "Whose wait is this" has exactly one writer — the registry's own identity
+  (make-it-unrepresentable over adding-a-check; R9-1's lesson, applied one level up).
+- `setPersistence` replays only `row.agentId === this.agentId`. The port keeps its minimal
+  shape (`save` / `remove` / `loadAll`): the owner applies its own identity to a plain read,
+  so no `loadForAgent` is added, storage is unchanged, and `loadAll`'s contract ("every
+  persisted wait") stays honest. The repo stays rule-free.
+- Supersede no longer filters by agentId: under ownership every entry in the map already IS
+  the owner's wait, so a new declaration supersedes structurally.
+- `sweepExpired` / `persist` / `remove` get **no** ownership guard: the map cannot contain a
+  foreign row, so the write-through cannot touch a foreign row. A guard in sweep would have
+  been R2 — a second execution point for the same invariant.
+
+### 7.4 Test plan (red first)
+
+- `wait-persistence.test.ts` — new ownership group, asserted with **unfiltered** `list()` /
+  `size()` (the filtered read is what hid the leak): a declaration never enters a foreign
+  registry; recovery replays only the owner's rows; a sweep returns and deletes only the
+  owner's expired rows. Existing groups re-based on the owned constructor.
+- `wait-persistence-agent.test.ts` — two real agents over one storage: each holds only its
+  own wait; B's expiry wakes only B (B's sweep returns only B's row, A's row survives B's
+  clock, A's own clock then wakes A).
+- `trigger-subscription.test.ts` / `wait-invariant.test.ts` — re-based on the owned
+  constructor; the "other agents are untouched" cases become two registries (the claim is
+  now structural, not a filter's behaviour).
+- Falsification group **F**: remove the ownership filter in `setPersistence` → the ownership
+  group goes red; restore → green.
+
+### 7.5 Probe (≥2 agents, cross-process)
+
+`scripts/probe-r9-2-ownership.ts` — process 1: two real agents declare waits over one real
+SQLite file, then exit with no cleanup (simulated crash). Independent `sqlite3` CLI read:
+two rows, one per agent. Process 2: both agents restored over the same file — each registry
+holds only its own row; A's sweep returns only A's row while B's row is still there
+(CLI read-back); only A's mailbox receives the rest-expired item. Process 3: a third
+instance restores **0** rows — an expired, already-woken wait is never resurrected
+(R9-3's observation: the UI shows "expired but not yet swept" truthfully, and after the
+sweep even that is gone).
+
+### 7.6 Non-blocking verdicts (from the R9-2 review)
+
+- **CI on PR #530**: the base is `task/r9-1-wait-invariant`, not `main`/`feat/**`, so CI
+  may silently not run. The real `gh pr checks 530` reading is recorded in the delivery
+  report — "not run" is reported as "not run", never as "green".
+- **Two default-window constants** (`SUBSCRIPTION_DEFAULT_TTL_MS` = 6h in trigger.ts vs
+  `DEFAULT_REST_WINDOW_MS` = 8h in agent.ts): verdict — do **not** converge in this card.
+  Production never reaches 6h (`restOn` always passes `timeoutMs ?? DEFAULT_REST_WINDOW_MS`),
+  so there is no live divergence. The two constants answer different questions: a
+  library-level fallback for a direct registry user vs the product's rest window (an Owner
+  decision of 2026-11-16). Converging would mean either a cross-package import
+  (trigger.ts → agent.ts, a cycle) or making `timeoutMs` required at the construction
+  entry — both touch R9-1's pinned contract, which this card's boundary says not to redo.
+  Recorded as an observation for a future card.
+- **R9-3 "expired but not yet swept" display**: recovery re-enters `subscribe`, so a row
+  whose deadline passed while the process was down is restored and then swept by the first
+  clock tick — the UI never invents a second expiry judgement. §7.5's third instance proves
+  the already-woken ones restore to 0 rows.

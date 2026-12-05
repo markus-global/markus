@@ -103,8 +103,8 @@ describe('matchesWakeCondition (pure)', () => {
 
 describe('TriggerRegistry — match, once, expire (no timers)', () => {
   it('fires once by default and reports the match', () => {
-    const reg = new TriggerRegistry(() => 1000);
-    const { subscription: sub } = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' } });
+    const reg = new TriggerRegistry('a1', () => 1000);
+    const { subscription: sub } = reg.subscribe({ wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' } });
 
     const first = reg.dispatch(event('human_chat'));
     expect(first.map(s => s.id)).toEqual([sub.id]);
@@ -115,23 +115,23 @@ describe('TriggerRegistry — match, once, expire (no timers)', () => {
   });
 
   it('stays subscribed while once=false', () => {
-    const reg = new TriggerRegistry(() => 1000);
-    reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, once: false });
+    const reg = new TriggerRegistry('a1', () => 1000);
+    reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, once: false });
     expect(reg.dispatch(event('human_chat'))).toHaveLength(1);
     expect(reg.dispatch(event('task_status_update'))).toHaveLength(1);
   });
 
   it('never fires for another agent', () => {
-    const reg = new TriggerRegistry(() => 1000);
-    reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' } });
+    const reg = new TriggerRegistry('a1', () => 1000);
+    reg.subscribe({ wakeOn: { kind: 'mailbox-any' } });
     const foreign = { ...event('human_chat'), agentId: 'a2' };
     expect(reg.dispatch(foreign)).toEqual([]);
   });
 
   it('sweepExpired drops and reports expired waits', () => {
     let now = 1000;
-    const reg = new TriggerRegistry(() => now);
-    const { subscription: sub } = reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
+    const reg = new TriggerRegistry('a1', () => now);
+    const { subscription: sub } = reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 500 });
 
     now = 1600;
     const expired = reg.sweepExpired();
@@ -143,9 +143,9 @@ describe('TriggerRegistry — match, once, expire (no timers)', () => {
 
   it('registering subscriptions creates no timer at all', () => {
     vi.useFakeTimers();
-    const reg = new TriggerRegistry();
+    const reg = new TriggerRegistry('a1');
     for (let i = 0; i < 25; i++) {
-      reg.subscribe({ agentId: 'a1', wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' } });
+      reg.subscribe({ wakeOn: { kind: 'mailbox-type', sourceType: 'human_chat' } });
     }
     expect(vi.getTimerCount()).toBe(0);
   });

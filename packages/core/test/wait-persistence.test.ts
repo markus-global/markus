@@ -1,15 +1,18 @@
 /**
- * R9-2 — a declared wait survives process death.
+ * R9-2 — a declared wait survives process death; R9-2' — and it belongs to ONE agent.
  *
  * These assertions are behavioural, not source-text: a fake port records exactly what the
- * registry writes through, so removing the write-through (or the restore loop) turns the
- * corresponding case red instead of passing silently.
+ * registry writes through, so removing the write-through (or the restore loop, or the
+ * ownership filter) turns the corresponding case red instead of passing silently.
  *
  * Invariants pinned here (R9-1 must remain intact):
  *   · `subscribe` is still the only construction entry, and a restored wait goes THROUGH
  *     it (same validation, same map, same sweep) — no second recovery rule.
  *   · `sweepExpired` is still the only expiry judge.
  *   · an unused / absent port changes nothing (existing agents keep working).
+ *   · R9-2': a registry owns exactly one agent — a foreign declaration never enters it,
+ *     recovery replays only the owner's rows, and a sweep touches only the owner's rows.
+ *     Asserted with UNFILTERED `list()` / `size()`: the filtered read is what hid the leak.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -51,8 +54,9 @@ class FakePersistence implements SubscriptionPersistence {
   }
 }
 
-function registryWith(port: SubscriptionPersistence, now: () => number) {
-  const reg = new TriggerRegistry(now);
+/** One registry per agent over the same storage — the production shape (R9-2'). */
+function registryWith(port: SubscriptionPersistence, agentId: string, now: () => number) {
+  const reg = new TriggerRegistry(agentId, now);
   reg.setPersistence(port);
   return reg;
 }
@@ -60,10 +64,9 @@ function registryWith(port: SubscriptionPersistence, now: () => number) {
 describe('R9-2: write-through — the registry is the only writer', () => {
   it('a declaration is written through with its deadline and condition', () => {
     const port = new FakePersistence();
-    const reg = registryWith(port, () => 1000);
+    const reg = registryWith(port, 'agt_a', () => 1000);
 
     const { subscription } = reg.subscribe({
-      agentId: 'agt_a',
       wakeOn: { kind: 'mailbox-any' },
       note: 'wake me when the review lands',
       timeoutMs: 60_000,
@@ -80,10 +83,10 @@ describe('R9-2: write-through — the registry is the only writer', () => {
 
   it('superseding a wait leaves exactly one durable row (the new one)', () => {
     const port = new FakePersistence();
-    const reg = registryWith(port, () => 1000);
+    const reg = registryWith(port, 'agt_a', () => 1000);
 
-    const first = reg.subscribe({ agentId: 'agt_a', timeoutMs: 60_000 }).subscription;
-    const second = reg.subscribe({ agentId: 'agt_a', note: 'new intent', timeoutMs: 30_000 });
+    const first = reg.subscribe({ timeoutMs: 60_000 }).subscription;
+    const second = reg.subscribe({ note: 'new intent', timeoutMs: 30_000 });
 
     expect(second.superseded.map(s => s.id)).toEqual([first.id]);
     expect(port.rows.size).toBe(1);
@@ -93,8 +96,8 @@ describe('R9-2: write-through — the registry is the only writer', () => {
 
   it('a matched one-shot wait removes its durable row', () => {
     const port = new FakePersistence();
-    const reg = registryWith(port, () => 1000);
-    reg.subscribe({ agentId: 'agt_a', wakeOn: { kind: 'mailbox-any' }, timeoutMs: 60_000 });
+    const reg = registryWith(port, 'agt_a', () => 1000);
+    reg.subscribe({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 60_000 });
 
     const matched = reg.dispatch({
       type: 'mailbox:new-item',
@@ -109,8 +112,8 @@ describe('R9-2: write-through — the registry is the only writer', () => {
 
   it('cancelling a wait removes its durable row', () => {
     const port = new FakePersistence();
-    const reg = registryWith(port, () => 1000);
-    const { subscription } = reg.subscribe({ agentId: 'agt_a', timeoutMs: 60_000 });
+    const reg = registryWith(port, 'agt_a', () => 1000);
+    const { subscription } = reg.subscribe({ timeoutMs: 60_000 });
 
     expect(reg.consume(subscription.id)).toBe(true);
     expect(port.rows.size).toBe(0);
@@ -119,11 +122,12 @@ describe('R9-2: write-through — the registry is the only writer', () => {
 
   it('explicit cancellation of every wait of an agent removes the durable rows', () => {
     const port = new FakePersistence();
-    const reg = registryWith(port, () => 1000);
-    reg.subscribe({ agentId: 'agt_a', timeoutMs: 60_000 });
-    reg.subscribe({ agentId: 'agt_b', timeoutMs: 60_000 });
+    const regA = registryWith(port, 'agt_a', () => 1000);
+    const regB = registryWith(port, 'agt_b', () => 1000);
+    regA.subscribe({ timeoutMs: 60_000 });
+    regB.subscribe({ timeoutMs: 60_000 });
 
-    expect(reg.clearAgent('agt_a')).toBe(1);
+    expect(regA.clearAgent('agt_a')).toBe(1);
     expect(port.rows.has('agt_a')).toBe(false);
     expect(port.rows.has('agt_b')).toBe(true);
   });
@@ -131,8 +135,8 @@ describe('R9-2: write-through — the registry is the only writer', () => {
   it('expiry removes the durable row — a fired wait cannot be resurrected by a restart', () => {
     let now = 1000;
     const port = new FakePersistence();
-    const reg = registryWith(port, () => now);
-    reg.subscribe({ agentId: 'agt_a', timeoutMs: 5_000 });
+    const reg = registryWith(port, 'agt_a', () => now);
+    reg.subscribe({ timeoutMs: 5_000 });
 
     now = 5_999;
     expect(reg.sweepExpired()).toHaveLength(0);
@@ -147,17 +151,16 @@ describe('R9-2: write-through — the registry is the only writer', () => {
 describe('R9-2: recovery goes through the one construction entry', () => {
   it('restores id, deadline, condition and note from the durable row', () => {
     const port = new FakePersistence();
-    const writer = registryWith(port, () => 1000);
+    const writer = registryWith(port, 'agt_a', () => 1000);
     const written = writer.subscribe({
-      agentId: 'agt_a',
       wakeOn: { kind: 'mailbox-type', sourceType: 'task_assignment' },
       note: 'waiting for the task card',
       timeoutMs: 120_000,
     }).subscription;
 
     // New process: a brand-new registry over the same rows.
-    const reborn = registryWith(port, () => 5_000);
-    const restored = reborn.list('agt_a');
+    const reborn = registryWith(port, 'agt_a', () => 5_000);
+    const restored = reborn.list();
 
     expect(restored).toHaveLength(1);
     expect(restored[0]!.id).toBe(written.id);
@@ -169,11 +172,11 @@ describe('R9-2: recovery goes through the one construction entry', () => {
 
   it('a restored wait is expired by the same sweep as a constructed one', () => {
     const port = new FakePersistence();
-    registryWith(port, () => 1000).subscribe({ agentId: 'agt_a', timeoutMs: 10_000 });
+    registryWith(port, 'agt_a', () => 1000).subscribe({ timeoutMs: 10_000 });
 
     let now = 3_000;
-    const reborn = registryWith(port, () => now);
-    expect(reborn.list('agt_a')).toHaveLength(1);
+    const reborn = registryWith(port, 'agt_a', () => now);
+    expect(reborn.list()).toHaveLength(1);
 
     // Deadline passed while the process was down: the next sweep must wake, not stay silent.
     now = 11_000;
@@ -184,13 +187,12 @@ describe('R9-2: recovery goes through the one construction entry', () => {
 
   it('a restored wait still matches real events (same dispatch predicate)', () => {
     const port = new FakePersistence();
-    registryWith(port, () => 1000).subscribe({
-      agentId: 'agt_a',
+    registryWith(port, 'agt_a', () => 1000).subscribe({
       wakeOn: { kind: 'mailbox-type', sourceType: 'a2a_message' },
       timeoutMs: 60_000,
     });
 
-    const reborn = registryWith(port, () => 2_000);
+    const reborn = registryWith(port, 'agt_a', () => 2_000);
     const matched = reborn.dispatch({
       type: 'mailbox:new-item',
       agentId: 'agt_a',
@@ -212,19 +214,19 @@ describe('R9-2: recovery goes through the one construction entry', () => {
       once: true,
     });
 
-    const reborn = registryWith(port, () => 6_000);
+    const reborn = registryWith(port, 'agt_a', () => 6_000);
 
-    expect(reborn.list('agt_a')).toHaveLength(0);
+    expect(reborn.list()).toHaveLength(0);
     // Dropped so the next boot does not repeat the same warning forever.
     expect(port.rows.size).toBe(0);
-    expect(() => reborn.subscribe({ agentId: 'agt_a', timeoutMs: 1_000 })).not.toThrow();
+    expect(() => reborn.subscribe({ timeoutMs: 1_000 })).not.toThrow();
   });
 
   it('the construction entry still refuses an unbounded wait after persistence is wired', () => {
     const port = new FakePersistence();
-    const reg = registryWith(port, () => 1000);
+    const reg = registryWith(port, 'agt_a', () => 1000);
     for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(() => reg.subscribe({ agentId: 'agt_a', timeoutMs: bad })).toThrow(InvalidWaitError);
+      expect(() => reg.subscribe({ timeoutMs: bad })).toThrow(InvalidWaitError);
     }
     expect(port.rows.size).toBe(0);
   });
@@ -232,14 +234,73 @@ describe('R9-2: recovery goes through the one construction entry', () => {
 
 describe('R9-2: no port configured — behaviour unchanged', () => {
   it('subscribe / dispatch / sweep work with no persistence at all', () => {
-    const reg = new TriggerRegistry(() => 1000);
+    const reg = new TriggerRegistry('agt_a', () => 1000);
     const { subscription } = reg.subscribe({
-      agentId: 'agt_a',
       wakeOn: { kind: 'mailbox-any' },
       timeoutMs: 1_000,
     });
     expect(subscription.expiresAt).toBe(2_000);
     expect(reg.sweepExpired(2_000)).toHaveLength(1);
     expect(reg.size()).toBe(0);
+  });
+});
+
+describe("R9-2': ownership — a registry holds only its own agent's waits", () => {
+  it('a foreign declaration never enters this registry (unfiltered list()/size())', () => {
+    const port = new FakePersistence();
+    const regA = registryWith(port, 'agt_a', () => 1000);
+    const regB = registryWith(port, 'agt_b', () => 1000);
+
+    const a = regA.subscribe({ wakeOn: { kind: 'mailbox-any' }, note: 'A waits', timeoutMs: 60_000 }).subscription;
+    regB.subscribe({ wakeOn: { kind: 'mailbox-any' }, note: 'B waits', timeoutMs: 60_000 });
+
+    // UNFILTERED on purpose: `list(agentId)` would hide the leak — the filtered read is
+    // exactly what kept every single-agent test green while A's registry held B's row.
+    expect(regA.list().map(s => s.id)).toEqual([a.id]);
+    expect(regA.size()).toBe(1);
+    expect(regA.list()[0]!.agentId).toBe('agt_a');
+    expect(regB.list().map(s => s.note)).toEqual(['B waits']);
+    // Both rows are durable, each written by its own registry — no N² copies in memory.
+    expect(port.rows.size).toBe(2);
+    expect(port.saves).toBe(2);
+  });
+
+  it('recovery replays only the owner rows — foreign rows stay with their own registry', () => {
+    const port = new FakePersistence();
+    registryWith(port, 'agt_a', () => 1000).subscribe({ note: 'A waits', timeoutMs: 60_000 });
+    registryWith(port, 'agt_b', () => 1000).subscribe({ note: 'B waits', timeoutMs: 60_000 });
+
+    // New process: one registry per agent over the same storage.
+    const rebornA = registryWith(port, 'agt_a', () => 2000);
+    const rebornB = registryWith(port, 'agt_b', () => 2000);
+
+    expect(rebornA.list().map(s => s.note)).toEqual(['A waits']);
+    expect(rebornB.list().map(s => s.note)).toEqual(['B waits']);
+    expect(rebornA.size()).toBe(1);
+    expect(rebornB.size()).toBe(1);
+  });
+
+  it("A's clock sweeps and deletes only A's rows — B's row survives B's own registry", () => {
+    const port = new FakePersistence();
+    // Process 1: agent B declares a wait; its registry writes the row, then "dies".
+    registryWith(port, 'agt_b', () => 1000).subscribe({ note: 'B waits', timeoutMs: 5_000 });
+
+    // Process 2: agent A boots over the same storage. Under the old rule A's recovery
+    // swallowed B's row (loadAll, no owner filter) and A's clock could delete it.
+    const regA = registryWith(port, 'agt_a', () => 2000);
+    expect(regA.list()).toEqual([]); // B's row is not A's to hold
+
+    regA.subscribe({ note: 'A waits', timeoutMs: 3_000 }); // A now has its own wait
+
+    const expiredA = regA.sweepExpired(6_000);
+    expect(expiredA.map(s => s.agentId)).toEqual(['agt_a']);
+    expect(port.rows.has('agt_b')).toBe(true); // B's row survived A's sweep
+    expect(port.rows.has('agt_a')).toBe(false);
+
+    // B's own registry still wakes it on B's own clock.
+    const regB = registryWith(port, 'agt_b', () => 6_000);
+    const expiredB = regB.sweepExpired(6_000);
+    expect(expiredB.map(s => s.note)).toEqual(['B waits']);
+    expect(port.rows.size).toBe(0);
   });
 });

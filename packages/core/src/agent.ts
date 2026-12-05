@@ -1218,8 +1218,12 @@ export class Agent {
    * C8-C: the one place that holds "what am I waiting for". Matching is a pure predicate
    * over events that already exist; expiry is swept by the agent's single clock. No timer
    * per wait, and no second queue.
+   *
+   * R9-2': NOT a field initializer — the registry's owner is `this.id`, which is assigned
+   * in the constructor body; a field initializer would capture `undefined`. Constructed
+   * right after `id` is assigned (see the constructor). One registry = one agent.
    */
-  private readonly triggers = new TriggerRegistry();
+  private readonly triggers!: TriggerRegistry;
   /**
    * C8-C: one patrol at a time. The old "heartbeat folding" inside `Mailbox.enqueue`
    * existed only because the row path let a second tick start right after the first
@@ -1329,6 +1333,9 @@ export class Agent {
   constructor(options: AgentOptions) {
     this.id = options.config.id || genAgentId();
     this.config = { ...options.config, id: this.id };
+    // R9-2': the wait registry belongs to this agent — constructed here, after `id`,
+    // because ownership is a construction fact (see the field's comment).
+    this.triggers = new TriggerRegistry(this.id);
     this.role = options.role;
     this.llmRouter = options.llmRouter;
     this.orgContext = options.orgContext;
@@ -9132,7 +9139,6 @@ export class Agent {
       void this.runDreamTick();
     }
     const { subscription: sub, superseded } = this.triggers.subscribe({
-      agentId: this.id,
       wakeOn: input.wakeOn,
       note: input.note,
       // `heartbeatIntervalMs` is the default rest window (M5): the old periodic patrol
