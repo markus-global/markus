@@ -1,5 +1,5 @@
 import type { AgentToolHandler } from '../agent.js';
-import type { Subscription, WakeCondition } from '../trigger.js';
+import type { SubscribeResult, Subscription, WakeCondition } from '../trigger.js';
 
 /**
  * `rest(wakeOn)` — end the turn and be woken by the real event (C8-C).
@@ -16,7 +16,7 @@ import type { Subscription, WakeCondition } from '../trigger.js';
 export interface TriggerToolContext {
   agentId: string;
   /** `wakeOn` optional: a wait with no condition is woken by its deadline alone. */
-  rest(input: { wakeOn?: WakeCondition; note?: string; timeoutMs?: number }): Subscription;
+  rest(input: { wakeOn?: WakeCondition; note?: string; timeoutMs?: number }): SubscribeResult;
   list(): Subscription[];
   cancel(id: string): boolean;
 }
@@ -70,8 +70,9 @@ export function createTriggerTools(ctx: TriggerToolContext): AgentToolHandler[] 
           note: { type: 'string', description: 'Why you are waiting — shown when the wait fires or expires.' },
           timeoutMs: {
             type: 'number',
-            description: 'Optional lifetime in milliseconds; must be greater than 0. Omit for the default window (8h). '
-              + 'A wait always has a deadline — "no expiry" / "0" is not supported.',
+            description: 'Optional lifetime in milliseconds; omit for the default window (8h). '
+              + 'An unusable value (0, negative, non-finite) falls back to that default window and a value above 30 days is capped — '
+              + 'a wait always has a deadline, so `rest` never fails.',
           },
         },
         required: [],
@@ -83,23 +84,25 @@ export function createTriggerTools(ctx: TriggerToolContext): AgentToolHandler[] 
         }
         const note = typeof args['note'] === 'string' ? args['note'] : undefined;
         const timeoutMs = typeof args['timeoutMs'] === 'number' ? args['timeoutMs'] : undefined;
-        let sub: Subscription;
+        let result: SubscribeResult;
         try {
-          sub = ctx.rest({ wakeOn: parsed, note, timeoutMs });
+          result = ctx.rest({ wakeOn: parsed, note, timeoutMs });
         } catch (err) {
-          // Construction-time rejection (R9-1): the wait would have had no wake cause.
-          // Return it to the agent instead of pretending it is resting.
+          // Not a lifetime problem (those are clamped) — an unexpected failure must not be
+          // reported as "resting".
           return JSON.stringify({
             status: 'error',
             error: err instanceof Error ? err.message : String(err),
           });
         }
+        const sub = result.subscription;
         return JSON.stringify({
           status: 'resting',
           subscriptionId: sub.id,
           wakeOn: sub.wakeOn,
           expiresAt: new Date(sub.expiresAt).toISOString(),
           note: sub.note ?? null,
+          ...(result.clamped ? { clamped: result.clamped } : {}),
           hint: 'End your turn now. You will be woken when the event arrives; nothing is polled in the meantime.',
         });
       },

@@ -97,8 +97,10 @@ export interface SubscribeInput {
   note?: string;
   now?: number;
   /**
-   * Lifetime in ms. Omit for {@link SUBSCRIPTION_DEFAULT_TTL_MS}. When present it must be
-   * a finite number greater than 0 — there is no "sleep forever" value any more (R9-1).
+   * Lifetime in ms. Omit for {@link SUBSCRIPTION_DEFAULT_TTL_MS}. An unusable value (0,
+   * negative, non-finite) is clamped to that default and an absurd one is capped at
+   * {@link SUBSCRIPTION_MAX_TTL_MS} — there is no "sleep forever" value any more (R9-1),
+   * and no value that makes `rest` fail either.
    */
   timeoutMs?: number;
   once?: boolean;
@@ -119,6 +121,8 @@ export interface SubscribeResult {
    * rather than dropped silently so the caller can log it.
    */
   superseded: Subscription[];
+  /** Present only when the requested lifetime could not be used verbatim. */
+  clamped?: ClampedLifetime;
 }
 
 /**
@@ -155,19 +159,48 @@ export interface SubscriptionPersistence {
 }
 
 /**
- * A wait that could never be woken was requested (no usable deadline). Thrown at
- * construction — the caller must not get a subscription it can never come back from.
+ * Default lifetime of a wait — also the fallback for an unusable one. 8h is the rest
+ * window the platform has parked agents on since M5.
  */
-export class InvalidWaitError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'InvalidWaitError';
-  }
+export const SUBSCRIPTION_DEFAULT_TTL_MS = 8 * 3600_000;
+
+/**
+ * Upper bound for a declared lifetime. A finite-but-absurd value (`1e12` ≈ 31 700 years)
+ * is "effectively never" wearing a deadline, so it is capped like an unusable one.
+ */
+export const SUBSCRIPTION_MAX_TTL_MS = 30 * 24 * 3600_000;
+
+/** What a declaration asked for versus what it got, when the two differ. */
+export interface ClampedLifetime {
+  requested: number | undefined;
+  appliedMs: number;
+  reason: 'invalid' | 'too-large';
 }
 
-/** Default lifetime of a wait: long enough for a human-scale follow-up, short enough to
- *  never accumulate. Expiry is reported, not silently swallowed. */
-export const SUBSCRIPTION_DEFAULT_TTL_MS = 6 * 3600_000;
+/**
+ * The single place that decides how long a wait lives.
+ *
+ * `rest` means "I am done, wake me later", so it must never fail: an unusable lifetime is
+ * clamped to the default window instead of throwing. Rejecting the call would hand the
+ * failure back to the caller, which then ends its turn with no wait at all — the silent
+ * death this module exists to remove, one turn later.
+ */
+function normalizeLifetime(requested: number | undefined): { ttl: number; clamped?: ClampedLifetime } {
+  if (requested === undefined) return { ttl: SUBSCRIPTION_DEFAULT_TTL_MS };
+  if (!Number.isFinite(requested) || requested <= 0) {
+    return {
+      ttl: SUBSCRIPTION_DEFAULT_TTL_MS,
+      clamped: { requested, appliedMs: SUBSCRIPTION_DEFAULT_TTL_MS, reason: 'invalid' },
+    };
+  }
+  if (requested > SUBSCRIPTION_MAX_TTL_MS) {
+    return {
+      ttl: SUBSCRIPTION_MAX_TTL_MS,
+      clamped: { requested, appliedMs: SUBSCRIPTION_MAX_TTL_MS, reason: 'too-large' },
+    };
+  }
+  return { ttl: requested };
+}
 
 let seq = 0;
 
@@ -222,12 +255,26 @@ export class TriggerRegistry {
     // stays a plain mirror (`loadAll` still means "every persisted wait").
     const rows = p.loadAll().filter(row => row.agentId === this.agentId);
     for (const row of rows) {
+      const ttl = row.expiresAt - row.createdAt;
+      if (!Number.isFinite(ttl) || ttl <= 0) {
+        // Restore is not a declaration of intent: a row that could never be honoured is
+        // refused and dropped, never clamped into a fresh window — that would resurrect a
+        // dead wait as one that ends eight hours from now.
+        log.warn('Refusing a persisted wait that could never be honoured', {
+          subscriptionId: row.id,
+          agentId: row.agentId,
+          createdAt: row.createdAt,
+          expiresAt: row.expiresAt,
+        });
+        p.remove(row.id);
+        continue;
+      }
       try {
         const { subscription } = this.subscribe({
           wakeOn: row.wakeOn,
           note: row.note,
           now: row.createdAt,
-          timeoutMs: row.expiresAt - row.createdAt,
+          timeoutMs: ttl,
           once: row.once,
           id: row.id,
         });
@@ -254,22 +301,17 @@ export class TriggerRegistry {
   }
 
   /**
-   * The ONE construction entry. Validates the deadline here so no caller can create a wait
+   * The ONE construction entry. Decides the deadline here so no caller can create a wait
    * that never comes back, and replaces the agent's previous wait (one wait per agent).
    *
-   * Throws {@link InvalidWaitError} for a non-positive / non-finite lifetime instead of
-   * clamping: silently substituting a window would let the platform rewrite what the agent
-   * asked for, and the agent would never learn the rule.
+   * An unusable lifetime is **clamped**, not rejected: `rest` means "I am done, wake me
+   * later", so failing the call would leave the agent ending its turn with no wait at all
+   * — the silent death this module exists to remove, one turn later. What was applied is
+   * reported back (`clamped`) so the caller can log and surface it.
    */
   subscribe(input: SubscribeInput): SubscribeResult {
     const at = input.now ?? this.now();
-    const ttl = input.timeoutMs ?? SUBSCRIPTION_DEFAULT_TTL_MS;
-    if (!Number.isFinite(ttl) || ttl <= 0) {
-      throw new InvalidWaitError(
-        `timeoutMs must be a finite number greater than 0 (got ${String(input.timeoutMs)}) — `
-        + 'a wait always has a deadline. Omit timeoutMs to use the default window.',
-      );
-    }
+    const { ttl, clamped } = normalizeLifetime(input.timeoutMs);
 
     // One wait per agent = one wait per registry: the owner's newest statement of intent
     // replaces the previous one. Without this an agent could register a storm of waits in
@@ -296,7 +338,7 @@ export class TriggerRegistry {
     this.subs.set(sub.id, sub);
     // Single writer discipline: the map and the mirror are updated here and only here.
     this.persist(sub);
-    return { subscription: sub, superseded };
+    return { subscription: sub, superseded, clamped };
   }
 
   /**
@@ -393,7 +435,17 @@ export class TriggerRegistry {
     if (sub.wakeOn !== undefined) row.wakeOn = sub.wakeOn;
     if (sub.note !== undefined) row.note = sub.note;
     if (sub.firedAt !== undefined) row.firedAt = sub.firedAt;
-    this.persistence.save(row);
+    try {
+      this.persistence.save(row);
+    } catch (err) {
+      // A storage failure must not turn a sleep into an error: the in-memory wait still
+      // governs this process, and the next declaration rewrites the mirror.
+      log.warn('Failed to persist a wait — it governs this process only', {
+        subscriptionId: sub.id,
+        agentId: sub.agentId,
+        error: String(err),
+      });
+    }
   }
 
   size(): number {

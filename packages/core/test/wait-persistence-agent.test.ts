@@ -90,7 +90,7 @@ describe('R9-2 (agent level): a declared wait survives the agent being stopped',
     // ── process 1: declare a short wait, then stop (nothing else is called) ──
     const first = createAgent();
     first.setSubscriptionPersistence(port);
-    const declared = first.restOn({ wakeOn: { kind: 'mailbox-any' }, note: 'I will be back', timeoutMs: 5_000 });
+    const { subscription: declared } = first.restOn({ wakeOn: { kind: 'mailbox-any' }, note: 'I will be back', timeoutMs: 5_000 });
     expect(port.rows.size).toBe(1);
 
     await first.stop();
@@ -172,7 +172,7 @@ describe("R9-2' (agent level): two agents, one storage — each wake belongs to 
     agentB.setSubscriptionPersistence(port);
 
     agentA.restOn({ note: 'A waits', timeoutMs: 5_000 });
-    const subB = agentB.restOn({ note: 'B waits', timeoutMs: 5_000 });
+    const { subscription: subB } = agentB.restOn({ note: 'B waits', timeoutMs: 5_000 });
     expect(port.rows.size).toBe(2);
 
     // Both processes "die" and come back over the same storage.

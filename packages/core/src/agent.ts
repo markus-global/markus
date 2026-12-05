@@ -80,7 +80,7 @@ import { createTokenCounter, type SmartTokenCounter } from './token-counter.js';
 import { GuardrailPipeline } from './guardrails.js';
 import { ToolHookRegistry, generateIdempotencyKey, type ToolHook } from './tool-hooks.js';
 import { heartbeatStateFingerprint } from './heartbeat.js';
-import { TriggerRegistry, type Subscription, type SubscriptionPersistence, type TriggerEvent, type WakeCondition } from './trigger.js';
+import { TriggerRegistry, type SubscribeResult, type Subscription, type SubscriptionPersistence, type TriggerEvent, type WakeCondition } from './trigger.js';
 import { createTriggerTools } from './tools/trigger.js';
 import { AgentClock } from './clock.js';
 import type { LLMRouter } from './llm/router.js';import { stripToolNoise, computeCacheHitRate } from './llm/provider-helpers.js';
@@ -590,7 +590,6 @@ export const MAX_SUBMIT_REMINDER_TURNS = 3;
  *  - 必须给出唯一可接受的替代出口（blocked / failed），避免模型用「沉默」收尾。
  */
 /** rest 的默认休息窗口（Owner 2026-11-16 定：8 小时）。 */
-export const DEFAULT_REST_WINDOW_MS = 8 * 3600_000;
 
 
 
@@ -9122,7 +9121,7 @@ export class Agent {
    * agent's bus. Nothing polls, and no timer is created per wait — expiry is swept by the
    * `trigger-expiry` clock source.
    */
-  restOn(input: { wakeOn?: WakeCondition; note?: string; timeoutMs?: number }): Subscription {
+  restOn(input: { wakeOn?: WakeCondition; note?: string; timeoutMs?: number }): SubscribeResult {
     // Dream is a **pre-sleep** act: consolidate what happened, then park.
     // 但「睡前只看日窗口」不够——记忆预算快爆时要优先整理，而不是抽签等下一个窗口。
     // 这就是「主动」的具体含义：自己发现预算压力并处置，而不是等定时器。
@@ -9138,14 +9137,22 @@ export class Agent {
       // 读不到健康度不影响睡眠：退回普通 dream tick。
       void this.runDreamTick();
     }
-    const { subscription: sub, superseded } = this.triggers.subscribe({
+    // The registry owns the window (8h default) and clamps an unusable lifetime to it —
+    // `rest` must never fail, or the agent ends its turn with no wait at all.
+    const { subscription: sub, superseded, clamped } = this.triggers.subscribe({
       wakeOn: input.wakeOn,
       note: input.note,
-      // `heartbeatIntervalMs` is the default rest window (M5): the old periodic patrol
-      // cadence becomes how long the agent is willing to stay parked before looking again.
-      // Owner 2026-11-16：rest 默认睡 **8 小时**（不再跟 heartbeatIntervalMs）。
-      timeoutMs: input.timeoutMs ?? DEFAULT_REST_WINDOW_MS,
+      timeoutMs: input.timeoutMs,
     });
+    if (clamped) {
+      log.warn('rest lifetime was unusable — clamped to a window that can end', {
+        agentId: this.id,
+        subscriptionId: sub.id,
+        requested: clamped.requested,
+        appliedMs: clamped.appliedMs,
+        reason: clamped.reason,
+      });
+    }
     // R9-1: one wait per agent — a new declaration supersedes the previous one. Logged so
     // a replaced wait is never invisible (the rest storm used to leave five live waits).
     if (superseded.length > 0) {
@@ -9163,7 +9170,7 @@ export class Agent {
       expiresAt: sub.expiresAt,
       note: sub.note,
     });
-    return sub;
+    return { subscription: sub, superseded, clamped };
   }
 
   /** Live subscriptions of this agent (read-only view for status surfaces / tests). */

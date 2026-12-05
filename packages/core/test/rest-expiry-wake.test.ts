@@ -112,7 +112,7 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     const agent = createAgent();
     await agent.start();
 
-    const sub = agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1 });
+    const { subscription: sub } = agent.restOn({ wakeOn: { kind: 'mailbox-any' }, timeoutMs: 1 });
     await sleep(10); // let it expire (real clock, 1ms TTL)
 
     const before = agent.getMailbox().depth;
@@ -166,7 +166,7 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     const agent = createAgent();
     await agent.start();
 
-    const sub = agent.restOn({ note: 'no condition, deadline only', timeoutMs: 1 });
+    const { subscription: sub } = agent.restOn({ note: 'no condition, deadline only', timeoutMs: 1 });
     await sleep(10);
 
     clockOf(agent).tick(Date.now() + 10 * 60_000);

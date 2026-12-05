@@ -350,7 +350,7 @@ waiting" must guarantee — `architecture.md` and `mailbox-system.md` reference 
 
 | Invariant | How it is enforced |
 |---|---|
-| **A wait always has a deadline** | `Subscription.expiresAt` is a finite number; `TriggerRegistry.subscribe()` rejects a non-positive or non-finite lifetime (`InvalidWaitError`), so an unbounded wait is unrepresentable rather than filtered by a guard. |
+| **A wait always has a deadline** | `Subscription.expiresAt` is a finite number. An unusable lifetime (0 / negative / non-finite) is **clamped** to the 8h default and an absurd one capped at 30 days — never rejected, because `rest` means "I am done, wake me later" and a failed call leaves the agent ending its turn with no wait at all. The applied window is reported back as `clamped`. Restore is the one exception: a persisted row that could never be honoured is refused and dropped, never clamped into a fresh window. |
 | **One write point, one expiry scan** | Subscriptions are mutated only inside `TriggerRegistry` (`subscribe` / `dispatch` / `consume` / `clearAgent` / `sweepExpired`); expiry is decided only by `sweepExpired`, driven by the `trigger-expiry` clock source. No per-subscription timer. |
 | **A wait belongs to one agent** | Ownership is fixed at construction (`new TriggerRegistry(agentId)`); `SubscribeInput` carries no agent id and restore filters by owner, so another agent's row is unrepresentable. |
 | **A wait survives process death** | Declared waits are written through to `agent_subscriptions` (`agent_id` PRIMARY KEY, `expires_at NOT NULL`); `stop()` no longer drops an un-expired wait and a restart restores the owner's rows. |

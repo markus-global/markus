@@ -16,7 +16,6 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  InvalidWaitError,
   TriggerRegistry,
   type PersistedSubscription,
   type SubscriptionPersistence,
@@ -222,13 +221,17 @@ describe('R9-2: recovery goes through the one construction entry', () => {
     expect(() => reborn.subscribe({ timeoutMs: 1_000 })).not.toThrow();
   });
 
-  it('the construction entry still refuses an unbounded wait after persistence is wired', () => {
+  it('an unusable lifetime is clamped and still persisted after persistence is wired', () => {
     const port = new FakePersistence();
     const reg = registryWith(port, 'agt_a', () => 1000);
     for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(() => reg.subscribe({ timeoutMs: bad })).toThrow(InvalidWaitError);
+      const { subscription, clamped } = reg.subscribe({ timeoutMs: bad });
+      expect(clamped?.reason).toBe('invalid');
+      expect(Number.isFinite(subscription.expiresAt)).toBe(true);
     }
-    expect(port.rows.size).toBe(0);
+    // One wait per agent: each declaration supersedes the previous one, so the mirror
+    // holds exactly one row — and it is a row that CAN end.
+    expect(port.rows.size).toBe(1);
   });
 });
 
