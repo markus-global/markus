@@ -1151,13 +1151,18 @@ export class Agent {
    */
   private peerQueryDepth = 0;
   /**
-   * Monotonic counter of `end_turn` tool invocations. The AttentionDelegate wrapper
-   * snapshots it around one mailbox turn: an increase means THIS turn ended
-   * deliberately, so it returns {@link END_TURN_REPLY_SENTINEL} to the attention
-   * controller (whose only source of truth for turn status is the delegate's return
-   * value). A counter — not the mutable `endTurnRequested` flag, which the reply
-   * assembly resets before returning — keeps the signal attributable to the
-   * specific turn even with concurrent workers.
+   * Monotonic counter of **turn-terminating tool** invocations (`end_turn`, `rest`).
+   * The AttentionDelegate wrapper snapshots it around one mailbox turn: an increase
+   * means THIS turn ended deliberately, so it returns {@link END_TURN_REPLY_SENTINEL}
+   * to the attention controller (whose only source of truth for turn status is the
+   * delegate's return value). A counter — not the mutable `endTurnRequested` flag,
+   * which the reply assembly resets before returning — keeps the signal attributable
+   * to the specific turn even with concurrent workers.
+   *
+   * `rest` counts here because it IS a deliberate turn end ("declare the wait, then end
+   * your turn"), not merely a registration: without it the post-turn safety net reads a
+   * rest-ended turn as "never signalled" and spends another LLM call on it — the exact
+   * 202k-token shape fixed on 2026-10-21.
    *
    * 存在形态见上方【回合级事实】：计数也住在工作区上。
    */
@@ -1453,7 +1458,20 @@ export class Agent {
     // spinning the heartbeat, which is exactly the mechanism this cut removes.
     for (const tool of createTriggerTools({
       agentId: this.id,
-      rest: input => this.restOn(input),
+      // `rest` ends the turn — that is its own contract ("declare the wait, then end your
+      // turn") and what every loop prompt asks for. The signal is set HERE, at the tool
+      // boundary, and deliberately **not** inside `restOn`: the close-out fallback also
+      // calls `restOn`, and "the platform registered a wait for this agent" must never be
+      // reported as "the agent declared the turn over". Without this the model kept
+      // re-calling `rest` every round-trip — each call superseding the previous wait —
+      // until the loop detector forced a stop (measured 2026-12-06: 8 calls in 7 seconds,
+      // 71 rest/end_turn calls in one morning, ~40k tokens per wasted round-trip).
+      rest: input => {
+        const result = this.restOn(input);
+        this.endTurnRequested = true;
+        this.endTurnCount++;
+        return result;
+      },
       list: () => this.triggers.list(this.id),
       cancel: id => this.triggers.consume(id),
     })) {
