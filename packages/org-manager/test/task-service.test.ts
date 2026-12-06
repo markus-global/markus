@@ -1567,6 +1567,93 @@ describe('TaskService', () => {
     });
   });
 
+  describe('no-submit budget measures progress, not turn boundaries', () => {
+    function makeSvc(manager: ReturnType<typeof createMockAgentManager>) {
+      const svc = new TaskService();
+      svc.setAgentManager(manager as never);
+      svc.setGovernancePolicy({
+        enabled: false, defaultTier: 'auto', maxPendingTasksPerAgent: 100, maxTotalActiveTasks: 100,
+        requireApprovalForPriority: [], requireRequirement: false, rules: [],
+      });
+      return svc;
+    }
+
+    it('does not fail a task whose runs keep producing work without submitting', async () => {
+      vi.useFakeTimers();
+      let runs = 0;
+      const manager = createMockAgentManager(async (_taskId, logFn) => {
+        runs += 1;
+        await logFn({ type: 'status', content: runs === 1 ? 'started' : 'resumed', persist: true });
+        // 每个 run 都干了活（动作类日志），并且都没有提交
+        await logFn({ type: 'tool_start', content: 'file_read', persist: true });
+        await logFn({ type: 'tool_end', content: 'file_read', persist: true });
+        await logFn({ type: 'status', content: 'execution_finished', persist: true });
+      });
+      const svc = makeSvc(manager);
+      const task = svc.createTask(createDefaults({ creatorRole: 'human' }) as never);
+      svc.approveTask(task.id, 'user-1');
+      await svc.runTask(task.id);
+
+      // 12 次 run 边界 > 8 次预算：干活的 run 不得扣预算
+      for (let i = 0; i < 12; i++) await vi.advanceTimersByTimeAsync(600_000);
+
+      const after = svc.getTask(task.id)!;
+      expect(after.status).toBe('in_progress');
+      expect(manager.getAgent(AGENT_A).sendTaskExecution.mock.calls.length).toBeGreaterThan(8);
+      expect(after.notes.join('\n')).not.toContain('Task marked as failed');
+      vi.useRealTimers();
+    });
+
+    it('still fails after 8 runs that produced no work at all', async () => {
+      vi.useFakeTimers();
+      const manager = createMockAgentManager(async (_taskId, logFn) => {
+        await logFn({ type: 'status', content: 'execution_finished', persist: true });
+      });
+      const svc = makeSvc(manager);
+      const task = svc.createTask(createDefaults({ creatorRole: 'human' }) as never);
+      svc.approveTask(task.id, 'user-1');
+      await svc.runTask(task.id);
+
+      for (let i = 0; i < 12; i++) await vi.advanceTimersByTimeAsync(600_000);
+
+      const after = svc.getTask(task.id)!;
+      expect(after.status).toBe('failed');
+      expect(after.notes.join('\n')).toContain('Task marked as failed');
+      vi.useRealTimers();
+    });
+
+    it('treats a submit rejected by the pending-subtask gate as progress, not as a missed submit', async () => {
+      vi.useFakeTimers();
+      let svc!: TaskService;
+      let taskId = '';
+      const manager = createMockAgentManager(async (_taskId, logFn) => {
+        await logFn({ type: 'status', content: 'started', persist: true });
+        // 提审被 pending-subtask 闸门拒绝：这是「试图收尾」，不是「忘了提审」。
+        let rejection = '';
+        try {
+          await svc.submitForReview(taskId, [], undefined, 'summary');
+        } catch (err) {
+          rejection = String(err);
+        }
+        expect(rejection).toMatch(/subtask\(s\) still pending/);
+        await logFn({ type: 'status', content: 'execution_finished', persist: true });
+      });
+      svc = makeSvc(manager);
+      const task = svc.createTask(createDefaults({ creatorRole: 'human' }) as never);
+      taskId = task.id;
+      svc.approveTask(task.id, 'user-1');
+      svc.addSubtask(task.id, 'still open');
+      await svc.runTask(task.id);
+
+      for (let i = 0; i < 12; i++) await vi.advanceTimersByTimeAsync(600_000);
+
+      const after = svc.getTask(task.id)!;
+      expect(after.status).toBe('in_progress');
+      expect(after.notes.join('\n')).not.toContain('did not call task_submit_review');
+      vi.useRealTimers();
+    });
+  });
+
   describe('task logs and formatting', () => {
     it('runTask formats tool and error log entries from previous round', async () => {
       const taskLogRepo = {

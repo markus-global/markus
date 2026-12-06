@@ -96,3 +96,48 @@
 - 移除 `agent.ts` 心跳路径的 `HEARTBEAT_ALLOWED_TOOLS=getReflexAllowlist()` 白名单传参；提示词重写为「范围由 HEARTBEAT.md 定义、成本由心跳间隔承担、不做深度工作」的纪律声明。
 - 间隔调整：Agent 需**先征询人类**（`request_user_input` / `notify_user`），获同意后才调用 `set_heartbeat_interval`（clamp 5min–24h）。
 - 硬性护栏仅保留：工具迭代上限（单次心跳）、心跳间隔 clamp（成本）、HEARTBEAT.md（行为范围）——不再有硬编码工具子集。
+
+## 八、2026-12-06 补充：no-submit 预算度量错位（T8 实证）
+
+### 症状
+
+任务 `tsk_7dceccb43a9c6f59bb18592f`（T8/W11）第 1 轮被判 `failed`，但同刻执行会话**仍在工作**：
+
+| 时刻 | 事实 |
+|---|---|
+| 12:09:04 | 依赖解阻，第 1 轮 `in_progress` |
+| 12:10:08 | agent 建 3 个 subtask（平台要求的正确做法） |
+| 12:09:32 → 12:16:12 | 8 次 `execution_finished`（每次之后紧跟 `started`/`resumed`，`text` 条目持续不断） |
+| 12:15:21 | 第 8 次 strike → 判 `failed` |
+| 12:15:38 | agent 日志：「All work done: commit 761e9646 …」（**判死 17 秒后**） |
+| 12:16:02 | 3 个 subtask 全部 complete（**判死 41 秒后**） |
+| 12:16:52 | 提审成功 |
+
+### 病根（R2：一个不变量两种度量）
+
+`agent.ts` 的 `emit('status','execution_finished')` 是**一个 agent run（回合段）的结束**，不是「任务执行纪元结束」。`task-service.ts` 的 no-submit 处理器把它读成「这次执行没收尾就退出了」，于是**每遇到一个 run 边界就扣一次提交预算**（8 次封顶）。
+
+长任务天然产生多个 run（重入 / 队列唤醒 / 抢占恢复 / 提醒注入，`executionRound` 不变）。因此在 8 个 run 边界内没走到提审的执行**必然**被判死——预算实际度量的是「回合边界数」，不是「agent 是否放弃提审」。
+
+次要伤害：重派发提示词对这种情况写的是 `CRITICAL — YOU FORGOT TO CALL task_submit_review` + `strikes 2/8`，而 agent 当时正在干活；日志里可见它花回合去算预算（"I'm at 2/8 strikes. I haven't implemented anything yet."）。平台自造的告警成了工作带宽的消耗项。
+
+第三处：判死注记写「执行会话与工作区改动都已保留，重新派发会从同一历史恢复」，而人工重试实际走 `runTaskFresh()`（全新轮次、不带会话上下文）——同一事实两句相反声明。
+
+### 修法（改度量，不加机制）
+
+1. **预算只由「零产出的 run」消耗**：run 内出现过动作类日志（非 `status` / `text`）或**尝试过提审**（即使被前置条件闸门拒绝）⇒ 这个 run 在推进，续派发、**不**扣预算、清零「连续空转」计数；只有连续 8 个零产出 run 才判 `failed`（这才是 agent 真卡死）。
+2. **提审被闸门拒绝 = 进度**：`submitForReview` 因 pending subtask 等前置条件拒绝时记 `submitAttempted`，不再被读成「忘记提审」。
+3. **提示词说实话**：新增 `TaskRetryReason = 'continue'`；有产出的续派发用 `CONTINUE — you have not submitted yet`（明确写「不消耗 strike」），只有零产出才是 `YOU FORGOT`。
+4. **判死注记改成事实**：工作区改动保留，但重试是**新轮次**、不恢复会话上下文。
+
+### 生效点
+
+- 唯一执行点：`TaskService.noteRunProgress()`（在持久化日志唯一入口调用）+ `takeRunProgress()`（`execution_finished` 处理器消费一次）。
+- 不变量与守卫：`packages/org-manager/test/task-service.test.ts` → describe `no-submit budget measures progress, not turn boundaries`：
+  - 12 个**有产出**的 run 边界 ⇒ 任务仍 `in_progress`（撤修复即红）；
+  - 12 个**零产出** run ⇒ 仍 `failed`（回归护栏，撤修复仍绿）；
+  - 提审被 pending-subtask 闸门拒绝的 run ⇒ 不计 strike（撤修复即红）。
+
+### 已知边界（有既有执行点，不是待办）
+
+有产出但永不提交的执行不会被本预算叫停——那属于「成本失控」而不是「卡死」，由既有 `stale-detector.ts` 的 `stuck_task`（`in_progress` 超时 → 通知人类）与 agent 侧工具循环探测器负责，不在此处再加第二个计数器。
