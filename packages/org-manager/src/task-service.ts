@@ -159,6 +159,14 @@ export type TaskWebhook = (event: TaskEvent) => void | Promise<void>;
  *   这些请求代表「任务必须（再次）运行」，在旧执行 drain 期**拒绝 = 静默丢工作** →
  *   一律走 **deferred queue + settle 后 re-arm**（`task.dispatch_deferred[_coalesced]` → `task.dispatch_rearmed`）。
  */
+/**
+ * 重派发原因（唯一枚举，避免同一 union 在多处手写而漂移）：
+ * - `error` —— 执行抛错后的重试；
+ * - `no_submit` —— 上一个 run **零产出**就结束了（真中继失败，计 no-submit strike）；
+ * - `continue` —— 上一个 run 有产出但没提交（续派发，**不**消耗预算，提示词也不得说「你忘了」）。
+ */
+export type TaskRetryReason = 'error' | 'no_submit' | 'continue';
+
 export type TaskDispatchIntent =
   | 'dispatch'
   | 'auto-start'
@@ -211,7 +219,7 @@ interface DeferredDispatch {
   /** 目标执行轮次（re-arm 时的 executionRound 依据） */
   round: number;
   retryAttempt: number;
-  retryReason?: 'error' | 'no_submit';
+  retryReason?: TaskRetryReason;
   requestedBy: string;
   firstRequestedAt: number;
   lastRequestedAt: number;
@@ -365,6 +373,24 @@ export class TaskService implements ApprovalTargetPort {
    * 而非内部重试）。
    */
   private taskNoSubmitStrikes = new Map<string, number>();
+  /**
+   * 「本次 agent run 到底干了没干活」台账：键 = taskId，值 = 本 run 的动作计数。
+   *
+   * 为什么需要它：`execution_finished` 是**一个 agent run（回合段）的结束**，
+   * 不是「任务执行纪元结束」。一个长任务会因重入 / 队列唤醒 / 抢占恢复产生
+   * **多个 run**（同一个 executionRound）。旧实现把每个 run 的结束都读成
+   * 「这次执行没收尾就退出了」并扣一次 no-submit 预算 —— 等于让预算数「回合边界」
+   * 而不是「agent 放弃提审」。实证 T8（2026-12-06）：第 1 轮 8 个 run 边界
+   * （12:09:32–12:16:12，日志里每个 run 都有实际动作）在 6 分钟内耗尽 8 次预算，
+   * 12:15:21 判 failed；而 agent 12:15:38 才写完收尾、**41 秒后**仍在写注记、
+   * 12:16:52 提审成功。
+   *
+   * 现在的语义：run 内出现过**动作类日志**（非 status / text）或**尝试过提审**
+   * （即使被闸门拒绝）⇒ 这个 run 是在推进，不扣预算、只续派发；
+   * 只有连续 {@link TaskService.MAX_IN_PROGRESS_RETRIES} 个**零产出** run
+   * 才判定 agent 真的卡死。
+   */
+  private taskRunProgress = new Map<string, { round: number; actions: number; submitAttempted: boolean }>();
   private webhooks: TaskWebhook[] = [];
   private timeoutCheckInterval?: ReturnType<typeof setInterval>;
   /**
@@ -1751,6 +1777,42 @@ export class TaskService implements ApprovalTargetPort {
   }
 
   /**
+   * 记录「本次 agent run 干了没干活」：run 边界（started/resumed）重置台账，
+   * 动作类日志累加计数；纯 `status` / `text` 不计（缺叙事不是进度，工具动作才是）。
+   * round 变化即视为新纪元，重置台账。
+   */
+  private noteRunProgress(taskId: string, round: number, entry: { type: string; content: string }): void {
+    if (entry.type === 'status') {
+      if (entry.content === 'started' || entry.content === 'resumed') {
+        this.taskRunProgress.set(taskId, { round, actions: 0, submitAttempted: false });
+      }
+      return;
+    }
+    if (entry.type === 'text') return;
+    const run = this.taskRunProgress.get(taskId);
+    if (!run || run.round !== round) {
+      this.taskRunProgress.set(taskId, { round, actions: 1, submitAttempted: false });
+      return;
+    }
+    run.actions += 1;
+  }
+
+  /**
+   * 「这个 run 尝试过收尾」的证据：提审被**前置条件闸门**拒绝（如还有 pending 子任务）。
+   * 闸门拒绝不是「忘了提审」——它是可修复的，不得消耗 no-submit 预算。
+   */
+  private markSubmitAttempted(taskId: string): void {
+    const run = this.taskRunProgress.get(taskId);
+    if (run) run.submitAttempted = true;
+  }
+
+  private takeRunProgress(taskId: string): { round: number; actions: number; submitAttempted: boolean } | undefined {
+    const run = this.taskRunProgress.get(taskId);
+    this.taskRunProgress.delete(taskId);
+    return run;
+  }
+
+  /**
    * T2：**settle CAS** —— 执行纪元到达终态的唯一入口（双源统一）。
    *
    * - 来源①：`runTask` / `runTaskFresh` 的 `.finally()`（执行**实际收口**处，含 abort；
@@ -1810,7 +1872,7 @@ export class TaskService implements ApprovalTargetPort {
   private deferTaskDispatch(
     taskId: string,
     intent: TaskDispatchIntent,
-    opts: { fresh?: boolean; round?: number; retryAttempt?: number; retryReason?: 'error' | 'no_submit' },
+    opts: { fresh?: boolean; round?: number; retryAttempt?: number; retryReason?: TaskRetryReason },
     live: TaskExecutionRecord,
   ): void {
     const now = Date.now();
@@ -1936,7 +1998,7 @@ export class TaskService implements ApprovalTargetPort {
   async runTask(
     taskId: string,
     _retryAttempt = 0,
-    _retryReason?: 'error' | 'no_submit',
+    _retryReason?: TaskRetryReason,
     intent: TaskDispatchIntent = 'dispatch',
   ): Promise<void> {
     const task = this.tasks.get(taskId);
@@ -2125,7 +2187,27 @@ export class TaskService implements ApprovalTargetPort {
     // Add explicit retry notice so agent knows to continue, not restart
     let retryNotice = '';
     if (_retryAttempt > 0 && prevContext) {
-      if (_retryReason === 'no_submit') {
+      if (_retryReason === 'continue') {
+        // 上一段 run 有产出、但没有提交 —— 这是**继续**，不是重试、更不是忘记。
+        // 旧实现把这种情况也写成「YOU FORGOT TO CALL task_submit_review」并附上
+        // 「strikes 2/8」，模型于是花费回合去焦虑预算（T8 日志：“I'm at 2/8 strikes.
+        // I haven't implemented anything yet.”），干活的带宽被平台自造的噪声吃掉。
+        retryNotice = [
+          '## CONTINUE — YOU HAVE NOT SUBMITTED YET',
+          '',
+          `**Current time:** ${formatLocalTimestamp(new Date())}`,
+          `**Continuation:** ${_retryAttempt + 1}`,
+          '',
+          'Your previous run ended without calling `task_submit_review`, but that run did work.',
+          'This is a **continuation**, not a restart, and it did NOT consume a submit strike.',
+          'The task is still in_progress. Finish the remaining work, then call `task_submit_review` as your last step.',
+          '',
+          'Do NOT redo completed work.',
+          '',
+          '---',
+          '',
+        ].join('\n');
+      } else if (_retryReason === 'no_submit') {
         // 这次重启的原因是「上一轮正常收尾但没提交」——提示词必须**精确**说这件事，
         // 并且把「为什么提交会被拒」提前讲清楚（例如还有 pending 子任务），
         // 否则模型会把「提交被拒」误读为「活还没干完」，继续埋头执行。
@@ -2387,6 +2469,8 @@ export class TaskService implements ApprovalTargetPort {
             timestamp: createdAt,
           });
 
+          this.noteRunProgress(taskId, executionRound, entry);
+
           // Handle task completion/failure from log events
           if (entry.type === 'status') {
             if (entry.content === 'completed' || entry.content === 'execution_finished') {
@@ -2402,7 +2486,37 @@ export class TaskService implements ApprovalTargetPort {
               // Skip retry if submitForReview was actually called (task may be back in
               // in_progress due to a fast reviewer calling requestRevision) or if the
               // task is in a terminal/blocked state.
-              if (!alreadyTerminal && !didSubmit && currentTask && currentTask.status === 'in_progress') {
+              // 预算只由「零产出的 run」消耗：`execution_finished` 是**一个 agent run** 的结束，
+              // 不是执行纪元结束。见 taskRunProgress 注释（T8 实证：8 个 run 边界在 6 分钟内
+              // 耗尽预算把一个仍在干活的执行判死）。
+              const runEndedWithoutSubmit =
+                !alreadyTerminal && !didSubmit && !!currentTask && currentTask.status === 'in_progress';
+              const run = runEndedWithoutSubmit ? this.takeRunProgress(taskId) : undefined;
+              const workedRun = !!run && (run.actions > 0 || run.submitAttempted);
+              if (runEndedWithoutSubmit && workedRun) {
+                const nextAttempt = _retryAttempt + 1;
+                // 有产出的 run = 在推进，不是「失败一次」：不扣预算、不发「你忘了提审」的告警，
+                // 直接续派发。连续空转计数清零（它数的是**连续**零产出）。
+                this.taskNoSubmitStrikes.delete(taskId);
+                const delayMs = withJitter(TaskService.RETRY_DELAYS_MS[0] ?? 30_000);
+                const what = run.submitAttempted
+                  ? 'a submit attempt (rejected by a precondition)'
+                  : `${run.actions} action log entries`;
+                log.info('Task run ended without submit but produced work — continuing without consuming the no-submit budget', {
+                  taskId, detail: what,
+                });
+                this.addTaskNote(taskId,
+                  `[System] This run ended without \`task_submit_review\` but it did work (${what}). Continuing (attempt ${nextAttempt}) — no strike consumed.`,
+                  'system'
+                );
+                setTimeout(() => {
+                  const current = this.tasks.get(taskId);
+                  if (!current || current.status !== 'in_progress') return;
+                  this.runTask(taskId, nextAttempt, 'continue', 'no_submit').catch((e: unknown) =>
+                    log.error('Progress continuation invocation failed', { taskId, error: String(e) })
+                  );
+                }, delayMs);
+              } else if (runEndedWithoutSubmit) {
                 const nextAttempt = _retryAttempt + 1;
                 // ── no-submit 预算：只数「agent 正常收尾却没提交」这件事 ──
                 // 旧实现把这份计数与「provider 瞬时错误 / 执行报错」共用同一个
@@ -2437,7 +2551,7 @@ export class TaskService implements ApprovalTargetPort {
                       pendingSubtasks.length > 0
                         ? `Pending subtasks (${pendingSubtasks.length}) must be completed or cancelled before any submit can succeed: ${pendingSubtasks.map(s => `${s.id} "${s.title}"`).join(', ')}.`
                         : '',
-                      'The execution session and any workspace changes are preserved — re-dispatching this task resumes from the same history instead of starting over.',
+                      'Workspace changes (commits / files) are preserved, but a retry starts a NEW execution round (`runTaskFresh`) — the previous conversation context is NOT resumed.',
                     ].filter(Boolean).join('\n'),
                     'system'
                   );
@@ -5115,6 +5229,8 @@ export class TaskService implements ApprovalTargetPort {
 
     const pendingSubtasks = task.subtasks.filter(s => s.status === 'pending');
     if (pendingSubtasks.length > 0) {
+      // 闸门拒绝 = 可修复的「还没清算完」，不是「忘记提审」：记录为进度，不扣预算。
+      this.markSubmitAttempted(taskId);
       const list = pendingSubtasks.map(s => `"${s.title}" (${s.id})`).join(', ');
       throw new Error(
         `Cannot submit for review: ${pendingSubtasks.length} subtask(s) still pending. ` +
