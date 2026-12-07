@@ -129,29 +129,23 @@ Test IDs: `B-stats-activate`, `B-stats-success`, `B-stats-reject-feedback`.
 MUST: Dream runs only as `scenario: memory_consolidation` (hygiene). MUST NOT inject Learning Habits.
 MUST NOT: Use Dream for post-task trajectory reflection (§2 owns that).
 
-MUST: Periodic dream/consolidation SHOULD also:
+MUST: the dream's hygiene is done **with the memory tools**, in the dream turn itself
+(`DREAM_MEMORY_TOOLS`: `memory_search` / `memory_list` / `memory_stats` / `memory_organize` /
+`memory_update` / `memory_update_longterm` / `memory_delete`). Removing a redundant observation,
+merging a cluster into a curated section, promoting 3+ observations on one theme, and expiring
+notebook entries per tier TTL are **tool calls**, not advice about tool calls.
 
-1. Suggest archive for skills with `usage_count = 0` and age > 30 days
-2. Suggest revise when `success_count / usage_count < 0.5` (usage ≥ 3)
-3. Suggest merge when duplicate skill names/tags collide
-4. Expire notebook entries per tier TTL (`NOTEBOOK_TTL_MS_*`) — the `state.md` TTL prune was removed with that store (2026-09-16)
-5. Promote recurring observations (3+) into `knowledge.md`
-6. When negative feedback ≥ 3 on a skill, open/suggest a revision task
-7. When ≥ 3 agents independently record the same insight theme, suggest a team skill
+MUST NOT: ask the model for a JSON plan and parse it out of the reply. The turn used to run with
+an empty tool allow-list and the platform recovered `{remove, merge, promote, suggestions}` with a
+greedy `response.match(/\{[\s\S]*\}/)` + `JSON.parse`; that channel is deleted (方案 A, `facts.md
+§10`). Structure comes from validated tool calls, never from text.
 
-**Where these seven land (C9-E, closes DR7)**: as a `memory.consolidation_suggestion` fact
-(`{suggestions: [{action, target_refs}]}`, one active snapshot per agent, superseded each cycle) —
-**not** as prose in `knowledge.md`. The seven action names are a closed set in
-`@markus/shared` (`CONSOLIDATION_ACTIONS`): `archive | revise | merge | ttl | promote |
-negative_feedback | team_skill`. An eighth is a schema violation; a missing one is a failing test.
-Derivation is pure (`packages/core/src/facts/consolidation-suggestions.ts`) and the write goes
-through the single facts writer. See `facts.md §10`.
+MUST NOT: add a `suggestions`/advisory fact for these actions. C9-E's
+`memory.consolidation_suggestion` predicate (seven closed actions, pure derivation, one snapshot
+per agent) had no reader and is deleted; historical rows are left in place and are inert.
 
-MUST NOT: write these seven as prose into `knowledge.md`, a notebook, or any other store. A
-suggestion that is prose cannot be counted, queried, or superseded — that was DR7 itself.
-
-Test IDs: `C-dream-archive-suggest`, `C-dream-state-ttl`, `C-dream-promote-insight`,
-`B-dream-no-habits`.
+Test IDs: `B-dream-no-habits` (prompt), `dream-memory-tools.test.ts` (tool set + "plain text
+changes nothing").
 
 ---
 

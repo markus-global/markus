@@ -822,7 +822,7 @@ Markus supports multiple human users and agents communicating through various ch
 
 A patrol is **not** on a timer. `AgentClock` owns the process's only timers — two sources,
 `mailbox-maintenance` (defer release / lease reclaim / stale cleanup) and `trigger-expiry`
-(`rest(wakeOn)` expiry and scheduled wakeups) — and no heartbeat source is registered on it.
+(`rest(wakeOn)` expiry and scheduled wakeups; contract in `agent-runtime.md` §12.1) — and no heartbeat source is registered on it.
 A patrol runs when the liveness fallback asks for one (`agent.triggerHeartbeat()`, reached
 from the manager / API server dirty-state check); the default resting behaviour is `rest`:
 a match re-enters the agent on the item that arrived (no extra `woke` row is written), and

@@ -11,6 +11,7 @@
  * - 纯函数、无副作用，便于在 idle/running/blocked 三种情形下做确定性单测。
  */
 import type { AgentState } from '@markus/shared';
+import { summarizeWait, type AgentWaitSummary, type WaitRecordLike } from './agent-waits.js';
 
 export type AgentRuntimePhase =
   | 'idle'
@@ -61,6 +62,12 @@ export interface AgentRuntimeInfo {
   tokensUsedToday: number;
   lastError?: string;
   lastErrorAt?: string;
+  /**
+   * R9-3 — what the agent is waiting for and by when (derived from its live wait
+   * records by `summarizeWait`). `null` = not waiting. No subscription id: the
+   * eye-layer summary must not be able to leak one.
+   */
+  wait: AgentWaitSummary | null;
 }
 
 export interface MinimalTask {
@@ -99,6 +106,8 @@ export function buildAgentRuntimeInfo(
     tokensUsedToday?: number;
     lastError?: string;
     lastErrorAt?: string;
+    /** R9-3: live wait records (`Agent.getSubscriptions()`), newest-first not required. */
+    waits?: readonly WaitRecordLike[];
   },
   lookupTask: (taskId: string) => MinimalTask | undefined = () => undefined,
   now: number = Date.now(),
@@ -194,5 +203,8 @@ export function buildAgentRuntimeInfo(
     tokensUsedToday: input.tokensUsedToday ?? 0,
     lastError: input.lastError,
     lastErrorAt: input.lastErrorAt,
+    // R9-3: one derivation for every status surface (list + detail). `null`, not
+    // `undefined`, so a caller can tell "not waiting" apart from "old payload".
+    wait: summarizeWait(input.waits ?? []),
   };
 }

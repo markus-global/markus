@@ -129,8 +129,7 @@
         "task_rejection_reason": "Motivo del rechazo",
         "requirement_acceptance_met": "Aceptación cumplida",
         "work_defect_class": "Clase de defecto",
-        "agent_capability_claim": "Declaración de capacidad",
-        "memory_consolidation_suggestion": "Sugerencia de consolidación de memoria"
+        "agent_capability_claim": "Declaración de capacidad"
       },
       "verification": {
         "pass": "Verificado",
@@ -815,8 +814,7 @@
       "task_rejection_reason": "Motivo del rechazo",
       "requirement_acceptance_met": "Aceptación cumplida",
       "work_defect_class": "Clase de defecto",
-      "agent_capability_claim": "Declaración de capacidad",
-      "memory_consolidation_suggestion": "Sugerencia de consolidación de memoria"
+      "agent_capability_claim": "Declaración de capacidad"
     },
     "reset": "Restablecer",
     "superseded": "Reemplazado",
@@ -906,5 +904,21 @@
   "searchResults": {
     "workflowMeta": "{{n}} pasos · v{{version}}"
   },
-  "readFailed": "Error de lectura"
+  "readFailed": "Error de lectura",
+  "agentWait": {
+    "bounded": "Esperando「{{what}}」· vuelve a las {{time}}",
+    "unbounded": "Esperando indefinidamente「{{what}}」",
+    "conditionMailboxType": "un elemento nuevo de tipo {{sourceType}}",
+    "conditionDeadlineOnly": "sin condición: el plazo mismo",
+    "panelWhat": "Esperando",
+    "panelCondition": "Condición de activación",
+    "panelDeadline": "Vuelve a más tardar",
+    "panelNoDeadline": "Sin plazo",
+    "panelSince": "Esperando desde",
+    "panelEscalation": "Qué pasa después",
+    "escalationBounded": "Al vencer el plazo la plataforma lo despierta y sigue trabajando.",
+    "escalationUnbounded": "Sin plazo: nada lo despertará automáticamente. Solo un mensaje nuevo; es el caso de silencio permanente y debe corregirse.",
+    "rawTitle": "Registros de suscripción",
+    "rawRecord": "Registro {{n}}"
+  }
 }

@@ -13,6 +13,7 @@ import {
 } from '../api.ts';
 import { MarkdownMessage, ImagePreviewModal } from '../components/MarkdownMessage.tsx';
 import { LinkifiedText } from '../components/LinkifiedText.tsx';
+import { AgentWaitBadge } from '../components/AgentWaitBadge.tsx';
 import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
 import { UserInputModal } from '../components/UserInputModal.tsx';
 import { ToolApprovalModal } from '../components/ToolApprovalModal.tsx';
@@ -5082,7 +5083,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <div className="flex-1 min-w-0 flex items-center justify-center gap-1.5">
                   <span className="font-semibold text-sm truncate min-w-0">{modeTitle}</span>
                   {chatMode === 'direct' && currentAgent && (
-                    <AgentStatusDot agent={currentAgent} />
+                    <>
+                      <AgentWaitBadge wait={currentAgent.runtime?.wait} onClick={() => { if (!isProfileTab(mainTabRef.current)) switchToProfile(); }} />
+                      <AgentStatusDot agent={currentAgent} />
+                    </>
                   )}
                 </div>
                 <button
@@ -5302,6 +5306,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                         <span className="header-agent-working-label text-xs font-normal text-fg-tertiary shrink-0" data-testid="header-agent-working">
                           ({t('common:status.working')}<span className="working-dots" aria-hidden="true">...</span>)
                         </span>
+                      )}
+                      {/* R9-3 eye layer on the desktop header too: the mobile branch already
+                          renders it, and a wait that is only visible after opening 概览 is
+                          not an eye layer at all. */}
+                      {chatMode === 'direct' && currentAgent && (
+                        <AgentWaitBadge wait={currentAgent.runtime?.wait} onClick={() => { if (!isProfileTab(mainTabRef.current)) switchToProfile(); }} />
                       )}
                     </div>
                     {(chatMode === 'direct' || (chatMode === 'channel' && activeTeamId)) && (

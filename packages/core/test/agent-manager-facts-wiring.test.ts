@@ -2,7 +2,7 @@
  * C9-A/C9-E · facts 能力装配的**唯一执行点**。
  *
  * 2026-11-15 真机事故：`createAgent` 里内联注册了四个 fact 工具，而 `applyFactService`
- * （补装路径，`restoreAgent` 与 `setFactService` 都走它）只 `agent.setFactService()`。
+ * （补装路径，`restoreAgent` 与 `setFactService` 都走它）只给 agent 发了写者、没给工具。
  * 重启后所有存量 agent 都走 `restoreAgent` —— 于是**全体没有 fact 工具**，而
  * `task_submit_review` 仍强制要求 `task.completion_evidence` 事实：模型被要求调用一个
  * 它不具备的工具，任务流转直接死锁。

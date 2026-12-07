@@ -129,8 +129,7 @@
         "task_rejection_reason": "驳回原因",
         "requirement_acceptance_met": "验收已达成",
         "work_defect_class": "缺陷归类",
-        "agent_capability_claim": "能力声明",
-        "memory_consolidation_suggestion": "记忆整理建议"
+        "agent_capability_claim": "能力声明"
       },
       "verification": {
         "pass": "已验证",
@@ -815,8 +814,7 @@
       "task_rejection_reason": "驳回原因",
       "requirement_acceptance_met": "验收已达成",
       "work_defect_class": "缺陷归类",
-      "agent_capability_claim": "能力声明",
-      "memory_consolidation_suggestion": "记忆整理建议"
+      "agent_capability_claim": "能力声明"
     },
     "reset": "重置",
     "superseded": "已被取代",
@@ -906,5 +904,21 @@
   "searchResults": {
     "workflowMeta": "{{n}} 个步骤 · v{{version}}"
   },
-  "readFailed": "读取失败"
+  "readFailed": "读取失败",
+  "agentWait": {
+    "bounded": "等待「{{what}}」· 最迟 {{time}}",
+    "unbounded": "无限期等待「{{what}}」",
+    "conditionMailboxType": "新的 {{sourceType}} 类型消息",
+    "conditionDeadlineOnly": "无匹配条件——到期即唤醒",
+    "panelWhat": "在等什么",
+    "panelCondition": "唤醒条件",
+    "panelDeadline": "最迟回来",
+    "panelNoDeadline": "无截止时间",
+    "panelSince": "开始等待",
+    "panelEscalation": "接下来会怎样",
+    "escalationBounded": "到期时平台会唤醒它，它会继续工作。",
+    "escalationUnbounded": "没有截止时间：不会自动唤醒，只有新信箱消息才会——这就是「静默死亡」形态，应尽快修正。",
+    "rawTitle": "原始订阅记录",
+    "rawRecord": "记录 {{n}}"
+  }
 }

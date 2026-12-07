@@ -856,6 +856,21 @@ CREATE TABLE IF NOT EXISTS pending_callbacks (
 );
 CREATE INDEX IF NOT EXISTS idx_pending_callbacks_agent ON pending_callbacks(agent_id);
 
+-- R9-2：等待（rest / wakeOn）的持久形态。写者唯一 = core 的 TriggerRegistry（经
+-- SqliteSubscriptionRepo 写穿），本表不做任何独立判定：不到期、不去重、不改写。
+-- agent_id 作主键 = 「一个 agent 最多一条等待」由 schema 强制，恢复时无需去重规则；
+-- expires_at NOT NULL = 「无截止时间的等待」这一行写不进来（与内存类型同一条不变量）。
+CREATE TABLE IF NOT EXISTS agent_subscriptions (
+  agent_id TEXT PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  wake_on TEXT,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  once INTEGER NOT NULL DEFAULT 1,
+  fired_at INTEGER
+);
+
 -- C10-B：外部信号源（webhook / RSS）的持久配置 + kill switch。
 -- 有写者（SqliteExternalSourceRepo）+ 真流量（验收 ≥1 真事件）满足建表门。
 -- enabled = 持久 kill switch：每 tick / 每 POST 现读 DB（无内存缓存 = 无第二写者），
@@ -1198,6 +1213,8 @@ export function openSqlite(dbPath: string): DatabaseSync {
       _db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_wu ON ${table}(work_unit_ref)`);
     }
     _db.exec('CREATE INDEX IF NOT EXISTS idx_pending_callbacks_wake ON pending_callbacks(wake_at)');
+    // R9-2：到期扫描是唯一的到期判定者，按 expires_at 定位可扫的等待行（不扫全表）。
+    _db.exec('CREATE INDEX IF NOT EXISTS idx_agent_subscriptions_expiry ON agent_subscriptions(expires_at)');
     _db.exec('CREATE INDEX IF NOT EXISTS idx_deliverables_source ON deliverables(source)');
     _db.exec('CREATE INDEX IF NOT EXISTS idx_deliverables_knowledge_root ON deliverables(knowledge_root)');
     // P0 原子认领：按 (agent_id, status, lease_until) 定位可回收的过期租约。
@@ -7884,6 +7901,96 @@ export class SqlitePendingCallbackRepo {
       registeredAt: r['registered_at'] as number,
       timeoutMs: r['timeout_ms'] as number,
     }));
+  }
+}
+
+// ─── R9-2: Agent Subscriptions (declared waits) ─────────────────────────────
+
+/** Storage-facing shape of a wait. Structural only: core owns the union types. */
+export interface AgentSubscriptionRow {
+  id: string;
+  agentId: string;
+  wakeOn?: { sourceType?: string };
+  note?: string;
+  createdAt: number;
+  expiresAt: number;
+  once: boolean;
+  firedAt?: number;
+}
+
+/**
+ * The durable mirror of core's `TriggerRegistry` (R9-2).
+ *
+ * Deliberately holds **no rule of its own**: no expiry judgement, no de-duplication, no
+ * rewriting of what the agent asked for. Core's registry is the only writer and the only
+ * judge; this class only mirrors it (`save` / `remove` / `loadAll`).
+ *
+ * "One wait per agent" is enforced by the schema (`agent_id` PRIMARY KEY), so `save` is a
+ * plain upsert and recovery never needs a tie-break rule -- a tie-break rule invented at
+ * recovery time would be a second interpretation of the same invariant.
+ */
+export class SqliteSubscriptionRepo {
+  constructor(private db: DatabaseSync) {}
+
+  save(sub: AgentSubscriptionRow): void {
+    this.db.prepare(
+      `INSERT OR REPLACE INTO agent_subscriptions
+         (agent_id, id, wake_on, note, created_at, expires_at, once, fired_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      sub.agentId,
+      sub.id,
+      sub.wakeOn === undefined ? null : JSON.stringify(sub.wakeOn),
+      sub.note ?? null,
+      sub.createdAt,
+      sub.expiresAt,
+      sub.once ? 1 : 0,
+      sub.firedAt ?? null,
+    );
+  }
+
+  remove(id: string): void {
+    this.db.prepare('DELETE FROM agent_subscriptions WHERE id = ?').run(id);
+  }
+
+  /**
+   * Every persisted wait, oldest first (stable order for recovery logs).
+   *
+   * A row whose `wake_on` payload cannot be parsed is returned **without** a condition
+   * rather than dropped: the deadline alone still produces the wake, so the promise to
+   * come back survives a corrupt condition. It is logged loudly instead of failing the
+   * whole recovery (one bad row must not silence every other wait).
+   */
+  loadAll(): AgentSubscriptionRow[] {
+    const rows = this.db
+      .prepare('SELECT * FROM agent_subscriptions ORDER BY created_at ASC, agent_id ASC')
+      .all() as Record<string, unknown>[];
+    return rows.map(r => {
+      const out: AgentSubscriptionRow = {
+        id: r['id'] as string,
+        agentId: r['agent_id'] as string,
+        createdAt: r['created_at'] as number,
+        expiresAt: r['expires_at'] as number,
+        once: Number(r['once'] ?? 1) === 1,
+      };
+      const note = r['note'] as string | null;
+      if (note !== null && note !== undefined) out.note = note;
+      const firedAt = r['fired_at'] as number | null;
+      if (firedAt !== null && firedAt !== undefined) out.firedAt = firedAt;
+      const rawCond = r['wake_on'] as string | null;
+      if (rawCond) {
+        try {
+          out.wakeOn = JSON.parse(rawCond) as AgentSubscriptionRow['wakeOn'];
+        } catch (err) {
+          log.warn('Unreadable persisted wake condition -- keeping the deadline only', {
+            subscriptionId: out.id,
+            agentId: out.agentId,
+            error: String(err),
+          });
+        }
+      }
+      return out;
+    });
   }
 }
 

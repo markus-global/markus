@@ -129,8 +129,7 @@
         "task_rejection_reason": "Rejection reason",
         "requirement_acceptance_met": "Acceptance met",
         "work_defect_class": "Defect class",
-        "agent_capability_claim": "Capability claim",
-        "memory_consolidation_suggestion": "Memory consolidation suggestion"
+        "agent_capability_claim": "Capability claim"
       },
       "verification": {
         "pass": "Verified",
@@ -815,8 +814,7 @@
       "task_rejection_reason": "Rejection reason",
       "requirement_acceptance_met": "Acceptance met",
       "work_defect_class": "Defect class",
-      "agent_capability_claim": "Capability claim",
-      "memory_consolidation_suggestion": "Memory consolidation suggestion"
+      "agent_capability_claim": "Capability claim"
     },
     "reset": "Reset",
     "superseded": "Superseded",
@@ -906,5 +904,21 @@
   "searchResults": {
     "workflowMeta": "{{n}} steps · v{{version}}"
   },
-  "readFailed": "Read failed"
+  "readFailed": "Read failed",
+  "agentWait": {
+    "bounded": "Waiting「{{what}}」· back by {{time}}",
+    "unbounded": "Waiting indefinitely「{{what}}」",
+    "conditionMailboxType": "a new {{sourceType}} item",
+    "conditionDeadlineOnly": "no condition — the deadline itself",
+    "panelWhat": "Waiting for",
+    "panelCondition": "Wake condition",
+    "panelDeadline": "Back by",
+    "panelNoDeadline": "No deadline",
+    "panelSince": "Waiting since",
+    "panelEscalation": "What happens next",
+    "escalationBounded": "At the deadline the platform wakes it and it keeps working.",
+    "escalationUnbounded": "No deadline: nothing wakes it automatically. Only a new mailbox item will — this is the silent-death case and should be fixed by the agent's next wait.",
+    "rawTitle": "Raw subscription records",
+    "rawRecord": "Record {{n}}"
+  }
 }

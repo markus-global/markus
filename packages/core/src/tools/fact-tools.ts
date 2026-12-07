@@ -111,7 +111,7 @@ export function createFactTools(ctx: FactToolsContext): AgentToolHandler[] {
           predicate: {
             type: 'string',
             description:
-              'Closed set: task.completion_evidence | task.rejection_reason | requirement.acceptance_met | work.defect_class | agent.capability_claim | memory.consolidation_suggestion',
+              'Closed set: task.completion_evidence | task.rejection_reason | requirement.acceptance_met | work.defect_class | agent.capability_claim',
           },
           value: { type: 'object', description: "The predicate's structured value (validated against its schema)." },
           source_refs: {
