@@ -111,6 +111,7 @@ export function ConfirmModal({
           )}
           <button
             type="button"
+            data-confirm-button
             onClick={() => onConfirm(checkboxes ? checks : undefined)}
             className={confirmBtnClass}
           >
