@@ -152,7 +152,7 @@ export function FeedbackModal({ defaultContact, initialTitle, initialBody, onClo
       onClick={() => { if (!busy) onClose(); }}
     >
       <div
-        className="bg-surface-secondary border border-border-default rounded-xl w-[540px] max-w-full max-h-[calc(100vh-2rem)] overflow-y-auto shadow-2xl"
+        className="bg-surface-secondary border border-border-default rounded-xl w-[540px] max-w-full max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl"
         onClick={e => e.stopPropagation()}
         onDragOver={e => { e.preventDefault(); if (hubReady) setDragging(true); }}
         onDragLeave={() => setDragging(false)}

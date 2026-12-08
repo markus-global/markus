@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Avatar } from './Avatar.tsx';
 import { PAGE, PAGE_ICONS, type PageId } from '../routes.ts';
@@ -8,6 +8,7 @@ import { openExternal } from '../hooks/useElectron.ts';
 import { resolveHubCreditsAction, hubConnectionLabelKey } from '../lib/hubCredits.ts';
 import { navBus } from '../navBus.ts';
 import { ConfirmModal } from './ConfirmModal.tsx';
+import { useEscapeDismiss } from '../hooks/useEscapeStack.ts';
 
 interface MobileDrawerProps {
   authUser?: AuthUser;
@@ -30,13 +31,27 @@ export function MobileDrawer({ authUser, onNavigate, onLogout }: MobileDrawerPro
   }, []);
 
   useEffect(() => {
-    if (open) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
+    document.body.style.overflow = open ? 'hidden' : '';
     return () => { document.body.style.overflow = ''; };
   }, [open]);
+
+  // W13/LN-8: the drawer is a real modal — focus its first control on open, return
+  // focus to the trigger on close, and let Escape (topmost via the shared stack)
+  // dismiss it. Previously the only ways out were the backdrop and a nav item.
+  const panelRef = useRef<HTMLElement>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    prevFocusRef.current = document.activeElement as HTMLElement | null;
+    const id = requestAnimationFrame(() => {
+      panelRef.current?.querySelector<HTMLElement>('button, [href], input, select, textarea, [tabindex]')?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(id);
+      prevFocusRef.current?.focus?.();
+    };
+  }, [open]);
+  useEscapeDismiss(open, () => setOpen(false));
 
   const handleNav = (page: string) => {
     setOpen(false);
@@ -80,7 +95,7 @@ export function MobileDrawer({ authUser, onNavigate, onLogout }: MobileDrawerPro
         className="absolute inset-0 bg-black/40 animate-fadeIn"
         onClick={() => setOpen(false)}
       />
-      <aside className="absolute inset-y-0 left-0 w-72 bg-surface-secondary shadow-2xl flex flex-col animate-slideInLeft">
+      <aside ref={panelRef} role="dialog" aria-modal="true" className="absolute inset-y-0 left-0 w-72 bg-surface-secondary shadow-2xl flex flex-col animate-slideInLeft">
         {/* User section */}
         <div className="px-5 pt-6 pb-4 border-b border-border-default">
           {authUser ? (

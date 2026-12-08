@@ -533,6 +533,7 @@
   },
   "commentInput": {
     "mentionHeading": "提及智能体",
+    "mentionType": { "agent": "智能体", "human": "成员" },
     "placeholder": "添加评论…（输入 @ 提及智能体）",
     "sendFailed": "发送评论失败",
     "retry": "重试",
@@ -541,7 +542,12 @@
     "attachImage": "上传图片",
     "removeImage": "删除图片",
     "imageTooLarge": "图片过大，最大 {{size}}MB",
-    "dragDropHint": "拖拽图片到此处"
+    "dragDropHint": "拖拽图片到此处",
+    "retryWillResend": "重试将重发上次内容",
+    "attachTooLarge": "{{n}} 个文件超过 {{size}}MB 限制，未添加",
+    "attachTooMany": "最多只能附加 {{max}} 张图片，另有 {{n}} 张未添加",
+    "attachNotImage": "{{n}} 个非图片文件未添加",
+    "attachReadFailed": "部分附件读取失败，未添加"
   },
   "markdown": {
     "copyContent": "复制内容",
@@ -653,6 +659,8 @@
     "toggleBrowser": "打开/切换右侧栏 · 浏览器",
     "toggleTerminal": "打开/切换右侧栏 · 终端",
     "newConversation": "新建对话",
+    "focusComposer": "进入输入模式（聚焦输入框，j/k 恢复正常）",
+    "leaveComposer": "输入框内按 Esc：退出输入模式，回到列表导航",
     "cycleSessionTab": "下一个会话标签页",
     "cycleSessionTabPrev": "上一个会话标签页",
     "toggleProjectDetail": "打开/切换项目详情",

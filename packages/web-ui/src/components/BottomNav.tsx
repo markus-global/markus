@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { type PageId, PAGE, PAGE_ICONS, MOBILE_TABS } from '../routes.ts';
 import { useUnreadCounts, sumTeamChatUnread } from '../hooks/useUnreadCounts.ts';
 import { readAttentionCount, subscribeAttentionCount } from '../lib/attentionCount.ts';
+import { INITIAL_AUTO_HIDE_STATE, nextAutoHideState } from '../lib/bottomNavAutoHide.ts';
+import { isVirtualKeyboardOpen } from '../lib/keyboardInset.ts';
 
 interface Props {
   currentPage: PageId;
@@ -21,9 +23,8 @@ interface Props {
  * flicker the bar: hide only after a deliberate downward move past the first
  * screenful, show on the first meaningful upward move or at the very top.
  */
-const HIDE_AFTER_PX = 6;
-const SHOW_AFTER_PX = 6;
-const TOP_ALWAYS_VISIBLE_PX = 56;
+// 判定收口在 lib/bottomNavAutoHide（纯函数、可单测）：同向**累计**位移 32px 才切换。
+// 旧实现用单帧 dy 与 6px 阈值，iOS 惯性滚动每帧轻易 >6px ⇒ 阈值形同虚设、底栏闪隐现。
 
 export function BottomNav({ currentPage, onNavigate }: Props) {
   const { t } = useTranslation('nav');
@@ -41,8 +42,10 @@ export function BottomNav({ currentPage, onNavigate }: Props) {
     setHidden(next);
   }, []);
 
-  // Auto-hide on downward scroll, reveal on any upward gesture (or at the top).
+  // Auto-hide on accumulated downward travel, reveal on accumulated upward travel
+  // (or at the top). 键盘打开时暂停 auto-hide —— 输入框下方必须留出可点区域。
   useEffect(() => {
+    let state = INITIAL_AUTO_HIDE_STATE;
     let lastY = window.scrollY;
     let raf = 0;
     const onScroll = () => {
@@ -52,9 +55,8 @@ export function BottomNav({ currentPage, onNavigate }: Props) {
         const y = window.scrollY;
         const dy = y - lastY;
         lastY = y;
-        if (y <= TOP_ALWAYS_VISIBLE_PX) { applyHidden(false); return; }
-        if (dy > HIDE_AFTER_PX) applyHidden(true);
-        else if (dy < -SHOW_AFTER_PX) applyHidden(false);
+        state = nextAutoHideState(state, dy, y, isVirtualKeyboardOpen());
+        applyHidden(state.hidden);
       });
     };
     window.addEventListener('scroll', onScroll, { passive: true });

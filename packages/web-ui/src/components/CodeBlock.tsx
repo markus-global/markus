@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, isValidElement, cloneElement, Children, type ReactNode, type ReactElement, type ComponentType } from 'react';
+import { useState, useRef, useCallback, useEffect, isValidElement, cloneElement, Children, type ReactNode, type ReactElement, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MermaidBlock } from './MermaidBlock.tsx';
 import { PlantUMLBlock } from './PlantUMLBlock.tsx';
@@ -35,6 +35,10 @@ export function CodeBlock({ children }: { children?: ReactNode }) {
   const preRef = useRef<HTMLPreElement>(null);
   const [copied, setCopied] = useState(false);
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered');
+  // W13/RI-16: the flash timer used to leak (no cleanup); unmount within 1.8s hit
+  // an unmounted setState and rapid copies stacked timers.
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
 
   const handleCopy = useCallback(async () => {
     let text: string;
@@ -46,7 +50,8 @@ export function CodeBlock({ children }: { children?: ReactNode }) {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(false), 1800);
     } catch { /* clipboard access denied */ }
   }, [mode, children]);
 
@@ -72,6 +77,7 @@ export function CodeBlock({ children }: { children?: ReactNode }) {
           <div className="flex items-center gap-1">
             <button
               onClick={() => setMode('rendered')}
+              aria-pressed={mode === 'rendered'}
               className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
                 mode === 'rendered' ? 'bg-brand-600/20 text-brand-500' : 'text-fg-tertiary hover:text-fg-secondary'
               }`}
@@ -80,6 +86,7 @@ export function CodeBlock({ children }: { children?: ReactNode }) {
             </button>
             <button
               onClick={() => setMode('source')}
+              aria-pressed={mode === 'source'}
               className={`px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
                 mode === 'source' ? 'bg-brand-600/20 text-brand-500' : 'text-fg-tertiary hover:text-fg-secondary'
               }`}
@@ -108,7 +115,7 @@ export function CodeBlock({ children }: { children?: ReactNode }) {
         )}
         <button
           onClick={handleCopy}
-          className="absolute top-2 right-2 p-1.5 rounded-md bg-surface-elevated/80 hover:bg-surface-overlay text-fg-tertiary hover:text-fg-primary backdrop-blur-sm border border-border-default/50 transition-all opacity-0 group-hover/code:opacity-100"
+          className="absolute top-2 right-2 p-1.5 rounded-md bg-surface-elevated/80 hover:bg-surface-overlay text-fg-tertiary hover:text-fg-primary backdrop-blur-sm border border-border-default/50 transition-all opacity-0 group-hover/code:opacity-100 group-focus-within/code:opacity-100 focus-visible:opacity-100"
           title={t('markdown.copyContent')}
         >
           {copied ? (

@@ -1,6 +1,8 @@
 import { useRef, useEffect, useState, lazy, Suspense, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { CopyVariant } from './MarkdownMessage.tsx';
+// W15(RI-3)：HtmlPreview 订阅明暗主题（不再在 memo 里嗅探 documentElement 快照）。
+import { useIsDarkMode } from '../lib/useDarkMode.ts';
 
 const LazyMarkdownMessage = lazy(() =>
   import('./MarkdownMessage.tsx').then(m => ({ default: m.MarkdownMessage }))
@@ -119,6 +121,9 @@ function HtmlPreview({ content, className, onSelection }: { content: string; cla
   const { t } = useTranslation('common');
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number | null>(null);
+  // W15(RI-3)：主题是订阅得到的事实，切主题（class 变更/系统深浅色变更）会重渲，
+  // 下面的 srcDoc 随之重建 —— 不再出现「切了主题 iframe 仍是旧配色」。
+  const dark = useIsDarkMode();
 
   useEffect(() => {
     const handler = (e: MessageEvent) => {
@@ -206,11 +211,7 @@ function HtmlPreview({ content, className, onSelection }: { content: string; cla
         result = result + inject;
       return result;
     }
-    const isDark = !document.documentElement.classList.contains('light') &&
-      (document.documentElement.classList.contains('dark') ||
-       document.documentElement.classList.contains('cyberpunk') ||
-       !window.matchMedia('(prefers-color-scheme: light)').matches);
-    const colors = isDark
+    const colors = dark
       ? { text: '#e4e4e7', bg: 'transparent', border: '#3f3f46', thBg: 'rgba(63,63,70,0.5)', link: '#818cf8', codeBg: 'rgba(63,63,70,0.5)', preBg: 'rgba(24,24,27,0.8)', heading: '#fafafa' }
       : { text: '#1c1c1e', bg: 'transparent', border: '#d1d5db', thBg: 'rgba(0,0,0,0.04)', link: '#4f46e5', codeBg: 'rgba(0,0,0,0.05)', preBg: 'rgba(0,0,0,0.03)', heading: '#111827' };
     return `<!DOCTYPE html>
@@ -238,7 +239,7 @@ function HtmlPreview({ content, className, onSelection }: { content: string; cla
 </head>
 <body>${content}${heightScript}${selectionScript}</body>
 </html>`;
-  }, [content]);
+  }, [content, dark]);
 
   return (
     <iframe
@@ -258,7 +259,6 @@ function HtmlPreview({ content, className, onSelection }: { content: string; cla
     />
   );
 }
-
 function JsonPreview({ content, className }: { content: string; className?: string }) {
   const formatted = useMemo(() => {
     try {

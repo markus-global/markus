@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConversationBufferManager } from './ConversationBufferManager.ts';
+import { ConversationBufferManager, makeConvKey, parseConvKey, isRealConvKey } from './ConversationBufferManager.ts';
 import type { ChatMsg } from '../pages/ChatHelpers.ts';
 import type { ActivityStep } from '../components/ActivityIndicator.tsx';
 
@@ -360,7 +360,7 @@ describe('ConversationBufferManager multi-session stream isolation', () => {
     const rNew = mgr.updateMessages(
       'agt_x',
       () => [msg('u_new', 'user', 'fresh question', '2026-08-02T07:07:00.000Z')],
-      null,
+      { view: true },
     );
     expect(rNew.displayChanged).toBe(true);
     expect(mgr.getMessages('agt_x')!.map(m => m.id)).toEqual(['u_new']);
@@ -415,7 +415,7 @@ describe('ConversationBufferManager multi-session stream isolation', () => {
     const rNew = mgr.updateMessages(
       'agt_x',
       () => [msg('u_new', 'user', 'hello', '2026-08-02T07:07:00.000Z')],
-      null,
+      { view: true },
     );
     expect(rNew.displayChanged).toBe(true);
     expect(mgr.getMessages('agt_x')!.map(m => m.id)).toEqual(['u_new']);
@@ -465,7 +465,7 @@ describe('ConversationBufferManager multi-session stream isolation', () => {
     // 2) 新会话：指针停在 NEW_CHAT 占位缓冲，乐观行落在占位缓冲里
     mgr.resetConv('agt_x', ConversationBufferManager.NEW_CHAT_ID);
     expect(mgr.activeSessions.get('agt_x')).toBe(ConversationBufferManager.NEW_CHAT_ID);
-    mgr.updateMessages('agt_x', () => [msg('u1', 'user', 'hi', '2026-08-02T07:00:00.000Z')], null);
+    mgr.updateMessages('agt_x', () => [msg('u1', 'user', 'hi', '2026-08-02T07:00:00.000Z')], { view: true });
     expect(mgr.getMessages('agt_x')!.map(m => m.id)).toEqual(['u1']);
 
     // 3) 服务端给出真实 session id → setActiveSession 必须**提升**占位行，而不是丢弃
@@ -662,5 +662,39 @@ describe('ConversationBufferManager window bounds（窗口边界必须与窗口�
 
     expect(mgr.getWindowBounds('sess_0')).toEqual({ hasMore: false, oldestCursor: null });
     expect(mgr.getWindowBounds(`sess_${overflow - 1}`).hasMore).toBe(true);
+  });
+});
+
+describe('parseConvKey — makeConvKey 的逆函数（W6 · URL 单一真源）', () => {
+  it('round-trips every canonical conv key', () => {
+    for (const key of ['ch:#general', 'ch:group:team_1', 'ch:custom:general', 'dm:u_1', 'agt_x']) {
+      const p = parseConvKey(key);
+      expect(makeConvKey(p.mode, p.agent, p.channel, p.dmUserId)).toBe(key);
+    }
+    // The placeholder round-trips too: '_direct' parses to an empty agent and
+    // makeConvKey re-materializes the placeholder.
+    expect(makeConvKey(parseConvKey('_direct').mode, parseConvKey('_direct').agent, '', '')).toBe('_direct');
+  });
+
+  it('maps each prefix to its mode', () => {
+    expect(parseConvKey('ch:#general')).toMatchObject({ mode: 'channel', channel: '#general' });
+    expect(parseConvKey('dm:u_1')).toMatchObject({ mode: 'dm', dmUserId: 'u_1' });
+    expect(parseConvKey('agt_x')).toMatchObject({ mode: 'direct', agent: 'agt_x' });
+    expect(parseConvKey('_direct')).toMatchObject({ mode: 'direct', agent: '' });
+  });
+});
+
+describe('isRealConvKey — 占位符 vs 具名会话', () => {
+  it('placeholders are not real conversations', () => {
+    expect(isRealConvKey('')).toBe(false);
+    expect(isRealConvKey('_direct')).toBe(false);
+    expect(isRealConvKey('dm:')).toBe(false);
+    expect(isRealConvKey('ch:')).toBe(false);
+  });
+
+  it('named conversations are real', () => {
+    expect(isRealConvKey('agt_x')).toBe(true);
+    expect(isRealConvKey('ch:#general')).toBe(true);
+    expect(isRealConvKey('dm:u_1')).toBe(true);
   });
 });

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient, getHubToken, hubApi, type DeliverableInfo, type ProjectInfo, type AgentInfo, type TeamInfo, type HumanUserInfo, type AuthUser } from '../api.ts';
+import { L1_PANEL } from '../lib/l1Panel.ts';
 import { MarkdownMessage } from '../components/MarkdownMessage.tsx';
 import { ContentRenderer, resolveFormat, type HtmlSelectionData } from '../components/ContentRenderer.tsx';
 import { OfficePreviewer } from '../components/OfficePreviewer.tsx';
@@ -21,6 +22,7 @@ import { MobileMenuButton } from '../components/MobileMenuButton.tsx';
 import { useResizablePanel } from '../hooks/useResizablePanel.ts';
 import { useLayout } from '../contexts/LayoutContext.tsx';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
+import { ListLoading, EmptyState, InlineError } from '../components/AsyncState.tsx';
 
 const TYPE_META: Record<string, { icon: string; color: string }> = {
   file:      { icon: '\u{1F4C4}', color: 'bg-green-500/10 text-green-600' },
@@ -101,7 +103,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
   const { t } = useTranslation(['deliverables', 'common']);
   const isMobile = useIsMobile();
   const isActive = usePageActive(PAGE.DELIVERABLES);
-  const listPanel = useResizablePanel({ side: 'left', defaultWidth: 384, minWidth: 280, maxWidth: 600, storageKey: 'markus_deliverables_list' });
+  const listPanel = useResizablePanel(L1_PANEL);
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
   const mobileShowDetailRef = useRef(mobileShowDetail);
   mobileShowDetailRef.current = mobileShowDetail;
@@ -135,6 +137,9 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
   const [sendToChatOpen, setSendToChatOpen] = useState(false);
   const [teams, setTeams] = useState<TeamInfo[]>([]);
   const [loading, setLoading] = useState(previewData ? false : true);
+  // List-level fetch failure is a real state, not "zero deliverables": without
+  // it a backend error silently renders the empty-state and the user is lied to.
+  const [listError, setListError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [filterType, setFilterType] = useState('');
@@ -297,6 +302,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
 
   const refresh = useCallback(async () => {
     setLoading(true);
+    setListError(null);
     listRef.current?.scrollTo({ top: 0, behavior: 'instant' });
     // In document-scroll mode the pane is not the scroller; reset the real one.
     if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' });
@@ -309,7 +315,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
         if (results.some(r => r.id === prev.id)) return prev;
         return null;
       });
-    } catch { setItems([]); setTotalCount(0); setSelected(null); }
+    } catch (e) { setItems([]); setTotalCount(0); setSelected(null); setListError(e instanceof Error ? e.message : String(e)); }
     setLoading(false);
   }, [searchParams, fetchLimit]);
 
@@ -1291,34 +1297,32 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
               <Spinner /> <span className="text-[10px]">{t('filters.refreshing')}</span>
             </div>
           )}
+          {listError && !loading && (
+            <InlineError
+              text={t('common:error', { message: listError, defaultValue: '加载失败：{{message}}' })}
+              onRetry={() => void refresh()}
+              retryLabel={t('common:retry', { defaultValue: '重试' })}
+              className="mx-1 mb-2"
+            />
+          )}
           {loading ? (
-            <div className="p-4 space-y-3">
-              {[1, 2, 3].map(i => (
-                <div key={i} className="animate-pulse space-y-2">
-                  <div className="h-4 bg-surface-elevated rounded w-3/4" />
-                  <div className="h-3 bg-surface-elevated rounded w-1/2" />
-                </div>
-              ))}
-            </div>
-          ) : items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 px-6 text-center">
-              <svg className="w-12 h-12 text-fg-muted mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
-              </svg>
-              {hasActiveFilters ? (
-                <>
-                  <p className="text-sm text-fg-secondary">{t('empty.noResults')}</p>
-                  <p className="text-xs text-fg-tertiary mt-1 mb-3">{t('empty.noResultsHint')}</p>
-                  <button onClick={clearAllFilters} className="text-xs px-3 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-500 text-on-brand transition-colors">{t('filters.clearAll')}</button>
-                </>
-              ) : (
-                <>
-                  <p className="text-sm text-fg-secondary">{t('empty.title')}</p>
-                  <p className="text-xs text-fg-tertiary mt-1 mb-3">{t('empty.subtitle')}</p>
-                  <button onClick={() => navBus.navigate(PAGE.WORK)} className="text-xs px-3 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-500 text-on-brand transition-colors">{t('empty.goToWork')}</button>
-                </>
-              )}
-            </div>
+            <ListLoading rows={3} />
+          ) : items.length === 0 && !listError ? (
+            <EmptyState
+              size="lg"
+              icon={
+                <svg className="w-12 h-12" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+                </svg>
+              }
+              title={hasActiveFilters ? t('empty.noResults') : t('empty.title')}
+              hint={hasActiveFilters ? t('empty.noResultsHint') : t('empty.subtitle')}
+              action={
+                hasActiveFilters
+                  ? { label: t('filters.clearAll'), onClick: clearAllFilters }
+                  : { label: t('empty.goToWork'), onClick: () => navBus.navigate(PAGE.WORK) }
+              }
+            />
           ) : grouped.map(([key, group]) => {
             const isCollapsed = isGroupCollapsed(key);
             return (
@@ -1418,7 +1422,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
 
       {/* Resize handle */}
       {!isMobile && (
-        <div className="w-2 shrink-0 cursor-col-resize group relative flex items-center justify-center hover:bg-brand-500/5 transition-colors" onMouseDown={listPanel.onResizeStart}>
+        <div className="w-2 shrink-0 cursor-col-resize touch-none group relative flex items-center justify-center hover:bg-brand-500/5 transition-colors" onPointerDown={listPanel.onResizeStart}>
           <div className="flex flex-col gap-1 items-center opacity-0 group-hover:opacity-100 transition-opacity">
             <div className="w-1 h-1 rounded-full bg-fg-muted" />
             <div className="w-1 h-1 rounded-full bg-fg-muted" />
@@ -1751,14 +1755,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
                     </div>
                   )}
                   {previewLoading ? (
-                    <div className="animate-pulse space-y-4">
-                      <div className="h-4 bg-surface-overlay/60 rounded w-full" />
-                      <div className="h-4 bg-surface-overlay/60 rounded w-5/6" />
-                      <div className="h-4 bg-surface-overlay/60 rounded w-4/6" />
-                      <div className="h-32 bg-surface-overlay/40 rounded-lg w-full mt-2" />
-                      <div className="h-4 bg-surface-overlay/60 rounded w-3/4" />
-                      <div className="h-4 bg-surface-overlay/60 rounded w-2/3" />
-                    </div>
+                    <ListLoading rows={5} />
                   ) : previewDirectory ? (
                     <div className={selected.type === 'directory' ? 'flex-1 min-h-0' : 'h-[50vh] min-h-[300px]'}>
                       <DirectoryPreview
@@ -2074,7 +2071,7 @@ function KnowledgeBindModal({ projects, onClose, onBound }: { projects: ProjectI
           </div>
         )}
 
-        {error && <div className="mb-3 px-2.5 py-1.5 text-[11px] rounded-md bg-red-500/15 text-red-500">{error}</div>}
+        {error && <InlineError text={error} className="mb-3" />}
 
         <div className="flex justify-end gap-2 mt-4">
           <button onClick={onClose} disabled={busy} className="px-3 py-1.5 text-xs text-fg-tertiary hover:text-fg-secondary rounded-lg transition-colors">{t('common:cancel', { defaultValue: 'Cancel' })}</button>

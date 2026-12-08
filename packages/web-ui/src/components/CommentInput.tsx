@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { AgentInfo, HumanUserInfo } from '../api.ts';
+import { replaceMentionTrigger, type MentionTrigger } from '../lib/chatMention.ts';
 
 // ── Image compression ─────────────────────────────────────────────────────────
 const MAX_IMAGE_DIM = 1920;
@@ -122,7 +123,7 @@ function MentionDropdown({ candidates, filter, anchorRef, onSelect, selectedInde
           </span>
           <div className="flex-1 min-w-0">
             <span className="text-fg-primary font-medium">{c.name}</span>
-            <span className="text-fg-tertiary text-[10px] ml-1.5">{c.subtitle ?? c.type}</span>
+            <span className="text-fg-tertiary text-[10px] ml-1.5">{c.subtitle ?? t(`commentInput.mentionType.${c.type}`)}</span>
           </div>
           {c.type === 'agent' && (
             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${c.online ? 'bg-green-400' : 'bg-gray-500'}`} />
@@ -254,6 +255,18 @@ export interface ReplyQuote {
   content: string;
 }
 
+/**
+ * A send attempt frozen at submit time — the single fact the retry path replays (W9/RI-5).
+ * The draft (text/mentions/images) is a separate, editable fact; while a failed snapshot
+ * exists the error bar states explicitly that retry resends *this*, not the current draft.
+ */
+interface SubmitSnapshot {
+  content: string;
+  mentions: string[];
+  images: PendingImage[];
+  replyToId?: string;
+}
+
 export function CommentInput({ agents, humans, onSubmit, placeholder, replyTo, onCancelReply }: {
   agents: AgentInfo[];
   humans?: HumanUserInfo[];
@@ -274,7 +287,7 @@ export function CommentInput({ agents, humans, onSubmit, placeholder, replyTo, o
   const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const lastSubmitRef = useRef<{ content: string; mentions: string[]; images: PendingImage[] } | null>(null);
+  const [failedSnapshot, setFailedSnapshot] = useState<SubmitSnapshot | null>(null);
 
   const candidates: MentionCandidate[] = useMemo(() => {
     const list: MentionCandidate[] = (humans ?? []).map(h => ({
@@ -292,24 +305,56 @@ export function CommentInput({ agents, humans, onSubmit, placeholder, replyTo, o
   const filteredCandidates = candidates.filter(c => c.name.toLowerCase().includes(mentionFilter));
 
   // ── Image handling ───────────────────────────────────────────────────────────
+  // Admission counter for files being read/compressed. Not a mirror of pendingImages
+  // (the list stays single-sourced); it only makes the MAX_FILES budget accurate across
+  // concurrent batches (drop + paste before the next render). (W9/RI-7)
+  const inFlightRef = useRef(0);
+
   const addFiles = useCallback((files: FileList | File[]) => {
-    const fileArr = Array.from(files).filter(f => f.type.startsWith('image/'));
+    const fileArr = Array.from(files);
     if (fileArr.length === 0) return;
-    for (const file of fileArr) {
-      if (file.size > MAX_FILE_SIZE) continue;
+    // Classification lives here and only here (W9/RI-7): every rejection is counted and
+    // surfaced — no file disappears silently anymore.
+    let notImage = 0;
+    let tooLarge = 0;
+    const accepted: File[] = [];
+    for (const f of fileArr) {
+      if (!f.type.startsWith('image/')) { notImage += 1; continue; }
+      if (f.size > MAX_FILE_SIZE) { tooLarge += 1; continue; }
+      accepted.push(f);
+    }
+    const capacity = Math.max(0, MAX_FILES - pendingImages.length - inFlightRef.current);
+    const toRead = accepted.slice(0, capacity);
+    const tooMany = accepted.length - toRead.length;
+
+    const rejections: string[] = [];
+    if (tooLarge > 0) rejections.push(t('commentInput.attachTooLarge', { n: tooLarge, size: MAX_FILE_SIZE / (1024 * 1024) }));
+    if (tooMany > 0) rejections.push(t('commentInput.attachTooMany', { n: tooMany, max: MAX_FILES }));
+    if (notImage > 0) rejections.push(t('commentInput.attachNotImage', { n: notImage }));
+    if (rejections.length > 0) setError(rejections.join('; '));
+
+    if (toRead.length === 0) return;
+    inFlightRef.current += toRead.length;
+    for (const file of toRead) {
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl = reader.result as string;
-        compressImage(dataUrl, MAX_IMAGE_DIM, IMAGE_QUALITY).then(compressed => {
-          setPendingImages(p => {
-            if (p.length >= MAX_FILES) return p;
-            return [...p, { id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, dataUrl: compressed, name: file.name }];
-          });
-        });
+        compressImage(dataUrl, MAX_IMAGE_DIM, IMAGE_QUALITY)
+          .then(compressed => {
+            setPendingImages(p => [...p, { id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, dataUrl: compressed, name: file.name }]);
+          })
+          .catch(() => {
+            setError(t('commentInput.attachReadFailed'));
+          })
+          .finally(() => { inFlightRef.current -= 1; });
+      };
+      reader.onerror = () => {
+        inFlightRef.current -= 1;
+        setError(t('commentInput.attachReadFailed'));
       };
       reader.readAsDataURL(file);
     }
-  }, []);
+  }, [pendingImages, t]);
 
   const removeImage = useCallback((id: string) => {
     setPendingImages(prev => prev.filter(img => img.id !== id));
@@ -318,11 +363,10 @@ export function CommentInput({ agents, humans, onSubmit, placeholder, replyTo, o
   const handlePaste = useCallback((e: React.ClipboardEvent) => {
     const files = e.clipboardData?.files;
     if (files && files.length > 0) {
-      const images = Array.from(files).filter(f => f.type.startsWith('image/'));
-      if (images.length > 0) {
-        e.preventDefault();
-        addFiles(images);
-      }
+      // Any file paste is owned by addFiles now: non-images get an explicit rejection
+      // instead of vanishing behind a pre-filter (W9/RI-7).
+      e.preventDefault();
+      addFiles(files);
     }
   }, [addFiles]);
 
@@ -331,7 +375,7 @@ export function CommentInput({ agents, humans, onSubmit, placeholder, replyTo, o
     setIsDragging(false);
     const files = e.dataTransfer?.files;
     if (files && files.length > 0) {
-      addFiles(Array.from(files).filter(f => f.type.startsWith('image/')));
+      addFiles(Array.from(files)); // classification + rejection feedback: addFiles only (W9/RI-7)
     }
   }, [addFiles]);
 
@@ -344,47 +388,53 @@ export function CommentInput({ agents, humans, onSubmit, placeholder, replyTo, o
     setIsDragging(false);
   }, []);
 
-  const handleSend = async () => {
-    if (!text.trim() && pendingImages.length === 0) return;
+  // ── Submit: the single semantic owner of "sending" (W9/RI-5) ──────────────
+  // A fresh attempt snapshots the draft (reply reference included); a failure freezes
+  // that snapshot as `failedSnapshot`, and the error bar says retry replays exactly it.
+  // Success clears only draft fields still equal to the snapshot (W9/RI-6) — text typed
+  // during the await window survives; a changed draft is kept for the next message.
+  const submit = async (snapshot: SubmitSnapshot) => {
     setSending(true);
     setError(null);
-    lastSubmitRef.current = { content: text, mentions: [...selectedMentions], images: [...pendingImages] };
     try {
-      await onSubmit(text, selectedMentions, [...pendingImages], replyTo?.id);
-      setText('');
-      setSelectedMentions([]);
-      setPendingImages([]);
-      lastSubmitRef.current = null;
+      await onSubmit(snapshot.content, snapshot.mentions, snapshot.images, snapshot.replyToId);
+      setFailedSnapshot(null);
       onCancelReply?.();
+      setText(prev => (prev === snapshot.content ? '' : prev));
+      setSelectedMentions(prev => (
+        prev.length === snapshot.mentions.length && prev.every((m, i) => m === snapshot.mentions[i]) ? [] : prev
+      ));
+      setPendingImages(prev => (
+        prev.length === snapshot.images.length && prev.every((img, i) => img.id === snapshot.images[i].id) ? [] : prev
+      ));
     } catch (e) {
+      setFailedSnapshot(snapshot);
       setError(String(e instanceof Error ? e.message : e) || t('commentInput.sendFailed'));
     }
     setSending(false);
   };
 
-  const handleRetry = async () => {
-    if (!lastSubmitRef.current) return;
-    const { content, mentions, images } = lastSubmitRef.current;
-    setSending(true);
-    setError(null);
-    try {
-      await onSubmit(content, mentions, images);
-      setText('');
-      setSelectedMentions([]);
-      setPendingImages([]);
-      lastSubmitRef.current = null;
-    } catch (e) {
-      setError(String(e instanceof Error ? e.message : e) || t('commentInput.sendFailed'));
-    }
-    setSending(false);
+  const handleSend = () => {
+    if (sending) return; // the button is disabled while sending; the Enter path must match
+    if (!text.trim() && pendingImages.length === 0) return;
+    void submit({
+      content: text,
+      mentions: [...selectedMentions],
+      images: [...pendingImages],
+      replyToId: replyTo?.id,
+    });
   };
+
+  // RI-18: the `@` span captured when the dropdown opened is the single authority
+  // for where to splice the mention — no lastIndexOf scan on a blurred textarea.
+  const mentionTriggerRef = useRef<MentionTrigger | null>(null);
 
   const insertMention = useCallback((c: MentionCandidate) => {
-    setText(prev => {
-      const atIdx = prev.lastIndexOf('@');
-      const mention = formatMention(c.name);
-      return atIdx >= 0 ? prev.slice(0, atIdx) + mention + ' ' : prev + mention + ' ';
-    });
+    const mention = formatMention(c.name);
+    const trigger = mentionTriggerRef.current;
+    const caret = inputRef.current?.selectionStart ?? 0;
+    setText(prev => replaceMentionTrigger(prev, trigger, caret, `${mention} `));
+    mentionTriggerRef.current = null;
     if (!selectedMentions.includes(c.id)) {
       setSelectedMentions(prev => [...prev, c.id]);
     }
@@ -403,12 +453,16 @@ export function CommentInput({ agents, humans, onSubmit, placeholder, replyTo, o
       const lowerQuery = query.toLowerCase();
       const hasMatch = candidates.some(c => c.name.toLowerCase().includes(lowerQuery));
       if (hasMatch) {
+        // Record the trigger span when the dropdown opens; insertMention consumes it
+        // instead of recomputing from a caret that may have moved (RI-18).
+        mentionTriggerRef.current = { at: atIdx, fragment: query };
         setMentionFilter(lowerQuery);
         setShowMentions(true);
         setSelectedIndex(0);
         return;
       }
     }
+    mentionTriggerRef.current = null;
     setShowMentions(false);
   };
 
@@ -532,15 +586,20 @@ export function CommentInput({ agents, humans, onSubmit, placeholder, replyTo, o
         )}
         {error && (
           <div className="flex items-center gap-2 px-2.5 pb-1.5">
-            <span className="text-[11px] text-red-400 flex-1 truncate">{error}</span>
-            <button
-              onClick={handleRetry}
-              disabled={sending}
-              className="text-[11px] text-amber-500 hover:text-amber-400 font-medium transition-colors flex items-center gap-1"
-            >
-              <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10" /></svg>
-              {t('commentInput.retry')}
-            </button>
+            <span className="text-[11px] text-red-400 flex-1 truncate" title={error}>{error}</span>
+            {failedSnapshot && (
+              <>
+                <span className="text-[10px] text-fg-tertiary shrink-0">{t('commentInput.retryWillResend')}</span>
+                <button
+                  onClick={() => void submit(failedSnapshot)}
+                  disabled={sending}
+                  className="text-[11px] text-amber-500 hover:text-amber-400 font-medium transition-colors flex items-center gap-1 shrink-0"
+                >
+                  <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10" /></svg>
+                  {t('commentInput.retry')}
+                </button>
+              </>
+            )}
           </div>
         )}
         <div className="flex items-center justify-between px-2.5 pb-2">

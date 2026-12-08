@@ -5,6 +5,7 @@ import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { ArtifactDetail } from './ArtifactDetail.tsx';
 import { AssetCard } from '../components/AssetCard.tsx';
 import { Masonry } from '../components/Masonry.tsx';
+import { ListLoading, EmptyState, InlineError } from '../components/AsyncState.tsx';
 
 interface InstalledArtifact {
   type: string;
@@ -35,18 +36,43 @@ export function InstalledStore() {
   const [updating, setUpdating] = useState<Set<string>>(new Set());
   const [toast, setToast] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [loading, setLoading] = useState(true);
+  /**
+   * Per-source read failures. Collapsing a failed read into an empty array would
+   * render the "nothing installed" empty state — a different (and false) claim.
+   * Keyed by source so each failure stays distinguishable and independently retryable.
+   */
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState<'all' | 'agent' | 'team' | 'skill'>('all');
   const [detailItem, setDetailItem] = useState<{ type: string; name: string } | null>(null);
 
+  /** Any source read failed → the "nothing installed" empty state must not also render. */
+  const hasError = Object.keys(errors).length > 0;
+  /** Localized nouns: the failure banner must never leak a raw source key into the UI. */
+  const sourceLabels: Record<string, string> = {
+    artifacts: t('installedTab.src_artifacts'),
+    installed: t('installedTab.src_installed'),
+    updates: t('installedTab.src_updates'),
+    builtin: t('installedTab.src_builtin'),
+  };
+
   const load = useCallback(async () => {
     setLoading(true);
+    // Per-source failures must stay visible — collapsing them into an empty
+    // array renders the "nothing installed" empty state, which is a different
+    // (and false) statement. Each source keeps its own error + retry.
+    const nextErrors: Record<string, string> = {};
+    const capture = <T,>(key: string, p: Promise<T>, fallback: T): Promise<T> =>
+      p.catch((e: unknown) => {
+        nextErrors[key] = e instanceof Error ? e.message : String(e);
+        return fallback;
+      });
     try {
       const [artRes, instRes, updatesRes, builtinRes] = await Promise.all([
-        api.builder.artifacts.list().catch(() => ({ artifacts: [] as InstalledArtifact[] })),
-        api.builder.artifacts.installed().catch(() => ({ installed: {} as Record<string, unknown> })),
-        api.skills.updates().catch(() => ({ updates: [], count: 0 })),
-        api.skills.builtin().catch(() => ({ skills: [] })),
+        capture('artifacts', api.builder.artifacts.list(), { artifacts: [] as InstalledArtifact[] }),
+        capture('installed', api.builder.artifacts.installed(), { installed: {} as Record<string, unknown> }),
+        capture('updates', api.skills.updates(), { updates: [], count: 0 }),
+        capture('builtin', api.skills.builtin(), { skills: [] }),
       ]);
 
       const updateMap: Record<string, SkillUpdateInfo> = {};
@@ -108,7 +134,11 @@ export function InstalledStore() {
       }
 
       setArtifacts(installed);
-    } catch { /* ignore */ }
+      setErrors(nextErrors);
+    } catch (e) {
+      // The assembly step itself failed — surface it rather than show an empty list.
+      setErrors({ assembly: e instanceof Error ? e.message : String(e) });
+    }
     setLoading(false);
   }, [lang]);
 
@@ -205,14 +235,33 @@ export function InstalledStore() {
       </div>
 
       <div className={`flex-1 overflow-y-auto ${isMobile ? 'p-4' : 'p-7'}`}>
+        {/* Per-source read failures stay visible: a swallowed error would paint the
+            "nothing installed" empty state, which is a different (and false) claim. */}
+        {Object.entries(errors).map(([source, message]) => (
+          <InlineError
+            key={source}
+            text={t('common:readErrorNotice', {
+              subject: sourceLabels[source] ?? source,
+              error: message,
+              notEquals: t('installedTab.noItems'),
+            })}
+            onRetry={() => void load()}
+            className="mb-2"
+          />
+        ))}
+        {/* Three states are mutually exclusive: a failed read must never render the
+            "nothing installed" empty state beside it — that tells the user both
+            "the read failed" and "there is nothing" in the same breath. */}
         {loading ? (
-          <div className="text-center text-fg-tertiary py-20 animate-pulse">{t('installedTab.loading')}</div>
+          <ListLoading rows={6} label={t('installedTab.loading')} />
         ) : filtered.length === 0 ? (
-          <div className="text-center py-20">
-            <div className="text-4xl mb-4 opacity-30">&#x29C9;</div>
-            <div className="text-fg-secondary font-medium mb-1">{t('installedTab.noItems')}</div>
-            <div className="text-fg-tertiary text-sm">{t('installedTab.noItemsHint')}</div>
-          </div>
+          hasError ? null : (
+            <EmptyState
+              icon={<span className="text-4xl opacity-40">&#x29C9;</span>}
+              title={t('installedTab.noItems')}
+              hint={t('installedTab.noItemsHint')}
+            />
+          )
         ) : (
           <Masonry columns={3}>
             {filtered.map(art => {

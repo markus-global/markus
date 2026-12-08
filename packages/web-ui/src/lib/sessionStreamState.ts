@@ -32,8 +32,17 @@ export interface SessionStreamEntry {
   streaming: boolean;
   /** 这条状态的来源。`local` 只是提示，随时可被 `server` 覆盖。 */
   source: 'server' | 'local';
-  /** **服务端**时间戳（毫秒），本地写入用 `Date.now()` 仅作兜底排序。 */
-  at: number;
+  /**
+   * 已知的**服务端时间线标记**（毫秒）。
+   *
+   * 只与服务端时间比较（“晚到的旧事件不得覆盖新状态”）；本地写入**保留**上一次
+   * 已知值，绝不伪造服务端时间。0 = 还没见过服务端时间。
+   */
+  serverAt: number;
+  /** 全局写入序号（单调递增）。说明“谁后写”，代替拿本机时钟与服务端时钟比大小。 */
+  writeSeq: number;
+  /** 本机写入时刻（**仅**用于本地条目的 TTL 回收：本机时钟只与本机时钟比）。 */
+  writtenAtLocal: number;
   /**
    * 服务端权威：这一回合正在写的那条 assistant 消息 id（不在流时为空）。
    *
@@ -42,17 +51,37 @@ export interface SessionStreamEntry {
    * 让某个气泡永远转圈。
    */
   assistantMessageId: string | null;
-  /** 服务端权威的回合状态（streaming / done / error / cancelled）。 */
-  status?: string;
 }
 
 /** 已结束的条目保留多久（仅为让陈旧事件可判断；到点回收，避免无界增长）。 */
 const ENTRY_TTL_MS = 10 * 60_000;
 
+/**
+ * 一次写入的裁决（纯函数，无副作用）。
+ *
+ * **唯一可比较的全序只在同一时钟域内**：
+ *   · 服务端 vs 服务端 → 比 `serverAt`（服务端信封时间）；晚到的旧事件丢弃；
+ *   · 本地写 → 无条件生效（用户当下的意图），不参与与服务端时钟的大小比较；
+ *   · 服务端晚于本地到达 → 生效（权威可否决派生）。
+ *
+ * 入参 `prev` 只需带 `serverAt`，所以本地条目上“保留的已知服务端时间线标记”
+ * 也能当作陈旧事件的基准 —— 中间夹一次本地写，旧推送依然会被丢弃。
+ */
+export function decideStreamStateWrite(
+  prev: Pick<SessionStreamEntry, 'serverAt'> | undefined,
+  source: 'server' | 'local',
+  serverAt: number,
+): 'apply' | 'drop-stale-server' {
+  if (!prev) return 'apply';
+  if (source === 'server' && prev.serverAt > serverAt) return 'drop-stale-server';
+  return 'apply';
+}
+
 export class SessionStreamState {
   private bySession = new Map<string, SessionStreamEntry>();
   private listeners = new Set<() => void>();
   private _revision = 0;
+  private _writeSeq = 0;
 
   // 稳定引用：useSyncExternalStore 要求 subscribe / getSnapshot 身份不变。
   getRevision = (): number => this._revision;
@@ -63,23 +92,29 @@ export class SessionStreamState {
     };
   };
 
-  /** 服务端推送：权威写入。 */
+  /** 服务端推送：权威写入。`at` 必须是**服务端信封时间**（与本地时钟无关）。 */
   applyServerState(
     agentId: string,
     sessionId: string,
     streaming: boolean,
     at = Date.now(),
     assistantMessageId?: string | null,
-    status?: string,
   ): void {
     const prev = this.bySession.get(sessionId);
-    // 陈旧事件：已有更新的**服务端**状态 → 丢弃（本地条目不算，权威可覆盖它）。
-    if (prev && prev.source === 'server' && prev.at > at) return;
+    if (decideStreamStateWrite(prev, 'server', at) === 'drop-stale-server') return;
     const nextId = assistantMessageId ?? null;
     const changed = !prev
       || prev.streaming !== streaming
       || prev.assistantMessageId !== nextId;
-    this.bySession.set(sessionId, { agentId, streaming, source: 'server', at, assistantMessageId: nextId, status });
+    this.bySession.set(sessionId, {
+      agentId,
+      streaming,
+      source: 'server',
+      serverAt: at,
+      writeSeq: ++this._writeSeq,
+      writtenAtLocal: Date.now(),
+      assistantMessageId: nextId,
+    });
     if (changed) this.bump();
   }
 
@@ -101,24 +136,28 @@ export class SessionStreamState {
    *  · 但同时又不是终态 → 渲染成一个**只有按钮没有正文的空气泡**。
    * 这就是「刚发完消息，看到一个空白气泡，过一会才变成输出中/正文」的机制。
    *
-   * 新规则：本地写只要比手里的服务端条目**更新**就生效；服务端随后到达的事件
-   * （时间戳更晚）依旧压过它 —— 权威仍可否决派生，只是不再用上一回合的裁决
-   * 回答这一回合的问题。
+   * 新规则（W42-4 时钟域）：本地写**无条件生效**（它是用户当下的意图，与谁更新
+   * 无关）；服务端随后到达的事件依旧压过它 —— 权威仍可否决派生。
+   *
+   * 为什么不再拿本机时钟比较：`Date.now()`（本机）与服务端信封时间戳是**两个
+   * 时钟域**。本机慢几秒，`prev.at >= at` 就把刚发出的消息判成“旧”而丢弃 →
+   * 气泡既不在途也非终态 → 只有按钮没有正文的空气泡。排序只对**同域**成立：
+   * 服务端 vs 服务端用服务端时间（见 {@link decideStreamStateWrite}），本地写之间用
+   * 写入序号（`writeSeq`）。
    */
   applyLocalOptimistic(agentId: string, sessionId: string, streaming: boolean): void {
     const prev = this.bySession.get(sessionId);
-    const at = Date.now();
-    // 同一时刻或更晚的服务端状态仍然优先（服务端时间可能领先本机时钟）。
-    if (prev && prev.source === 'server' && prev.at >= at) return;
     const changed = !prev || prev.streaming !== streaming;
     this.bySession.set(sessionId, {
       agentId,
       streaming,
       source: 'local',
-      at,
+      // 本地写不伪造服务端时间：保留已知时间线标记，本地域内只记写入序号/时刻。
+      serverAt: prev?.serverAt ?? 0,
+      writeSeq: ++this._writeSeq,
+      writtenAtLocal: Date.now(),
       // 本地条目不知道服务端铸的那个 id —— 保留上一次已知的，不要抹掉。
       assistantMessageId: prev?.assistantMessageId ?? null,
-      status: prev?.status,
     });
     if (changed) this.bump();
   }
@@ -178,10 +217,6 @@ export class SessionStreamState {
     return out;
   }
 
-  hasEntry(sessionId: string): boolean {
-    return this.bySession.has(sessionId);
-  }
-
   /**
    * 只读投影：所有会话当前条目（含 sessionId）。
    *
@@ -192,10 +227,16 @@ export class SessionStreamState {
     return [...this.bySession].map(([sessionId, e]) => ({ sessionId, ...e }));
   }
 
-  /** 回收已结束的旧条目（有界增长）。仍在流的条目一律保留。 */
+  /**
+   * 回收已结束的旧条目（有界增长）。仍在流的条目一律保留。
+   *
+   * `now` 是**本机时钟**，所以只能与 `writtenAtLocal`（本机写入时刻）比 ——
+   * 绝不能拿它去和服务端的 `serverAt` 做差（本机落后时条目永不回收，领先时
+   * 立刻被清）。
+   */
   prune(now = Date.now(), maxAgeMs = ENTRY_TTL_MS): void {
     for (const [sessionId, e] of this.bySession) {
-      if (!e.streaming && now - e.at > maxAgeMs) this.bySession.delete(sessionId);
+      if (!e.streaming && now - e.writtenAtLocal > maxAgeMs) this.bySession.delete(sessionId);
     }
   }
 

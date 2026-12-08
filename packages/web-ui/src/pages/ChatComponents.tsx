@@ -17,7 +17,9 @@ import {
 } from '../components/ExecutionTimeline.tsx';
 import { Avatar } from '../components/Avatar.tsx';
 import { ErrorFeedbackButton } from '../components/ErrorFeedbackButton.tsx';
-import { isRememberActionVisible, stripNotifyContext, stripThinkingBlocks, storedSegmentsToMsgSegments, type ChatMsg, type MsgSegment } from './ChatHelpers.ts';
+import { isRememberActionVisible, stripNotifyContext, storedSegmentsToMsgSegments, segmentsSignature, type ChatMsg, type MsgSegment } from './ChatHelpers.ts';
+import { isErrorNoticeMessage, stripModelMarkup } from '../lib/messageMarkup.ts';
+import { useEscapeDismiss } from '../hooks/useEscapeStack.ts';
 export { isRememberActionVisible };
 
 // ─── NotificationBadge ────────────────────────────────────────────────────────
@@ -440,9 +442,45 @@ export function RememberModal({
 }) {
   const { t } = useTranslation(['team', 'common']);
   const [note, setNote] = useState('');
+  // W13/RI-13: modal semantics — Escape closes (topmost via shared stack), the
+  // textarea autofocuses, and the container is a real dialog for assistive tech
+  // (focus can no longer Tab out into the page behind the backdrop).
+  useEscapeDismiss(true, onCancel);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    boxRef.current?.querySelector('textarea')?.focus();
+  }, []);
+  // W13/RI-13: simple focus trap — Tab cycles inside the dialog so keyboard users
+  // cannot walk into the page behind the backdrop.
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const nodes = box.querySelectorAll<HTMLElement>(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      );
+      const list = Array.from(nodes).filter(el => !el.hasAttribute('disabled'));
+      if (list.length === 0) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    box.addEventListener('keydown', onKeyDown);
+    return () => box.removeEventListener('keydown', onKeyDown);
+  }, []);
   return createPortal(
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[10050] p-4" onClick={onCancel}>
       <div
+        ref={boxRef}
+        role="dialog"
+        aria-modal="true"
         className="bg-surface-secondary border border-border-default rounded-xl p-6 w-[400px] max-w-[calc(100vw-2rem)] shadow-2xl"
         onClick={e => e.stopPropagation()}
       >
@@ -590,6 +628,7 @@ export interface ProcessRunSummary {
   errorCount: number;
 }
 
+/** 时间线块。`key` = entry 身份（W8/RI-11），**不是**数组下标 —— 原因见 groupProcessRuns。 */
 export type ChatTimelineBlock =
   | { kind: 'text'; key: string; entry: ExecutionStreamEntryUI }
   | { kind: 'process'; key: string; entries: ExecutionStreamEntryUI[]; summary: ProcessRunSummary };
@@ -648,31 +687,36 @@ export function summarizeProcessRun(entries: ExecutionStreamEntryUI[]): ProcessR
 /**
  * 把时间线切成「正文块」与「过程块」（后者代表一段连续的思考/工具）。
  * 空输入 → 空数组；过程块一定非空，调用方不必再判空。
+ *
+ * 块 key = **entry 身份**，不是数组下标（W8/RI-11）：text 块 `text_${entry.id}`、
+ * process 块 `proc_${段内首条 entry id}`。下标会在 tool_end 中段插入（running→done）
+ * 或 healSentenceSplits 合并正文时平移，ProcessRun 随 key 变化重挂载 —— 展开态
+ * useState 丢失，用户点开过的过程行在流式中收起。entry id 锚定「段位置 + 角色」
+ * （见 segmentsToStreamEntries），segments 数组流式期 append-only，身份跨重建稳定。
+ * 调用方须保证 entry 带 id（各 entry 家族都带）。
  */
 export function groupProcessRuns(entries: ExecutionStreamEntryUI[]): ChatTimelineBlock[] {
   const blocks: ChatTimelineBlock[] = [];
   let run: ExecutionStreamEntryUI[] = [];
-  let runStart = 0;
 
   const flushRun = () => {
     if (run.length === 0) return;
     blocks.push({
       kind: 'process',
-      key: `proc_${runStart}`,
+      key: `proc_${run[0]!.id}`,
       entries: run,
       summary: summarizeProcessRun(run),
     });
     run = [];
   };
 
-  entries.forEach((entry, index) => {
+  entries.forEach((entry) => {
     if (isProcessEntry(entry)) {
-      if (run.length === 0) runStart = index;
       run.push(entry);
       return;
     }
     flushRun();
-    blocks.push({ kind: 'text', key: `text_${index}`, entry });
+    blocks.push({ kind: 'text', key: `text_${entry.id}`, entry });
   });
   flushRun();
   return blocks;
@@ -968,6 +1012,18 @@ const running = !!(isStreaming && (isLastBlock || summary.running)) || !!reconne
   );
 }
 
+/**
+ * 「哪一个块还在流式」的唯一判据 —— 返回末块的 key（空 timeline → undefined）。
+ *
+ * 过程时间线有两条渲染路径：ProcessTimeline（任务日志）与 AgentMessageBody
+ * （聊天气泡）。它们必须对「哪一块还在流式」给出同一个答案，否则同一份数据
+ * 在两个界面上会不一致。旧代码一条用 index (`i === blocks.length - 1`)、
+ * 一条用 key 比较 —— 两套判据并存就是分叉的种子（审计 W42-B）。收敛到这里。
+ */
+export function lastTimelineBlockKey(blocks: ChatTimelineBlock[]): string | undefined {
+  return blocks.length > 0 ? blocks[blocks.length - 1]!.key : undefined;
+}
+
 // ─── ProcessTimeline — 一段执行记录按聊天气泡的形态渲染 ─────────────────────────
 //
 // 任何「agent 的执行历史」（任务执行日志、心跳/A2A 活动日志、mailbox 消息处理
@@ -991,12 +1047,19 @@ export function ProcessTimeline({
   className?: string;
 }) {
   const blocks = useMemo(() => groupProcessRuns(entries), [entries]);
+  // 「哪个块还在流式」只有一个判据：末块的 key（key-based）。
+  // 旧实现用 index 判据 `i === blocks.length - 1`，而同文件 AgentMessageBody
+  // （气泡路径）用 key 比较 —— 同一语义两套判据并存会分叉（审计 W42-B）。
+  // 判据收敛到纯函数 lastTimelineBlockKey，两条渲染路径共用同一个答案。
+  const lastKey = lastTimelineBlockKey(blocks);
 
   return (
     <div className={`space-y-2 min-w-0 overflow-x-hidden ${className ?? ''}`}>
-      {blocks.map((block, i) => block.kind === 'text' ? (
+      {blocks.map(block => block.kind === 'text' ? (
         block.entry.content.trim() ? (
-          <MarkdownMessage key={block.key} content={block.entry.content} />
+          // 流式稳定窗口（W8）：紧邻 live delta 的末段正文块还可能被
+          // healSentenceSplits 合并 —— 轻管线；收尾后全管线补全。
+          <MarkdownMessage key={block.key} content={block.entry.content} streaming={isStreaming && block.key === lastKey} />
         ) : null
       ) : (
         <ProcessRun
@@ -1004,10 +1067,10 @@ export function ProcessTimeline({
           entries={block.entries}
           summary={block.summary}
           isStreaming={isStreaming}
-          isLastBlock={isStreaming && i === blocks.length - 1}
+          isLastBlock={isStreaming && block.key === lastKey}
         />
       ))}
-      {isStreaming && streamingText ? <MarkdownMessage content={streamingText} /> : null}
+      {isStreaming && streamingText ? <MarkdownMessage content={streamingText} streaming /> : null}
     </div>
   );
 }
@@ -1038,6 +1101,13 @@ export function segmentsToStreamEntries(segments: ChatMsg['segments'], agentId?:
 
   let insideThink = false;
   let thinkBuf = '';
+  // 身份锚（W8/RI-11）：entry id = `cseg_${锚段下标}${角色}`（t=正文 k=思考 s/e=工具起/止）。
+  // 为什么不用发射计数器 seq：seq 每次重建都重排，tool_end 中段插入会把后续 id 全部
+  // 平移 —— 块 key 跟着漂，ProcessRun 每次工具完成都重挂载丢展开态。segments 数组
+  // 流式期 append-only（新段只落尾部），「段下标 + 角色」才是跨重建稳定的身份。
+  let thinkAnchor = -1; // 当前思考段首条 segment 的下标
+  let textAnchor = -1;  // 当前正文段首条 segment 的下标
+  let currentSegIdx = 0;
   let textBuf = '';
   let currentSegTimestamp = '';
 
@@ -1051,13 +1121,14 @@ export function segmentsToStreamEntries(segments: ChatMsg['segments'], agentId?:
         last.content += (last.content ? '\n\n' : '') + t;
       } else {
         entries.push({
-          id: `cseg_${seq}`, sourceType: 'chat', sourceId: '', agentId: aid,
+          id: `cseg_${thinkAnchor >= 0 ? thinkAnchor : seq}k`, sourceType: 'chat', sourceId: '', agentId: aid,
           seq: seq++, type: 'text', content: t, createdAt: currentSegTimestamp,
           metadata: { isThinking: true },
         });
       }
     }
     thinkBuf = '';
+    thinkAnchor = -1;
   };
 
   const emitText = () => {
@@ -1076,12 +1147,20 @@ export function segmentsToStreamEntries(segments: ChatMsg['segments'], agentId?:
       if (/\s$/.test(raw)) gaps.trailingSpace = true;
       if (/^\s/.test(raw)) gaps.leadingSpace = true;
       entries.push({
-        id: `cseg_${seq}`, sourceType: 'chat', sourceId: '', agentId: aid,
+        id: `cseg_${textAnchor >= 0 ? textAnchor : seq}t`, sourceType: 'chat', sourceId: '', agentId: aid,
         seq: seq++, type: 'text', content: t, createdAt: currentSegTimestamp,
         ...(Object.keys(gaps).length > 0 ? { metadata: gaps } : {}),
       });
     }
     textBuf = '';
+    textAnchor = -1;
+  };
+
+  // 正文入缓冲的唯一入口：首个非空 chunk 落下本段身份锚（所属 segment 下标），
+  // 同段后续 chunk 不改锚 —— 一段正文无论被切成多少 delta，身份都是它的第一段。
+  const feedText = (chunk: string) => {
+    if (!textBuf && chunk) textAnchor = currentSegIdx;
+    textBuf += chunk;
   };
 
   const OPEN_TAG = '<think>';
@@ -1108,10 +1187,10 @@ export function segmentsToStreamEntries(segments: ChatMsg['segments'], agentId?:
       } else {
         const openIdx = content.indexOf(OPEN_TAG, pos);
         if (openIdx === -1) {
-          textBuf += content.slice(pos);
+          feedText(content.slice(pos));
           pos = content.length;
         } else {
-          textBuf += content.slice(pos, openIdx);
+          feedText(content.slice(pos, openIdx));
           inLegacyThink = true;
           pos = openIdx + OPEN_TAG.length;
         }
@@ -1119,7 +1198,9 @@ export function segmentsToStreamEntries(segments: ChatMsg['segments'], agentId?:
     }
   };
 
-  for (const seg of segments) {
+  for (let segIdx = 0; segIdx < segments.length; segIdx++) {
+    const seg = segments[segIdx]!;
+    currentSegIdx = segIdx;
     currentSegTimestamp = getTimestamp(seg);
 
     if (seg.type === 'tool') {
@@ -1130,7 +1211,7 @@ export function segmentsToStreamEntries(segments: ChatMsg['segments'], agentId?:
         : currentSegTimestamp;
 
       entries.push({
-        id: `cseg_${seq}`, sourceType: 'chat', sourceId: '', agentId: aid,
+        id: `cseg_${currentSegIdx}s`, sourceType: 'chat', sourceId: '', agentId: aid,
         seq: seq++, type: 'tool_start', content: seg.tool,
         metadata: {
           arguments: seg.args,
@@ -1142,7 +1223,7 @@ export function segmentsToStreamEntries(segments: ChatMsg['segments'], agentId?:
       });
       if (seg.status !== 'running') {
         entries.push({
-          id: `cseg_${seq}`, sourceType: 'chat', sourceId: '', agentId: aid,
+          id: `cseg_${currentSegIdx}e`, sourceType: 'chat', sourceId: '', agentId: aid,
           seq: seq++, type: 'tool_end', content: seg.tool,
           metadata: {
             arguments: seg.args, result: seg.result, error: seg.error, durationMs: seg.durationMs,
@@ -1155,6 +1236,7 @@ export function segmentsToStreamEntries(segments: ChatMsg['segments'], agentId?:
     } else {
       if (seg.thinking) {
         if (!insideThink) emitText();
+        if (!thinkBuf) thinkAnchor = currentSegIdx;
         thinkBuf += seg.thinking;
         emitThinking();
       }
@@ -1192,7 +1274,7 @@ export const AgentMessageBody = memo(function AgentMessageBody({
   // （MarkdownMessage，链接会开内嵌右侧栏）和气泡底部的 ended-early 注释
   // （纯 <span>，链接是死文本）—— 同一句话在用户眼里可以是可点、不可以点，
   // 点下去还能去两个不同的地方。这里先用一个判据定归属，两处都读它。
-  const isErrorNotice = !!(msg.isError || (msg.text ?? '').startsWith('⚠'));
+  const isErrorNotice = isErrorNoticeMessage(msg);
   // 这句系统注释的**唯一**文本：每次展示都从 provider 原文重新生成。
   // DB 里存的只有原文（`errorRaw`），所以「出错当场」与「翻页回来从历史重建」
   // 得到的是同一句话 —— 以前后者直接拿 content 当文本，于是“余额不足 + 可点链接”
@@ -1234,26 +1316,19 @@ export const AgentMessageBody = memo(function AgentMessageBody({
 
   const segments = detailSegments ?? msg.segments;
 
-  // Include thinking length — thinking_delta updates seg.thinking without changing
-  // content length, and a content-only key would freeze the timeline mid-stream.
-  const segLen = (s: MsgSegment) => s.type === 'text'
-    ? s.content.length + (s.thinking?.length ?? 0)
-    : (s.result?.length ?? 0) + (s.subagentLogs?.length ?? 0) * 1000 + (s.liveOutput?.length ?? 0);
-  const segKey = segments ? segments.length + ':' + (segments.length > 0 ? segLen(segments[segments.length - 1]!) : 0) : '';
-  // Also hash any in-flight spawn_* log growth (not always the last segment).
-  const subagentLogKey = segments
-    ? segments.reduce((n, s) => n + (s.type === 'tool' ? (s.subagentLogs?.length ?? 0) : 0), 0)
-    : 0;
+  // segments 重算的依赖必须是**段内容本身**，而不是「段数 + 末段长度」。
+  // 旧 key 只看末段 → 中段工具 tool_end / 中段思考或 liveOutput 增长 / 中段被
+  // 快照替换时都不触发重算，卡片永远停在「正在执行…」（审计 W42-B）。
+  // 签名纯函数在 ChatHelpers（segmentsSignature），可独立单测；段不变时签名
+  // 稳定，memo 仍然生效（不会退化成每次渲染都重算）。
+  const segSignature = segmentsSignature(segments);
   const streamEntries = useMemo(
     () => segments && segments.length > 0 ? segmentsToStreamEntries(segments, msg.agentId, msg.rawCreatedAt) : [],
-    [segKey, subagentLogKey, msg.agentId, msg.rawCreatedAt], // eslint-disable-line react-hooks/exhaustive-deps
+    [segSignature, msg.agentId, msg.rawCreatedAt], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const committed = msg.committedSegments;
-  const commitKey = committed ? committed.length + ':' + (committed.length > 0 ? segLen(committed[committed.length - 1]!) : 0) : '';
-  const commitSubagentKey = committed
-    ? committed.reduce((n, s) => n + (s.type === 'tool' ? (s.subagentLogs?.length ?? 0) : 0), 0)
-    : 0;
+  const commitSignature = segmentsSignature(committed);
   // While streaming, live `segments` (incl. thinking_delta) are the source of truth.
   // Preferring committedSegments here hid in-flight thinking after the first tool/commit.
   const fullLogEntries = useMemo(
@@ -1264,7 +1339,7 @@ export const AgentMessageBody = memo(function AgentMessageBody({
       }
       return streamEntries;
     },
-    [isStreaming, commitKey, commitSubagentKey, msg.agentId, msg.rawCreatedAt, streamEntries], // eslint-disable-line react-hooks/exhaustive-deps
+    [isStreaming, commitSignature, msg.agentId, msg.rawCreatedAt, streamEntries], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   if (segments !== undefined && segments.length > 0) {
@@ -1277,23 +1352,22 @@ export const AgentMessageBody = memo(function AgentMessageBody({
     // (the answer only appeared once the turn ended), while tool-using replies
     // looked fine because they render through FullExecutionLog instead.
     const allText = textSegments.map(s => s.content).join('');
-    const stripMarkup = (t: string) => t
-      .replace(/\n*<!--\s*notify_context:\s*[\s\S]*?-->/g, '')
-      .replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
-      .replace(/<(invoke|function_calls|antml:\w+)\b[\s\S]*?(<\/\1>|$)/g, '')
-      .replace(/<\/?(invoke|function_calls|antml:\w+)[^>]*>/g, '')
-      .trim() || null;
-    const segmentText = allText ? stripMarkup(allText) : null;
+    // W42-3：去标记正则只有 lib/messageMarkup.ts 一份（stripModelMarkup）。这里曾内联
+    // 第二份正则链，而 legacyText 又是第三份——两份已经漂移（内联链多了 notify_context
+    // 剥离）。同一语义不允许三处各写一遍。
+    const segmentText = allText ? (stripModelMarkup(allText) || null) : null;
     // 正文只来自正文分段；正文只存在于 msg.text 的历史消息走第二兜底。
     // 不再拿「思考内容」当正文兜底：过程行现在默认折叠但**始终在**，气泡不会空，
     // 再把 reasoning 当正文渲染一遍只会让同一段内容在气泡里出现两次。
-    const displayText = segmentText || (isErrorNotice ? null : (msg.text ? stripMarkup(msg.text) : null));
+    const displayText = segmentText || (isErrorNotice ? null : (msg.text ? (stripModelMarkup(msg.text) || null) : null));
     // 时间线切成「正文块 / 过程块」：过程块（思考 + 工具）默认折成一行，
     // 顺序完全不动（思考 → 正文 → 执行 → 思考），只是每段过程收起。
     const proseEntries = isErrorNotice
       ? fullLogEntries.filter(e => !(e.type === 'text' && e.content.startsWith('⚠')))
       : fullLogEntries;
     const blocks = groupProcessRuns(proseEntries);
+    // 与 ProcessTimeline 同一个判据来源：末块的 key（key-based，非下标）。
+    const lastTimelineKey = lastTimelineBlockKey(blocks);
     const hasTextBlock = blocks.some(b => b.kind === 'text');
     // 「气泡里渲染哪些块」全在 `visibleTimelineBlocks` 里定（单一执行点）。
     // 关键不变式：**一个气泡最多一行过程** —— 曾经这里流式期间一块不折，
@@ -1358,6 +1432,9 @@ export const AgentMessageBody = memo(function AgentMessageBody({
               content={block.entry.content}
               onMentionClick={onMentionClick}
               knownNames={knownNames}
+              // 流式稳定窗口（W8）：与 ProcessRun 的 isLastBlock 同款身份判据 ——
+              // 只有全局末块（紧邻 live delta）走轻管线，收尾后补全。
+              streaming={isStreaming && block.key === lastTimelineKey}
             />
           ) : (
             <ProcessRun
@@ -1366,8 +1443,9 @@ export const AgentMessageBody = memo(function AgentMessageBody({
               summary={block.summary}
               isStreaming={isStreaming}
               // 按**整条时间线**判「是不是最后一块」：过滤/切片后的下标已经不是全局位置，
-              // 所以用块的 key（`proc_N` / `text_N`，全局唯一）比身份，而不是比下标。
-              isLastBlock={block.key === blocks[blocks.length - 1]?.key}
+              // 所以用块的 key（entry 身份：`proc_<首条 id>` / `text_<entry id>`，全局唯一）
+              // 比身份，而不是比下标。判据与 ProcessTimeline 同源（lastTimelineBlockKey）。
+              isLastBlock={block.key === lastTimelineKey}
               hideApprovalCards
               reconnecting={!!msg.reconnecting}
               onExpand={requestDetail}
@@ -1389,7 +1467,7 @@ export const AgentMessageBody = memo(function AgentMessageBody({
           </div>
         )}
         {!hasTextBlock && !isErrorNotice && displayText && (
-          <MarkdownMessage content={displayText} onMentionClick={onMentionClick} knownNames={knownNames} />
+          <MarkdownMessage content={displayText} onMentionClick={onMentionClick} knownNames={knownNames} streaming={isStreaming} />
         )}
 
         {inlineCards.map(c => c.kind === 'task'
@@ -1425,7 +1503,7 @@ export const AgentMessageBody = memo(function AgentMessageBody({
 
         {/* 错误气泡底部的一键反馈入口：把 provider 原文、模型、时间、版本带进
             反馈草稿，用户不用再把报错复制一遍。只有错误消息才渲染。 */}
-        {!isStreaming && (msg.isError || msg.text.startsWith('⚠')) && msg.text && (
+        {!isStreaming && isErrorNotice && msg.text && (
           <ErrorFeedbackButton msg={msg} />
         )}
 
@@ -1440,13 +1518,9 @@ export const AgentMessageBody = memo(function AgentMessageBody({
   }
 
   const hasActivities = (msg.activities?.length ?? 0) > 0;
-  const legacyText = msg.text
-    ? msg.text
-        .replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
-        .replace(/<(invoke|function_calls|antml:\w+)\b[\s\S]*?(<\/\1>|$)/g, '')
-        .replace(/<\/?(invoke|function_calls|antml:\w+)[^>]*>/g, '')
-        .trim()
-    : '';
+  // W42-3：与 segment 路径共用 stripModelMarkup（单一实现）。旧内联链漏了
+  // notify_context 剥离——历史消息的 agent 内部注释会漏成正文。
+  const legacyText = msg.text ? stripModelMarkup(msg.text) : '';
   return (
     <>
       {(isStreaming || hasActivities) && (
@@ -1457,9 +1531,9 @@ export const AgentMessageBody = memo(function AgentMessageBody({
         />
       )}
       {legacyText
-        ? (msg.isError || legacyText.startsWith('⚠')
+        ? (isErrorNoticeMessage(msg)
           ? <p className="text-[13px] text-fg-tertiary leading-relaxed whitespace-pre-wrap"><LinkifiedText text={noticeText || legacyText.replace(/^⚠\s*/, '')} /></p>
-          : <MarkdownMessage content={legacyText} onMentionClick={onMentionClick} knownNames={knownNames} />)
+          : <MarkdownMessage content={stripModelMarkup(legacyText)} onMentionClick={onMentionClick} knownNames={knownNames} />)
         : null}
       {!isStreaming && !legacyText && !hasActivities && !isStopped && msg.sender === 'agent' && msg.emptyReply === true && (
         <div className="flex items-start gap-1.5 text-[13px] text-fg-tertiary leading-relaxed">

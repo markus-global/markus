@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { CHIP_ICONS, CHIP_KINDS, inferChipKind, normalizeChip, oneLineLabel, parseNavChips, isChipKind, type ChatChip } from './chatChips.ts';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CHIP_ICONS, CHIP_KINDS, inferChipKind, normalizeChip, normalizeSentChips, oneLineLabel, parseNavChips, isChipKind, type ChatChip } from './chatChips.ts';
 
 const mkId = (() => {
   let n = 0;
@@ -93,9 +95,9 @@ describe('normalizeChip', () => {
     expect(chip?.kind).toBe('file');
   });
 
-  it('falls back to a readable label when the producer forgot one', () => {
-    const chip = normalizeChip({ content: '[file]\nPath: /a' }, mkId);
-    expect(chip?.label).toBe('Context');
+  it('W15(RI-19)：缺 label 时兜底显示词由调用方传入（lib 不再硬编码英文 Context）', () => {
+    const chip = normalizeChip({ content: '[file]\nPath: /a' }, mkId, '上下文');
+    expect(chip?.label).toBe('上下文');
   });
 });
 

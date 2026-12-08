@@ -40,7 +40,7 @@ describe('setActiveSession — 频道 key 上钉指针是无操作', () => {
     mgr.setActiveSession('ch:group:custom:gc_1', 'cs_secretary');
 
     // 群聊写入（乐观气泡 / WS 群回复都走这一条）
-    mgr.updateMessages('ch:group:custom:gc_1', prev => [...prev, msg('m1', '发到群里的消息')]);
+    mgr.updateMessages('ch:group:custom:gc_1', prev => [...prev, msg('m1', '发到群里的消息')], { conv: true });
 
     expect(mgr.getMessages('ch:group:custom:gc_1')?.map(m => m.text)).toEqual(['发到群里的消息']);
     // 那个私聊会话的 buffer 必须保持干净
@@ -52,7 +52,7 @@ describe('setActiveSession — 频道 key 上钉指针是无操作', () => {
     for (const key of ['dm:u_1', '_direct']) {
       mgr.currentConvKey = key;
       mgr.setActiveSession(key, 'cs_x');
-      mgr.updateMessages(key, prev => [...prev, msg(`m_${key}`, 'hi')]);
+      mgr.updateMessages(key, prev => [...prev, msg(`m_${key}`, 'hi')], { conv: true });
       expect(mgr.getMessages(key)?.length).toBe(1);
       expect(mgr.getMessages('cs_x')).toBeUndefined();
     }
@@ -63,7 +63,7 @@ describe('setActiveSession — 频道 key 上钉指针是无操作', () => {
     mgr.currentConvKey = 'agt_a';
 
     mgr.setActiveSession('agt_a', 'cs_real');
-    mgr.updateMessages('agt_a', prev => [...prev, msg('p1', '新对话第一句')]);
+    mgr.updateMessages('agt_a', prev => [...prev, msg('p1', '新对话第一句')], { view: true });
 
     // 指针是唯一路由：direct 视图钉到哪里，后续写入就落在哪个会话的 buffer
     expect(mgr.getMessages('agt_a')?.map(m => m.text)).toEqual(['新对话第一句']);

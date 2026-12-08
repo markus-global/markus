@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   CHAT_MIN_W,
+  PANEL_MIN_W,
   rightPanelMaxWidth,
-  railsActionOnPanelTransition,
+  panelMinWidthFor,
 } from './rightPanelLayout.ts';
 
 /**
@@ -36,24 +37,20 @@ describe('rightPanelMaxWidth — 拖拽上限保住聊天底线', () => {
   });
 });
 
-describe('railsActionOnPanelTransition', () => {
-  it('collapses the rails when the panel opens', () => {
-    expect(railsActionOnPanelTransition(false, true, null)).toBe('collapse');
+describe('panelMinWidthFor — 面板下限与拖拽 clamp 同一公式（LN-19）', () => {
+  it('floors at PANEL_MIN_W while the cap allows it', () => {
+    expect(panelMinWidthFor(2000)).toBe(PANEL_MIN_W);
+    expect(panelMinWidthFor(400)).toBe(PANEL_MIN_W);
   });
 
-  it('restores the rails when the panel closes if they were open before it took the space', () => {
-    expect(railsActionOnPanelTransition(true, false, false)).toBe('restore');
+  it('yields below the floor on narrow containers so the chat keeps its reserve', () => {
+    // cap 不足 PANEL_MIN_W 时面板让位（min = cap），不得反过来挤掉 chat 的底线。
+    expect(panelMinWidthFor(200)).toBe(200);
+    expect(panelMinWidthFor(319)).toBe(319);
   });
 
-  it('leaves the rails collapsed if the user had already collapsed them (Cmd+B)', () => {
-    expect(railsActionOnPanelTransition(true, false, true)).toBe('none');
-    expect(railsActionOnPanelTransition(true, false, null)).toBe('none');
-  });
-
-  it('does nothing without a transition — a manual toggle is never fought', () => {
-    expect(railsActionOnPanelTransition(false, false, null)).toBe('none');
-    expect(railsActionOnPanelTransition(false, false, true)).toBe('none');
-    expect(railsActionOnPanelTransition(true, true, false)).toBe('none');
-    expect(railsActionOnPanelTransition(true, true, true)).toBe('none');
+  it('never negative', () => {
+    expect(panelMinWidthFor(-50)).toBe(0);
+    expect(panelMinWidthFor(0)).toBe(0);
   });
 });

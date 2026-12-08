@@ -35,6 +35,7 @@
 import type { ChatMsg, ChatMode } from '../pages/ChatHelpers.ts';
 import type { ActivityStep } from '../components/ActivityIndicator.tsx';
 import type { ChatSessionInfo } from '../api.ts';
+import { insertMsgOrdered } from './messageOrder.ts';
 
 export type ConvPhase = 'idle' | 'loading' | 'ready' | 'streaming';
 
@@ -58,7 +59,32 @@ export interface ActiveSessionView {
 export interface BufferWriteResult {
   displayChanged: boolean;
   newMessages?: ChatMsg[];
+  /** The buffer id that was actually written (`null` target = rejected, nothing written). */
+  bufferId?: string;
+  /** True when the write was REFUSED because a session-scoped conversation was
+   *  given no definite session id. A refusal must never fall back to "whatever
+   *  session the user happens to be viewing" — that is exactly how a late WS
+   *  message for session A landed in session B (one agent, two session tabs). */
+  rejected?: boolean;
 }
+
+/**
+ * Where a write goes. **No default**: every write must state its target, and
+ * TypeScript rejects a bare `undefined`/`null`. The old `sessionId ?? view…`
+ * default silently routed un-attributed writes into the currently viewed
+ * session, so two tabs of one agent cross-contaminated each other.
+ *
+ *  · `string`            — a definite session id (session-scoped conv), or the
+ *                          convKey for channel/dm (ignored: those buffer by key);
+ *  · `{ conv: true }`    — non-session-scoped conversation (`ch:` / `dm:`).
+ *                          REFUSED for a session-scoped key (would mix every
+ *                          session of an agent into one buffer);
+ *  · `{ view: true }`    — explicit "the buffer being viewed" (UI operations on
+ *                          the on-screen transcript). With no pointer pinned
+ *                          yet this resolves to NEW_CHAT_ID — a definite
+ *                          placeholder, never another session.
+ */
+export type BufferWriteTarget = string | { readonly conv: true } | { readonly view: true };
 
 export interface ActivityWriteResult {
   displayChanged: boolean;
@@ -80,6 +106,38 @@ export function makeConvKey(mode: ChatMode, agent: string, channel: string, dmUs
   return mode === 'channel' ? `ch:${channel}` :
     mode === 'dm' ? `dm:${dmUserId ?? ''}` :
     (agent || '_direct');
+}
+
+/**
+ * Inverse of makeConvKey: decompose a conv key back into its components.
+ * Round-trip: `makeConvKey(parseConvKey(k))` === k for every canonical k
+ * (guarded in ConversationBufferManager.test.ts). W6's URL sync needs it —
+ * a deep link / refresh / browser-Back must restore exactly the conversation
+ * the key names.
+ */
+export interface ConvKeyParts {
+  mode: ChatMode;
+  agent: string;
+  channel: string;
+  dmUserId: string;
+}
+
+export function parseConvKey(key: string): ConvKeyParts {
+  if (key.startsWith('ch:')) return { mode: 'channel', agent: '', channel: key.slice(3), dmUserId: '' };
+  if (key.startsWith('dm:')) return { mode: 'dm', agent: '', channel: '', dmUserId: key.slice(3) };
+  return { mode: 'direct', agent: key === '_direct' ? '' : key, channel: '', dmUserId: '' };
+}
+
+/**
+ * Does this key name a REAL conversation? The placeholders (`_direct`, `dm:`,
+ * `ch:`, '') are "no conversation selected yet" — the auto-select fallback
+ * churns through them before the agent list lands, and they must not
+ * materialize into the URL (W6 sync seam gates on this).
+ */
+export function isRealConvKey(key: string): boolean {
+  if (!key || key === '_direct') return false;
+  if (key.startsWith('ch:') || key.startsWith('dm:')) return key.slice(3) !== '';
+  return true;
 }
 
 /** 会话态视图（`direct`）才按 session 分 buffer；channel/dm 没有会话概念。
@@ -140,6 +198,17 @@ export class ConversationBufferManager {
   private sendCount = new Map<string, number>();
   /** 正向归属记录：本对话下**正在飞**的会话集合。唯一的存活真相。 */
   private streamingSessions = new Map<string, Set<string>>();
+  /**
+   * 当前 streaming phase 的**归属会话**（预登记窗口用）。
+   *
+   * `phase` 是 agent 级（一个 convKey = 一个 agent），而流是 session 级。在
+   * `session_start` 落定真 id 之前集合为空，旧实现把这个空集读成「任意会话都在流」
+   * —— 同 agent 的兄弟 tab 加载 DB 时，缓存里的陈旧 `isStreaming` 行就被当 live
+   * 尾巴保留下来（只有按钮没有正文的空气泡）。这里记下这一次 phase 属于哪个
+   * session：默认 `__new_chat__`（回合从新会话发起，真 id 还没到），真 id 落定时由
+   * `addStreamSession` 提升为真 id。live 判定只认这个归属者。
+   */
+  private phaseSession = new Map<string, string>();
   private bufferOrder: string[] = [];
 
   static readonly MAX_MESSAGES = 500;
@@ -188,8 +257,18 @@ export class ConversationBufferManager {
     }
   }
 
-  beginStream(key: string): void {
+  /**
+   * 开始一个流回合。
+   *
+   * `sessionId` 已知时（retry / reattach 到一个已有会话）直接登记为 phase 归属者；
+   * 未知时（新会话发送）默认归 `__new_chat__`，真 id 由 `addStreamSession` 提升。
+   * 已有兄弟会话在流时**不**把归属者降级回占位（他们由 `streamingSessions` 集合说话）。
+   */
+  beginStream(key: string, sessionId?: string): void {
     this.phase.set(key, 'streaming');
+    if (!this.streamingSessions.get(key)?.size) {
+      this.phaseSession.set(key, sessionId ?? ConversationBufferManager.NEW_CHAT_ID);
+    }
   }
 
   /** Collapse the phase to 'ready' for this turn's end (siblings keep it alive
@@ -197,6 +276,7 @@ export class ConversationBufferManager {
   endStream(key: string): void {
     if (this.getPhase(key) === 'streaming') {
       this.phase.set(key, 'ready');
+      this.phaseSession.delete(key);
     }
   }
 
@@ -226,24 +306,54 @@ export class ConversationBufferManager {
       // Legacy conv-keyed activity fallback (writes with no session id yet).
       this.actBuffers.delete(key);
     }
-    if (repinTo) this.view.set(key, repinTo);
+    if (repinTo) this.writeViewPointer(key, repinTo);
     else this.view.delete(key);
+  }
+
+  /**
+   * 视图指针的**唯一**写入函数（`this.view.set` 全文件只此一处）。
+   *
+   * 两个合法调用方向：`setActiveSession`（会话切换/提升）与 `resetConv`（重新钉到
+   * 新会话占位）。把写入收口到一个函数，是为了让“绕过占位提升的裸写”在结构上
+   * 不可表达 —— W42-4 之前 `restoreFromCache` 就是裸 `view.set` 跳过了提升。
+   */
+  private writeViewPointer(key: string, sessionId: string): void {
+    this.view.set(key, sessionId);
   }
 
   // ── Message buffer writes ──
 
-  /** Resolve the buffer a write belongs to. Not a policy decision — it is just
-   *  "the session this write says it is, else the one being viewed". */
-  private bufferIdFor(key: string, sessionId?: string | null): string {
-    return sessionId ?? this.view.get(key) ?? key;
+  /**
+   * Resolve the buffer id a write belongs to — **explicitly**, never by guessing
+   * the viewed session.
+   *
+   * Returns `null` when the request is not answerable (a session-scoped key
+   * asked to write into its conv-keyed buffer): the caller must fail visibly
+   * instead of silently picking a buffer.
+   */
+  private resolveBufferId(key: string, target: BufferWriteTarget): string | null {
+    // channel/dm/_direct: there is no session concept, so the convKey IS the
+    // buffer id. (Passing a session id here is meaningless — ignore it.)
+    if (!isSessionScopedConvKey(key)) return key;
+    if (typeof target === 'string') return target.length > 0 ? target : null;
+    if ('view' in target) {
+      // Explicit view write. An unpinned pointer means "no session selected
+      // yet" → the placeholder buffer (definite), never another session and
+      // never the agent-keyed buffer (which would be a third store).
+      return this.viewBufferIdFor(key);
+    }
+    // `{ conv: true }` on a session-scoped key would collapse every session of
+    // this agent into one buffer — refuse rather than corrupt.
+    return null;
   }
 
   updateMessages(
     key: string,
     updater: (prev: ChatMsg[]) => ChatMsg[],
-    sessionId?: string | null,
+    target: BufferWriteTarget,
   ): BufferWriteResult {
-    const id = this.bufferIdFor(key, sessionId);
+    const id = this.resolveBufferId(key, target);
+    if (id === null) return { displayChanged: false, rejected: true };
     let next = updater(this.buffers.get(id) ?? []);
     if (next.length > ConversationBufferManager.MAX_MESSAGES) {
       next = next.slice(-ConversationBufferManager.MAX_MESSAGES);
@@ -253,8 +363,8 @@ export class ConversationBufferManager {
     this.evictIfNeeded(id);
 
     // "Changed the display" is now simply: this buffer is the one being viewed.
-    const displayChanged = this.currentConvKey === key && (this.view.get(key) ?? key) === id;
-    return { displayChanged, newMessages: displayChanged ? next : undefined };
+    const displayChanged = this.currentConvKey === key && this.viewBufferId() === id;
+    return { displayChanged, newMessages: displayChanged ? next : undefined, bufferId: id };
   }
 
   /**
@@ -349,14 +459,12 @@ export class ConversationBufferManager {
     }
     for (const cm of rest) {
       if (byId.has(cm.id)) continue;
-      const t = cm.rawCreatedAt ? Date.parse(cm.rawCreatedAt) : NaN;
-      let i = out.length;
-      while (i > 0 && out[i - 1]!.rawCreatedAt && Number.isFinite(t)) {
-        const pt = Date.parse(out[i - 1]!.rawCreatedAt!);
-        if (!Number.isFinite(pt) || pt <= t) break;
-        i--;
-      }
-      out.splice(i, 0, cm);
+      // W42-4：插入位置收口到 lib/messageOrder.ts。乐观行（`optimistic: true`，
+      // 本机时钟铸造）一律进本地尾段，**不**与服务端行做时间全序比较 —— 本机
+      // 时钟与服务器差几秒时，按时间插入会把用户新消息塞到自己上一条回复之上。
+      const ordered = insertMsgOrdered(out, cm);
+      out.length = 0;
+      out.push(...ordered);
       byId.add(cm.id);
     }
     for (const cm of streamingTail) out.push(cm);
@@ -365,16 +473,16 @@ export class ConversationBufferManager {
 
   // ── Activity buffer ──
 
-  appendActivity(key: string, step: ActivityStep, sessionId?: string | null): ActivityWriteResult {
-    const bufKey = sessionId ?? key;
+  appendActivity(key: string, step: ActivityStep, target: BufferWriteTarget): ActivityWriteResult {
+    const bufKey = this.resolveBufferId(key, target);
+    if (bufKey === null) return { displayChanged: false };
     const next = [...(this.actBuffers.get(bufKey) ?? []), step];
     this.actBuffers.set(bufKey, next);
 
     if (this.currentConvKey !== key) return { displayChanged: false };
-    const viewed = this.view.get(key);
-    if (!sessionId || !viewed || viewed === sessionId) {
-      return { displayChanged: true, newActivities: next };
-    }
+    // Same projection rule as messages: display only when the written buffer is
+    // the one the pointer shows.
+    if (this.viewBufferId() === bufKey) return { displayChanged: true, newActivities: next };
     return { displayChanged: false };
   }
 
@@ -397,7 +505,19 @@ export class ConversationBufferManager {
    * Never steals the view from another REAL session — a background stream
    * announcing its id must not yank the tab the user is reading.
    */
-  setActiveSession(key: string, sessionId: string): void {
+  setActiveSession(
+    key: string,
+    sessionId: string,
+    opts?: {
+      /** 用户**显式**切换（点 session tab / restore）：允许把指针从另一个真会话移走。 */
+      steal?: boolean;
+      /**
+       * 本次落定的真 id **就是**占位缓冲里那批乐观行的身份（`session_start` / 流结果 /
+       * 错误信封），即使指针已被切走，也必须把占位行折进本会话。
+       */
+      claimPlaceholder?: boolean;
+    },
+  ): void {
     // 没有会话概念的对话（`ch:*` / `dm:*` / `_direct`）**不允许**把指针移到某个会话上。
     //
     // 为什么必须在**唯一写者**这里拦，而不是靠调用方自律：一旦频道的 buffer id 变成
@@ -411,13 +531,17 @@ export class ConversationBufferManager {
     // 上一个 direct 会话的 id，于是 `ch:group:…` 被钉到了 `cs_…` 上。
     if (!isSessionScopedConvKey(key)) return;
     const cur = this.view.get(key);
-    if (cur === sessionId) return;
-    if (cur === undefined || cur === ConversationBufferManager.NEW_CHAT_ID) {
-      // Fold any placeholder rows in whenever we move OFF the placeholder —
-      // including when the view was never explicitly pinned there (a fresh tab
-      // can accumulate optimistic rows under NEW_CHAT_ID before the view is set).
+    // 占位提升与视图移动是**同一件事的两半**，必须在同一个写点里发生：
+    //  · 指针在占位/未设置上 → 移走时把占位行折进真会话（旧行为）；
+    //  · 调用方声明「本次真 id 就是占位行的身份」→ 即使指针已被切走也要折。
+    // 旧实现把提升挂在「指针恰好不在真会话」的判断下，一旦用户在 session_start
+    // 到达前切走，提升就被静默跳过 → 新会话首条消息切回来就没了。
+    if (cur === undefined || cur === ConversationBufferManager.NEW_CHAT_ID || opts?.claimPlaceholder) {
       this.promotePlaceholder(sessionId);
-      this.view.set(key, sessionId);
+    }
+    if (cur === sessionId) return;
+    if (cur === undefined || cur === ConversationBufferManager.NEW_CHAT_ID || opts?.steal) {
+      this.writeViewPointer(key, sessionId);
       return;
     }
     // View is pinned to a different real session: leave it alone.
@@ -453,7 +577,11 @@ export class ConversationBufferManager {
    * so switching back never renders an old duplicate bubble at the tail.
    */
   restoreFromCache(key: string, sessionId: string): ChatMsg[] | undefined {
-    if (isSessionScopedConvKey(key)) this.view.set(key, sessionId);
+    // **不得**裸 `view.set`：换会话时同样要跑占位提升（否则新会话首条消息没了），
+    // 且占位行/会话作用域守卫都在 setActiveSession 里。这里是**用户显式切换**，
+    // 所以允许移走指针（steal）；但绝不允许抢走用户正在看的**其他**真会话由被动公告引起
+    // —— 那条路径不传 steal（见 setActiveSession 的默认行为）。
+    this.setActiveSession(key, sessionId, { steal: true });
     const buffered = this.buffers.get(sessionId);
     if (!buffered || buffered.length === 0) return undefined;
     const live = this.isStreamLiveForSession(key, sessionId);
@@ -475,11 +603,21 @@ export class ConversationBufferManager {
    * NOT be read as "no stream".
    */
   private isStreamLiveForSession(convKey: string, sessionId: string): boolean {
-    if (this.getPhase(convKey) !== 'streaming') return false;
     const set = this.streamingSessions.get(convKey);
-    if (!set || set.size === 0) return true;
-    if (set.has(sessionId)) return true;
-    return this.placeholderTurnBelongsTo(convKey, sessionId);
+    if (set?.has(sessionId)) return true;
+    // phase 不是 streaming 且集合里也没有本会话 → 本会话没有活流。
+    if ((this.phase.get(convKey) ?? 'idle') !== 'streaming') return false;
+    if (set && set.size > 0) {
+      // 集合里只有别人的会话：/ 有一个占位标记 → 占位回合属于“当前正在看的会话”。
+      return this.placeholderTurnBelongsTo(convKey, sessionId);
+    }
+    // 预登记窗口（phase 已翻转，会话标记还没落）：旧实现在这里对**任意** sessionId
+    // 返回 true，于是同 agent 的另一个 tab 加载 DB 时把缓存里的陈旧 isStreaming 行
+    // 当 live 尾巴保留下来（空气泡）。现在只认**本次 phase 的归属者**：
+    //  · 归属占位（新会话，真 id 未落）→ 只有占位缓冲自己算活；
+    //  · 归属已落定的真会话（retry / reattach 到已有会话）→ 只算那一个。
+    const owner = this.phaseSession.get(convKey) ?? ConversationBufferManager.NEW_CHAT_ID;
+    return owner === sessionId;
   }
 
   /** A mark under the placeholder belongs to whichever session is being viewed. */
@@ -511,6 +649,11 @@ export class ConversationBufferManager {
 
   /** Returns true when the membership actually changed (false = already present). */
   addStreamSession(key: string, sid: string): boolean {
+    // 真 id 落定 = 本次 streaming phase 的归属者从占位提升到真会话。
+    // 只在“还没落定过”时提升，不把姊妹会话的归属抢走。
+    if (this.phaseSession.get(key) === ConversationBufferManager.NEW_CHAT_ID) {
+      this.phaseSession.set(key, sid);
+    }
     const s = this.streamingSessions.get(key) ?? new Set();
     if (s.has(sid)) {
       this.streamingSessions.set(key, s);
@@ -528,6 +671,10 @@ export class ConversationBufferManager {
       if (!s || !s.has(sid)) return false;
       s.delete(sid);
       if (s.size === 0) this.streamingSessions.delete(key);
+      // 归属者也已经落定过（不再是占位）时，回合结束就该清掉；占位归属由
+      // endStream / abortStream / 提升时改写，不在这里提前清（resetConv 的在途
+      // 保护要用它）。
+      if (this.phaseSession.get(key) === sid) this.phaseSession.delete(key);
       return true;
     }
     return this.streamingSessions.delete(key);
@@ -556,6 +703,7 @@ export class ConversationBufferManager {
 
     if (this.getPhase(key) === 'streaming') {
       this.phase.set(key, 'ready');
+      this.phaseSession.delete(key);
       affected = true;
     }
 
@@ -574,7 +722,13 @@ export class ConversationBufferManager {
 
   /** The messages to render for this conversation (a projection of `view`). */
   getMessages(key: string): ChatMsg[] | undefined {
-    return this.buffers.get(this.view.get(key) ?? key);
+    return this.buffers.get(this.viewBufferIdFor(key));
+  }
+
+  /** Read a SPECIFIC buffer by id (no view resolution). The rAF flush uses this
+   *  so it never re-resolves the pointer to a buffer it did not write. */
+  getBuffer(id: string): ChatMsg[] | undefined {
+    return this.buffers.get(id);
   }
 
   getActivities(bufKey: string): ActivityStep[] {
@@ -588,9 +742,17 @@ export class ConversationBufferManager {
 
   // ── Internal ──
 
+  /** The buffer id the pointer of `key` shows. Unpinned session-scoped key =
+   *  the NEW_CHAT placeholder ("no session selected yet"). One definition, used
+   *  by BOTH the write resolver and the read projection, so a write and the
+   *  subsequent read can never disagree about which buffer is on screen. */
+  private viewBufferIdFor(key: string): string {
+    if (!isSessionScopedConvKey(key)) return key;
+    return this.view.get(key) ?? ConversationBufferManager.NEW_CHAT_ID;
+  }
+
   private viewBufferId(): string {
-    const k = this.currentConvKey;
-    return this.view.get(k) ?? k;
+    return this.viewBufferIdFor(this.currentConvKey);
   }
 
   /**

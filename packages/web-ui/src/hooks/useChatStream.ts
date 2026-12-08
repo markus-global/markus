@@ -15,17 +15,17 @@
  *   code reads `stateRef.current.*` at CALL time — the same freshness the
  *   original render-closure had, without capturing a stale snapshot.
  * - The hook OWNS the stream-private refs (abort controllers, reattach
- *   cooldown, send guard, SSE liveness) because every mutation site lives
- *   inside the moved functions.
+ *   cooldown, send guard) because every mutation site lives inside the moved
+ *   functions. The stream-event contract itself lives in lib/streamHandlers.ts
+ *   — ONE factory shared by send() and reattach (review W3 / SM-1).
  *
  * Behavior is preserved 1:1 — this is a mechanical relocation, not a rewrite.
  */
 import { useCallback, useRef, type RefObject } from 'react';
 import {
   api, isAuthExpiredError,
-  type AgentInfo, type AgentToolEvent, type StreamCommitEvent, type HumanUserInfo,
-  type ChatSessionInfo, type AuthUser, type ChannelMessageInfo,
-  type GroupChatInfo, type SubagentProgressEvent,
+  type AgentInfo, type HumanUserInfo,
+  type ChatSessionInfo, type AuthUser,
 } from '../api.ts';
 import type { TFunction } from 'i18next';
 import {
@@ -34,8 +34,6 @@ import {
   dbMsgToChat, channelMsgToChat,
   storedSegmentsToMsgSegments, pickStreamReattachTarget, alignStreamedAgentId,
   inFlightAgentIdx,
-  appendLiveOutput, appendSubagentLog,
-  appendTextToSegments, appendThinkingToSegments,
   finalizeAgentMessage, finalizeLastInterruptedAgent, finalizeStreamEnd, finalizeLastStreamingBubble, msgHasContent,
   shouldInterruptForSend,
   shouldSettleDetachedSession,
@@ -43,8 +41,10 @@ import {
 } from '../pages/ChatHelpers.ts';
 import { NEW_CHAT_PLACEHOLDER_ID } from './useConversationBuffers.ts';
 import { serializeDraftForSend, type DraftChip } from '../lib/chatChipDraft.ts';
+import type { SentChip } from '../lib/chatChips.ts';
 import { resolveStopCancelDecision } from '../lib/stopCancelDecision.ts';
 import { parseMentionNames } from '../components/CommentInput.tsx';
+import { makeStreamHandlers } from '../lib/streamHandlers.ts';
 import { exponentialBackoffDelay } from '../lib/streamResilience.ts';
 import { decideOnStreamEnd, normalizeServerStreamStatus } from '../lib/streamLiveness.ts';
 import { sessionStreamState } from '../lib/sessionStreamState.ts';
@@ -72,7 +72,7 @@ export interface ChatStreamVolatileState {
   chatReplyTo: { id: string; sender: string; text: string } | null;
 }
 
-import type { ActiveSessionView, WindowBounds } from '../lib/ConversationBufferManager.ts';
+import type { ActiveSessionView, BufferWriteTarget, WindowBounds } from '../lib/ConversationBufferManager.ts';
 
 /** Stable handles/refs passed once from Team.tsx. */
 export interface ChatStreamContext {
@@ -90,10 +90,10 @@ export interface ChatStreamContext {
   readSessionMsgs: (sessionId: string) => ChatMsg[] | undefined;
   currentConvKeyRef: RefObject<string>;
   // Buffer callbacks (stable useCallback from useConversationBuffers)
-  updateConvMsgs: (k: string, u: (p: ChatMsg[]) => ChatMsg[], s?: string | null) => void;
-  updateConvMsgsRaf: (k: string, u: (p: ChatMsg[]) => ChatMsg[], s?: string | null) => void;
-  appendConvActivity: (k: string, a: ActivityStep, s?: string | null) => void;
-  beginStream: (k: string) => void;
+  updateConvMsgs: (k: string, u: (p: ChatMsg[]) => ChatMsg[], target: BufferWriteTarget) => void;
+  updateConvMsgsRaf: (k: string, u: (p: ChatMsg[]) => ChatMsg[], target: BufferWriteTarget) => void;
+  appendConvActivity: (k: string, a: ActivityStep, target: BufferWriteTarget) => void;
+  beginStream: (k: string, sessionId?: string) => void;
   endStream: (k: string) => void;
   abortStream: (k: string, s?: string | null) => void;
   clearStreamSession: (k: string, s?: string) => void;
@@ -103,7 +103,7 @@ export interface ChatStreamContext {
    *  Must be kept in sync with every setActiveSessionId transition so
    *  `updateMessages` can route a background session's stream into its own
    *  cache instead of the shared display buffer (multi-tab direct mode). */
-  setActiveSession: (k: string, s: string) => void;
+  setActiveSession: (k: string, s: string, opts?: { steal?: boolean; claimPlaceholder?: boolean }) => void;
   incrementSending: (k: string) => void;
   decrementSending: (k: string) => number;
   loadAndDisplay: (s: string, k: string, f: () => Promise<{ messages: ChatMsg[]; hasMore: boolean; oldestCursor: string | null }>) => Promise<{ count: number; hasMore: boolean; oldestCursor: string | null }>;
@@ -137,6 +137,29 @@ export interface ChatStreamApi {
   stopSending: () => void;
   tryReattachActiveStream: (agentId: string, sessionId: string, convKey: string) => Promise<void>;
   loadSessionMessages: (sessionId: string, convKey: string) => Promise<number>;
+}
+
+/** Everything a send dispatch unit needs (W4 / SM-3). Captured ONCE at
+ *  send() entry — the same freshness the original render-closure reads had.
+ *  Dispatch units must NOT re-read `stateRef` mid-flight: they would see a
+ *  later render's values and the turn would tear against them. */
+export interface SendDispatch {
+  /** Team-rendered volatile snapshot at send() entry. */
+  volatile: ChatStreamVolatileState;
+  /** Serialized user text (retry text wins when present). */
+  text: string;
+  /** User's own words without chip payload — the session-title source. */
+  titleSource: string;
+  /** Chip sidecar for the persisted turn (undefined on retry/resume).
+   *  Shape = serializeDraftForSend's output — the SAME sidecar the server
+   *  persists (metadata.chips), so the bubble can highlight chips on reload. */
+  chipSidecar?: SentChip[];
+  imagesToSend?: string[];
+  fileNamesToSend?: string[];
+  /** Conversation buffer key this send writes into. */
+  sendKey: string;
+  replyCtx: ChatStreamVolatileState['chatReplyTo'];
+  options?: { isRetry?: boolean; isResume?: boolean; sessionIdOverride?: string };
 }
 
 export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
@@ -183,7 +206,6 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
   // restore against a fresh-session creation and the agent ended up with two
   // divergent memory sessions for one DB session.
   const resumeGuardRef = useRef<Map<string, number>>(new Map());
-  const lastSseEventTimeRef = useRef<number>(0);
 
   const { stateRef } = ctx;
   // Stable destructure — deps for useCallback below stay constant.
@@ -382,7 +404,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       reattachCtrlsRef.current.clear();
       abortCtrl = new AbortController();
       reattachCtrlsRef.current.set(sessionId, abortCtrl);
-      beginStream(convKey);
+      beginStream(convKey, sessionId);
       setSending(true);
       setStreamSession(convKey, sessionId);
 
@@ -434,7 +456,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       if (!reuseBubble) {
         updateConvMsgs(convKey, prev => [
           ...prev,
-          { id: agentMsgId!, sender: 'agent', text: '', time: new Date().toLocaleTimeString(), isStreaming: true, segments: [] },
+          { id: agentMsgId!, sender: 'agent', text: '', time: new Date().toLocaleTimeString(), isStreaming: true, segments: [], optimistic: true },
         ], sessionId);
       } else {
         // Keep tool cards from soft-disconnect DB persist; drop text segments so
@@ -460,211 +482,24 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
         ), sessionId);
       }
 
-      /**
-       * Append a text chunk to the segment stream (RAF-batched to reduce re-renders).
-       * `chunk` is answer prose only — reasoning arrives via onThinking.
-       */
-      const appendTextChunk = (chunk: string) => {
-        if (currentConvKeyRef.current !== convKey) return;
-        lastSseEventTimeRef.current = Date.now();
-        updateConvMsgsRaf(convKey, prev => {
-          const u = [...prev];
-          const idx = agentMsgId ? u.findIndex(m => m.id === agentMsgId) : -1;
-          // Fallback MUST require an in-flight bubble — never stream into a
-          // previous turn's completed reply (history-corruption bug).
-          const i = idx >= 0 ? idx : u.map((m, j) => ({ m, j })).reverse().find(x => x.m.sender === 'agent' && x.m.isStreaming)?.j ?? -1;
-          if (i < 0) return prev;
-          const msg = u[i]!;
-          u[i] = {
-            ...msg,
-            text: (msg.text ?? '') + chunk,
-            segments: appendTextToSegments(msg.segments ?? [], chunk),
-            isStreaming: true,
-          };
-          return u;
-        }, sessionId);
-      };
-
-      /** Append a raw reasoning chunk (structured event — no inline tags to parse). */
-      const appendThinkingChunk = (chunk: string) => {
-        if (currentConvKeyRef.current !== convKey) return;
-        lastSseEventTimeRef.current = Date.now();
-        updateConvMsgsRaf(convKey, prev => {
-          const u = [...prev];
-          const idx = agentMsgId ? u.findIndex(m => m.id === agentMsgId) : -1;
-          const i = idx >= 0 ? idx : u.map((m, j) => ({ m, j })).reverse().find(x => x.m.sender === 'agent' && x.m.isStreaming)?.j ?? -1;
-          if (i < 0) return prev;
-          const msg = u[i]!;
-          u[i] = { ...msg, segments: appendThinkingToSegments(msg.segments ?? [], chunk), isStreaming: true };
-          return u;
-        }, sessionId);
-      };
-
-      const handleToolEvent = (event: AgentToolEvent) => {
-        if (currentConvKeyRef.current !== convKey) return;
-        lastSseEventTimeRef.current = Date.now();
-        if (event.phase === 'heartbeat') return;
-        if (event.phase === 'start' || event.phase === 'end') {
-          appendConvActivity(convKey, { ...event, phase: event.phase, ts: Date.now() }, sessionId);
-        }
-        if (event.phase === 'start') {
-          const toolKey = `${event.tool}_${Date.now()}`;
-          const now = new Date().toISOString();
-          // Revive a soft-disconnect "stopped/running" tool for the same name, else push a new one.
-          const reviveOrPush = (list: MsgSegment[]): MsgSegment[] => {
-            const arr = [...list];
-            for (let i = arr.length - 1; i >= 0; i--) {
-              const s = arr[i]!;
-              if (s.type === 'tool' && s.tool === event.tool && (s.status === 'running' || s.status === 'stopped')) {
-                arr[i] = { ...s, status: 'running', args: event.arguments ?? s.args };
-                return arr;
-              }
-            }
-            arr.push({ type: 'tool', key: toolKey, tool: event.tool, status: 'running', args: event.arguments, createdAt: now });
-            return arr;
-          };
-          updateConvMsgs(convKey, prev => {
-            const u = [...prev];
-            const idx = agentMsgId ? u.findIndex(m => m.id === agentMsgId) : -1;
-            if (idx < 0) return prev;
-            const segs = reviveOrPush(u[idx]!.segments ?? []);
-            // Keep committedSegments (snapshot-seeded) in sync so the always-expanded
-            // full log renders tools that arrive live after reattach.
-            const prevCommitted = u[idx]!.committedSegments;
-            const committed = prevCommitted ? reviveOrPush(prevCommitted) : prevCommitted;
-            u[idx] = { ...u[idx]!, segments: segs, committedSegments: committed, isStreaming: true };
-            return u;
-          }, sessionId);
-        } else if (event.phase === 'end') {
-          const now = new Date().toISOString();
-          const finalize = (list: MsgSegment[]): MsgSegment[] => {
-            const arr = [...list];
-            for (let i = arr.length - 1; i >= 0; i--) {
-              const s = arr[i]!;
-              if (s.type === 'tool' && s.tool === event.tool && (s.status === 'running' || s.status === 'stopped')) {
-                arr[i] = {
-                  ...s,
-                  status: event.success === false ? 'error' : 'done',
-                  args: event.arguments ?? s.args,
-                  result: event.result,
-                  error: event.error,
-                  durationMs: event.durationMs,
-                  liveOutput: undefined,
-                  createdAt: now,
-                };
-                break;
-              }
-            }
-            return arr;
-          };
-          updateConvMsgs(convKey, prev => {
-            const u = [...prev];
-            const idx = agentMsgId ? u.findIndex(m => m.id === agentMsgId) : -1;
-            if (idx < 0) return prev;
-            const segs = finalize(u[idx]!.segments ?? []);
-            const prevCommitted = u[idx]!.committedSegments;
-            const committed = prevCommitted ? finalize(prevCommitted) : prevCommitted;
-            u[idx] = { ...u[idx]!, segments: segs, committedSegments: committed, isStreaming: true };
-            return u;
-          }, sessionId);
-        } else if (event.phase === 'subagent_progress' && event.subagentEvent) {
-          const appendLog = (list: MsgSegment[]): MsgSegment[] => {
-            const next = [...list];
-            for (let i = next.length - 1; i >= 0; i--) {
-              const s = next[i]!;
-              if (s.type === 'tool' && (s.tool === 'spawn_subagent' || s.tool === 'spawn_subagents') && (s.status === 'running' || s.status === 'stopped')) {
-                next[i] = { ...s, status: 'running', subagentLogs: appendSubagentLog(s.subagentLogs, event.subagentEvent!) };
-                break;
-              }
-            }
-            return next;
-          };
-          updateConvMsgsRaf(convKey, prev => {
-            const u = [...prev];
-            const idx = agentMsgId ? u.findIndex(m => m.id === agentMsgId) : -1;
-            if (idx < 0) return prev;
-            const segs = appendLog(u[idx]!.segments ?? []);
-            const prevCommitted = u[idx]!.committedSegments;
-            const committed = prevCommitted ? appendLog(prevCommitted) : prevCommitted;
-            u[idx] = { ...u[idx]!, segments: segs, committedSegments: committed, isStreaming: true };
-            return u;
-          }, sessionId);
-        }
-      };
-
-      const handleCommitEvent = (event: StreamCommitEvent) => {
-        if (currentConvKeyRef.current !== convKey) return;
-        lastSseEventTimeRef.current = Date.now();
-        updateConvMsgs(convKey, prev => {
-          const u = [...prev];
-          const idx = agentMsgId ? u.findIndex(m => m.id === agentMsgId) : -1;
-          if (idx < 0) return prev;
-          const committed = [...(u[idx]!.committedSegments ?? [])];
-          if (event.type === 'thinking_commit') {
-            committed.push({ type: 'text', content: '', thinking: event.content, createdAt: event.createdAt });
-          } else if (event.type === 'text_commit') {
-            committed.push({ type: 'text', content: event.content, createdAt: event.createdAt });
-          } else {
-            return prev;
-          }
-          u[idx] = { ...u[idx]!, committedSegments: committed, isStreaming: true };
-          return u;
-        }, sessionId);
-      };
-
-      const handleSnapshot = (snapshot: { content: string; segments: Array<{ type: string; content?: string; thinking?: string; tool?: string; status?: string; arguments?: unknown; result?: string; error?: string; durationMs?: number; createdAt?: string; subagentLogs?: SubagentProgressEvent[] }> }) => {
-        if (currentConvKeyRef.current !== convKey) return;
-        lastSseEventTimeRef.current = Date.now();
-        const segs = (snapshot.segments ?? []).map((s, si) =>
-          s.type === 'tool'
-            ? {
-                type: 'tool' as const,
-                key: `${s.tool}_${si}`,
-                tool: s.tool ?? 'tool',
-                status: (s.status === 'error' ? 'error' : s.status === 'running' || s.status === 'stopped' ? 'running' : 'done') as 'running' | 'done' | 'error' | 'stopped',
-                args: s.arguments,
-                result: s.result,
-                error: s.error,
-                durationMs: s.durationMs,
-                createdAt: s.createdAt,
-                ...(s.subagentLogs?.length ? { subagentLogs: s.subagentLogs } : {}),
-              }
-            : {
-                type: 'text' as const,
-                content: s.content ?? '',
-                thinking: s.thinking,
-                createdAt: s.createdAt,
-              },
-        );
-        updateConvMsgs(convKey, prev => {
-          const u = [...prev];
-          const idx = agentMsgId ? u.findIndex(m => m.id === agentMsgId) : -1;
-          if (idx < 0) return prev;
-          u[idx] = {
-            ...u[idx]!,
-            text: snapshot.content || u[idx]!.text,
-            segments: segs,
-            committedSegments: segs,
-            isStreaming: true,
-            isStopped: false,
-          };
-          return u;
-        }, sessionId);
-        // Rebuild activity chips from restored tool segments.
-        for (const s of segs) {
-          if (s.type !== 'tool') continue;
-          appendConvActivity(convKey, {
-            tool: s.tool,
-            phase: s.status === 'running' || s.status === 'stopped' ? 'start' : 'end',
-            success: s.status !== 'error',
-            arguments: s.args,
-            result: s.result,
-            error: s.error,
-            durationMs: s.durationMs,
-            ts: Date.now(),
-          }, sessionId);
-        }
-      };
+      // ── One stream-event contract (W3 / SM-1) ─────────────────────────────
+      // send() and this reattach used to carry two ~200-line copies of the
+      // handler family and they had ALREADY drifted: this copy lacked the tool
+      // `output` branch, so a reconnected tool card froze until the next
+      // snapshot. Both now consume the same factory (lib/streamHandlers.ts);
+      // the real differences — view guard, streaming-bubble fallback, snapshot —
+      // live behind the `mode` parameter. `route` is the fixed session here
+      // (send passes a thunk: its session id is resolved mid-stream).
+      const streamHandlers = makeStreamHandlers({
+        convKey,
+        agentMsgId,
+        route: () => sessionId,
+        mode: 'reattach',
+        currentConvKeyRef,
+        updateConvMsgs,
+        updateConvMsgsRaf,
+        appendConvActivity,
+      });
 
       // ── Attach supervisor ─────────────────────────────────────────────────
       // 结构性修复（2026-10-01 报告）：**传输结束 ≠ 回合结束**。
@@ -699,13 +534,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           result = await api.sessions.reattachStream(
             agentId,
             sessionId,
-            {
-              onChunk: appendTextChunk,
-              onThinking: appendThinkingChunk,
-              onActivity: handleToolEvent,
-              onCommit: handleCommitEvent,
-              onSnapshot: handleSnapshot,
-            },
+            streamHandlers,
             abortCtrl.signal,
             // afterSeq=0 → the server sends its authoritative UI snapshot (full text
             // + tool cards) instead of only events after `lastSeq`. Passing
@@ -833,244 +662,111 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       }
       if (err instanceof Error && err.name === 'AbortError') return;
     }
-  }, [appendConvActivity, beginStream, endStream, getStreamSession, readConvMsgs, setStreamSession, updateConvMsgs, updateConvMsgsRaf]);
+  }, [appendConvActivity, beginStream, clearStreamSession, endStream, getStreamSession, loadSessionMessages, readSessionMsgs, setSending, setStreamSession, updateConvMsgs, updateConvMsgsRaf]);
 
-  // ── Send ──────────────────────────────────────────────────────────────────
-  const send = useCallback(async (retryText?: string, options?: { isRetry?: boolean; isResume?: boolean; sessionIdOverride?: string }) => {
-    const volatile = stateRef.current;
-    // ONE serializer for the composer: chips are ranges inside the text, so the
-    // payload, the session-title source and the sidecar all come from the same
-    // function (they used to be three ad-hoc string joins that drifted apart).
-    //
-    // `serializeDraftForSend` normalises the draft *before* computing offsets, and
-    // must be the only normalisation on this path: trimming afterwards would shift
-    // every offset by the amount of leading whitespace (in bounds → wrong pill title,
-    // out of bounds → placement dropped and the bubble dumps the raw payload).
-    const draft = serializeDraftForSend({ text: volatile.input, chips: volatile.chatContext ?? [] });
-    const text = retryText ? retryText.trim() : draft.text;
-    // The user's own words WITHOUT any chip payload — the server derives a clean
-    // session title from this instead of slicing the raw payload (which produced
-    // titles like `[terminal-selection] Terminal: …`).
-    const titleSource = retryText ? retryText.trim() : draft.titleSource;
-    // Retries/resumes reuse an already-persisted turn: its sidecar is stored.
-    const chipSidecar = retryText ? undefined : (draft.chips.length > 0 ? draft.chips : undefined);
-    if (!text && volatile.pendingImages.length === 0) return;
-    if (volatile.chatMode === 'direct' && !volatile.selectedAgent) return;
-    resumeChatScrollFollow();
+  // ── Send (W4 / SM-3): one orchestration, two named dispatch units ─────────
+  //
+  // dm and channel were two ~40-line near-identical copies of the
+  // "optimistic → commit → replace/error" skeleton; they are now ONE
+  // `sendViaChannel`. The differences that were REAL product decisions stay
+  // parameterised (`isDm`: no mention extraction, `humanOnly`); everything
+  // else was copy-drift and is now unified — each unification documented in
+  // the body. The direct branch is a genuinely different event flow
+  // (interleaved segment stream + session resolution + reattach handover),
+  // so it stays its own unit — `sendDirect` — not a third copy.
 
-    // Ignore accidental double-submit of the same text (double Enter / double click).
-    const now = Date.now();
-    const prevSend = lastSendGuardRef.current;
-    if (
-      !options?.isRetry
-      && !options?.isResume
-      && text
-      && prevSend
-      && prevSend.text === text
-      && now - prevSend.at < 1500
-    ) {
-      return;
-    }
-    lastSendGuardRef.current = { text, at: now };
+  /** Shared "optimistic → commit → replace/error" skeleton for dm + channel. */
+  const sendViaChannel = useCallback(async (mode: 'dm' | 'channel', d: SendDispatch) => {
+    const { volatile, text, imagesToSend, fileNamesToSend, sendKey, replyCtx } = d;
+    const isDm = mode === 'dm';
+    // Human-to-human DM or personal notepad — store only, never route to agents/LLM.
+    const channelKey = isDm
+      ? makeDmChannel(volatile.authUser?.id ?? '', volatile.activeDmUserId)
+      : volatile.activeChannel!;
 
-    // Duplicate-resume guard (see resumeGuardRef). Keyed by the bound session so
-    // re-resuming the SAME conversation twice in quick succession is ignored,
-    // while a genuine resume after a stop still works.
-    if (options?.isResume) {
-      const resumeKey = options.sessionIdOverride ?? volatile.activeSessionId ?? '';
-      if (now - (resumeGuardRef.current.get(resumeKey) ?? 0) < 2000) return;
-      resumeGuardRef.current.set(resumeKey, now);
-    }
+    // Optimistic bubble first — the user sees their message immediately.
+    // UNIFIED: the channel copy used to omit images here (the dm copy had
+    // them); the server replacement carries them on success either way, and
+    // on failure the bubble should show what was actually attempted.
+    const optId = `opt_${Date.now()}`;
+    // optimistic: true —— rawCreatedAt 是本机时钟，不得与服务端行做全序比较
+    // （排序规则见 lib/messageOrder.ts）。
+    const userMsg: ChatMsg = { id: optId, sender: 'user', text, time: new Date().toLocaleTimeString(), rawCreatedAt: new Date().toISOString(), optimistic: true };
+    if (imagesToSend?.length) userMsg.images = imagesToSend;
+    if (replyCtx) { userMsg.replyToId = replyCtx.id; userMsg.replyToSender = replyCtx.sender; userMsg.replyToText = replyCtx.text; }
+    updateConvMsgs(sendKey, prev => [...prev, userMsg], { conv: true });
 
-    // 只有「**服务端确认**本会话真的在跑」时，才谈得上“打断并重发”。
-    //
-    // 旧判据读两份本地账簿：`sending`（Agent 级一个布尔，所有 session tab 共用）与
-    // `getStreamSession(convKey)`（传输附着登记簿）。两者都是「记账式」的 —— 正确性
-    // 靠每一条路径都记得销账（abort / 切 tab / 重挂 / catch / 重启），漏一条就永久为真，
-    // 而它恰好是打断的输入 → 下次发送会把刚起的那一轮自己撕掉。
-    //
-    // 真机佐证（2026-11-17 runtime log）：`cancelActiveStream: scoped target matched no
-    // active stream — ignoring` 命中 8 次，全部落在“上一轮已结束、下一轮开始前 11–49 秒”
-    // = 用户按下发送的那一刻。客户端说在跑，服务端说没有。
-    //
-    // 新判据只问服务端（`isServerConfirmedStreaming`，不采信本地乐观提示）；
-    // 不确定就不打断，交给 mailbox 排队/合并 —— 代价不对称，错打断是“回答被撕”。
-    if (volatile.chatMode === 'direct') {
-      const isSameSession = shouldInterruptForSend({
-        authorityStreaming: sessionStreamState.isServerConfirmedStreaming(volatile.activeSessionId),
-        sendSessionId: volatile.activeSessionId,
+    try {
+      // Persist/send only the user's text. Reply context is carried via replyToId
+      // (server prefixes [REPLY] for the agent; UI shows the quote header from
+      // metadata). UNIFIED: the dm copy used to omit replyToId — the server
+      // stores it either way, so a reload shows the quote.
+      // All agents in a group channel receive and process the message; mentioned
+      // agents are instructed to respond, others may stay silent. DM never routes.
+      const result = await api.channels.sendMessage(channelKey, {
+        text,
+        senderName: volatile.authUser?.name ?? t('page.fallbackYou'),
+        senderId: volatile.authUser?.id,
+        mentions: isDm ? [] : parseMentionNames(text),
+        orgId: 'default',
+        ...(isDm ? { humanOnly: true } : {}),
+        replyToId: replyCtx?.id,
+        ...(imagesToSend?.length ? { images: imagesToSend } : {}),
+        ...(fileNamesToSend?.length ? { fileNames: fileNamesToSend } : {}),
       });
-      if (isSameSession) {
-        const prevKey = currentConvKeyRef.current;
-        const buf = readConvMsgs(prevKey) ?? [];
-        const lastUser = [...buf].reverse().find(m => m.sender === 'user');
-        // Same text already in-flight — don't stack another user bubble; retry the turn.
-        if (lastUser?.text === text && !options?.isRetry && !options?.isResume) {
-          abortStreamsFor(volatile.activeSessionId ?? NEW_CHAT_PLACEHOLDER_ID);
-          // P1 2b：占位/无会话不发后端取消（无 target 会 root 误杀），与 stopSending 同一决策。
-          const dec0 = resolveStopCancelDecision(volatile.activeSessionId, NEW_CHAT_PLACEHOLDER_ID);
-          if (dec0.kind === 'cancel') {
-            void api.agents.cancelProcessing(volatile.selectedAgent!, dec0.target).catch(() => {});
-          }
-          abortStream(prevKey, volatile.activeSessionId);
-          // Drop the in-flight user+empty agent pair before the retry re-adds them.
-          updateConvMsgs(prevKey, prev => {
-            const u = [...prev];
-            // Remove trailing empty/partial agent, then the matching user bubble.
-            if (u.length > 0 && u[u.length - 1]!.sender === 'agent') u.pop();
-            if (u.length > 0 && u[u.length - 1]!.sender === 'user' && u[u.length - 1]!.text === text) u.pop();
-            return u;
-          });
-          await new Promise(r => setTimeout(r, 50));
-          return send(text, { isRetry: true });
-        }
-        // Same session: interrupt current stream and resend
-        abortStreamsFor(volatile.activeSessionId ?? NEW_CHAT_PLACEHOLDER_ID);
-        // P1 2b：同一决策 —— 占位/无会话不发后端取消（无 target 会 root 误杀）。
-        const dec1 = resolveStopCancelDecision(volatile.activeSessionId, NEW_CHAT_PLACEHOLDER_ID);
-        if (dec1.kind === 'cancel') {
-          void api.agents.cancelProcessing(volatile.selectedAgent!, dec1.target).catch(() => {});
-        }
-        abortStream(prevKey, volatile.activeSessionId);
-        updateConvMsgs(prevKey, prev => finalizeLastInterruptedAgent(prev));
-        await new Promise(r => setTimeout(r, 50));
+      if (result.userMessage) addRecentMsgId(result.userMessage.id);
+      if (result.agentMessage) addRecentMsgId(result.agentMessage.id);
+      // 被人类停止的 agent：消息没投递。必须说出来 —— 否则“发了但没反应”看起来像平台丢了消息。
+      // (DM results never carry agentStopped/agentMessage — these guards are
+      // no-ops there; UNIFIED rather than forked per mode.)
+      if (result.agentStopped) {
+        updateConvMsgs(sendKey, prev => [...prev, {
+          id: `stopped_${Date.now()}`, sender: 'agent',
+          text: result.notice ?? t('page.agentStopped'),
+          time: new Date().toLocaleTimeString(), agentName: t('page.systemName'), isError: true,
+        }], { conv: true });
       }
-      // For new session (NEW_CHAT_PLACEHOLDER_ID): don't abort. The message will be
-      // sent to the agent's mailbox and queued. The agent will process it after
-      // finishing the current stream, and the response will arrive via SSE or WS fallback.
-    } else if (volatile.sending) {
-      // 非 direct 模式（channel/dm）：频道互相独立，保持旧行为（abort）。
-      // 注：上面分支已把 chatMode 收窄为 channel|dm，这里不再重复比较（否则是恒假条件）。
-      abortStreamsFor(stateRef.current.activeSessionId ?? currentConvKeyRef.current);
-      const prevKey = currentConvKeyRef.current;
-      abortStream(prevKey);
-      updateConvMsgs(prevKey, prev => finalizeLastInterruptedAgent(prev));
-      await new Promise(r => setTimeout(r, 50));
+      // Success: replace the optimistic bubble with the server-persisted row(s).
+      updateConvMsgs(sendKey, prev => {
+        const without = prev.filter(m => m.id !== optId);
+        const newMsgs: ChatMsg[] = [];
+        if (result.userMessage) newMsgs.push(channelMsgToChat(result.userMessage, volatile.authUser?.id));
+        if (result.agentMessage) newMsgs.push(channelMsgToChat(result.agentMessage, volatile.authUser?.id));
+        return newMsgs.length > 0 ? [...without, ...newMsgs] : prev;
+      }, { conv: true });
+    } catch (e) {
+      if (isMarkusCreditError(e)) dispatchCreditNotification();
+      // Session gone ⇒ NOTHING was persisted. Hand the text back to the composer
+      // instead of leaving an optimistic bubble that lies about delivery.
+      const authExpired = isAuthExpiredError(e);
+      if (authExpired) { setInput(text); setPendingImages(volatile.pendingImages); }
+      // UNIFIED: the dm copy used to skip friendlyAgentError — known error
+      // types now read the same in both modes (the fallback IS the dm's old
+      // text, so unknown errors are unchanged).
+      const friendly = friendlyAgentError(e, t) || t('page.errorWithMessage', { message: String(e) });
+      updateConvMsgs(sendKey, prev => {
+        // ONE rule for both modes: drop the optimistic bubble only when the
+        // server confirmed absence (authExpired — the text is back in the
+        // composer). Otherwise keep it as the record of what was attempted,
+        // next to the error note. (The dm copy used to drop it always.)
+        const base = authExpired ? prev.filter(m => m.id !== optId) : prev;
+        return [...base, {
+          id: `err_${Date.now()}`, sender: 'agent', text: friendly,
+          // 原文旁路留给「反馈这个问题」——美化后的话不能当证据。
+          errorRaw: String(e),
+          time: new Date().toLocaleTimeString(), agentName: t('page.systemName'), isError: true,
+        }];
+      }, { conv: true });
     }
+    decrementSending(sendKey);
+    if (currentConvKeyRef.current === sendKey) setSending(false);
+  }, [addRecentMsgId, currentConvKeyRef, decrementSending, makeDmChannel, setPendingImages, setSending, setInput, updateConvMsgs]);
 
-    const imagesToSend = volatile.pendingImages.length > 0 ? volatile.pendingImages.map(img => img.dataUrl) : undefined;
-    const fileNamesToSend = volatile.pendingImages.length > 0 ? volatile.pendingImages.map(img => img.name) : undefined;
-    const sendKey = makeConvKey(volatile.chatMode, volatile.selectedAgent ?? '', volatile.activeChannel ?? '', volatile.activeDmUserId);
-    const replyCtx = volatile.chatReplyTo;
-
-    if (!retryText) {
-      setInput('');
-      setChatContext([]);
-    }
-    setPendingImages([]);
-    setMentionDropdown(false);
-    setChatReplyTo(null);
-
-    // Mark this conv as sending (skip for DM — instant DB write, no LLM wait)
-    const isDm = volatile.chatMode === 'dm';
-    incrementSending(sendKey);
-    // Initialize activity buffer keyed by session (not convKey) to prevent cross-session pollution
-    const actBufKey = volatile.activeSessionId ?? sendKey;
-    actBuffers.set(actBufKey, []);
-    if (currentConvKeyRef.current === sendKey && !isDm) {
-      setSending(true);
-      setActivities([]);
-    }
-
-    if (volatile.chatMode === 'dm') {
-      // Human-to-human DM or personal notepad — store only, never route to agents/LLM.
-      const dmChannel = makeDmChannel(volatile.authUser?.id ?? '', volatile.activeDmUserId);
-      const optId = `opt_${Date.now()}`;
-      const userMsgDm: ChatMsg = { id: optId, sender: 'user', text, time: new Date().toLocaleTimeString(), rawCreatedAt: new Date().toISOString() };
-      if (imagesToSend?.length) userMsgDm.images = imagesToSend;
-      if (replyCtx) { userMsgDm.replyToId = replyCtx.id; userMsgDm.replyToSender = replyCtx.sender; userMsgDm.replyToText = replyCtx.text; }
-      updateConvMsgs(sendKey, prev => [...prev, userMsgDm]);
-      try {
-        const result = await api.channels.sendMessage(dmChannel, {
-          text, senderName: volatile.authUser?.name ?? t('page.fallbackYou'),
-          senderId: volatile.authUser?.id,
-          mentions: [], orgId: 'default',
-          humanOnly: true, // never route to agents
-          ...(imagesToSend?.length ? { images: imagesToSend } : {}),
-          ...(fileNamesToSend?.length ? { fileNames: fileNamesToSend } : {}),
-        });
-        if (result.userMessage) addRecentMsgId(result.userMessage.id);
-        updateConvMsgs(sendKey, prev => {
-          const without = prev.filter(m => m.id !== optId);
-          const newMsgs: ChatMsg[] = [];
-          if (result.userMessage) newMsgs.push(channelMsgToChat(result.userMessage, volatile.authUser?.id));
-          return newMsgs.length > 0 ? [...without, ...newMsgs] : prev;
-        });
-      } catch (e) {
-        if (isMarkusCreditError(e)) dispatchCreditNotification();
-        // Session gone ⇒ NOTHING was persisted. Hand the text back to the composer
-        // instead of leaving an optimistic bubble that lies about delivery and a
-        // message that can never be recovered.
-        if (isAuthExpiredError(e)) { setInput(text); setPendingImages(volatile.pendingImages); }
-        updateConvMsgs(sendKey, prev => {
-          const without = prev.filter(m => m.id !== optId);
-          return [...without, {
-            id: `err_${Date.now()}`, sender: 'agent', text: t('page.errorWithMessage', { message: String(e) }),
-            // 原文旁路留给「反馈这个问题」——美化后的话不能当证据。
-            errorRaw: String(e),
-            time: new Date().toLocaleTimeString(), agentName: t('page.systemName'), isError: true,
-          }];
-        });
-      }
-      decrementSending(sendKey);
-      if (currentConvKeyRef.current === sendKey) setSending(false);
-    } else if (volatile.chatMode === 'channel') {
-      const optId = `opt_${Date.now()}`;
-      const userMsgCh: ChatMsg = { id: optId, sender: 'user', text, time: new Date().toLocaleTimeString(), rawCreatedAt: new Date().toISOString() };
-      if (replyCtx) { userMsgCh.replyToId = replyCtx.id; userMsgCh.replyToSender = replyCtx.sender; userMsgCh.replyToText = replyCtx.text; }
-      updateConvMsgs(sendKey, prev => [...prev, userMsgCh]);
-
-      // All agents in a group channel receive and process the message.
-      // Mentioned agents are instructed to respond; others may stay silent.
-      const mentions = parseMentionNames(text);
-      const gc = volatile.groupChats.find(g => g.channelKey === volatile.activeChannel);
-      try {
-        // Persist/send only the user's text. Reply context is carried via replyToId
-        // (server prefixes [REPLY] for the agent; UI shows the quote header from metadata).
-        const result = await api.channels.sendMessage(volatile.activeChannel!, {
-          text, senderName: volatile.authUser?.name ?? t('page.fallbackYou'), mentions,
-          senderId: volatile.authUser?.id,
-          orgId: 'default',
-          replyToId: replyCtx?.id,
-          ...(imagesToSend?.length ? { images: imagesToSend } : {}),
-          ...(fileNamesToSend?.length ? { fileNames: fileNamesToSend } : {}),
-        });
-        if (result.userMessage) addRecentMsgId(result.userMessage.id);
-        if (result.agentMessage) addRecentMsgId(result.agentMessage.id);
-        // 被人类停止的 agent：消息没投递。必须说出来 —— 否则“发了但没反应”看起来像平台丢了消息。
-        if (result.agentStopped) {
-          updateConvMsgs(sendKey, prev => [...prev, {
-            id: `stopped_${Date.now()}`, sender: 'agent',
-            text: result.notice ?? t('page.agentStopped'),
-            time: new Date().toLocaleTimeString(), agentName: t('page.systemName'), isError: true,
-          }]);
-        }
-        updateConvMsgs(sendKey, prev => {
-          const without = prev.filter(m => m.id !== optId);
-          const newMsgs: ChatMsg[] = [];
-          if (result.userMessage) newMsgs.push(channelMsgToChat(result.userMessage, volatile.authUser?.id));
-          if (result.agentMessage) newMsgs.push(channelMsgToChat(result.agentMessage, volatile.authUser?.id));
-          return newMsgs.length > 0 ? [...without, ...newMsgs] : prev;
-        });
-      } catch (e) {
-        if (isMarkusCreditError(e)) dispatchCreditNotification();
-        const authExpired = isAuthExpiredError(e);
-        if (authExpired) { setInput(text); setPendingImages(volatile.pendingImages); }
-        const friendly = friendlyAgentError(e, t) || t('page.errorWithMessage', { message: String(e) });
-        updateConvMsgs(sendKey, prev => {
-          // Nothing was persisted — drop the optimistic user bubble rather than
-          // showing a message the server never recorded.
-          const base = authExpired ? prev.filter(m => m.id !== optId) : prev;
-          return [...base, {
-            id: `err_${Date.now()}`, sender: 'agent', text: friendly,
-            errorRaw: String(e),
-            time: new Date().toLocaleTimeString(), agentName: t('page.systemName'), isError: true,
-          }];
-        });
-      }
-      decrementSending(sendKey);
-      if (currentConvKeyRef.current === sendKey) setSending(false);
-    } else {
+  /** direct mode — the interleaved segment stream. Genuinely a different
+   *  event flow from channel/dm (session resolution, reattach handover,
+   *  poll recovery), so it is its own named unit — not a third copy. */
+  const sendDirect = useCallback(async (d: SendDispatch) => {
+    const { volatile, text, titleSource, chipSidecar, imagesToSend, fileNamesToSend, sendKey, replyCtx, options } = d;
       // direct — build an interleaved segment stream
       beginStream(sendKey);
       // ── 气泡身份 = 回合（2026-10-25 根因修复）──────────────────────────────
@@ -1088,6 +784,11 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       // Mutable session ID that gets resolved when session_start event arrives
       let streamSessionId: string | null = options?.sessionIdOverride
         ?? (volatile.activeSessionId === NEW_CHAT_PLACEHOLDER_ID ? null : (volatile.activeSessionId ?? null));
+      /** Definitive write target for THIS turn: the resolved session id, else the
+       *  placeholder buffer (a brand-new turn before `session_start`). NEVER the
+       *  currently viewed session — that default is exactly what let a late
+       *  event from session A land in session B (one agent, two session tabs). */
+      const turnTarget = (): string => streamSessionId ?? NEW_CHAT_PLACEHOLDER_ID;
       if (options?.isResume) {
         // Resume: don't add a duplicate user message — continue in the SAME bubble.
         const agentCreatedAt = new Date().toISOString();
@@ -1102,9 +803,9 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           }
           return [
             ...prev,
-            { id: agentMsgId, sender: 'agent', text: '', time: new Date().toLocaleTimeString(), rawCreatedAt: agentCreatedAt, segments: [], isStreaming: true },
+            { id: agentMsgId, sender: 'agent', text: '', time: new Date().toLocaleTimeString(), rawCreatedAt: agentCreatedAt, segments: [], isStreaming: true, optimistic: true },
           ];
-        }, streamSessionId);
+        }, turnTarget());
       } else {
         const agentCreatedAt = new Date().toISOString();
         // 用户此刻看到的气泡，必须带**同一份** sidecar（服务端持久化的是它）；
@@ -1121,66 +822,50 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
         updateConvMsgs(sendKey, prev => [
           ...prev,
           userMsg,
-          { id: agentMsgId, sender: 'agent', text: '', time: new Date().toLocaleTimeString(), rawCreatedAt: agentCreatedAt, segments: [], isStreaming: true },
-        ], streamSessionId);
+          { id: agentMsgId, sender: 'agent', text: '', time: new Date().toLocaleTimeString(), rawCreatedAt: agentCreatedAt, segments: [], isStreaming: true, optimistic: true },
+        ], turnTarget());
       }
 
-      /**
-       * Append a text chunk to the segment stream (RAF-batched to reduce re-renders).
-       * `chunk` is answer prose only — reasoning arrives via onThinking.
-       */
-      const appendTextChunk = (chunk: string) => {
-        lastSseEventTimeRef.current = Date.now();
-        updateConvMsgsRaf(sendKey, prev => {
-          const u = [...prev];
-          const idx = u.findIndex(m => m.id === agentMsgId);
-          if (idx < 0) return prev;
-          const msg = u[idx]!;
-          u[idx] = { ...msg, text: (msg.text ?? '') + chunk, segments: appendTextToSegments(msg.segments ?? [], chunk) };
-          return u;
-        }, streamSessionId);
-      };
-
-      /** Append a raw reasoning chunk (structured event — no inline tags to parse). */
-      const appendThinkingChunk = (chunk: string) => {
-        lastSseEventTimeRef.current = Date.now();
-        updateConvMsgsRaf(sendKey, prev => {
-          const u = [...prev];
-          const idx = u.findIndex(m => m.id === agentMsgId);
-          if (idx < 0) return prev;
-          const msg = u[idx]!;
-          u[idx] = { ...msg, segments: appendThinkingToSegments(msg.segments ?? [], chunk) };
-          return u;
-        }, streamSessionId);
-      };
-
-      /** Handle server-committed per-turn text/thinking entries (clean, non-fragmented) */
-      const handleCommitEvent = (event: StreamCommitEvent) => {
-        lastSseEventTimeRef.current = Date.now();
-        // Capture sessionId early so subsequent messages continue in the same session
-        // even if the stream is aborted before the final 'done' event.
-        if (event.type === 'session_start' && event.sessionId) {
+      // ── One stream-event contract (W3 / SM-1) — same factory as reattach ──
+      // The session_start bookkeeping below is SEND-only (session resolution,
+      // tab promotion, optimistic-id replacement); it travels behind the
+      // factory's onSessionStart hook so the event contract itself stays
+      // single-sourced. `route` is a thunk on purpose: streamSessionId is
+      // resolved MID-STREAM by session_start, and every write must read the
+      // current value at event time.
+      const streamHandlers = makeStreamHandlers({
+        convKey: sendKey,
+        agentMsgId,
+        route: () => turnTarget(),
+        mode: 'send',
+        currentConvKeyRef,
+        updateConvMsgs,
+        updateConvMsgsRaf,
+        appendConvActivity,
+        onSessionStart: (event) => {
           // Resolve the stream's session ID — replace placeholder with real ID
+          const sessionId = event.sessionId;
+          if (!sessionId) return;
           const prevStreamSessionId = streamSessionId;
-          streamSessionId = event.sessionId;
+          streamSessionId = sessionId;
           // A new stream started in this session — clear any earlier user-stop.
-          userStoppedSessionsRef.current.delete(event.sessionId);
-          if (prevStreamSessionId && prevStreamSessionId !== event.sessionId) {
+          userStoppedSessionsRef.current.delete(sessionId);
+          if (prevStreamSessionId && prevStreamSessionId !== sessionId) {
             clearStreamSession(sendKey, prevStreamSessionId);
             // The turn moved from the placeholder id to the real session id —
             // carry the optimistic in-flight hint across, or the view loses it
             // and the fresh bubble turns back into an empty one.
             if (volatile.selectedAgent && prevStreamSessionId === NEW_CHAT_PLACEHOLDER_ID) {
               sessionStreamState.applyLocalOptimistic(volatile.selectedAgent, prevStreamSessionId, false);
-              sessionStreamState.applyLocalOptimistic(volatile.selectedAgent, event.sessionId, true);
+              sessionStreamState.applyLocalOptimistic(volatile.selectedAgent, sessionId, true);
             }
           }
-          setStreamSession(sendKey, event.sessionId);
+          setStreamSession(sendKey, sessionId);
           // Replace optimistic user id with the server-persisted id so reload/dedupe align.
           if (event.userMessageId && !options?.isResume) {
             updateConvMsgs(sendKey, prev => prev.map(m =>
               m.id === optimisticUserId ? { ...m, id: event.userMessageId! } : m
-            ), event.sessionId);
+            ), sessionId);
           }
           // 占位 buffer 的提升由 setActiveSession 统一负责（见 promotePlaceholder）——
           // 不再需要手工把显示缓冲拷贝进一份单独的 session 缓存。
@@ -1189,162 +874,33 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
             // If user was on __new_chat__ or the same session, update. Otherwise skip to
             // prevent a different session's stream from hijacking the user's view.
             const currentSess = volatile.activeSessionId;
-            if (!currentSess || currentSess === NEW_CHAT_PLACEHOLDER_ID || currentSess === event.sessionId) {
-              setActiveSessionId(event.sessionId);
+            if (!currentSess || currentSess === NEW_CHAT_PLACEHOLDER_ID || currentSess === sessionId) {
+              setActiveSessionId(sessionId);
               // NOTE: do NOT write `activeSessionBuffer` here. That map IS the manager's
               // view pointer, and `setActiveSession` below is its single writer: it is what
               // performs placeholder promotion. Writing the pointer first makes
               // `setActiveSession`'s `cur === sessionId` guard short-circuit and skip the
               // promotion, so the optimistic rows under `__new_chat__` are orphaned — the
               // user's own message disappears and the reply never streams (H4).
-              setActiveSession(sendKey, event.sessionId);
-              promoteStreamCtl(event.sessionId);
-              if (volatile.selectedAgent) setStoredActiveSession(volatile.selectedAgent, event.sessionId);
+              // claimPlaceholder：这次落定的真 id 就是占位缓冲里那批乐观行的身份 ——
+              // 即使视图已被切走，也必须把占位行折进本次真会话（否则切回来是空白）。
+              setActiveSession(sendKey, sessionId, { claimPlaceholder: true });
+              promoteStreamCtl(sessionId);
+              if (volatile.selectedAgent) setStoredActiveSession(volatile.selectedAgent, sessionId);
               setOpenSessionTabs(prev => {
                 // Replace placeholder if exists; otherwise ensure the session tab is present
                 if (prev.some(t => t.id === NEW_CHAT_PLACEHOLDER_ID)) {
-                  return prev.map(t => t.id === NEW_CHAT_PLACEHOLDER_ID ? { ...t, id: event.sessionId! } : t);
+                  return prev.map(t => t.id === NEW_CHAT_PLACEHOLDER_ID ? { ...t, id: sessionId } : t);
                 }
-                if (!prev.some(t => t.id === event.sessionId)) {
-                  return [...prev, { id: event.sessionId!, agentId: volatile.selectedAgent ?? '', userId: null, title: '', createdAt: new Date().toISOString(), lastMessageAt: new Date().toISOString() }];
+                if (!prev.some(t => t.id === sessionId)) {
+                  return [...prev, { id: sessionId, agentId: volatile.selectedAgent ?? '', userId: null, title: '', createdAt: new Date().toISOString(), lastMessageAt: new Date().toISOString() }];
                 }
                 return prev;
               });
             }
           }
-          return;
-        }
-        updateConvMsgs(sendKey, prev => {
-          const u = [...prev];
-          const idx = u.findIndex(m => m.id === agentMsgId);
-          if (idx < 0) return prev;
-          const committed = [...(u[idx]!.committedSegments ?? [])];
-          if (event.type === 'thinking_commit') {
-            committed.push({ type: 'text', content: '', thinking: event.content, createdAt: event.createdAt });
-          } else {
-            committed.push({ type: 'text', content: event.content, createdAt: event.createdAt });
-          }
-          u[idx] = { ...u[idx]!, committedSegments: committed };
-          return u;
-        }, streamSessionId);
-      };
-
-      /** Handle a tool event: start adds a 'running' segment, end updates it, output appends live text */
-      const handleToolEvent = (event: AgentToolEvent) => {
-        lastSseEventTimeRef.current = Date.now();
-        if (event.phase === 'heartbeat') return;
-        if (event.phase === 'start' || event.phase === 'end') {
-          appendConvActivity(sendKey, { ...event, phase: event.phase, ts: Date.now() }, streamSessionId);
-        }
-        if (event.phase === 'start') {
-          updateConvMsgs(sendKey, prev => {
-            const u = [...prev];
-            const idx = u.findIndex(m => m.id === agentMsgId);
-            if (idx < 0) return prev;
-            const segs = [...(u[idx]!.segments ?? [])];
-            let updated = false;
-            if (event.arguments) {
-              for (let i = segs.length - 1; i >= 0; i--) {
-                const s = segs[i]!;
-                if (s.type === 'tool' && s.tool === event.tool && s.status === 'running') {
-                  segs[i] = { ...s, args: event.arguments };
-                  updated = true;
-                  break;
-                }
-              }
-            }
-            const toolKey = `${event.tool}_${Date.now()}`;
-            const now = new Date().toISOString();
-            if (!updated) {
-              segs.push({ type: 'tool', key: toolKey, tool: event.tool, status: 'running', args: event.arguments, createdAt: now });
-            }
-            const committed = [...(u[idx]!.committedSegments ?? [])];
-            if (event.arguments !== undefined) {
-              committed.push({ type: 'tool', key: toolKey, tool: event.tool, status: 'running', args: event.arguments, createdAt: now });
-            }
-            u[idx] = { ...u[idx]!, segments: segs, committedSegments: committed };
-            return u;
-          }, streamSessionId);
-        } else if (event.phase === 'output') {
-          // RAF-batch high-frequency stdout chunks (same as text deltas).
-          updateConvMsgsRaf(sendKey, prev => {
-            const u = [...prev];
-            const idx = u.findIndex(m => m.id === agentMsgId);
-            if (idx < 0) return prev;
-            const segs = [...(u[idx]!.segments ?? [])];
-            for (let i = segs.length - 1; i >= 0; i--) {
-              const s = segs[i]!;
-              if (s.type === 'tool' && s.tool === event.tool && s.status === 'running') {
-                segs[i] = { ...s, liveOutput: appendLiveOutput(s.liveOutput, event.output ?? '') };
-                break;
-              }
-            }
-            u[idx] = { ...u[idx]!, segments: segs };
-            return u;
-          }, streamSessionId);
-        } else if (event.phase === 'subagent_progress' && event.subagentEvent) {
-          // RAF-batch nested progress; cap retained rows so long sub-agents don't balloon DOM.
-          updateConvMsgsRaf(sendKey, prev => {
-            const u = [...prev];
-            const idx = u.findIndex(m => m.id === agentMsgId);
-            if (idx < 0) return prev;
-            const appendLog = (list: MsgSegment[]): MsgSegment[] => {
-              const next = [...list];
-              for (let i = next.length - 1; i >= 0; i--) {
-                const s = next[i]!;
-                if (s.type === 'tool' && (s.tool === 'spawn_subagent' || s.tool === 'spawn_subagents') && s.status === 'running') {
-                  next[i] = { ...s, subagentLogs: appendSubagentLog(s.subagentLogs, event.subagentEvent!) };
-                  break;
-                }
-              }
-              return next;
-            };
-            const segs = appendLog(u[idx]!.segments ?? []);
-            const committed = appendLog(u[idx]!.committedSegments ?? []);
-            u[idx] = { ...u[idx]!, segments: segs, committedSegments: committed };
-            return u;
-          }, streamSessionId);
-        } else {
-          updateConvMsgs(sendKey, prev => {
-            const u = [...prev];
-            const idx = u.findIndex(m => m.id === agentMsgId);
-            if (idx < 0) return prev;
-            const now = new Date().toISOString();
-            const segs = [...(u[idx]!.segments ?? [])];
-            let endedSubagentLogs: Extract<MsgSegment, { type: 'tool' }>['subagentLogs'];
-            for (let i = segs.length - 1; i >= 0; i--) {
-              const s = segs[i]!;
-              if (s.type === 'tool' && s.tool === event.tool && s.status === 'running') {
-                endedSubagentLogs = s.subagentLogs;
-                segs[i] = { ...s, status: event.success === false ? 'error' : 'done', args: event.arguments, result: event.result, error: event.error, durationMs: event.durationMs, liveOutput: undefined, createdAt: now };
-                break;
-              }
-            }
-            const committed = [...(u[idx]!.committedSegments ?? [])];
-            for (let i = committed.length - 1; i >= 0; i--) {
-              const s = committed[i]!;
-              if (s.type === 'tool' && s.tool === event.tool && s.status === 'running') {
-                // Prefer logs accumulated on the live segment (progress may have
-                // arrived before this committed row existed).
-                committed[i] = {
-                  ...s,
-                  status: event.success === false ? 'error' : 'done',
-                  args: event.arguments,
-                  result: event.result,
-                  error: event.error,
-                  durationMs: event.durationMs,
-                  liveOutput: undefined,
-                  createdAt: now,
-                  subagentLogs: endedSubagentLogs ?? s.subagentLogs,
-                };
-                break;
-              }
-            }
-            u[idx] = { ...u[idx]!, segments: segs, committedSegments: committed };
-            return u;
-          }, streamSessionId);
-        }
-      };
+        },
+      });
 
       const abortCtrl = new AbortController();
       // 按「这次发送所在的会话」登记，interrupt 时才能精确命中它。
@@ -1380,17 +936,11 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       }
 
       try {
-        lastSseEventTimeRef.current = Date.now();
         // Persist/send only the user's text. Reply context goes via replyTo metadata
         // so reload does not show the quoted agent message inside the user bubble.
         const streamResult = await api.agents.messageStream(
           volatile.selectedAgent!, text,
-          {
-            onChunk: appendTextChunk,
-            onThinking: appendThinkingChunk,
-            onActivity: handleToolEvent,
-            onCommit: handleCommitEvent,
-          },
+          streamHandlers,
           {
             signal: abortCtrl.signal,
             images: imagesToSend,
@@ -1414,7 +964,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           if (streamResult.merged) {
             updateConvMsgs(sendKey, prev => prev.filter(m =>
               m.id !== agentMsgId && m.id !== optimisticUserId
-            ), streamSessionId);
+            ), turnTarget());
           }
 
           // Apply server's authoritative final segments and content so the
@@ -1445,7 +995,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
                 isError: streamResult.emptyReply || empty ? true : u[idx]!.isError,
               };
               return u;
-            }, streamSessionId);
+            }, turnTarget());
           }
 
           // Fallback for pure text responses where the server sends text_commit
@@ -1475,7 +1025,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
                 };
               }
               return u;
-            }, streamSessionId);
+            }, turnTarget());
           }
 
           if (streamResult.sessionId) {
@@ -1490,7 +1040,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
             // re-pin when this stream still owns the currently-viewed session.
             const curSess = activeSessionBuffer.get(sendKey);
             if (!curSess || curSess === NEW_CHAT_PLACEHOLDER_ID || curSess === streamResult.sessionId) {
-              setActiveSession(sendKey, streamResult.sessionId);
+              setActiveSession(sendKey, streamResult.sessionId, { claimPlaceholder: curSess !== streamResult.sessionId });
               promoteStreamCtl(streamResult.sessionId);
             }
             setOpenSessionTabs(prev => {
@@ -1528,9 +1078,14 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           if (
             !abortCtrl.signal.aborted
             && !streamResult.merged
-            // Soft disconnect: the transport ended without a terminal `done`
-            // (explicit flag, with the legacy `segments === undefined` as fallback).
-            && (streamResult.softDisconnected ?? (streamResult.segments === undefined))
+            // Soft disconnect: the transport ended WITHOUT a terminal `done`.
+            // Only the explicit flag counts — it is now set on every resolve in
+            // api.messageStream (terminal done → false, watchdog/abort → !sawTerminal).
+            // The old `segments === undefined` fallback had to go: a plain-text
+            // reply legitimately arrives without segments, so a perfectly normal
+            // completion was being read as "transport died" and sent into reattach
+            // (bubble flicker + scroll jump). W42.
+            && streamResult.softDisconnected === true
             && volatile.chatMode === 'direct'
             && volatile.selectedAgent
             && resumeSessionId
@@ -1619,7 +1174,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           updateConvMsgs(
             sendKey,
             prev => alignStreamedAgentId(prev, agentMsgId, streamResult.messageId),
-            streamSessionId,
+            turnTarget(),
           );
         }
       } catch (e) {
@@ -1629,7 +1184,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           setActiveSessionId(errSessionId);
           // Keep the routing gate in sync with the resolved session id so a
           // later reattach cannot mix this stream into another session's buffer.
-          setActiveSession(sendKey, errSessionId);
+          setActiveSession(sendKey, errSessionId, { claimPlaceholder: true });
           promoteStreamCtl(errSessionId);
           setOpenSessionTabs(prev =>
             prev.map(t => t.id === NEW_CHAT_PLACEHOLDER_ID ? { ...t, id: errSessionId } : t)
@@ -1664,7 +1219,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
               u[idx] = { ...u[idx]!, text: errText, isError: true, errorRaw: String(e) };
             }
             return u;
-          }, streamSessionId);
+          }, turnTarget());
         } else {
           // User cancelled — keep partial content and mark as stopped
           updateConvMsgs(sendKey, prev => {
@@ -1676,7 +1231,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
               u[idx] = finalized;
             }
             return u;
-          }, streamSessionId);
+          }, turnTarget());
         }
       }
 
@@ -1689,7 +1244,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       // resets it — if it stayed true the bubble would render as a perpetual
       // "thinking…" (isStreamingMsg = ... || !!msg.isStreaming) and the sidebar
       // busy mark would hold via hasStreamingTail. See finalizeStreamEnd.
-      updateConvMsgs(sendKey, prev => finalizeStreamEnd(prev, agentMsgId), streamSessionId);
+      updateConvMsgs(sendKey, prev => finalizeStreamEnd(prev, agentMsgId), turnTarget());
 
       // If stream was aborted by user (api resolves rather than rejects on abort) —
       // keep partial content and mark as stopped. The catch block handles the rejection path.
@@ -1703,7 +1258,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
             u[idx] = finalized;
           }
           return u;
-        }, streamSessionId);
+        }, turnTarget());
       }
 
       // Fallback: if the agent message is empty (SSE connection may have dropped),
@@ -1743,10 +1298,10 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
                     };
                   }
                   return u;
-                }, streamSessionId);
+                }, turnTarget());
                 // The DB row we recovered is the authoritative identity — converge
                 // the optimistic bubble's id to it so a later load dedups by id.
-                updateConvMsgs(sendKey, prev => alignStreamedAgentId(prev, agentMsgId, recovered.id), streamSessionId);
+                updateConvMsgs(sendKey, prev => alignStreamedAgentId(prev, agentMsgId, recovered.id), turnTarget());
                 return;
               }
             } catch { /* retry */ }
@@ -1797,8 +1352,172 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       } else {
         actBuffers.delete(streamSessionId ?? sendKey);
       }
+  }, [actBuffers, activeSessionBuffer, appendConvActivity, beginStream, clearStreamSession, currentConvKeyRef, decrementSending, endStream, loadSessions, loadSessionMessages, readConvMsgs, readSessionMsgs, setActiveSession, setActiveSessionId, setActivities, setSending, setSessions, setStoredActiveSession, setOpenSessionTabs, setStreamSession, stateRef, tryReattachActiveStream, updateConvMsgs, updateConvMsgsRaf]);
+
+  // ── Send orchestration (W4 / SM-3) ────────────────────────────────────────
+  // send() keeps ONLY orchestration: draft serialization, the two time-window
+  // guards, the interrupt decision, input teardown, the sending mark, and the
+  // three-way dispatch. The former 962-line function is now three named
+  // units: sendViaChannel (dm+channel share one skeleton), sendDirect (the
+  // genuinely different interleaved-stream flow), and this entry.
+  const send = useCallback(async (retryText?: string, options?: { isRetry?: boolean; isResume?: boolean; sessionIdOverride?: string }) => {
+    const volatile = stateRef.current;
+    // ONE serializer for the composer: chips are ranges inside the text, so the
+    // payload, the session-title source and the sidecar all come from the same
+    // function (they used to be three ad-hoc string joins that drifted apart).
+    //
+    // `serializeDraftForSend` normalises the draft *before* computing offsets, and
+    // must be the only normalisation on this path: trimming afterwards would shift
+    // every offset by the amount of leading whitespace (in bounds → wrong pill title,
+    // out of bounds → placement dropped and the bubble dumps the raw payload).
+    const draft = serializeDraftForSend({ text: volatile.input, chips: volatile.chatContext ?? [] });
+    const text = retryText ? retryText.trim() : draft.text;
+    // The user's own words WITHOUT any chip payload — the server derives a clean
+    // session title from this instead of slicing the raw payload (which produced
+    // titles like `[terminal-selection] Terminal: …`).
+    const titleSource = retryText ? retryText.trim() : draft.titleSource;
+    // Retries/resumes reuse an already-persisted turn: its sidecar is stored.
+    const chipSidecar = retryText ? undefined : (draft.chips.length > 0 ? draft.chips : undefined);
+    if (!text && volatile.pendingImages.length === 0) return;
+    if (volatile.chatMode === 'direct' && !volatile.selectedAgent) return;
+    resumeChatScrollFollow();
+
+    // Ignore accidental double-submit of the same text (double Enter / double click).
+    const now = Date.now();
+    const prevSend = lastSendGuardRef.current;
+    if (
+      !options?.isRetry
+      && !options?.isResume
+      && text
+      && prevSend
+      && prevSend.text === text
+      && now - prevSend.at < 1500
+    ) {
+      return;
     }
-  }, [appendConvActivity, beginStream, clearStreamSession, currentConvKeyRef, decrementSending, endStream, incrementSending, loadSessions, readConvMsgs, setSending, setStreamSession, stateRef, updateConvMsgs, updateConvMsgsRaf]);
+    lastSendGuardRef.current = { text, at: now };
+
+    // Duplicate-resume guard (see resumeGuardRef). Keyed by the bound session so
+    // re-resuming the SAME conversation twice in quick succession is ignored,
+    // while a genuine resume after a stop still works.
+    if (options?.isResume) {
+      const resumeKey = options.sessionIdOverride ?? volatile.activeSessionId ?? '';
+      if (now - (resumeGuardRef.current.get(resumeKey) ?? 0) < 2000) return;
+      resumeGuardRef.current.set(resumeKey, now);
+    }
+
+    // ── SM-4 tech-debt ledger (removal condition) ───────────────────────────
+    // The three `await setTimeout(50)` waits below are the ONLY timing patches
+    // left in this hook: they assume React flushes the interrupt's state
+    // updates within 50ms, and break if the batching strategy changes. The
+    // 1.5s / 2s guards above stay — each has a written incident behind it
+    // (double-resume divergence, attach storm), and with the authority
+    // (sessionStreamState) in the room they are cheap complements, not
+    // verdicts. REMOVE the sleeps when the interrupt→resend path awaits an
+    // EXPLICIT buffer transfer (the manager's settle signal) instead of a
+    // timer.
+    //
+    // 只有「**服务端确认**本会话真的在跑」时，才谈得上“打断并重发”。
+    //
+    // 旧判据读两份本地账簿：`sending`（Agent 级一个布尔，所有 session tab 共用）与
+    // `getStreamSession(convKey)`（传输附着登记簿）。两者都是「记账式」的 —— 正确性
+    // 靠每一条路径都记得销账（abort / 切 tab / 重挂 / catch / 重启），漏一条就永久为真，
+    // 而它恰好是打断的输入 → 下次发送会把刚起的那一轮自己撕掉。
+    //
+    // 真机佐证（2026-11-17 runtime log）：`cancelActiveStream: scoped target matched no
+    // active stream — ignoring` 命中 8 次，全部落在“上一轮已结束、下一轮开始前 11–49 秒”
+    // = 用户按下发送的那一刻。客户端说在跑，服务端说没有。
+    //
+    // 新判据只问服务端（`isServerConfirmedStreaming`，不采信本地乐观提示）；
+    // 不确定就不打断，交给 mailbox 排队/合并 —— 代价不对称，错打断是“回答被撕”。
+    if (volatile.chatMode === 'direct') {
+      const isSameSession = shouldInterruptForSend({
+        authorityStreaming: sessionStreamState.isServerConfirmedStreaming(volatile.activeSessionId),
+        sendSessionId: volatile.activeSessionId,
+      });
+      if (isSameSession) {
+        const prevKey = currentConvKeyRef.current;
+        const buf = readConvMsgs(prevKey) ?? [];
+        const lastUser = [...buf].reverse().find(m => m.sender === 'user');
+        // Same text already in-flight — don't stack another user bubble; retry the turn.
+        if (lastUser?.text === text && !options?.isRetry && !options?.isResume) {
+          abortStreamsFor(volatile.activeSessionId ?? NEW_CHAT_PLACEHOLDER_ID);
+          // P1 2b：占位/无会话不发后端取消（无 target 会 root 误杀），与 stopSending 同一决策。
+          const dec0 = resolveStopCancelDecision(volatile.activeSessionId, NEW_CHAT_PLACEHOLDER_ID);
+          if (dec0.kind === 'cancel') {
+            void api.agents.cancelProcessing(volatile.selectedAgent!, dec0.target).catch(() => {});
+          }
+          abortStream(prevKey, volatile.activeSessionId);
+          // Drop the in-flight user+empty agent pair before the retry re-adds them.
+          updateConvMsgs(prevKey, prev => {
+            const u = [...prev];
+            // Remove trailing empty/partial agent, then the matching user bubble.
+            if (u.length > 0 && u[u.length - 1]!.sender === 'agent') u.pop();
+            if (u.length > 0 && u[u.length - 1]!.sender === 'user' && u[u.length - 1]!.text === text) u.pop();
+            return u;
+          }, volatile.activeSessionId ?? NEW_CHAT_PLACEHOLDER_ID);
+          await new Promise(r => setTimeout(r, 50)); // SM-4 ledger above
+          return send(text, { isRetry: true });
+        }
+        // Same session: interrupt current stream and resend
+        abortStreamsFor(volatile.activeSessionId ?? NEW_CHAT_PLACEHOLDER_ID);
+        // P1 2b：同一决策 —— 占位/无会话不发后端取消（无 target 会 root 误杀）。
+        const dec1 = resolveStopCancelDecision(volatile.activeSessionId, NEW_CHAT_PLACEHOLDER_ID);
+        if (dec1.kind === 'cancel') {
+          void api.agents.cancelProcessing(volatile.selectedAgent!, dec1.target).catch(() => {});
+        }
+        abortStream(prevKey, volatile.activeSessionId);
+        updateConvMsgs(prevKey, prev => finalizeLastInterruptedAgent(prev), volatile.activeSessionId ?? NEW_CHAT_PLACEHOLDER_ID);
+        await new Promise(r => setTimeout(r, 50)); // SM-4 ledger above
+      }
+      // For new session (NEW_CHAT_PLACEHOLDER_ID): don't abort. The message will be
+      // sent to the agent's mailbox and queued. The agent will process it after
+      // finishing the current stream, and the response will arrive via SSE or WS fallback.
+    } else if (volatile.sending) {
+      // 非 direct 模式（channel/dm）：频道互相独立，保持旧行为（abort）。
+      // 注：上面分支已把 chatMode 收窄为 channel|dm，这里不再重复比较（否则是恒假条件）。
+      abortStreamsFor(stateRef.current.activeSessionId ?? currentConvKeyRef.current);
+      const prevKey = currentConvKeyRef.current;
+      abortStream(prevKey);
+      updateConvMsgs(prevKey, prev => finalizeLastInterruptedAgent(prev), { conv: true });
+      await new Promise(r => setTimeout(r, 50)); // SM-4 ledger above
+    }
+
+    const imagesToSend = volatile.pendingImages.length > 0 ? volatile.pendingImages.map(img => img.dataUrl) : undefined;
+    const fileNamesToSend = volatile.pendingImages.length > 0 ? volatile.pendingImages.map(img => img.name) : undefined;
+    const sendKey = makeConvKey(volatile.chatMode, volatile.selectedAgent ?? '', volatile.activeChannel ?? '', volatile.activeDmUserId);
+    const replyCtx = volatile.chatReplyTo;
+
+    if (!retryText) {
+      setInput('');
+      setChatContext([]);
+    }
+    setPendingImages([]);
+    setMentionDropdown(false);
+    setChatReplyTo(null);
+
+    // Mark this conv as sending (skip for DM — instant DB write, no LLM wait)
+    const isDm = volatile.chatMode === 'dm';
+    incrementSending(sendKey);
+    // Initialize activity buffer keyed by session (not convKey) to prevent cross-session pollution
+    const actBufKey = volatile.activeSessionId ?? sendKey;
+    actBuffers.set(actBufKey, []);
+    if (currentConvKeyRef.current === sendKey && !isDm) {
+      setSending(true);
+      setActivities([]);
+    }
+
+    // ── Dispatch (W4): three chat modes, three named units ─────────────────
+    // The snapshot is captured ONCE here — dispatch units must not re-read
+    // stateRef mid-flight (see SendDispatch).
+    const dispatch: SendDispatch = {
+      volatile, text, titleSource, chipSidecar,
+      imagesToSend, fileNamesToSend, sendKey, replyCtx, options,
+    };
+    if (volatile.chatMode === 'dm') return sendViaChannel('dm', dispatch);
+    if (volatile.chatMode === 'channel') return sendViaChannel('channel', dispatch);
+    return sendDirect(dispatch);
+  }, [abortStream, actBuffers, currentConvKeyRef, incrementSending, makeConvKey, readConvMsgs, resumeChatScrollFollow, sendDirect, sendViaChannel, setActivities, setChatContext, setChatReplyTo, setMentionDropdown, setPendingImages, setInput, setSending, stateRef, updateConvMsgs]);
 
   return {
     send,

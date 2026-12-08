@@ -533,6 +533,7 @@
   },
   "commentInput": {
     "mentionHeading": "Mention an agent",
+    "mentionType": { "agent": "Agent", "human": "Person" },
     "placeholder": "Add a comment… (type @ to mention an agent)",
     "sendFailed": "Failed to send comment",
     "retry": "Retry",
@@ -541,7 +542,12 @@
     "attachImage": "Attach image",
     "removeImage": "Remove image",
     "imageTooLarge": "Image too large, max {{size}}MB",
-    "dragDropHint": "Drop images here"
+    "dragDropHint": "Drop images here",
+    "retryWillResend": "Retry will resend the previous content",
+    "attachTooLarge": "{{n}} file(s) exceed the {{size}}MB limit and were not attached",
+    "attachTooMany": "Only {{max}} images can be attached — {{n}} more were not added",
+    "attachNotImage": "{{n}} non-image file(s) were not attached",
+    "attachReadFailed": "Some attachments could not be read and were not added"
   },
   "markdown": {
     "copyContent": "Copy content",
@@ -653,6 +659,8 @@
     "toggleBrowser": "Toggle right panel · Browser",
     "toggleTerminal": "Toggle right panel · Terminal",
     "newConversation": "New conversation",
+    "focusComposer": "Enter insert mode (focus the message box; j/k navigate again)",
+    "leaveComposer": "Esc inside the message box: leave insert mode, back to list navigation",
     "cycleSessionTab": "Next conversation tab",
     "cycleSessionTabPrev": "Previous conversation tab",
     "toggleProjectDetail": "Toggle project detail",

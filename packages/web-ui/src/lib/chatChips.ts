@@ -188,9 +188,11 @@ export function stripChipLabelPrefix(label: string): string {
 export function normalizeChip(
   raw: { id?: string; kind?: string; label?: string; content?: string } | null | undefined,
   makeId: () => string,
+  // W15(RI-19)：缺 label 时的兜底显示词由调用方传入（i18n），lib 不再硬编码英文兜底词。
+  defaultLabel = '',
 ): ChatChip | null {
   if (!raw || typeof raw.content !== 'string' || raw.content.trim().length === 0) return null;
-  const rawLabel = (typeof raw.label === 'string' ? raw.label : '').trim() || 'Context';
+  const rawLabel = (typeof raw.label === 'string' ? raw.label : '').trim() || defaultLabel;
   const kind = isChipKind(raw.kind) ? raw.kind : inferChipKind(raw.content, rawLabel);
   // Kind is resolved from the ORIGINAL label (legacy prefixes still carry
   // information when no structured marker exists), then the label is cleaned.
@@ -235,9 +237,13 @@ export function normalizeSentChips(raw: unknown): SentChip[] | undefined {
     const offset = Number(rec.offset);
     const length = Number(rec.length);
     if (!Number.isFinite(offset) || !Number.isFinite(length) || offset < 0 || length <= 0) continue;
+    // W15(RI-19)：无 label 的放置无法渲染胶囊（也无法被定位高亮），按 malformed 丢弃 ——
+    // 与上方契约一致（不可信 wire 全量校验），不再用英文兜底词污染中文界面。
+    const label = oneLineLabel(stripChipLabelPrefix(typeof rec.label === 'string' ? rec.label : ''));
+    if (!label) continue;
     out.push({
-      kind: isChipKind(rec.kind) ? rec.kind : inferChipKind('', typeof rec.label === 'string' ? rec.label : ''),
-      label: oneLineLabel(stripChipLabelPrefix(typeof rec.label === 'string' ? rec.label : 'Context')),
+      kind: isChipKind(rec.kind) ? rec.kind : inferChipKind('', label),
+      label,
       offset,
       length,
     });
@@ -251,13 +257,13 @@ export function normalizeSentChips(raw: unknown): SentChip[] | undefined {
  * Malformed JSON or an empty payload yields `[]` — callers decide whether that is
  * worth telling the user about (the composer simply has nothing to add).
  */
-export function parseNavChips(raw: string | null | undefined, makeId: () => string): ChatChip[] {
+export function parseNavChips(raw: string | null | undefined, makeId: () => string, defaultLabel = ''): ChatChip[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .map(item => normalizeChip(item as { id?: string; kind?: string; label?: string; content?: string }, makeId))
+      .map(item => normalizeChip(item as { id?: string; kind?: string; label?: string; content?: string }, makeId, defaultLabel))
       .filter((c): c is ChatChip => c !== null);
   } catch {
     return [];

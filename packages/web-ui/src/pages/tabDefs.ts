@@ -24,7 +24,9 @@ export type MainTab = 'chat' | 'profile'
  * 减少内容，只把内容换到一个更长的页面上，所以详情必须默认收起且展开才挂载。
  */
 export const AGENT_TABS: MainTab[] = ['chat', 'overview', 'deliverables'];
-export const TEAM_TAB_SET: MainTab[] = ['chat', 'overview', 'announcements', 'norms', 'settings'];
+// W25（Owner 2026-12-07）：团队只保留 聊天 / 概览 两个 tab。
+// 公告、规范不再是顶层 tab，而是概览页里的**子 tab**（位置：设置项下方、删除项上方）。
+export const TEAM_TAB_SET: MainTab[] = ['chat', 'overview'];
 
 export function tabLabel(tab: MainTab, t: TFunction): string {
   if (tab === 'chat') return t('page.chatTitle');
