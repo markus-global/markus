@@ -22,7 +22,8 @@ import { ToolApprovalModal } from '../components/ToolApprovalModal.tsx';
 import { NotifyUserModal } from '../components/NotifyUserModal.tsx';
 import { notifTitle, notifBody } from '../lib/notifyText.ts';
 import { ActivityIndicator, type ActivityStep } from '../components/ActivityIndicator.tsx';
-import { nextActiveSessionOnAgentChange, planSendToLanding, shouldConsumeSendToNow } from '../lib/sendToLanding.ts';
+import { planSendToLanding, shouldConsumeSendToNow } from '../lib/sendToLanding.ts';
+import { switchAgent, setSession, type ConversationTarget } from '../lib/teamConversation.ts';
 
 /**
  * 稳定的空数组常量。
@@ -213,6 +214,24 @@ export interface TeamPreviewData {
   activeChannel?: string;
   streamLastMessage?: boolean;
 }
+
+// Persist the active session per agent so a page refresh restores the same
+// session the user was on (instead of always snapping back to the main session).
+// Module level (not inside the component): `selectAgent` needs it, and a stable
+// identity keeps it out of every dependency array.
+const getStoredActiveSession = (agentId: string): string | null => {
+  try { return localStorage.getItem(`markus_active_session_${agentId}`); } catch { return null; }
+};
+const setStoredActiveSession = (agentId: string, sessionId: string | null) => {
+  if (!agentId) return;
+  try {
+    if (sessionId && sessionId !== NEW_CHAT_PLACEHOLDER_ID) {
+      localStorage.setItem(`markus_active_session_${agentId}`, sessionId);
+    } else {
+      localStorage.removeItem(`markus_active_session_${agentId}`);
+    }
+  } catch { /* ignore */ }
+};
 
 export function TeamPage({ initialAgentId, authUser, previewMode, previewData }: { initialAgentId?: string; authUser?: AuthUser; previewMode?: boolean; previewData?: TeamPreviewData } = {}) {
   const { t, i18n } = useTranslation(['team', 'common']);
@@ -643,7 +662,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   const handleViewProfile = useCallback((agentId: string, opts?: { tab?: ProfileTab; highlightMailboxId?: string }) => {
     setChatMode('direct');
-    setSelectedAgent(agentId);
+    selectAgent(agentId);
     if (isMobile) enterMobileDetail();
     switchToProfile(opts?.tab, opts?.highlightMailboxId);
     setAvatarPopover(null);
@@ -674,9 +693,37 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const [chatMode, setChatMode] = useState<ChatMode>(
     () => previewData?.chatMode ?? urlConvInit?.mode ?? 'direct'
   );
-  const [selectedAgent, setSelectedAgent] = useState(
-    () => urlConvInit?.agent || initialAgentId || ''
-  );
+  // ── 单一事实源：当前看的是哪个 agent 的哪个会话 ───────────────────────
+  // 曾经是两个独立 useState（selectedAgent / activeSessionId）。两块内存各自
+  // 可写 ⇒「新 agent + 旧会话」是一个**可被构造出来**的状态：界面看起来完全
+  // 正常，下一条消息却带着别人的 sessionId 发出去。现在它是一个对象，唯一的
+  // agent 变更入口 selectAgent 必须同时决定会话（判据见 lib/teamConversation），
+  // 坏状态在类型层面就写不出来。
+  const [conversation, setConversation] = useState<ConversationTarget>(() => ({
+    agentId: urlConvInit?.agent || initialAgentId || '',
+    sessionId: null,
+  }));
+  const selectedAgent = conversation.agentId;
+  const activeSessionId = conversation.sessionId;
+
+  /** 原子切 agent：会话与 agent 在同一次更新里落定，绝不继承上一个 agent 的。 */
+  const selectAgent = useCallback((agentId: string, explicitSessionId?: string | null) => {
+    setConversation(prev => switchAgent({
+      prev, agentId, explicitSessionId, storedSession: getStoredActiveSession(agentId),
+    }));
+  }, []);
+
+  /**
+   * 原子改会话：**动不了 agentId**，所以不可能把会话挂到别的 agent 名下。
+   * 保留函数式更新形式——useChatStream 用它做「仅在视图仍属于本次流时才落定」。
+   */
+  const setActiveSessionId = useCallback(
+    (next: string | null | ((prev: string | null) => string | null)) => {
+      setConversation(prev => setSession(
+        prev,
+        typeof next === 'function' ? next(prev.sessionId) : next,
+      ));
+    }, []);
   const [activeChannel, setActiveChannel] = useState(
     () => previewData?.activeChannel ?? (urlConvInit?.channel || '#general')
   );
@@ -931,28 +978,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       try { localStorage.setItem(`markus_closed_tabs_${agentId}`, JSON.stringify([...closed])); } catch { /* ignore */ }
     }
   };
-  // Persist the active session per agent so a page refresh restores the same
-  // session the user was on (instead of always snapping back to the main session).
-  const getStoredActiveSession = (agentId: string): string | null => {
-    try { return localStorage.getItem(`markus_active_session_${agentId}`); } catch { return null; }
-  };
-  const setStoredActiveSession = (agentId: string, sessionId: string | null) => {
-    if (!agentId) return;
-    try {
-      if (sessionId && sessionId !== NEW_CHAT_PLACEHOLDER_ID) {
-        localStorage.setItem(`markus_active_session_${agentId}`, sessionId);
-      } else {
-        localStorage.removeItem(`markus_active_session_${agentId}`);
-      }
-    } catch { /* ignore */ }
-  };
-
   const [sessions, setSessions] = useState<ChatSessionInfo[]>([]);
   const [sessionsTotal, setSessionsTotal] = useState(0);
   const [sessionsPage, setSessionsPage] = useState(1);
   const [sessionsHasMore, setSessionsHasMore] = useState(false);
   const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
 
   /**
    * 只读镜像：handleNav 的闭包可能是旧 render 的，判断「是否已停在该 agent 上」
@@ -962,25 +992,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const selectedAgentRef = useRef(selectedAgent);
   selectedAgentRef.current = selectedAgent;
 
-  // 结构性保证：切换 agent 时绝不继承上一个 agent 的会话 id。
-  // 原来只有「会话列表加载完才写 activeSessionId」这一条路；一旦握手被跳过
-  // （同值 setState 不重渲染），旧 id 就一直留着，于是同一个请求里出现
-  // 「新 agent + 旧会话」—— 看起来就是发给了上一个 agent。判据见 lib/sendToLanding。
-  const prevAgentForSessionRef = useRef(selectedAgent);
-  useEffect(() => {
-    if (chatMode !== 'direct') {
-      prevAgentForSessionRef.current = selectedAgent;
-      return;
-    }
-    const plan = nextActiveSessionOnAgentChange({
-      prevAgent: prevAgentForSessionRef.current,
-      nextAgent: selectedAgent,
-      pendingAgentId: pendingSendToRef.current?.agentId ?? null,
-      storedSession: selectedAgent ? getStoredActiveSession(selectedAgent) : null,
-    });
-    prevAgentForSessionRef.current = selectedAgent;
-    if (plan.action === 'set') setActiveSessionId(plan.sessionId);
-  }, [selectedAgent, chatMode, getStoredActiveSession]);
+  // （原来的 prevAgentForSessionRef + nextActiveSessionOnAgentChange effect 已删除：
+  //  那是「两个 state 需要同步」的补偿。现在 agent 变更通过 selectAgent 原子
+  //  完成，会话在同一次更新里落定，不再需要事后收敛。）
   const [showSessions, setShowSessions] = useState(false);
   // Mobile-only overflow menu in the chat header (detail / search / new / history).
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -1216,11 +1230,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // Channel/dm keys carry NO agent — keep the previously selected agent (the
     // regular click paths do the same); blanking it would let the secretary
     // auto-select fallback stomp the applied conversation (real-machine probe).
-    if (parts.agent) setSelectedAgent(parts.agent);
+    if (parts.agent) selectAgent(parts.agent);
     setActiveChannel(parts.channel || '#general');
     setActiveDmUserId(parts.dmUserId);
     setMainTab('chat');
-  }, [hash, previewMode]);
+  }, [hash, previewMode, selectAgent]);
 
   // Direction 2 — state → URL: the single writer. pushState is silent (no
   // native hashchange) — dispatch it manually so the hash stores (_subHash
@@ -1762,7 +1776,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             handleViewProfile(detail.params.agentId, { tab: detail.params.profileTab as ProfileTab });
           } else {
             setChatMode('direct');
-            setSelectedAgent(detail.params.agentId);
+            selectAgent(detail.params.agentId);
             setMainTab('chat');
             if (isMobile) enterMobileDetail();
             if (detail.params.sessionId) {
@@ -1797,7 +1811,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         }
         if (detail.params?.selectAgent) {
           setChatMode('direct');
-          setSelectedAgent(detail.params.selectAgent);
+          selectAgent(detail.params.selectAgent);
           setMainTab('chat');
           if (isMobile) enterMobileDetail();
         }
@@ -1882,7 +1896,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       const pTab = localStorage.getItem('markus_nav_profileTab');
       localStorage.removeItem('markus_nav_profileTab');
       setChatMode('direct');
-      setSelectedAgent(navAgent);
+      selectAgent(navAgent);
       if (pTab) {
         handleViewProfile(navAgent, { tab: pTab as 'overview' });
       } else {
@@ -1942,11 +1956,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         }).catch(() => { /* ignore missing deliverable */ });
       }
     }
-    const selectAgent = localStorage.getItem('markus_nav_selectAgent');
-    if (selectAgent) {
+    const navSelectAgent = localStorage.getItem('markus_nav_selectAgent');
+    if (navSelectAgent) {
       localStorage.removeItem('markus_nav_selectAgent');
       setChatMode('direct');
-      setSelectedAgent(selectAgent);
+      selectAgent(navSelectAgent);
       setMainTab('chat');
       if (isMobile) enterMobileDetail();
     }
@@ -2005,14 +2019,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       ?? agents.find(a => a.name?.toLowerCase().includes('secretary'));
     if (secretary) {
       setChatMode('direct');
-      setSelectedAgent(secretary.id);
+      selectAgent(secretary.id);
       setMainTab('chat');
     } else if (agents.length > 0) {
       setChatMode('direct');
-      setSelectedAgent(agents[0]!.id);
+      selectAgent(agents[0]!.id);
       setMainTab('chat');
     }
-  }, [agents, selectedAgent, chatMode]);
+  }, [agents, selectedAgent, chatMode, selectAgent]);
 
   // ── Sticky-bottom follow (intent-driven) ─────────────────────────────────
   // Contract: the system keeps the viewport glued to the newest output ONLY
@@ -4032,7 +4046,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         agentId, sessionId: pending.sessionId,
       });
     }
-  }, [switchSession, applyNavChatChips, setStoredActiveSession]);
+  }, [switchSession, applyNavChatChips]);
   consumePendingSendToRef.current = runPendingSendTo;
 
   useEffect(() => {
@@ -4114,7 +4128,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     if (result.source === 'direct' && result.agentId) {
       setChatMode('direct');
       setMainTab('chat');
-      if (result.agentId !== selectedAgent) setSelectedAgent(result.agentId);
+      if (result.agentId !== selectedAgent) selectAgent(result.agentId);
       pendingFocusRef.current = {
         messageId: result.id,
         mode: 'direct',
@@ -4125,7 +4139,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         createdAt: result.createdAt,
       };
     }
-  }, [selectedAgent]);
+  }, [selectedAgent, selectAgent]);
 
   // Drive a pending focus request forward as its prerequisites become true.
   //
@@ -4865,10 +4879,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   const selectAgentFromRoster = useCallback((agentId: string) => {
     setChatMode('direct');
-    setSelectedAgent(agentId);
+    selectAgent(agentId);
     setMainTab('chat');
     void maybeReviewAgentNotifications(agentId);
-  }, [maybeReviewAgentNotifications]);
+  }, [maybeReviewAgentNotifications, selectAgent]);
 
   const handleNotifyAcknowledge = useCallback(async (notificationId: string) => {
     setAcknowledgingNotifyId(notificationId);
@@ -5676,7 +5690,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               teamId={activeTeamId}
               onBack={() => setMainTab('chat')}
               inline
-              onSelectAgent={(agentId) => { setChatMode('direct'); setSelectedAgent(agentId); setMainTab('chat'); }}
+              onSelectAgent={(agentId) => { setChatMode('direct'); selectAgent(agentId); setMainTab('chat'); }}
             />
           </div>
         )}
@@ -5704,7 +5718,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               inline
               headless
               activeTab={mainTab as TeamTab}
-              onSelectAgent={(agentId) => { setChatMode('direct'); setSelectedAgent(agentId); setMainTab('chat'); }}
+              onSelectAgent={(agentId) => { setChatMode('direct'); selectAgent(agentId); setMainTab('chat'); }}
             />
           </div>
         )}
