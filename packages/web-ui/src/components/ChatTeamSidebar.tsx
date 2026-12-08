@@ -39,6 +39,7 @@ import { stripThinkingBlocks } from '../pages/ChatHelpers.ts';
 import { formatL1Stamp, stripMarkdownForPreview } from '../lib/previewText.ts';
 import { teamTintStyle } from '../lib/teamTint.ts';
 import { useTeamTintOverrides } from '../lib/teamTintPrefs.ts';
+import { teamIdForAgent } from '../lib/teamMembership.ts';
 
 // Module-level cache so last-message previews survive unmount/remount cycles on mobile
 /** L1 预览缓存：正文 + 该条消息的时间（W19：第一行右侧要时间戳，不必为时间二次拉会话） */
@@ -923,6 +924,26 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     if (next.has(tid)) next.delete(tid); else next.add(tid);
     return next;
   }), []);
+
+  // 跳转落点一致性（Owner 2026-12-08）：任何入口选中一个 agent，都把它所属团队
+  // 展开。否则 L1 虽然展开了，光标却停在一个收起的团队行上，用户看不出这个 agent
+  // 属于哪个团队 —— Cmd+P 搜索跳转最典型（搜到的是 agent 名，落点却是个闭合的组）。
+  //
+  // 「每个选中项只自动展开一次」：用户随后手动收起该团队必须被尊重，不能因为
+  // agents 轮询刷新导致 agentsByTeam 重建就把它弹回来。
+  const autoExpandedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = chatMode === 'direct' && selectedAgent ? `direct:${selectedAgent}` : null;
+    if (!key) {
+      autoExpandedForRef.current = null;
+      return;
+    }
+    if (autoExpandedForRef.current === key) return;
+    autoExpandedForRef.current = key;
+    const teamId = teamIdForAgent(agentsByTeam.byTeam, selectedAgent);
+    if (!teamId) return;
+    setExpandedTeams(prev => (prev.has(teamId) ? prev : new Set(prev).add(teamId)));
+  }, [chatMode, selectedAgent, agentsByTeam]);
 
   // ── Agent sidebar item renderer ──────────────────────────────────────────
 
