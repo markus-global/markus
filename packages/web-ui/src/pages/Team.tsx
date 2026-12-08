@@ -22,6 +22,16 @@ import { ToolApprovalModal } from '../components/ToolApprovalModal.tsx';
 import { NotifyUserModal } from '../components/NotifyUserModal.tsx';
 import { notifTitle, notifBody } from '../lib/notifyText.ts';
 import { ActivityIndicator, type ActivityStep } from '../components/ActivityIndicator.tsx';
+import { nextActiveSessionOnAgentChange, shouldConsumeSendToNow } from '../lib/sendToLanding.ts';
+
+/**
+ * 稳定的空数组常量。
+ *
+ * memo 默认浅比较，`[] !== []` —— 在 JSX 里写字面量会让「空活动列表」的每条
+ * 消息行 memo 恒为失效，于是任何父组件重渲染（包括每敲一个字）都要全量重解析
+ * markdown。用同一个冻结常量，memo 才真的生效。
+ */
+const EMPTY_ACTIVITIES: ActivityStep[] = [];
 import { ListLoading, PageLoading, Spinner, EmptyState } from '../components/AsyncState.tsx';
 import {
   ToolCallRow, ExecEntryRow, ThinkingDots,
@@ -459,6 +469,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    * 「点确认后输入框没有 chip」就是这个顺序问题）。
    */
   const pendingSendToRef = useRef<{ agentId: string; sessionId: string; chips: string | null } | null>(null);
+  /**
+   * 消费 pending 发送意图的执行器。存成 ref 是因为它依赖后面才定义的
+   * switchSession / applyNavChatChips，而 handleNav 在它们之前就要能调用。
+   */
+  const consumePendingSendToRef = useRef<null | (() => Promise<void>)>(null);
 
   // L2 team panel 已移除（Owner 2026-12-07）：团队成员在 L1 内联展开，点击 L1
   // 团队行会同时展开/收起成员并切到该团队的群聊，不再需要第二列侧栏。
@@ -875,6 +890,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   /** Compact (1-line) composer vs taller empty-chat starter. Synced before render. */
   const compactComposerRef = useRef(false);
 
+  /** 上一次写入的高度：值没变就不碰 DOM（见 adjustTextareaHeight 注释）。 */
+  const lastTextareaHeightRef = useRef(0);
+
   const adjustTextareaHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -883,15 +901,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const maxH = composerMaxHeightPx(compact);
     el.style.height = 'auto';
     const h = Math.max(minH, Math.min(el.scrollHeight, maxH));
+    const overflowY = h >= maxH ? 'auto' : 'hidden';
+    // 高度没变就别写回：写回会再触发一次样式/布局计算，而这次复测本就发生在
+    // paint 之后 —— 那一帧的几何变化就是「每输入一个字整页抖一下」的一半来源。
+    if (lastTextareaHeightRef.current === h && el.style.overflowY === overflowY) return;
+    lastTextareaHeightRef.current = h;
     el.style.height = `${h}px`;
-    el.style.overflowY = h >= maxH ? 'auto' : 'hidden';
+    el.style.overflowY = overflowY;
   }, []);
-
-  useEffect(() => {
-    // Layout may switch between single-row and two-row when content appears; remeasure after paint.
-    const id = requestAnimationFrame(() => adjustTextareaHeight());
-    return () => cancelAnimationFrame(id);
-  }, [input, pendingImages.length, adjustTextareaHeight]);
 
   // Session management (direct mode)
   // Persist closed session tabs in localStorage so they don't reappear on refresh
@@ -934,6 +951,34 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const [sessionsHasMore, setSessionsHasMore] = useState(false);
   const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+
+  /**
+   * 只读镜像：handleNav 的闭包可能是旧 render 的，判断「是否已停在该 agent 上」
+   * 必须读实时值，否则会把「已经在这个 agent」误判成「要切过去」。
+   * 声明在这里（而非 hook 区顶部）是因为 selectedAgent 本身是后面才声明的 state。
+   */
+  const selectedAgentRef = useRef(selectedAgent);
+  selectedAgentRef.current = selectedAgent;
+
+  // 结构性保证：切换 agent 时绝不继承上一个 agent 的会话 id。
+  // 原来只有「会话列表加载完才写 activeSessionId」这一条路；一旦握手被跳过
+  // （同值 setState 不重渲染），旧 id 就一直留着，于是同一个请求里出现
+  // 「新 agent + 旧会话」—— 看起来就是发给了上一个 agent。判据见 lib/sendToLanding。
+  const prevAgentForSessionRef = useRef(selectedAgent);
+  useEffect(() => {
+    if (chatMode !== 'direct') {
+      prevAgentForSessionRef.current = selectedAgent;
+      return;
+    }
+    const plan = nextActiveSessionOnAgentChange({
+      prevAgent: prevAgentForSessionRef.current,
+      nextAgent: selectedAgent,
+      pendingAgentId: pendingSendToRef.current?.agentId ?? null,
+      storedSession: selectedAgent ? getStoredActiveSession(selectedAgent) : null,
+    });
+    prevAgentForSessionRef.current = selectedAgent;
+    if (plan.action === 'set') setActiveSessionId(plan.sessionId);
+  }, [selectedAgent, chatMode, getStoredActiveSession]);
   const [showSessions, setShowSessions] = useState(false);
   // Mobile-only overflow menu in the chat header (detail / search / new / history).
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -1719,12 +1764,18 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             setMainTab('chat');
             if (isMobile) enterMobileDetail();
             if (detail.params.sessionId) {
-              // 记下意图，等 selectedAgent 真正切过去后由 effect 完成会话切换 + 落 chip。
+              // 意图是**一对** (agentId, sessionId)，必须一起落地。原来只记 pending，
+              // 等「selectedAgent 状态相等」的 effect 去消费 —— 同值 setState 不重渲染，
+              // effect 不重跑，activeSessionId 就留在**上一个 agent 的会话**上。
               pendingSendToRef.current = {
                 agentId: detail.params.agentId,
                 sessionId: detail.params.sessionId,
                 chips: detail.params.chatChips ?? null,
               };
+              // 已经停在该 agent 上时 effect 不会重跑 —— 直接消费，别把选择丢掉。
+              if (shouldConsumeSendToNow(pendingSendToRef.current, selectedAgentRef.current)) {
+                void consumePendingSendToRef.current?.();
+              }
             } else if (detail.params.preferMain === '1') {
               // Message/report navigation carries no session id: land on that agent's
               // MAIN session instead of「whatever session I looked at last」. Without
@@ -3918,27 +3969,34 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    * 现在等 `selectedAgent` 真的切到目标 agent 后才取会话、切过去，**最后**才落 chip；
    * chip 必须在切换之后落，因为切换会话会重载草稿，先落的会被覆盖。
    */
+  const runPendingSendTo = useCallback(async () => {
+    const pending = pendingSendToRef.current;
+    if (!pending) return;
+    pendingSendToRef.current = null;
+    try {
+      const { sessions: rows } = await api.sessions.listByAgent(pending.agentId, 50);
+      const target = rows.find(s => s.id === pending.sessionId);
+      if (!target) {
+        // 目标已不存在（被删 / 翻页外）：不静默什么都不做 —— chip 仍要落，
+        // 否则用户以为「发送成功」却什么也看不到。
+        if (pending.chips) applyNavChatChips(pending.chips);
+        return;
+      }
+      await switchSession(target);
+      if (pending.chips) applyNavChatChips(pending.chips);
+    } catch {
+      if (pending.chips) applyNavChatChips(pending.chips);
+    }
+  }, [switchSession, applyNavChatChips]);
+  consumePendingSendToRef.current = runPendingSendTo;
+
   useEffect(() => {
     const pending = pendingSendToRef.current;
+    // 「已停在该 agent 上」那一半由 handleNav 直接消费（同值 setState 不重渲染，
+    // 这个 effect 根本不会重跑）；这里只负责需要一次 agent 切换的情况。
     if (!pending || selectedAgent !== pending.agentId) return;
-    pendingSendToRef.current = null;
-    void (async () => {
-      try {
-        const { sessions: rows } = await api.sessions.listByAgent(pending.agentId, 50);
-        const target = rows.find(s => s.id === pending.sessionId);
-        if (!target) {
-          // 目标已不存在（被删 / 翻页外）：不静默什么都不做 —— chip 仍要落，
-          // 否则用户以为「发送成功」却什么也看不到。
-          if (pending.chips) applyNavChatChips(pending.chips);
-          return;
-        }
-        await switchSession(target);
-        if (pending.chips) applyNavChatChips(pending.chips);
-      } catch {
-        if (pending.chips) applyNavChatChips(pending.chips);
-      }
-    })();
-  }, [selectedAgent, switchSession, applyNavChatChips]);
+    void runPendingSendTo();
+  }, [selectedAgent, runPendingSendTo]);
 
   const closeSessionTab = (sessionId: string) => {
     setOpenSessionTabs(prev => prev.filter(t => t.id !== sessionId));
@@ -4843,6 +4901,15 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // Non-empty sessions: Cursor-style single-line composer that grows with content.
   const compactComposer = mainTab === 'chat' && visibleMessages.length > 0;
   compactComposerRef.current = compactComposer;
+
+  // 自增高复测：**只在布局形态变化时**跑一次（单行↔多行切换、图片条出现）。
+  // 依赖里绝不能再放 input —— onChange 已经同步测过一次，再来一次 post-paint
+  // 复测就会把高度写晚一帧：第 N 帧按旧高度绘制，第 N+1 帧才把 composer 拔高，
+  // 上方 flex-1 消息区随之上移 —— 用户看到的就是每键一下抖。
+  useEffect(() => {
+    const id = requestAnimationFrame(() => adjustTextareaHeight());
+    return () => cancelAnimationFrame(id);
+  }, [compactComposer, adjustTextareaHeight]);
   // Typed / attached content -> full-width textarea; model + send on a dedicated bottom row.
   const composerExpanded = Boolean(input.trim() || pendingImages.length > 0);
   // Computed once and reused by both rows so they can never disagree about
@@ -5799,7 +5866,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                               <AgentMessageBody
                                 msg={msg}
                                 isStreaming={isStreamingMsg}
-                                liveActivities={isStreamingMsg ? activities : []}
+                                liveActivities={isStreamingMsg ? activities : EMPTY_ACTIVITIES}
                                 onMentionClick={handleMentionClick}
                                 knownNames={agentNames}
                               />
