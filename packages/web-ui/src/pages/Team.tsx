@@ -1014,6 +1014,19 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const selectedAgentRef = useRef(selectedAgent);
   selectedAgentRef.current = selectedAgent;
 
+  /**
+   * 导航落地那一拍的 hash —— direction 1 必须跳过它一次。
+   *
+   * 真机复现的根因：从任务页点「发送到对话」时，App.navigate 会**恢复上次的
+   * Team 子路由**（URL 里带旧会话），然后 handleNav 才把新会话写进 state。
+   * 紧接着 direction 1（URL → state）看到 URL 里那个**旧** conv，与当前 state
+   * 不等，就把旧会话应用回去 —— 于是 chip 进了输入框，聊天区却停在旧会话。
+   *
+   * 记下这一拍的 hash，direction 1 碰到完全相同的 hash 就跳过并清掉。
+   * 只吞这一拍：真正的 Back/Forward（不同 hash）不受影响。
+   */
+  const ignoreUrlConvRef = useRef<string | null>(null);
+
   // （原来的 prevAgentForSessionRef + nextActiveSessionOnAgentChange effect 已删除：
   //  那是「两个 state 需要同步」的补偿。现在 agent 变更通过 selectAgent 原子
   //  完成，会话在同一次更新里落定，不再需要事后收敛。）
@@ -1245,6 +1258,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     if (previewMode) return;
     const route = parseTeamHash(hash);
     if (!route.pageIsTeam || route.layer !== 'chat' || !route.convKey) return;
+    // 这一拍 URL 是导航落地顺带改的（里面还是旧会话）—— 跳过，交给 direction 2 重写。
+    if (ignoreUrlConvRef.current !== null && ignoreUrlConvRef.current === hash) {
+      ignoreUrlConvRef.current = null;
+      return;
+    }
     if (route.convKey === activeConvKeyRef.current) return;
     const parts = parseConvKey(route.convKey);
     appliedFromUrlRef.current = true;
@@ -1795,6 +1813,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       if (resolvePageId(detail.page) === PAGE.TEAM) {
         // 导航落地：展开 L1（若被收起）+ 把目标行滚进视口。
         revealL1ActiveRef.current();
+        // 这一拍的 URL 是 App 恢复的**旧**子路由 —— 标记它，别让 direction 1
+        // 把刚落地的会话又覆盖回去（真机复现：chip 进了、聊天区没切）。
+        ignoreUrlConvRef.current = window.location.hash;
         if (detail.params?.agentId) {
           if (detail.params.profileTab) {
             handleViewProfile(detail.params.agentId, { tab: detail.params.profileTab as ProfileTab });
@@ -3955,10 +3976,18 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     }
   };
 
-  const switchSession = async (s: ChatSessionInfo) => {
+  /**
+   * 切到某个会话。
+   *
+   * `keyOverride` 是给「跨会话意图」（发送到对话）用的：那条路径上 agent 刚刚变，
+   * `currentConvKeyRef.current` 还是**上一个 agent 的 key**，拿它去 loadSessionMessages
+   * 就把目标会话的消息写进了旧 key 的缓冲 —— 新 key 是空的，于是 chip 进了输入框、
+   * 聊天区却是空白（真机复现）。调用方知道目标 agent，就应该把 key 显式传进来。
+   */
+  const switchSession = async (s: ChatSessionInfo, keyOverride?: string) => {
     const switchSeq = ++sessionSwitchSeqRef.current;
     const prevSessionId = activeSessionId;
-    const key = currentConvKeyRef.current;
+    const key = keyOverride ?? currentConvKeyRef.current;
     // Leaving this view: remember where the user was, so coming back to it (now
     // or later in this process) restores that spot instead of inheriting the
     // next view's scrollTop.
@@ -4064,7 +4093,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         });
         return;
       }
-      await switchSession(target);
+      // 显式传目标 agent 的 conv key：不依赖 currentConvKeyRef（它这一刻还是旧 agent 的）。
+      await switchSession(target, makeConvKey('direct', agentId, activeChannel, activeDmUserId));
       if (sendToSeqRef.current !== seq) return;
       // 把会话归属**显式钉在会话自己的 agentId 上**（退化到意图值）：不依赖
       // switchSession 闭包里的 selectedAgent，也不让两个 agent 共享一个会话 id。
