@@ -27,6 +27,7 @@ function notice(over: Partial<NotificationInfo> & { metadata?: Record<string, un
 }
 
 let calls: Array<{ page: string; params?: Record<string, string> }> = [];
+let unNav: (() => void) | null = null;
 beforeEach(() => {
   // navBus 会把参数写到 localStorage（深链恢复用）；测试里只要不报错，不需要真的存。
   vi.stubGlobal('localStorage', {
@@ -36,7 +37,10 @@ beforeEach(() => {
     clear: () => undefined,
   });
   calls = [];
-  navBus.setHandler((page, params) => { calls.push(params ? { page, params } : { page }); });
+  // W5 (LN-5): navBus.setHandler 单值覆盖 → subscribeNav Set 订阅。模块级
+  // handler 跨测试存活，必须先退订再注册，否则 calls 累积。
+  unNav?.();
+  unNav = navBus.subscribeNav((page, params) => { calls.push(params ? { page, params } : { page }); });
 });
 
 function navigateAndCapture(n: NotificationInfo) {

@@ -1,5 +1,6 @@
 {
   "chatChip": {
+    "defaultLabel": "Contexto",
     "kind": {
       "task": "Tarea",
       "requirement": "Requisito",
@@ -48,6 +49,7 @@
     "expandTeam": "Ampliación",
     "collapseTeam": "Contraer",
     "moreOptions": "Más opciones",
+    "rowActions": "Gestionar",
     "extBadge": "EXT",
     "resumeAllTooltip": "Resumir todos los agentes",
     "failedToCreateTeam": "Failed to create team: {{message}}",
@@ -66,6 +68,9 @@
     "announcements": "Anuncios",
     "norms": "Normas",
     "settings": "Configuración",
+    "themeColor": "Color del tema",
+    "themeColorDefault": "Predeterminado (por ID de equipo)",
+    "themeColorReset": "Restablecer",
     "annPlaceholder": "Escribir anuncios de equipo aquí (Markdown apoyó)...",
     "normsPlaceholder": "Definir las normas del equipo y los acuerdos de trabajo)...",
     "noAnnouncements": "Aún no hay anuncios. Haga clic para añadir.",
@@ -502,7 +507,9 @@
     "applyAgent": "Aplicar al agente actual",
     "noAgent": "Seleccione un agente para aplicar por agente",
     "empty": "No hay proveedores / modelos habilitados",
-    "chatOnlyHint": "Solo se listan modelos con interfaz de chat"
+    "chatOnlyHint": "Solo se listan modelos con interfaz de chat",
+    "loadFailed": "No se pudieron cargar los modelos",
+    "truncated": "…+{{count}} más — busca para acotar"
   },
   "history": {
     "unreadUnknown": "Recuento de no leídos desconocido (error al cargar)",

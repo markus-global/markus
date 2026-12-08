@@ -270,6 +270,10 @@ body {
  * for mobile viewports (<= 767px) on every page EXCEPT Team (whose chat uses
  * a virtualized inner scroller). On desktop the class is never applied, so
  * this block is inert there and the layout is byte-for-byte unchanged.
+ *
+ * Breakpoint token SSOT: src/lib/breakpoints.ts (MOBILE_MAX_PX = 767).
+ * CSS 不能 import TS —— 改断点先改那里的 token，再同步本文件所有
+ * @media 字面量（守卫：src/lib/breakpoints.test.ts 源扫描）。
  */
 @media (max-width: 767px) {
   html.mobile-doc-scroll,
@@ -281,6 +285,10 @@ body {
   html.mobile-doc-scroll body {
     overflow-x: hidden;
     overflow-y: auto;
+    /* W14/MB-7：文档滚模式下 body 是唯一滚动器。`contain` 阻止滚到边界后把过滚
+       （iOS rubber-band / 桌面滚动链）传给 html 再触发整页回弹；不写则靠
+       overflow:hidden「碰巧正确」。仅声明式约束，不改变滚动行为本身。 */
+    overscroll-behavior-y: contain;
   }
   /* With the document as the scroller, a page must grow with its content.
      Several pages are built as a fixed-height flex shell with inner
@@ -431,6 +439,28 @@ html {
   /* isolate hover transforms so they don't confuse column breaking */
   display: block;
 }
+/*
+ * W10(MB-3)：触控热区 ≥44×44px（WCAG 2.5.5 / review MB-3）——手机最高频的头部
+ * 图标按钮（L3 返回/更多、composer 工具键）此前只有 28–32px 点击区。::before
+ * 扩热区但不占布局尺寸，桌面视觉密度逐字节不变；仅移动断点生效
+ * （token SSOT：src/lib/breakpoints.ts，CSS 侧以注释锚定）。
+ */
+@media (max-width: 767px) {
+  .touch-hot {
+    position: relative;
+  }
+  .touch-hot::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+  }
+}
+
+/* ≥768px = Tailwind `md` 边界，与 MOBILE_MAX_PX=767 互补（见 src/lib/breakpoints.ts）。 */
 @media (min-width: 768px) {
   .masonry-3 { column-count: 2; }
 }

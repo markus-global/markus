@@ -6,6 +6,7 @@ import type { TeamInfo, TeamMemberInfo } from '../api.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { PageLoading, ListLoading, EmptyState } from '../components/AsyncState.tsx';
 import { ConfirmModal } from '../components/ConfirmModal.tsx';
+import { TeamSettingsCard } from '../components/TeamSettingsCard.tsx';
 import { agentStatusPresentation } from '../lib/agentOverview.ts';
 
 const LazyMarkdownMessage = lazy(() =>
@@ -25,9 +26,6 @@ export type TeamTab = 'overview' | 'announcements' | 'norms' | 'settings';
 
 export const TABS: Array<{ key: TeamTab; labelKey: string; icon: IconName }> = [
   { key: 'overview', labelKey: 'teamProfile.overview', icon: 'bar-chart' },
-  { key: 'announcements', labelKey: 'teamProfile.announcements', icon: 'megaphone' },
-  { key: 'norms', labelKey: 'teamProfile.norms', icon: 'scroll' },
-  { key: 'settings', labelKey: 'teamProfile.settings', icon: 'gear' },
 ];
 
 const STATUS_DOT: Record<string, string> = {
@@ -44,7 +42,13 @@ export function TeamProfile({ teamId, onBack, inline, headless, activeTab: exter
   const [contentLoading, setContentLoading] = useState(true);
   const [notice, setNotice] = useState<{ title: string; message: string; variant?: 'primary' | 'danger' } | null>(null);
   const [tab, setTab] = useState<TeamTab>('overview');
-  const effectiveTab = headless && externalTab ? externalTab : tab;
+  // W25：公告 / 规范降为概览内的子 tab（位置：设置项下方、删除项上方）
+  const [subTab, setSubTab] = useState<'announcements' | 'norms'>('announcements');
+  // W22：设置 tab 已并入概览；旧深链/持久化的 'settings'/'announcements'/'norms'
+  // 一律归一到概览（后两个同时选中对应子 tab），不落到空页。
+  const normalizeTab = (v: TeamTab | undefined): TeamTab | undefined =>
+    (v === 'settings' || v === 'announcements' || v === 'norms' ? 'overview' : v);
+  const effectiveTab = (headless && externalTab ? normalizeTab(externalTab) : tab) as TeamTab;
   const [announcements, setAnnouncements] = useState('');
   const [norms, setNorms] = useState('');
   const [editingAnn, setEditingAnn] = useState(false);
@@ -56,12 +60,7 @@ export function TeamProfile({ teamId, onBack, inline, headless, activeTab: exter
   const normsRef = useRef<HTMLDivElement>(null);
   const normsTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [saving, setSaving] = useState(false);
-  const [editName, setEditName] = useState(false);
-  const [nameDraft, setNameDraft] = useState('');
-  const [descDraft, setDescDraft] = useState('');
-  const [editDesc, setEditDesc] = useState(false);
   const [teamStatuses, setTeamStatuses] = useState<Array<{ id: string; name: string; status: string; role?: string }>>([]);
-  const nameRef = useRef<HTMLInputElement>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -117,19 +116,6 @@ export function TeamProfile({ teamId, onBack, inline, headless, activeTab: exter
     setSaving(false);
   };
 
-  const handleRename = async () => {
-    if (!nameDraft.trim()) return;
-    await api.teams.update(teamId, { name: nameDraft.trim() });
-    setEditName(false);
-    reload();
-  };
-
-  const handleUpdateDesc = async () => {
-    await api.teams.update(teamId, { description: descDraft });
-    setEditDesc(false);
-    reload();
-  };
-
   if (!team) {
     return teamLoading
       ? <PageLoading label={t('common:loading', { defaultValue: 'Loading…' })} />
@@ -144,7 +130,7 @@ export function TeamProfile({ teamId, onBack, inline, headless, activeTab: exter
     return labelKey ? t(labelKey) : (status ?? 'offline');
   };
 
-  const isEditingFullscreen = (effectiveTab === 'announcements' && editingAnn) || (effectiveTab === 'norms' && editingNorms);
+  const isEditingFullscreen = (subTab === 'announcements' && editingAnn) || (subTab === 'norms' && editingNorms);
 
   if (headless) {
     return (
@@ -152,6 +138,8 @@ export function TeamProfile({ teamId, onBack, inline, headless, activeTab: exter
         <div className={`${isEditingFullscreen ? 'flex-1 flex flex-col min-h-0 p-5' : 'p-5'}`}>
           {effectiveTab === 'overview' && (
             <div className="space-y-5">
+              {/* W23：概览顶部依次是 团队名 → 描述 → 主题色，然后才是原来的统计/成员 */}
+              <TeamSettingsCard team={team} onChanged={reload} />
               <div className="grid grid-cols-2 gap-4">
                 <div className="p-4 bg-surface-secondary rounded-xl border border-border-default">
                   <div className="text-xs text-fg-tertiary mb-1">{t('agent:profilePage.badges.manager')}</div>
@@ -192,77 +180,53 @@ export function TeamProfile({ teamId, onBack, inline, headless, activeTab: exter
                 })}
                 {team.members.length === 0 && <div className="text-sm text-fg-tertiary text-center py-8">{t('team:teamProfile.noMembers')}</div>}
               </div>
-            </div>
-          )}
-          {effectiveTab === 'announcements' && (
-            <MarkdownEditorSection
-              content={announcements}
-              draft={annDraft}
-              setDraft={setAnnDraft}
-              editing={editingAnn}
-              setEditing={setEditingAnn}
-              textareaRef={annTextareaRef}
-              contentRef={annRef}
-              saving={saving}
-              onSave={() => saveFile('ANNOUNCEMENT.md', annDraft)}
-              placeholder={t('teamProfile.annPlaceholder')}
-              emptyText={t('teamProfile.noAnnouncements')}
-              loading={contentLoading}
-            />
-          )}
-          {effectiveTab === 'norms' && (
-            <MarkdownEditorSection
-              content={norms}
-              draft={normsDraft}
-              setDraft={setNormsDraft}
-              editing={editingNorms}
-              setEditing={setEditingNorms}
-              textareaRef={normsTextareaRef}
-              contentRef={normsRef}
-              saving={saving}
-              onSave={() => saveFile('NORMS.md', normsDraft)}
-              placeholder={t('teamProfile.normsPlaceholder')}
-              emptyText={t('teamProfile.noNorms')}
-              loading={contentLoading}
-            />
-          )}
-          {effectiveTab === 'settings' && (
-            <div className="space-y-5">
-              <div className="p-4 bg-surface-secondary rounded-xl border border-border-default space-y-4">
-                <div>
-                  <div className="text-xs text-fg-tertiary mb-1">{t('team:modals.createTeam.teamName')}</div>
-                  {editName ? (
-                    <div className="flex gap-2 items-center">
-                      <input ref={nameRef} value={nameDraft} onChange={e => setNameDraft(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleRename()}
-                        className="flex-1 bg-surface-elevated border border-border-default rounded-lg px-3 py-1.5 text-sm text-fg-primary focus:outline-none focus:border-brand-500" autoFocus />
-                      <button onClick={handleRename} className="px-3 py-1.5 text-xs bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand">{t('common:save')}</button>
-                      <button onClick={() => setEditName(false)} className="px-3 py-1.5 text-xs bg-surface-elevated hover:bg-surface-overlay rounded-lg text-fg-secondary">{t('common:cancel')}</button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm">{team.name}</span>
-                      <button onClick={() => { setNameDraft(team.name); setEditName(true); }} className="text-xs text-fg-tertiary hover:text-fg-secondary">{t('common:edit')}</button>
-                    </div>
-                  )}
+              {/* W25：公告 / 规范 = 概览内的子 tab（设置项下方、删除项上方） */}
+              <div className="space-y-3">
+                <div className="flex gap-1" role="tablist">
+                  {(['announcements', 'norms'] as const).map(k => (
+                    <button
+                      key={k}
+                      role="tab"
+                      aria-selected={subTab === k}
+                      onClick={() => setSubTab(k)}
+                      data-testid={`team-subtab-${k}`}
+                      className={`px-3 py-1.5 text-xs rounded-lg transition-colors ${subTab === k ? 'bg-brand-500/15 text-brand-500 font-medium' : 'text-fg-tertiary hover:text-fg-secondary'}`}
+                    >
+                      {t(k === 'announcements' ? 'teamProfile.announcements' : 'teamProfile.norms')}
+                    </button>
+                  ))}
                 </div>
-                <div>
-                  <div className="text-xs text-fg-tertiary mb-1">{t('work:project.description')}</div>
-                  {editDesc ? (
-                    <div className="space-y-2">
-                      <textarea value={descDraft} onChange={e => setDescDraft(e.target.value)}
-                        className="w-full bg-surface-elevated border border-border-default rounded-lg px-3 py-1.5 text-sm text-fg-primary resize-y focus:outline-none focus:border-brand-500" rows={3} autoFocus />
-                      <div className="flex gap-2">
-                        <button onClick={handleUpdateDesc} className="px-3 py-1.5 text-xs bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand">{t('common:save')}</button>
-                        <button onClick={() => setEditDesc(false)} className="px-3 py-1.5 text-xs bg-surface-elevated hover:bg-surface-overlay rounded-lg text-fg-secondary">{t('common:cancel')}</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm text-fg-secondary">{team.description || t('work:task.noDescription')}</span>
-                      <button onClick={() => { setDescDraft(team.description ?? ''); setEditDesc(true); }} className="text-xs text-fg-tertiary hover:text-fg-secondary">{t('common:edit')}</button>
-                    </div>
-                  )}
-                </div>
+                {subTab === 'announcements' ? (
+                  <MarkdownEditorSection
+                    content={announcements}
+                    draft={annDraft}
+                    setDraft={setAnnDraft}
+                    editing={editingAnn}
+                    setEditing={setEditingAnn}
+                    textareaRef={annTextareaRef}
+                    contentRef={annRef}
+                    saving={saving}
+                    onSave={() => saveFile('ANNOUNCEMENT.md', annDraft)}
+                    placeholder={t('teamProfile.annPlaceholder')}
+                    emptyText={t('teamProfile.noAnnouncements')}
+                    loading={contentLoading}
+                  />
+                ) : (
+                  <MarkdownEditorSection
+                    content={norms}
+                    draft={normsDraft}
+                    setDraft={setNormsDraft}
+                    editing={editingNorms}
+                    setEditing={setEditingNorms}
+                    textareaRef={normsTextareaRef}
+                    contentRef={normsRef}
+                    saving={saving}
+                    onSave={() => saveFile('NORMS.md', normsDraft)}
+                    placeholder={t('teamProfile.normsPlaceholder')}
+                    emptyText={t('teamProfile.noNorms')}
+                    loading={contentLoading}
+                  />
+                )}
               </div>
               <DangerZone teamId={teamId} teamName={team.name} onDeleted={onBack} />
             </div>
@@ -272,7 +236,7 @@ export function TeamProfile({ teamId, onBack, inline, headless, activeTab: exter
     );
   }
 
-  const isEditingFullscreenStandalone = (tab === 'announcements' && editingAnn) || (tab === 'norms' && editingNorms);
+  const isEditingFullscreenStandalone = (subTab === 'announcements' && editingAnn) || (subTab === 'norms' && editingNorms);
 
   return (
     <div className={`flex-1 bg-surface-primary ${isEditingFullscreenStandalone ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'}`}>
@@ -335,6 +299,8 @@ export function TeamProfile({ teamId, onBack, inline, headless, activeTab: exter
         {/* Overview Tab (includes members) */}
         {tab === 'overview' && (
           <div className="space-y-5">
+            {/* W23：概览顶部依次是 团队名 → 描述 → 主题色 */}
+            <TeamSettingsCard team={team} onChanged={reload} />
             <div className="grid grid-cols-2 gap-4">
               <div className="p-4 bg-surface-secondary rounded-xl border border-border-default">
                 <div className="text-xs text-fg-tertiary mb-1">{t('agent:profilePage.badges.manager')}</div>
@@ -376,85 +342,54 @@ export function TeamProfile({ teamId, onBack, inline, headless, activeTab: exter
               })}
               {team.members.length === 0 && <div className="text-sm text-fg-tertiary text-center py-8">{t('teamProfile.noMembers', { defaultValue: 'No members' })}</div>}
             </div>
-          </div>
-        )}
-
-        {/* Announcements Tab */}
-        {tab === 'announcements' && (
-          <MarkdownEditorSection
-            content={announcements}
-            draft={annDraft}
-            setDraft={setAnnDraft}
-            editing={editingAnn}
-            setEditing={setEditingAnn}
-            textareaRef={annTextareaRef}
-            contentRef={annRef}
-            saving={saving}
-            onSave={() => saveFile('ANNOUNCEMENT.md', annDraft)}
-            placeholder={t('teamProfile.annPlaceholder')}
-            emptyText={t('teamProfile.noAnnouncements')}
-            loading={contentLoading}
-          />
-        )}
-
-        {/* Norms Tab */}
-        {tab === 'norms' && (
-          <MarkdownEditorSection
-            content={norms}
-            draft={normsDraft}
-            setDraft={setNormsDraft}
-            editing={editingNorms}
-            setEditing={setEditingNorms}
-            textareaRef={normsTextareaRef}
-            contentRef={normsRef}
-            saving={saving}
-            onSave={() => saveFile('NORMS.md', normsDraft)}
-            placeholder={t('teamProfile.normsPlaceholder')}
-            emptyText={t('teamProfile.noNorms')}
-            loading={contentLoading}
-          />
-        )}
-
-        {/* Settings Tab */}
-        {tab === 'settings' && (
-          <div className="space-y-5">
-            <div className="p-4 bg-surface-secondary rounded-xl border border-border-default space-y-4">
-              <div>
-                <div className="text-xs text-fg-tertiary mb-1">{t('team:modals.createTeam.teamName')}</div>
-                {editName ? (
-                  <div className="flex gap-2 items-center">
-                    <input ref={nameRef} value={nameDraft} onChange={e => setNameDraft(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleRename()}
-                      className="flex-1 bg-surface-elevated border border-border-default rounded-lg px-3 py-1.5 text-sm text-fg-primary focus:outline-none focus:border-brand-500" autoFocus />
-                    <button onClick={handleRename} className="px-3 py-1.5 text-xs bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand">{t('common:save')}</button>
-                    <button onClick={() => setEditName(false)} className="px-3 py-1.5 text-xs bg-surface-elevated hover:bg-surface-overlay rounded-lg text-fg-secondary">{t('common:cancel')}</button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm">{team.name}</span>
-                    <button onClick={() => { setNameDraft(team.name); setEditName(true); }} className="text-xs text-fg-tertiary hover:text-fg-secondary">{t('common:edit')}</button>
-                  </div>
-                )}
+            {/* W25：公告 / 规范 = 概览内的子 tab（设置项下方、删除项上方） */}
+            <div className="space-y-3">
+              <div className="flex gap-1" role="tablist">
+                {(['announcements', 'norms'] as const).map(k => (
+                  <button
+                    key={k}
+                    role="tab"
+                    aria-selected={subTab === k}
+                    onClick={() => setSubTab(k)}
+                    data-testid={`team-subtab-${k}`}
+                    className={`px-3 py-1.5 text-xs rounded-lg transition-colors ${subTab === k ? 'bg-brand-500/15 text-brand-500 font-medium' : 'text-fg-tertiary hover:text-fg-secondary'}`}
+                  >
+                    {t(k === 'announcements' ? 'teamProfile.announcements' : 'teamProfile.norms')}
+                  </button>
+                ))}
               </div>
-              <div>
-                <div className="text-xs text-fg-tertiary mb-1">{t('work:project.description')}</div>
-                {editDesc ? (
-                  <div className="space-y-2">
-                    <textarea value={descDraft} onChange={e => setDescDraft(e.target.value)}
-                      className="w-full bg-surface-elevated border border-border-default rounded-lg px-3 py-1.5 text-sm text-fg-primary resize-y focus:outline-none focus:border-brand-500" rows={3} autoFocus />
-                    <div className="flex gap-2">
-                      <button onClick={handleUpdateDesc} className="px-3 py-1.5 text-xs bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand">{t('common:save')}</button>
-                      <button onClick={() => setEditDesc(false)} className="px-3 py-1.5 text-xs bg-surface-elevated hover:bg-surface-overlay rounded-lg text-fg-secondary">{t('common:cancel')}</button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-fg-secondary">{team.description || t('work:task.noDescription')}</span>
-                    <button onClick={() => { setDescDraft(team.description ?? ''); setEditDesc(true); }} className="text-xs text-fg-tertiary hover:text-fg-secondary">{t('common:edit')}</button>
-                  </div>
-                )}
-              </div>
+              {subTab === 'announcements' ? (
+                <MarkdownEditorSection
+                  content={announcements}
+                  draft={annDraft}
+                  setDraft={setAnnDraft}
+                  editing={editingAnn}
+                  setEditing={setEditingAnn}
+                  textareaRef={annTextareaRef}
+                  contentRef={annRef}
+                  saving={saving}
+                  onSave={() => saveFile('ANNOUNCEMENT.md', annDraft)}
+                  placeholder={t('teamProfile.annPlaceholder')}
+                  emptyText={t('teamProfile.noAnnouncements')}
+                  loading={contentLoading}
+                />
+              ) : (
+                <MarkdownEditorSection
+                  content={norms}
+                  draft={normsDraft}
+                  setDraft={setNormsDraft}
+                  editing={editingNorms}
+                  setEditing={setEditingNorms}
+                  textareaRef={normsTextareaRef}
+                  contentRef={normsRef}
+                  saving={saving}
+                  onSave={() => saveFile('NORMS.md', normsDraft)}
+                  placeholder={t('teamProfile.normsPlaceholder')}
+                  emptyText={t('teamProfile.noNorms')}
+                  loading={contentLoading}
+                />
+              )}
             </div>
-
             <DangerZone teamId={teamId} teamName={team.name} onDeleted={onBack} />
           </div>
         )}
@@ -505,7 +440,9 @@ function MarkdownEditorSection({
           onKeyDown={e => {
             if (e.key === 'Escape') { e.preventDefault(); setDraft(content); setEditing(false); }
           }}
-          className="flex-1 w-full bg-transparent border border-brand-500/30 rounded-lg text-sm text-fg-primary focus:border-brand-500 outline-none resize-none px-3 py-2 font-mono"
+          /* W26：编辑框至少半屏（Owner 2026-12-07）。此前 flex-1 在概览的流式布局里
+             没有高度来源，会塔成几行；min-h 直接给一个不依赖父高度的下限。 */
+          className="flex-1 w-full min-h-[50vh] bg-transparent border border-brand-500/30 rounded-lg text-sm text-fg-primary focus:border-brand-500 outline-none resize-y px-3 py-2 font-mono"
           placeholder={placeholder}
         />
         {saving && <div className="text-xs text-fg-tertiary mt-1 shrink-0">{t('common:saving')}</div>}

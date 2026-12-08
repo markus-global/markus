@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type FocusEvent as ReactFocusEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { setDocScrollBlocked } from '../lib/mobileDocScroll.ts';
+import { L1_PANEL } from '../lib/l1Panel.ts';
 import { setMobileNavDepth } from '../lib/mobileNavDepth.ts';
+import { startVisibilityInterval } from '../lib/visibilityPoll.ts';
 import type { TFunction } from 'i18next';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
@@ -30,6 +32,7 @@ import { isVirtualScrollAdjustSuppressed } from '../components/execution-utils.t
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { ChatChipPill } from '../components/ChatChipPill.tsx';
 import { ChatChipText } from '../components/ChatChipText.tsx';
+import { ScrollToBottomAffordance } from '../components/ScrollToBottomAffordance.tsx';
 import { parseNavChips, normalizeChip, isChipKind, type ChatChip } from '../lib/chatChips.ts';
 import { removeMentionTrigger } from '../lib/chatMention.ts';
 import {
@@ -83,12 +86,13 @@ import {
   reconcileOpenSessions,
 } from '../lib/sessionStreamStateFeed.ts';
 import { navigationOwnsSessionChoice, type NavigationFocus } from '../lib/navigationFocus.ts';
+// W10(MB-2)：虚拟键盘几何兜底（visualViewport 存在时才生效，桌面 no-op）。
+import { attachKeyboardInsetGuard } from '../lib/keyboardInset.ts';
 import type { WindowBounds } from '../lib/ConversationBufferManager.ts';
 import { navBus } from '../navBus.ts';
-import { PAGE, resolvePageId, hashPath } from '../routes.ts';
+import { PAGE, resolvePageId, hashPath, parseTeamHash, buildTeamChatHash } from '../routes.ts';
 import { renderMentionText } from '../components/CommentInput.tsx';
 import { ChatTeamSidebar } from '../components/ChatTeamSidebar.tsx';
-import { TeamDetailPanel } from '../components/TeamDetailPanel.tsx';
 import { RightPanel } from '../components/RightPanel.tsx';
 import { GroupMemberPanel, type PanelCandidate } from './teamPanels.tsx';
 import { ChatHistorySearch } from '../components/ChatHistorySearch.tsx';
@@ -102,12 +106,12 @@ import {
 import { useLayout } from '../contexts/LayoutContext.tsx';
 import {
   CHAT_MIN_W,
-  PANEL_MIN_W,
+  panelMinWidthFor,
   rightPanelMaxWidth,
-  railsActionOnPanelTransition,
 } from '../lib/rightPanelLayout.ts';
 import { AgentProfile, LEGACY_TAB_SECTION, type ProfileTab, type OverviewSectionId } from './AgentProfile.tsx';
-import { resolveMobileChatBackHash, teamChannelKey } from '../lib/mobileTeamNav.ts';
+import { teamChannelKey } from '../lib/mobileTeamNav.ts';
+import { resolveConvUrlSync } from '../lib/teamUrlSync.ts';
 import { agentStatusPresentation, resolveAgentStatus } from '../lib/agentOverview.ts';
 import { TeamProfile, type TeamTab } from './TeamProfile.tsx';
 import {
@@ -117,7 +121,7 @@ import { useResizablePanel } from '../hooks/useResizablePanel.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useUnreadCounts, useAgentUnread } from '../hooks/useUnreadCounts.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
-import { useConversationBuffers, makeConvKey, isSessionScopedConvKey, NEW_CHAT_PLACEHOLDER_ID } from '../hooks/useConversationBuffers.ts';
+import { useConversationBuffers, makeConvKey, parseConvKey, isSessionScopedConvKey, NEW_CHAT_PLACEHOLDER_ID } from '../hooks/useConversationBuffers.ts';
 import { useChatStream, type ChatStreamVolatileState } from '../hooks/useChatStream.ts';
 // (chatStore 的客户端 agent-busy 近似已整体删除 —— 见 lib/sessionStreamState.ts)
 import { Avatar, AvatarUpload } from '../components/Avatar.tsx';
@@ -136,7 +140,6 @@ import {
   formatSmartTime, getDateKey, formatDateLabel, throttle,
   resolveTeamChatShortcut, cycleSessionTabId,
   composerMaxHeightPx, composerStacked, composerToolbarAlign,
-  resolveMobileTeamLayerState,
   resumeRecoveryTarget,
 } from './ChatHelpers.ts';
 import { timeAgo, formatExactTime } from '../lib/timeAgo.ts';
@@ -214,15 +217,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // Mobile: URL hash is the single source of truth for 3-layer navigation
   // L1 (roster): #team — sidebar list
   // L2 (team detail): #team/t/<teamId> — team agent list + channel
-  // L3 (chat): #team/d — agent/channel chat
+  // L3 (chat): #team/d/<convKey> — agent/channel chat. W6 (LN-27): the
+  // conversation id is IN the URL, and routes.ts parseTeamHash is the ONE
+  // parser (it replaces the inline startsWith/regex matches that lived here).
   const hash = useSyncExternalStore(_subHash, _getHash);
-  const mobileShowChat = isMobile && (hash.startsWith(`#${PAGE.TEAM}/`) || hash.startsWith('#chat/'));
-  const mobileTeamHash = isMobile && hash.match(/^#team\/t\/(.+)$/);
+  const teamRoute = parseTeamHash(hash);
   const mobileLayer: 'roster' | 'team' | 'chat' = !isMobile ? 'roster'
-    : mobileTeamHash ? 'team'
-    : mobileShowChat ? 'chat'
+    : teamRoute.layer === 'team' ? 'team'
+    : teamRoute.layer === 'chat' ? 'chat'
     : 'roster';
-  const mobileTeamId = mobileTeamHash ? mobileTeamHash[1] : null;
+  const mobileTeamId = isMobile && teamRoute.layer === 'team' ? teamRoute.teamId ?? null : null;
 
   // Only the chat layer needs a fixed-height inner scroller (its list is
   // virtualized). L1 roster / L2 team flow into the document, so the mobile
@@ -239,17 +243,19 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     return () => setMobileNavDepth(PAGE.TEAM, 0);
   }, [isMobile, mobileLayer]);
 
+  // W6: entering the chat layer is an INTENT, not a direct hash write — the
+  // single URL-sync seam below turns it into `#team/d/<convKey>` (ONE history
+  // entry) once the target conversation is committed. A counter (not a boolean)
+  // so re-entering the SAME conversation still triggers the seam.
+  const [mobileChatIntent, setMobileChatIntent] = useState(0);
+
   const enterMobileDetail = useCallback(() => {
-    // Back from L3 is derived from the conversation's own team (see
-    // resolveMobileChatBackHash) rather than snapshotted from wherever the user
-    // came from — that snapshot is what sent Back to Notifications/Home and
-    // made the Team tab loop back into the same agent.
-    window.location.hash = `${PAGE.TEAM}/d`;
+    // Back from L3 is no longer derived from the conversation's team (that rule
+    // died with the L2 page, W32/W34) — it is always L1. See mobileChatBackHash.
+    setMobileChatIntent(c => c + 1);
   }, []);
 
-  const enterMobileTeam = useCallback((teamId: string) => {
-    window.location.hash = `${PAGE.TEAM}/t/${teamId}`;
-  }, []);
+  // W32：进 L2 团队页的入口函数已随该页面一并删除（Owner 2026-12-07）。
 
   // Profile tab: still uses pushState for back navigation
   useEffect(() => {
@@ -267,18 +273,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   mainTabRef.current = mainTab;
 
   // Resizable chat left sidebar
-  const chatSidebar = useResizablePanel({
-    side: 'left',
-    defaultWidth: 280,
-    minWidth: 220,
-    maxWidth: 400,
-    storageKey: 'markus_chat_sidebar',
-  });
+  const chatSidebar = useResizablePanel(L1_PANEL);
 
-  // Collapsed L1 + L2 together. Always starts EXPANDED (Owner 2026-11-27):
-  // entering the page must never land on a hidden list, so this is a transient
-  // per-visit choice — deliberately not persisted.
-  const [sidebarsCollapsed, setSidebarsCollapsed] = useState(false);
+  // W1: L1+L2 collapse has ONE owner — LayoutContext (rails two-layer:
+  // userIntent × spacePressure), consumed as `layoutLeftCollapsed` below.
+  // The old local `sidebarsCollapsed` mirror let the panel-transition effect
+  // and Cmd+B fight over two copies of the same boolean (LN-4/LN-12).
 
   // Unified layout coordination (Cmd+B collapse, Cmd+L right panel, host registration)
   const layout = useLayout();
@@ -309,22 +309,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   );
   const [panelWidthPref, setPanelWidthPref] = useState<number | 'auto'>('auto');
 
-  // Drive L1+L2 collapse from the unified command (Cmd+B). React only to *changes*
-  // after mount — never apply the initial L0-persisted leftCollapsed value, so a
-  // hard refresh keeps L1 at its own default/persisted preference (open by default).
-  const prevLayoutLeftCollapsed = useRef(layoutLeftCollapsed);
-  useEffect(() => {
-    if (prevLayoutLeftCollapsed.current === layoutLeftCollapsed) return;
-    prevLayoutLeftCollapsed.current = layoutLeftCollapsed;
-    setSidebarsCollapsed(layoutLeftCollapsed);
-  }, [layoutLeftCollapsed]);
-
   const keyboardPane = layout?.keyboardPane ?? 'content';
-  /**
-   * L2 can be entered via L from L1 when a team context exists.
-   * Independent of Cmd+B collapse — focus may stay on L1/L2 while rails are hidden.
-   */
-  const l2AvailableRef = useRef(false);
   const prevKeyboardPaneRef = useRef(keyboardPane);
 
   // Only auto-expand sidebars when *entering* L1/L2 (e.g. L from L0) — never fight Cmd+B.
@@ -332,20 +317,17 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     if (previewMode || isMobile || !isActive) return;
     const prev = prevKeyboardPaneRef.current;
     prevKeyboardPaneRef.current = keyboardPane;
-    const entered = (keyboardPane === 'l1' || keyboardPane === 'l2') && prev !== keyboardPane;
+    const entered = keyboardPane === 'l1' && prev !== keyboardPane;
     if (!entered) return;
-    if (sidebarsCollapsed) {
-      setSidebarsCollapsed(false);
-      layout?.setLeftCollapsed(false);
-    }
-  }, [keyboardPane, previewMode, isMobile, isActive, sidebarsCollapsed, layout]);
+    if (layoutLeftCollapsed) layout?.setLeftCollapsed(false);
+  }, [keyboardPane, previewMode, isMobile, isActive, layoutLeftCollapsed, layout]);
 
-  // Content → L2 (if open) or L1 via H. Further left moves are handled in L2/L1 components.
+  // Content → L1 via H. Further left moves are handled inside the L1 roster.
   useEffect(() => {
     if (previewMode || isMobile || !isActive) return;
     const onKey = (e: KeyboardEvent) => {
       const pane = layout?.keyboardPane ?? 'content';
-      if (pane === 'l0' || pane === 'l1' || pane === 'l2') return;
+      if (pane === 'l0' || pane === 'l1') return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLElement) {
         const tag = e.target.tagName;
@@ -355,15 +337,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       const bare = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (bare !== 'h' && bare !== 'ArrowLeft') return;
       e.preventDefault();
-      if (sidebarsCollapsed) {
-        setSidebarsCollapsed(false);
-        layout?.setLeftCollapsed(false);
-      }
-      layout?.setKeyboardPane(l2AvailableRef.current ? 'l2' : 'l1');
+      if (layoutLeftCollapsed) layout?.setLeftCollapsed(false);
+      layout?.setKeyboardPane('l1');
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [previewMode, isMobile, isActive, layout, sidebarsCollapsed]);
+  }, [previewMode, isMobile, isActive, layout, layoutLeftCollapsed]);
 
   // Register this page as a right-panel host while it is the active desktop page.
   useEffect(() => {
@@ -456,7 +435,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const applyNavChatChips = useCallback((raw: string | null | undefined) => {
     if (!raw) return;
     let seq = 0;
-    const chips = parseNavChips(raw, () => `ctx_${Date.now()}_${++seq}`);
+    const chips = parseNavChips(raw, () => `ctx_${Date.now()}_${++seq}`, t('chatChip.defaultLabel'));
     if (chips.length === 0) return;
     const current = draftRef.current;
     const res = appendChips({ text: current.text, chips: current.chips }, chips);
@@ -466,7 +445,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       const el = textareaRef.current;
       if (el) { el.focus(); el.setSelectionRange(res.caret, res.caret); }
     });
-  }, []);
+  }, [t]);
 
   /**
    * 「发送到对话」的落地握手。
@@ -481,61 +460,27 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    */
   const pendingSendToRef = useRef<{ agentId: string; sessionId: string; chips: string | null } | null>(null);
 
-  // L2: Team detail panel (hidden by default, toggled via header button)
-  const [showTeamDetailPanel, setShowTeamDetailPanel] = useState<boolean>(() => {
-    if (previewMode) return true;
-    try { return localStorage.getItem('markus_team_panel_visible') === 'true'; } catch { return false; }
-  });
-  const teamDetailPanel = useResizablePanel({
-    side: 'left',
-    defaultWidth: 260,
-    minWidth: 200,
-    maxWidth: 400,
-    storageKey: 'markus_team_detail_panel',
-  });
-
-  // Track whether there's enough space for inline L2 (chat area >= 400px)
+  // L2 team panel 已移除（Owner 2026-12-07）：团队成员在 L1 内联展开，点击 L1
+  // 团队行会同时展开/收起成员并切到该团队的群聊，不再需要第二列侧栏。
   const teamContainerRef = useRef<HTMLDivElement>(null);
-  const [l2SpaceTight, setL2SpaceTight] = useState(false);
-  const [l2Floating, setL2Floating] = useState(false);
 
-  const toggleTeamDetailPanel = useCallback(() => {
-    if (l2SpaceTight) {
-      setL2Floating(prev => !prev);
-    } else {
-      setShowTeamDetailPanel(prev => {
-        const next = !prev;
-        try { localStorage.setItem('markus_team_panel_visible', String(next)); } catch { /* */ }
-        return next;
-      });
-    }
-  }, [l2SpaceTight]);
-
+  // Live width of the team container drives the chat / right-panel split.
   useEffect(() => {
     if (isMobile) return;
     const el = teamContainerRef.current;
     if (!el) return;
     const ro = new ResizeObserver(([entry]) => {
       if (!entry) return;
-      const containerW = entry.contentRect.width;
-      setContainerWidth(containerW);
-      if (!previewMode) {
-        const chatAreaIfL2 = containerW - chatSidebar.width - teamDetailPanel.width;
-        setL2SpaceTight(chatAreaIfL2 < 400);
-      }
+      setContainerWidth(entry.contentRect.width);
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [isMobile, previewMode, chatSidebar.width, teamDetailPanel.width]);
+  }, [isMobile]);
 
-  // Space consumed by the L1/L2 sidebars that share the flex row with the chat
-  // column + right panel. A collapsed L1 is fully hidden (0px) and a floating L2
-  // is overlaid (0px in flow), so neither eats into the available width. The
-  // extra buffer covers the sidebars' own resize-handle children (~6px each).
-  const l2InlineOpen = showTeamDetailPanel && !l2SpaceTight && !l2Floating;
-  const leftRailWidth = sidebarsCollapsed
-    ? 0
-    : chatSidebar.width + RESIZE_HANDLE_W + (l2InlineOpen ? teamDetailPanel.width + RESIZE_HANDLE_W : 0);
+  // Space consumed by the L1 sidebar that shares the flex row with the chat
+  // column + right panel. A collapsed L1 is fully hidden (0px); the buffer
+  // covers the sidebar's own resize-handle child (~6px).
+  const leftRailWidth = layoutLeftCollapsed ? 0 : chatSidebar.width + RESIZE_HANDLE_W;
   // Width shared by the chat column and the right panel (everything except the
   // left rails). A small buffer keeps us on the safe side of rounding so the
   // flex row never overflows.
@@ -557,41 +502,17 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     ? maxRightPanelWidth
     : Math.max(0, Math.min(panelWidthPref, maxRightPanelWidth));
 
-  // Right-panel open/close transitions drive the L1/L2 rails:
-  //   open  → collapse them (the panel needs the space) and re-center to auto.
-  //   close → restore them, otherwise the freed space is left as an over-wide
-  //           chat column (Owner 2026-11-27). L2 comes back with them because
-  //           only `sidebarsCollapsed` was toggled, never `showTeamDetailPanel`.
-  // Only *transitions* act, and a rail set the user had already collapsed before
-  // opening the panel is left collapsed — a manual Cmd+B is never undone behind
-  // the user's back (see railsActionOnPanelTransition).
+  // W1: the rails' collapse/restore on panel open/close is owned by LayoutContext
+  // now (two-layer state + transition-edge emission). What stays HERE is the
+  // page-local concern: opening the panel re-centers a user-pinned pixel width
+  // back to the auto 40/60 split (Owner 2026-11-27).
   const rightPanelWasOpen = useRef(false);
-  const sidebarsCollapsedRef = useRef(sidebarsCollapsed);
-  sidebarsCollapsedRef.current = sidebarsCollapsed;
-  /** Rail collapse state captured when the panel took the space, or null. */
-  const railsCollapsedBeforePanel = useRef<boolean | null>(null);
-  const setLayoutLeftCollapsed = layout?.setLeftCollapsed;
   useEffect(() => {
     const open = (layout?.rightPanel ?? null) !== null;
     const wasOpen = rightPanelWasOpen.current;
     rightPanelWasOpen.current = open;
-    const action = railsActionOnPanelTransition(wasOpen, open, railsCollapsedBeforePanel.current);
-    if (action === 'collapse') {
-      railsCollapsedBeforePanel.current = sidebarsCollapsedRef.current;
-      setSidebarsCollapsed(true);
-      setPanelWidthPref('auto');
-      return;
-    }
-    if (action === 'restore') {
-      railsCollapsedBeforePanel.current = null;
-      setSidebarsCollapsed(false);
-      setLayoutLeftCollapsed?.(false);
-      return;
-    }
-    // Panel closed while the rails were already collapsed (or no transition):
-    // drop the capture so a later open captures a fresh state.
-    if (wasOpen && !open) railsCollapsedBeforePanel.current = null;
-  }, [layout?.rightPanel, setLayoutLeftCollapsed]);
+    if (open && !wasOpen) setPanelWidthPref('auto');
+  }, [layout?.rightPanel]);
 
   // Custom resize handle for the right panel: seeds the drag from the currently
   // rendered width (so there's no jump), then pins a user-chosen pixel width.
@@ -599,41 +520,45 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   effectiveRightPanelWidthRef.current = effectiveRightPanelWidth;
   const maxRightPanelWidthRef = useRef(maxRightPanelWidth);
   maxRightPanelWidthRef.current = maxRightPanelWidth;
-  const onRightPanelResizeStart = useCallback((e: React.MouseEvent) => {
+  // W23：恢复「按住分割线拖动、松开定稿」的交互（Owner 2026-12-07）。
+  // 用 Pointer Events + setPointerCapture：拖到窗外、拖过快都不丢事件；
+  // 拖动期间用 rAF 限流写入宽度（每帧最多一次），不在每个 pointermove 都整页重渲染。
+  const onRightPanelResizeStart = useCallback((e: React.PointerEvent) => {
     e.preventDefault();
+    const handle = e.currentTarget as HTMLElement;
+    const panelEl = handle.nextElementSibling as HTMLElement | null;
     const startX = e.clientX;
     // Seed from the width actually on screen: in auto mode the panel width is
     // owned by CSS, so the stored pref is not a pixel width at all.
-    const onScreen = (e.currentTarget as HTMLElement).nextElementSibling?.getBoundingClientRect().width ?? 0;
-    const startW = onScreen > 0 ? onScreen : effectiveRightPanelWidthRef.current;
-    const onMove = (ev: MouseEvent) => {
-      const next = startW + (startX - ev.clientX); // drag left → wider panel
-      const max = maxRightPanelWidthRef.current;
-      const min = Math.min(PANEL_MIN_W, max); // never below the soft min unless space is tighter
-      setPanelWidthPref(Math.max(min, Math.min(max, next)));
+    const startW = panelEl?.getBoundingClientRect().width ?? effectiveRightPanelWidthRef.current;
+    const max = maxRightPanelWidthRef.current;
+    const min = panelMinWidthFor(max); // LN-19: the SAME formula as the panel's CSS min-width
+    let latest = startW;
+    let frame = 0;
+    try { handle.setPointerCapture(e.pointerId); } catch { /* 旧内核不支持：document 监听仍生效 */ }
+    const flush = () => {
+      frame = 0;
+      setPanelWidthPref(latest);
+    };
+    const onMove = (ev: PointerEvent) => {
+      latest = Math.max(min, Math.min(max, startW + (startX - ev.clientX))); // drag left → wider
+      if (!frame) frame = requestAnimationFrame(flush);
     };
     const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
+      setPanelWidthPref(latest); // 松开即定稿
     };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
   }, []);
-
-  useEffect(() => {
-    if (!l2Floating) return;
-    const close = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      if (target.closest('[data-l2-floating]')) return;
-      setL2Floating(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [l2Floating]);
 
   // Avatar popover in chat messages
   const [avatarPopover, setAvatarPopover] = useState<{ agentId: string; top: number; left: number } | null>(null);
@@ -719,16 +644,26 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const agentNames = useMemo(() => agents.map(a => a.name), [agents]);
 
   // Mode & target
+  // W6: the URL is the single source of truth for WHICH conversation is
+  // selected — cold-mount initializers read it FIRST (deep link / refresh /
+  // browser Back land on the right conversation). The old
+  // `markus_chat_mode/agent/channel` localStorage mirrors are gone: after W6
+  // the address bar always carries the conversation (lib/teamUrlSync.ts).
+  const urlConvInit = useMemo(() => {
+    if (previewMode) return null;
+    const conv = parseTeamHash(window.location.hash).convKey;
+    return conv ? parseConvKey(conv) : null;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [chatMode, setChatMode] = useState<ChatMode>(
-    () => previewData?.chatMode ?? (initialAgentId ? 'direct' : ((localStorage.getItem('markus_chat_mode') as ChatMode | null) ?? 'direct'))
+    () => previewData?.chatMode ?? urlConvInit?.mode ?? 'direct'
   );
   const [selectedAgent, setSelectedAgent] = useState(
-    () => initialAgentId ?? localStorage.getItem('markus_chat_agent') ?? ''
+    () => urlConvInit?.agent || initialAgentId || ''
   );
   const [activeChannel, setActiveChannel] = useState(
-    () => previewData?.activeChannel ?? localStorage.getItem('markus_chat_channel') ?? '#general'
+    () => previewData?.activeChannel ?? (urlConvInit?.channel || '#general')
   );
-  const [activeDmUserId, setActiveDmUserId] = useState<string>('');
+  const [activeDmUserId, setActiveDmUserId] = useState<string>(() => urlConvInit?.dmUserId ?? '');
 
   // ── Deduplication: track server message IDs we already inserted via HTTP ─────
   const MAX_RECENT_MSG_IDS = 500;
@@ -756,10 +691,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const {
     manager: bufMgr,
-    messages, setMessages,
+    messages,
     sending, setSending,
     activities, setActivities,
     activeSessionBuffer, actBuffers, sessionTabsBuffer, readConvMsgs, readSessionMsgs, writeConvMsgs,
+    resetDisplay, setDisplayFromBuffer,
     setActiveSession,
     currentConvKeyRef,
     updateConvMsgs, updateConvMsgsRaf, appendConvActivity,
@@ -819,19 +755,22 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
     function startTypewriter() {
       let charIdx = 0;
-      setMessages(prev => prev.map((m, i) => i === prev.length - 1 ? { ...m, text: '' } : m));
+      // 打字机进度写进 buffer（唯一事实源），不再只改 React state ——
+      // 否则 buffer 里是全文、屏幕上是半截，一次重渲染/切会话就跳回。
+      const twKey = () => currentConvKeyRef.current;
+      updateConvMsgs(twKey(), prev => prev.map((m, i) => i === prev.length - 1 ? { ...m, text: '' } : m), { view: true });
       setStreamingVisual(true);
       const interval = setInterval(() => {
         charIdx += 1 + Math.floor(Math.random() * 2);
         if (charIdx >= fullText.length) {
           clearInterval(interval);
-          setMessages(prev => prev.map((m, i) => i === prev.length - 1 ? { ...m, text: fullText } : m));
+          updateConvMsgs(twKey(), prev => prev.map((m, i) => i === prev.length - 1 ? { ...m, text: fullText } : m), { view: true });
           const t = setTimeout(() => setStreamingVisual(false), 800);
           timers.push(t);
           const restart = setTimeout(startTypewriter, 6000);
           timers.push(restart);
         } else {
-          setMessages(prev => prev.map((m, i) => i === prev.length - 1 ? { ...m, text: fullText.slice(0, charIdx) } : m));
+          updateConvMsgs(twKey(), prev => prev.map((m, i) => i === prev.length - 1 ? { ...m, text: fullText.slice(0, charIdx) } : m), { view: true });
         }
       }, 30);
       timers.push(interval as any);
@@ -870,6 +809,18 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const [imagePreviewSrc, setImagePreviewSrc] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // W10(MB-2)：虚拟键盘几何兜底——聚焦期间监听 visualViewport resize，把 composer
+  // 滚回可视区（旧 iOS Safari dvh 不随键盘收缩时不被盖住）；blur/unmount detach。
+  const kbInsetCleanupRef = useRef<(() => void) | null>(null);
+  const handleComposerFocus = (e: ReactFocusEvent<HTMLTextAreaElement>) => {
+    kbInsetCleanupRef.current?.();
+    kbInsetCleanupRef.current = attachKeyboardInsetGuard(e.currentTarget);
+  };
+  const handleComposerBlur = () => {
+    kbInsetCleanupRef.current?.();
+    kbInsetCleanupRef.current = null;
+  };
+  useEffect(() => () => { kbInsetCleanupRef.current?.(); }, []);
   /**
    * The composer's model label.
    *   - non-null → the agent's OWN bound model (per-agent default)
@@ -1190,6 +1141,67 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     [chatMode, selectedAgent, activeChannel, activeDmUserId],
   );
 
+  // ── W6: URL ↔ conversation-state single seam (LN-10/LN-27) ────────────────
+  // The URL is the single source of truth for WHICH conversation is selected;
+  // chatMode/selectedAgent/activeChannel/activeDmUserId remain the render-time
+  // mirror the whole page consumes. Exactly two effects bridge the directions
+  // and the decision table lives in lib/teamUrlSync.ts (pure, unit-tested).
+  // Session tabs WITHIN a conversation stay out of the URL — conversation-level
+  // Back is the W6 contract.
+  const activeConvKeyRef = useRef(activeConvKey);
+  activeConvKeyRef.current = activeConvKey;
+  /** Set by direction 1 when it applies a URL conv to state — direction 2 then
+   *  writes with replaceState so Back / catch-up never adds a duplicate entry.
+   *  Consumed by EVERY direction-2 run. */
+  const appliedFromUrlRef = useRef(false);
+
+  // Direction 1 — URL → state: Back/Forward, deep links, App sub-hash restore.
+  // Deps are [hash] ONLY: activeConvKey is read through the render-time mirror,
+  // so a user-driven state change never re-applies the stale URL conv.
+  useEffect(() => {
+    if (previewMode) return;
+    const route = parseTeamHash(hash);
+    if (!route.pageIsTeam || route.layer !== 'chat' || !route.convKey) return;
+    if (route.convKey === activeConvKeyRef.current) return;
+    const parts = parseConvKey(route.convKey);
+    appliedFromUrlRef.current = true;
+    setChatMode(parts.mode);
+    // Channel/dm keys carry NO agent — keep the previously selected agent (the
+    // regular click paths do the same); blanking it would let the secretary
+    // auto-select fallback stomp the applied conversation (real-machine probe).
+    if (parts.agent) setSelectedAgent(parts.agent);
+    setActiveChannel(parts.channel || '#general');
+    setActiveDmUserId(parts.dmUserId);
+    setMainTab('chat');
+  }, [hash, previewMode]);
+
+  // Direction 2 — state → URL: the single writer. pushState is silent (no
+  // native hashchange) — dispatch it manually so the hash stores (_subHash
+  // above, usePageActive, App.onHash) update in the same batch. Same pattern
+  // as App.navigate.
+  useEffect(() => {
+    if (previewMode) return;
+    const route = parseTeamHash(window.location.hash);
+    const urlConvKey = route.pageIsTeam && route.layer === 'chat' ? route.convKey ?? null : null;
+    const intent = mobileChatIntent > 0;
+    const action = resolveConvUrlSync({
+      pageIsTeam: route.pageIsTeam,
+      // Desktop always renders the chat area — the three-layer machine is a
+      // mobile-only concept, so desktop routes as 'chat'.
+      mobileLayer: isMobile ? mobileLayer : 'chat',
+      urlConvKey,
+      stateConvKey: activeConvKey,
+      appliedFromUrl: appliedFromUrlRef.current,
+      userIntent: intent,
+    });
+    appliedFromUrlRef.current = false;
+    if (action === 'skip') return;
+    if (action === 'push') history.pushState(null, '', buildTeamChatHash(activeConvKey));
+    else history.replaceState(null, '', buildTeamChatHash(activeConvKey));
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    if (intent) setMobileChatIntent(0); // consume
+  }, [activeConvKey, hash, mobileChatIntent, isMobile, mobileLayer, previewMode]);
+
   // ── 本视图是否有权威在途流（“还在输出吗”的唯一判据）────────────────────────
   // 只认**确切 session id**：placeholder 是一个 id，不是通配符（否则一条「新会话」
   // 的流会把该 agent 的每个 tab 都点亮）。消息载荷上持久化的 `isStreaming` 是
@@ -1402,9 +1414,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   };
 
   // ── Persistence ─────────────────────────────────────────────────────────────
-  useEffect(() => { localStorage.setItem('markus_chat_mode', chatMode); }, [chatMode]);
-  useEffect(() => { localStorage.setItem('markus_chat_agent', selectedAgent); }, [selectedAgent]);
-  useEffect(() => { localStorage.setItem('markus_chat_channel', activeChannel); }, [activeChannel]);
+  // W6: the conversation-selection persistence trio (markus_chat_mode/agent/
+  // channel) is GONE — the URL is the single source of truth and the address
+  // bar survives reload; a second localStorage mirror could only drift.
 
   // Keep the composer model reflecting the selected agent. When we switch agents,
   // fetch that agent's per-agent default model so the input shows it right away
@@ -1551,12 +1563,24 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    * rather than merely survivable; the L2 block still renders a fallback frame
    * for the single frame before this effect runs.
    */
+  // W32：`#team/t/<id>`（旧 L2 链接 / 历史回退）不再渲染团队页，直接重定向到该团队
+  // 的群聊；teams 尚未加载完时先等一帧，不要把有效 id 当成 missing 抹掉。
   useEffect(() => {
     if (!isMobile) return;
     if (mobileLayer !== 'team' || !mobileTeamId) return;
-    if (resolveMobileTeamLayerState(mobileTeamId, teams.map(x => x.id), teamsLoaded) !== 'missing') return;
-    window.location.hash = PAGE.TEAM;
-  }, [isMobile, mobileLayer, mobileTeamId, teams, teamsLoaded]);
+    if (!teamsLoaded) return;
+    if (!teams.some(x => x.id === mobileTeamId)) {
+      window.location.hash = PAGE.TEAM;
+      return;
+    }
+    const teamGc = groupChats.find(gc => gc.type === 'team' && gc.teamId === mobileTeamId);
+    setChatMode('channel');
+    setActiveChannel(teamGc?.channelKey ?? `group:${mobileTeamId}`);
+    setMainTab('chat');
+    setShowMemberPanel(false);
+    enterMobileDetail();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isMobile, mobileLayer, mobileTeamId, teams, teamsLoaded, groupChats]);
 
   useEffect(() => {
     if (previewMode) return;
@@ -1579,7 +1603,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     setGroupChats(previewData.groupChats ?? []);
     if (previewData.channelMessages) {
       const ch = previewData.activeChannel ?? 'custom:general';
-      setMessages(previewData.channelMessages.filter(m => m.channel === ch).map(m => channelMsgToChat(m)));
+      const previewKey = makeConvKey('channel', '', ch, '');
+      writeConvMsgs(previewKey, previewData.channelMessages.filter(m => m.channel === ch).map(m => channelMsgToChat(m)), { conv: true });
     }
   }, [previewMode, previewData]);
 
@@ -1606,29 +1631,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       }
       if (agentId && ids.length > 0) void reconcileOpenSessions(agentId, ids);
     };
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const start = () => {
-      if (timer) return;
-      timer = setInterval(reconcile, 60_000);
-    };
-    const stop = () => {
-      if (timer) clearInterval(timer);
-      timer = null;
-    };
-    const onVisibility = () => {
-      if (document.hidden) stop();
-      else {
-        reconcile();
-        start();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    if (!document.hidden) start();
+    // W14/SM-5：hidden→停 / visible→先对账再续 的调度收口到 lib/visibilityPoll（单一实现），
+    // 花名册轮询消费同一函数，不再各自为政。
+    const stopPolling = startVisibilityInterval(reconcile, 60_000);
     reconcile();
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
+    return stopPolling;
     // selectedAgent / activeSessionId 是 reconcile 的**输入**：不列入依赖，
     // 恢复会话身份的那一帧兜底对账仍会拿旧闭包（空 agent / placeholder id）去问，
     // 等于修了输入却没修调用。
@@ -1639,8 +1646,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     if (!isActive) return;
     refreshAgents();
     refreshTeams();
-    const timer = setInterval(refreshAgents, 30_000);
-    const teamTimer = setInterval(refreshTeams, 60_000);
+    // W14/SM-5：花名册 30s / 团队 60s 与对账共用「可见才跑」调度——后台标签页
+    // 不再请求；恢复可见先刷新一次再续（旧实现两个裸 setInterval 只受 isActive 门控）。
+    const stopAgentsPoll = startVisibilityInterval(() => { void refreshAgents(); }, 30_000);
+    const stopTeamsPoll = startVisibilityInterval(() => { void refreshTeams(); }, 60_000);
     const unsub = wsClient.on('agent:update', (event) => {
       // Apply the broadcast status/activity immediately — the throttled full
       // refresh below would otherwise coalesce a quick working→idle transition
@@ -1691,7 +1700,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     });
     const onDataChanged = () => { refreshAgents(); refreshTeams(); refreshHumans(); };
     window.addEventListener('markus:data-changed', onDataChanged);
-    return () => { clearInterval(timer); clearInterval(teamTimer); unsub(); unsubTeamUpdate(); unsubTeamOnAgentRemoved(); unsubGroup(); unsubGroupUpdate(); unsubGroupDelete(); unsubTaskUpdate(); unsubApprovalResolved(); window.removeEventListener('markus:data-changed', onDataChanged); };
+    return () => { stopAgentsPoll(); stopTeamsPoll(); unsub(); unsubTeamUpdate(); unsubTeamOnAgentRemoved(); unsubGroup(); unsubGroupUpdate(); unsubGroupDelete(); unsubTaskUpdate(); unsubApprovalResolved(); window.removeEventListener('markus:data-changed', onDataChanged); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewMode, isActive, refreshHumans]);
 
@@ -1796,16 +1805,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         }
         if (detail.params?.selectTeam) {
           const teamId = detail.params.selectTeam;
-          if (isMobile) {
-            enterMobileTeam(teamId);
-          } else {
-            const teamGc = groupChatsRef.current.find(gc => gc.type === 'team' && gc.teamId === teamId);
-            setChatMode('channel');
-            setActiveChannel(teamGc?.channelKey ?? `group:${teamId}`);
-            setMainTab('chat');
-            setShowMemberPanel(false);
-            setShowTeamDetailPanel(true);
-          }
+          const teamGc = groupChatsRef.current.find(gc => gc.type === 'team' && gc.teamId === teamId);
+          setChatMode('channel');
+          setActiveChannel(teamGc?.channelKey ?? `group:${teamId}`);
+          setMainTab('chat');
+          setShowMemberPanel(false);
+          if (isMobile) enterMobileDetail();
         }
         if (detail.params?.openHire === 'true') {
           // handled by ChatTeamSidebar via nav events
@@ -1878,16 +1883,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const selectTeam = localStorage.getItem('markus_nav_selectTeam');
     if (selectTeam) {
       localStorage.removeItem('markus_nav_selectTeam');
-      if (isMobile) {
-        enterMobileTeam(selectTeam);
-      } else {
-        const teamGc = groupChatsRef.current.find(gc => gc.type === 'team' && gc.teamId === selectTeam);
-        setChatMode('channel');
-        setActiveChannel(teamGc?.channelKey ?? `group:${selectTeam}`);
-        setMainTab('chat');
-        setShowMemberPanel(false);
-        setShowTeamDetailPanel(true);
-      }
+      const teamGc = groupChatsRef.current.find(gc => gc.type === 'team' && gc.teamId === selectTeam);
+      setChatMode('channel');
+      setActiveChannel(teamGc?.channelKey ?? `group:${selectTeam}`);
+      setMainTab('chat');
+      setShowMemberPanel(false);
+      if (isMobile) enterMobileDetail();
     }
     window.addEventListener('markus:navigate', handleNav);
     return () => window.removeEventListener('markus:navigate', handleNav);
@@ -1904,7 +1905,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     setActiveChannel(teamGc?.channelKey ?? `group:${teamId}`);
     setMainTab('chat');
     setShowMemberPanel(false);
-    setShowTeamDetailPanel(true);
   }, [groupChats, teams]);
 
   // Auto-select secretary agent when no valid agent is selected.
@@ -1912,6 +1912,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   useEffect(() => {
     if (previewMode && previewData?.chatMode === 'channel') return;
     if (agents.length === 0) return;
+    // W6: channel/dm conv keys carry no agent — "no agent selected" IS the
+    // valid selection for them. The secretary fallback belongs to direct mode
+    // only; otherwise a channel deep link (selectedAgent '') gets stomped.
+    if (chatMode === 'channel' || chatMode === 'dm') return;
     if (selectedAgent && agents.some(a => a.id === selectedAgent)) return;
 
     // Post-removal navigation: go to team group chat instead of Secretary
@@ -1938,7 +1942,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       setSelectedAgent(agents[0]!.id);
       setMainTab('chat');
     }
-  }, [agents, selectedAgent]);
+  }, [agents, selectedAgent, chatMode]);
 
   // ── Sticky-bottom follow (intent-driven) ─────────────────────────────────
   // Contract: the system keeps the viewport glued to the newest output ONLY
@@ -1991,7 +1995,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    */
   const syncScrollAffordance = useCallback(() => {
     const el = chatScrollRef.current;
-    setShowScrollBtn(el ? shouldShowScrollAffordance(el) : false);
+    // 用户接管（不跟随）时，只要内容可滚动就必须给出恢复入口 —— 不看离底距离。
+    // 旧实现只按「半屏」判：上滑后又回到底部不足半屏时既没恢复跟随、按钮也不出现，
+    // 视口被锁死且没有任何回头路（Owner W42）。`following` 是这条规则的第二输入。
+    setShowScrollBtn(
+      el ? shouldShowScrollAffordance(el, { following: !userTakeoverRef.current }) : false,
+    );
   }, []);
 
   const gestureActive = useCallback(() => performance.now() < gestureUntilRef.current, []);
@@ -2672,7 +2681,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       // 的 `slice(-MAX_MESSAGES)` 保留最新、丢掉最旧，而深历史跳转的目标恰在最旧一端。
       const kept = trimJumpWindow(page.messages, messageId);
       if (kept.length > 0) {
-        writeConvMsgs(convKey, kept.map(dbMsgToChat));
+        writeConvMsgs(convKey, kept.map(dbMsgToChat), sid);
         writeWindowBounds(sid, {
           hasMore: page.hasMore,
           oldestCursor: kept[0] ? new Date(kept[0].createdAt).toISOString() : null,
@@ -2850,15 +2859,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     try {
       const result = await api.channels.getMessages(channel, 50);
       const msgs = result.messages.map(m => channelMsgToChat(m, authUser?.id));
-      writeConvMsgs(key, msgs);
+      writeConvMsgs(key, msgs, { conv: true });
       // 边界与内容同一个 key、同一个写者（channel/dm 没有会话概念 → buffer id 就是 convKey）。
       writeWindowBounds(key, {
         hasMore: result.hasMore,
         oldestCursor: result.messages[0] ? new Date(result.messages[0].createdAt).toISOString() : null,
       });
-      if (currentConvKeyRef.current === key) setMessages(msgs);
     } catch {
-      if (currentConvKeyRef.current === key) setMessages([]);
+      writeConvMsgs(key, [], { conv: true });
     } finally {
       if (!opts?.quiet && currentConvKeyRef.current === key) setLoadingChat(false);
     }
@@ -3114,14 +3122,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         // Write the AUTHORITATIVE buffer FIRST (synchronously), then the display.
         // Order matters: the pagination gate/cursor and any reader of this buffer
         // must see the page the moment this function reports it added, while a
-        // side-effectful `setMessages(updater)` would only run during render.
+        // 侧效应型的 updater 形式只会在 render 期间执行。
         const prev = readConvMsgs(convKey) ?? [];
         // 按 id 去重再拼接：缓冲可能已经含这一页（上次翻到更深处、这次又用新游标翻回来），
         // 重复行会在虚拟表里出现同 key 的两行、也会让 `has()` 之外的一切都偏移。
         const seen = new Set(newMsgs.map(m => m.id));
         let combined = [...newMsgs, ...prev.filter(m => !seen.has(m.id))];
         if (combined.length > 500) combined = combined.slice(-500);
-        writeConvMsgs(convKey, combined);
+        writeConvMsgs(convKey, combined, bufId);
         // 边界与内容**同时**前进（同一个 key、同一个写者）：这一页已经进了缓冲，
         // 游标才允许前移。反之（上面被丢弃的那一页）一律不动边界。
         writeWindowBounds(bufId, { hasMore: more, oldestCursor: oldestOf });
@@ -3130,7 +3138,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
           // 若此刻有未满足的 `jump` 意图在驱动视口，那一支会让位给意图（见下）。
           pendingPrependRef.current = { key: activeScrollKeyRef.current, scrollHeight: prependScrollHeight };
         }
-        setMessages(combined);
         return newMsgs.length;
       } catch {
         return 0;
@@ -3261,7 +3268,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       // Already have content (possibly mid-stream) — show immediately, then soft-refresh
       if (!isSendingNow) bufMgr.completeLoad(newKey);
       setLoadingChat(false);
-      setMessages(bufferedMsgs!);
+      setDisplayFromBuffer(newKey);
       if (savedActiveSession !== undefined) {
         changeActiveSession(newKey, savedActiveSession);
         scheduleScrollRestore(scrollMemoryKey(newKey, savedActiveSession));
@@ -3298,9 +3305,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       // First visit / empty buffer — show loading spinner, then load from DB
       beginLoad(newKey);
       setLoadingChat(true);
-      setMessages([]);
+      resetDisplay(newKey);
       // Clear a stale empty entry so later visits don't treat it as "already loaded"
-      writeConvMsgs(newKey, []);
+      writeConvMsgs(newKey, [], isSessionScopedConvKey(newKey)
+        ? (bufMgr.getActiveSession(newKey) ?? NEW_CHAT_PLACEHOLDER_ID)
+        : newKey);
 
       if (chatMode === 'channel' || chatMode === 'dm') {
         const channelName = chatMode === 'dm'
@@ -3444,7 +3453,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       }
       // Insert ordered by createdAt and skip ids already present in the buffer
       // (reconnect catch-up + late WS events must not duplicate history).
-      updateConvMsgs(key, prev => insertChatMsgByCreatedAt(prev, newMsg));
+      updateConvMsgs(key, prev => insertChatMsgByCreatedAt(prev, newMsg), { conv: true });
 
       // Track new messages arriving while the user owns the viewport
       if (key === currentConvKeyRef.current && userTakeoverRef.current) {
@@ -3518,22 +3527,22 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       const { cleaned: displayMessage, priority: parsedPriority } = stripNotifyContext(message);
       const isNotify = !isUserTurn && (!!meta.notifyUser || displayMessage !== message);
 
-      // Session-aware routing: only display proactive messages in the correct
-      // session context to prevent messages from appearing in unrelated sessions.
+      // 归属 = 事件自带的 sessionId（**确定**）。旧实现在这里做了两件错事：
+      //  ① 看的不是这个会话就 `return` —— 消息直接被丢掉（注释写的是「静默缓存」，
+      //     实际没写任何 buffer，切过去也不会出现）；
+      //  ② `sessionId || activeSessionId` —— 没有 sessionId 的迟到消息被写进
+      //     **当前视图**的会话，同一 agent 两个 tab 时串消息。
+      // 现在：归属确定就写它自己的 buffer（视图不是它时 displayChanged=false，
+      // 切过去就在）；归属拿不到（既无 sessionId 也不是该 agent 的主会话）就
+      // 显式不写，绝不猜当前视图。
       const key = makeConvKey('direct', agentId, '', '');
-      if (sessionId && currentConvKeyRef.current === key) {
-        // We're viewing this agent — check if the message belongs to the active session
-        const currentActive = activeSessionId;
-        if (currentActive && currentActive !== NEW_CHAT_PLACEHOLDER_ID && currentActive !== sessionId) {
-          // Message belongs to a different session than what's being viewed.
-          // Buffer it silently — it will appear when user switches to that session.
-          // Don't append to current view to avoid confusing cross-session messages.
-          return;
-        }
-      }
+      const proactiveSession =
+        sessionId
+        || sessions.find(s => s.agentId === agentId && s.isMain)?.id
+        || null;
+      if (!proactiveSession) return;
 
       const isWsFallback = !!meta.isMainSession && !isUserTurn;
-      const proactiveSession = sessionId || activeSessionId;
       const fallbackUserText = typeof meta.userText === 'string' ? meta.userText : '';
       const fallbackUserId = typeof meta.userMessageId === 'string' ? meta.userMessageId : '';
       // Bubble clock = message start time (WS envelope / server createdAt), not "now" on render.
@@ -3619,10 +3628,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         // Chronological insert — late notify WS must not always append after an
         // in-flight reply that started later (would look "inserted in the wrong place").
         return insertChatMsgByCreatedAt(base, newMsg);
-      }, proactiveSession || undefined);
+      }, proactiveSession);
     });
     return unsub;
-  }, [previewMode, updateConvMsgs, t, activeSessionId]);
+  }, [previewMode, updateConvMsgs, t, sessions]);
 
   // ── Task helpers ─────────────────────────────────────────────────────────────
   const linkedTask = tasks.find(t => t.id === linkedTaskId);
@@ -3685,7 +3694,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     updateConvMsgs(convKey, prev => {
       const idx = prev.findIndex(m => m.id === (removeUserToo ? userMsg!.id : retryMsg.id));
       return idx >= 0 ? prev.slice(0, idx) : prev;
-    });
+    }, { view: true });
     void hookSend(retryText, { isRetry: true });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, updateConvMsgs]);
@@ -3739,7 +3748,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       }
       u[idx] = { ...msg, segments: segs, isStopped: false, isError: false };
       return u;
-    });
+    }, { view: true });
 
     // Resolve the conversation's session id EXPLICITLY. A resume only makes
     // sense against an already-bound session: relying on the async view state
@@ -3822,7 +3831,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       // this child conversation starts empty.
       resetConv(key, childSession.id);
       setStoredActiveSession(selectedAgent, childSession.id);
-      setMessages([]);
+      resetDisplay(key);
       await hookSend(result.seedPrompt, { sessionIdOverride: result.sessionId });
     } catch (err) {
       console.error('evolve-from-message failed', err);
@@ -4104,7 +4113,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // reset deleted the viewed buffer here, which silently ate the live stream
     // of whichever tab the user was on — concurrent-session bubble loss.)
     resetConv(key, NEW_CHAT_PLACEHOLDER_ID);
-    setMessages([]);
+    resetDisplay(key);
     setShowSessions(false);
     // Add a placeholder "New Chat" tab
     setOpenSessionTabs(prev => {
@@ -4164,19 +4173,86 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     });
   }, [previewMode, isActive, mainTab, renamingSessionId, editingHeaderName, editingHeaderDesc, mentionDropdown, slashDropdown, retryConfirm, rememberTarget]);
 
-  const prevActiveForFocus = useRef(isActive);
-  const prevAgentForFocus = useRef(selectedAgent);
-  const prevSessionForFocus = useRef(activeSessionId);
+  // ── W49（Owner 2026-12-08）：Vimium 式输入模式 ────────────────────────
+  // 旧行为：agent / session / channel 一变就 focusComposer()。而 j/k 在 L1 导航
+  // 恰好会切 agent → 焦点被抢进输入框，之后每次 j/k 都变成在输入框里打字，
+  // 列表导航直接断掉（Owner 报的“上下导航没法继续”）。
+  //
+  // 新模型（照 Vimium）：列表态下 j/k 永远只移动选中；按 I 进输入模式，
+  // Esc 退出（textarea 自己的 Escape → blur 已就位）。**不再有任何隐式聚焦**。
+  // 显式动作仍保留聚焦：Cmd+N 新建对话、Ctrl+Tab 切会话、点击回复。
   useEffect(() => {
-    const entered = isActive && !prevActiveForFocus.current;
-    const agentChanged = selectedAgent !== prevAgentForFocus.current;
-    const sessionChanged = activeSessionId !== prevSessionForFocus.current;
-    prevActiveForFocus.current = isActive;
-    prevAgentForFocus.current = selectedAgent;
-    prevSessionForFocus.current = activeSessionId;
-    if (isMobile) return; // 移动端避免自动弹出虚拟键盘
-    if (entered || agentChanged || sessionChanged) focusComposer();
-  }, [isActive, selectedAgent, activeSessionId, isMobile, focusComposer]);
+    if (previewMode || !isActive || mainTab !== 'chat') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (e.key !== 'i' && e.key !== 'I') return;
+      if (retryConfirm || rememberTarget || mentionDropdown || slashDropdown) return; // 模态/下拉不接
+      if (isXtermTarget(e.target)) return; // 终端内不劫持
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return; // 已在输入态：i 就是字符 i
+      e.preventDefault();
+      focusComposer();
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [previewMode, isActive, mainTab, retryConfirm, rememberTarget, mentionDropdown, slashDropdown, focusComposer]);
+
+  // ── W52（Owner 2026-12-08）：聊天记录像文档一样键盘浏览 ──────────────
+  // 此前聊天区只有滚轮和「回到底部」按钮，j/k 只存在于 L1 —— 键盘用户没法
+  // 读历史。这里按 Vimium 补一套，且**只在内容区生效**：
+  //   j / ↓  下一行    k / ↑  上一行
+  //   gg     回顶部    G      到底部
+  // L1 有自己的 j/k（ChatTeamSidebar），pane 判定保证两者互不吃键。
+  const lastGGRef = useRef(0);
+  useEffect(() => {
+    if (previewMode || !isActive || isMobile) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (retryConfirm || rememberTarget || mentionDropdown || slashDropdown) return;
+      if (isXtermTarget(e.target)) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (keyboardPane !== 'content') return; // L1 / 其他窗格自己处理
+      const box = chatScrollRef.current;
+      if (!box) return;
+      const LINE = 72; // 一行气泡的近似高度，滚动步长够「文档感」
+      // W53（Owner 2026-12-08）：内容区按 h 退回 L1。
+      // l/h 统一为「深入 / 退出一层」的对称方向键：
+      //   L1 里 l → 未展开先展开，已展开则进内容区；内容区里 h → 回 L1。
+      if (e.key === 'h') {
+        e.preventDefault();
+        layout?.setKeyboardPane('l1');
+        return;
+      }
+      if (e.key === 'j' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        box.scrollTop += LINE;
+        return;
+      }
+      if (e.key === 'k' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        box.scrollTop -= LINE;
+        return;
+      }
+      if (e.key === 'G') { // Shift+g：到底
+        e.preventDefault();
+        box.scrollTop = box.scrollHeight;
+        return;
+      }
+      if (e.key === 'g') {
+        const now = Date.now();
+        if (now - lastGGRef.current < 500) { // gg：回顶部
+          lastGGRef.current = 0;
+          e.preventDefault();
+          box.scrollTop = 0;
+          return;
+        }
+        lastGGRef.current = now;
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [previewMode, isActive, isMobile, keyboardPane, layout, retryConfirm, rememberTarget, mentionDropdown, slashDropdown]);
 
   // ── 需求4+5：Cmd/Ctrl+N 新建对话；Ctrl+Tab / Ctrl+Shift+Tab 切换会话 tab ──
   useEffect(() => {
@@ -4212,7 +4288,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
           setActiveSessionId(NEW_CHAT_PLACEHOLDER_ID);
           const key = currentConvKeyRef.current;
           resetConv(key, NEW_CHAT_PLACEHOLDER_ID);
-          setMessages([]);
+          resetDisplay(key);
         } else {
           void switchSession(target);
         }
@@ -4225,7 +4301,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     previewMode, isActive, isMobile, isMac, chatMode, selectedAgent, mainTab,
     openSessionTabs, activeSessionId, mentionDropdown, slashDropdown,
     retryConfirm, rememberTarget, newConversation, switchSession, focusComposer,
-    setActiveSessionId, resetConv, setMessages, currentConvKeyRef,
+    setActiveSessionId, resetConv, resetDisplay, currentConvKeyRef,
   ]);
 
   const handleInputChange = (val: string) => {
@@ -4417,46 +4493,26 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const headerAgentStreaming = useAgentSessionStreaming(currentAgent?.id);
   const headerAgentWorking = !!currentAgent
     && resolveAgentStatus(currentAgent.status, headerAgentStreaming).tone === 'busy';
-  const l2TeamId = activeTeamId ?? (chatMode === 'direct' ? currentAgent?.teamId : undefined);
-  /** Team context exists so L from L1 may enter L2 (even if Cmd+B currently hides rails). */
-  const l2Navigable = !!(
-    !isMobile && !rightPanelFullscreen && l2TeamId
-    && teams.some(t => t.id === l2TeamId)
-  );
-  /** L2 panel is actually on screen (not collapsed by Cmd+B). */
-  const l2Visible = !!(
-    l2Navigable && !sidebarsCollapsed
-    && ((showTeamDetailPanel && !l2SpaceTight) || l2Floating)
-  );
-  l2AvailableRef.current = l2Navigable;
 
-  // Leave L2 focus only when the user closes L2 or loses team context — not on Cmd+B collapse.
-  useEffect(() => {
-    if (keyboardPane !== 'l2') return;
-    if (!l2Navigable) {
-      layout?.setKeyboardPane('l1');
-      return;
-    }
-    if (!sidebarsCollapsed && !showTeamDetailPanel && !l2Floating) {
-      layout?.setKeyboardPane('l1');
-    }
-  }, [keyboardPane, l2Navigable, sidebarsCollapsed, showTeamDetailPanel, l2Floating, layout]);
-
-  // When *entering* L2 (L from L1), open the team detail panel. Do not undo Cmd+B.
-  const prevPaneForL2Ref = useRef(keyboardPane);
-  useEffect(() => {
-    if (previewMode || isMobile || !isActive) return;
-    const prev = prevPaneForL2Ref.current;
-    prevPaneForL2Ref.current = keyboardPane;
-    if (keyboardPane !== 'l2' || prev === 'l2') return;
-    if (!l2TeamId) {
-      layout?.setKeyboardPane('l1');
-      return;
-    }
-    if (l2SpaceTight) setL2Floating(true);
-    else setShowTeamDetailPanel(true);
-  }, [keyboardPane, previewMode, isMobile, isActive, l2TeamId, l2SpaceTight, layout]);
-
+  // W21：停止状态在 header 名字旁明确标注，并提供与 L1 同一份管理弹窗。
+  // 弹窗本体仍在 ChatTeamSidebar（单一实现）；这里只发一个「请求打开」信号。
+  const [entityMenuRequest, setEntityMenuRequest] = useState<
+    { kind: 'agent' | 'team'; id: string; teamId?: string; x: number; y: number; nonce: number } | null
+  >(null);
+  const entityMenuNonceRef = useRef(0);
+  const openEntityMenu = (kind: 'agent' | 'team', id: string, teamId: string | undefined, e: React.MouseEvent) => {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    // 侧栏被折叠时先展开：菜单渲染在 L1 组件里，侧栏卸载了就无处可开。
+    if (layoutLeftCollapsed) layout?.setLeftCollapsed(false);
+    entityMenuNonceRef.current += 1;
+    setEntityMenuRequest({ kind, id, teamId, x: rect.left, y: rect.bottom + 4, nonce: entityMenuNonceRef.current });
+  };
+  const headerActiveTeam = activeTeamId ? teams.find(tm => tm.id === activeTeamId) : undefined;
+  const headerTeamAgents = headerActiveTeam ? agents.filter(a => a.teamId === headerActiveTeam.id) : [];
+  const headerStopped = chatMode === 'direct'
+    ? currentAgent?.status === 'offline'
+    : headerTeamAgents.length > 0 && headerTeamAgents.every(a => a.status === 'offline');
+  const isAdminUser = authUser?.role === 'owner' || authUser?.role === 'admin';
   const currentUserName = authUser?.name ?? t('page.fallbackYou');
   const lastMsg = visibleMessages[visibleMessages.length - 1];
   const isLastPending = sending && lastMsg?.sender === 'agent';
@@ -4765,17 +4821,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   // ── Render ────────────────────────────────────────────────────────────────────
   const showChatOnMobile = isMobile && mobileLayer === 'chat';
-  // Parent layer for the L3 back button: the conversation's team (L2) when that
-  // team is loaded, else the roster (L1). Never the previous page.
-  const mobileChatBackHash = useMemo(
-    () => resolveMobileChatBackHash({
-      chatMode,
-      agentTeamId: currentAgent?.teamId,
-      channelTeamId: activeGroupChat?.teamId,
-      knownTeamIds: teams.map(t => t.id),
-    }),
-    [chatMode, currentAgent?.teamId, activeGroupChat?.teamId, teams],
-  );
+  // W34（Owner 2026-12-07 报障）：返回键目标已删除 L2，但旧规则仍在按
+  // 「对话属于某个团队 → 回该团队页」算 hash，导致 agent 聊天页返回落到团队群聊。
+  // 移动端只有两层（L1 roster / L3 chat），聊天页的上一层恒为 L1。
+  const mobileChatBackHash = PAGE.TEAM;
   // Loading label: name the conversation being loaded, instead of a generic
   // "Loading conversation…" (UX: switching to a session with history should
   // not look like a brand-new chat while the history loads).
@@ -4824,19 +4873,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
           // groupChats entry (that race made brand-new teams unclickable until reload).
           const teamGc = groupChats.find(gc => gc.type === 'team' && gc.teamId === teamId);
           const channelKey = teamGc?.channelKey ?? `group:${teamId}`;
-          if (isMobile) {
-            enterMobileTeam(teamId);
-          } else {
-            setChatMode('channel');
-            setActiveChannel(channelKey);
-            setMainTab('chat');
-            setShowMemberPanel(false);
-            if (!showTeamDetailPanel && !l2SpaceTight) setShowTeamDetailPanel(true);
-            if (!teamGc) {
-              void refreshGroupChats();
-              void refreshTeams();
-            }
+          // W32：移动端不再有 L2 团队页（Owner 2026-12-07）——点 L1 团队行直接进群聊。
+          setChatMode('channel');
+          setActiveChannel(channelKey);
+          setMainTab('chat');
+          setShowMemberPanel(false);
+          if (!teamGc) {
+            void refreshGroupChats();
+            void refreshTeams();
           }
+          if (isMobile) enterMobileDetail();
         }}
         selectedTeamId={activeTeamId ?? (chatMode === 'direct' && currentAgent?.teamId ? currentAgent.teamId : null)}
         onRefreshTeams={refreshTeams}
@@ -4849,217 +4895,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         unreadByChannel={unreadByChannel}
         width={isMobile ? undefined : chatSidebar.width}
         onResizeStart={isMobile ? undefined : chatSidebar.onResizeStart}
-        hidden={(isMobile && mobileLayer !== 'roster') || (!isMobile && sidebarsCollapsed)}
-        onCollapse={() => setSidebarsCollapsed(true)}
+        hidden={(isMobile && mobileLayer !== 'roster') || (!isMobile && layoutLeftCollapsed)}
+        onCollapse={() => layout?.setLeftCollapsed(true)}
         initialLoading={initialLoading}
-        focused={!isMobile && !sidebarsCollapsed && keyboardPane === 'l1'}
-        l2Available={l2Navigable}
+        focused={!isMobile && !layoutLeftCollapsed && keyboardPane === 'l1'}
+        openMenuRequest={entityMenuRequest}
       />}
 
-      {/* ── L2: Mobile team detail view ── */}
-      {isMobile && mobileLayer === 'team' && mobileTeamId && (() => {
-        const l2Team = teams.find(t => t.id === mobileTeamId);
-        if (!l2Team) {
-          // Never `return null` here. This layer hides the roster and skips the
-          // chat area, so an empty L2 means an empty PAGE with no back button
-          // (the old back button lived below this point). Render an escapable
-          // frame instead, and state whether we are still loading or the team is
-          // genuinely gone - see resolveMobileTeamLayerState / the heal effect.
-          const l2State = resolveMobileTeamLayerState(mobileTeamId, teams.map(x => x.id), teamsLoaded);
-          const gone = l2State === 'missing';
-          return (
-            <div className="flex-1 overflow-hidden flex flex-col min-w-0">
-              <div className="flex items-center gap-2 px-3 h-12 shrink-0 border-b border-border-default">
-                <button
-                  onClick={() => { window.location.hash = PAGE.TEAM; }}
-                  className="p-1.5 -ml-1 rounded-lg hover:bg-surface-overlay transition-colors shrink-0 text-fg-secondary"
-                  title={t('common:back', { defaultValue: 'Back' })}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
-                </button>
-                <span className="text-sm font-semibold text-fg-primary truncate">
-                  {gone ? t('page.teamMissingTitle') : t('page.loadingTeam')}
-                </span>
-              </div>
-              <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
-                <p className="text-xs text-fg-tertiary max-w-[280px]">
-                  {gone ? t('page.teamMissingBody') : t('page.loadingTeamBody')}
-                </p>
-                <div className="flex items-center gap-2">
-                  {gone ? (
-                    <button
-                      onClick={() => { window.location.hash = PAGE.TEAM; }}
-                      className="px-3 py-1.5 text-xs font-medium bg-brand-600 text-on-brand rounded-md hover:bg-brand-700 transition-colors"
-                    >
-                      {t('page.backToList')}
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => { void refreshTeams(); }}
-                      className="px-3 py-1.5 text-xs font-medium border border-border-default text-fg-secondary rounded-md hover:bg-surface-overlay transition-colors"
-                    >
-                      {t('common:retry', { defaultValue: 'Retry' })}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        }
-        const l2Agents = agents.filter(a => a.teamId === mobileTeamId);
-        const l2Gc = groupChats.find(gc => gc.type === 'team' && gc.teamId === mobileTeamId);
-        return (
-          <div className="flex-1 overflow-hidden flex flex-col min-w-0">
-            <div className="flex items-center gap-2 px-3 h-12 shrink-0 border-b border-border-default">
-              <button
-                onClick={() => { window.location.hash = PAGE.TEAM; }}
-                className="p-1.5 -ml-1 rounded-lg hover:bg-surface-overlay transition-colors shrink-0 text-fg-secondary"
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
-              </button>
-              <div className="flex items-center gap-2 flex-1 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-brand-500/15 flex items-center justify-center shrink-0">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-brand-500"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-semibold text-fg-primary truncate">{l2Team.name}</h3>
-                  <p className="text-[10px] text-fg-tertiary">{t('chat.members_other', { count: l2Team.members?.length || l2Agents.length })}</p>
-                </div>
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
-              {(() => {
-                // Team channels are synthetic (`group:<teamId>`) and normally have no
-                // groupChats entry, so keying this row on `l2Gc` alone hid the team
-                // channel - and its unread - from L2 while the nav badge still counted
-                // it. Use the same key the L1 team header opens.
-                const gcKey = l2Gc?.channelKey ?? teamChannelKey(mobileTeamId);
-                const gcUnread = unreadByChannel[gcKey] ?? 0;
-                return (
-                  <button
-                    onClick={() => { setChatMode('channel'); setActiveChannel(gcKey); setMainTab('chat'); enterMobileDetail(); }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-xl hover:bg-surface-overlay transition-colors"
-                  >
-                    <div className="w-9 h-9 rounded-xl bg-brand-500/15 flex items-center justify-center shrink-0">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-brand-500"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
-                    </div>
-                    <div className="flex-1 min-w-0 text-left">
-                      <div className="text-sm font-medium text-fg-primary truncate">{l2Gc?.name ?? l2Team.name}</div>
-                      <div className="text-[10px] text-fg-tertiary">{t('chat.groupChat')}</div>
-                    </div>
-                    {gcUnread > 0 ? (
-                      <span className="min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-semibold text-white bg-red-500 rounded-full px-1 leading-none shrink-0">{gcUnread}</span>
-                    ) : (
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-fg-tertiary shrink-0"><polyline points="9 18 15 12 9 6" /></svg>
-                    )}
-                  </button>
-                );
-              })()}
-              {l2Agents.length > 0 && (
-                <>
-                  <p className="text-[10px] font-semibold text-fg-muted uppercase tracking-wider px-2.5 pt-2">{t('chat.agents')}</p>
-                  {l2Agents.map(agent => {
-                    const agentUnread = unreadByAgent.get(agent.id) ?? 0;
-                    const isStopped = agent.status === 'offline';
-                    return (
-                      <button
-                        key={agent.id}
-                        onClick={() => { setChatMode('direct'); setSelectedAgent(agent.id); setMainTab('chat'); enterMobileDetail(); }}
-                        className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-xl hover:bg-surface-overlay transition-colors ${isStopped ? 'opacity-50' : ''}`}
-                      >
-                        <Avatar name={agent.name || 'Agent'} avatarUrl={agent.avatarUrl} size={36} />
-                        <div className="flex-1 min-w-0 text-left">
-                          <div className="text-sm font-medium text-fg-primary truncate flex items-center gap-1.5">
-                            {agent.name}
-                            {isStopped && <span className="text-[8px] px-1 py-0 rounded bg-gray-500/20 text-gray-400 font-medium leading-relaxed">{t('common:status.offline')}</span>}
-                          </div>
-                          <div className="text-[10px] text-fg-tertiary truncate">{agent.role || agent.status}</div>
-                        </div>
-                        {agentUnread > 0 ? (
-                          <span className="min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-semibold text-white bg-red-500 rounded-full px-1 leading-none shrink-0">{agentUnread}</span>
-                        ) : (
-                          <span className={`w-2 h-2 rounded-full shrink-0 ${resolveAgentStatus(agent.status, sessionStreamState.isAgentStreaming(agent.id)).dotClass}`} />
-                        )}
-                      </button>
-                    );
-                  })}
-                </>
-              )}
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* ── L2: Team detail panel (desktop only; hidden in preview fullscreen) ── */}
-      {/* Inline mode: when space allows */}
-      {!rightPanelFullscreen && showTeamDetailPanel && !l2SpaceTight && !isMobile && !sidebarsCollapsed && (() => {
-        const l2TeamId = activeTeamId ?? (chatMode === 'direct' ? currentAgent?.teamId : undefined);
-        if (!l2TeamId) return null;
-        const panelTeam = teams.find(t => t.id === l2TeamId);
-        if (!panelTeam) return null;
-        const panelGc = groupChats.find(gc => gc.type === 'team' && gc.teamId === l2TeamId);
-        return (
-          <TeamDetailPanel
-            team={panelTeam}
-            agents={agents}
-            humans={humans}
-            authUser={authUser}
-            groupChat={panelGc}
-            chatMode={chatMode}
-            selectedAgent={selectedAgent}
-            activeChannel={activeChannel}
-            activeDmUserId={activeDmUserId}
-            teams={teams}
-            onSelectAgent={(agentId) => { selectAgentFromRoster(agentId); setShowMemberPanel(false); }}
-            onSelectChannel={(channelKey) => { setChatMode('channel'); setActiveChannel(channelKey); setMainTab('chat'); setShowMemberPanel(false); }}
-            onSelectDm={(userId) => { setChatMode('dm'); setActiveDmUserId(userId); setMainTab('chat'); setShowMemberPanel(false); }}
-            onBack={() => setShowTeamDetailPanel(false)}
-            onViewProfile={handleViewProfile}
-            onRefreshAgents={refreshAgents}
-            onRefreshTeams={refreshTeams}
-            unreadByAgent={unreadByAgent}
-            width={teamDetailPanel.width}
-            onResizeStart={teamDetailPanel.onResizeStart}
-            focused={keyboardPane === 'l2' && l2Visible}
-          />
-        );
-      })()}
-      {/* Floating mode: when space is tight, show as overlay */}
-      {!rightPanelFullscreen && l2Floating && !isMobile && !sidebarsCollapsed && (() => {
-        if (!l2TeamId) return null;
-        const panelTeam = teams.find(t => t.id === l2TeamId);
-        if (!panelTeam) return null;
-        const panelGc = groupChats.find(gc => gc.type === 'team' && gc.teamId === l2TeamId);
-        return (
-          <div data-l2-floating className="absolute z-30 inset-0" style={{ left: chatSidebar.width + 6 }}>
-            <div className="absolute inset-0 bg-black/20" onClick={() => setL2Floating(false)} />
-            <div className="relative h-full" style={{ width: teamDetailPanel.width + 8 }}>
-              <TeamDetailPanel
-                team={panelTeam}
-                agents={agents}
-                humans={humans}
-                authUser={authUser}
-                groupChat={panelGc}
-                chatMode={chatMode}
-                selectedAgent={selectedAgent}
-                activeChannel={activeChannel}
-                activeDmUserId={activeDmUserId}
-                teams={teams}
-                onSelectAgent={(agentId) => { selectAgentFromRoster(agentId); setShowMemberPanel(false); setL2Floating(false); }}
-                onSelectChannel={(channelKey) => { setChatMode('channel'); setActiveChannel(channelKey); setMainTab('chat'); setShowMemberPanel(false); setL2Floating(false); }}
-                onSelectDm={(userId) => { setChatMode('dm'); setActiveDmUserId(userId); setMainTab('chat'); setShowMemberPanel(false); setL2Floating(false); }}
-                onBack={() => setL2Floating(false)}
-                onViewProfile={(agentId) => { handleViewProfile(agentId); setL2Floating(false); }}
-                onRefreshAgents={refreshAgents}
-                onRefreshTeams={refreshTeams}
-                unreadByAgent={unreadByAgent}
-                width={teamDetailPanel.width}
-                focused={keyboardPane === 'l2' && l2Visible}
-              />
-            </div>
-          </div>
-        );
-      })()}
 
       {/* ── Main area (hidden in preview fullscreen) ── */}
       {!rightPanelFullscreen && (!isMobile || showChatOnMobile) && (
@@ -5072,7 +4914,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               <div className="flex items-center px-3 h-11 gap-2">
                 <button
                   onClick={() => { window.location.hash = mobileChatBackHash; }}
-                  className="text-fg-secondary hover:text-fg-primary transition-colors p-1 -ml-1 shrink-0"
+                  className="touch-hot text-fg-secondary hover:text-fg-primary transition-colors p-1 -ml-1 shrink-0"
                 >
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
                 </button>
@@ -5084,7 +4926,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   <span className="font-semibold text-sm truncate min-w-0">{modeTitle}</span>
                   {chatMode === 'direct' && currentAgent && (
                     <>
-                      <AgentWaitBadge wait={currentAgent.runtime?.wait} onClick={() => { if (!isProfileTab(mainTabRef.current)) switchToProfile(); }} />
                       <AgentStatusDot agent={currentAgent} />
                     </>
                   )}
@@ -5092,7 +4933,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <button
                   onClick={() => setShowMoreMenu(o => !o)}
                   aria-label={t('page.moreActions', { defaultValue: '更多操作' })}
-                  className={`p-1.5 rounded-md transition-colors shrink-0 ${showMoreMenu ? 'bg-brand-500/15 text-brand-500' : 'text-fg-secondary'}`}
+                  className={`touch-hot p-1.5 rounded-md transition-colors shrink-0 ${showMoreMenu ? 'bg-brand-500/15 text-brand-500' : 'text-fg-secondary'}`}
                 >
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></svg>
                 </button>
@@ -5201,26 +5042,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               {/* Row 1: L1/L2 toggle + avatar + name/desc + action buttons */}
               <div data-electron-drag className="flex items-center px-4 h-14 gap-2.5">
                 {/* Expand sidebars button — shown when sidebars are collapsed */}
-                {sidebarsCollapsed && !isMobile && (
+                {layoutLeftCollapsed && !isMobile && (
                   <button
-                    onClick={() => setSidebarsCollapsed(false)}
+                    onClick={() => layout?.setLeftCollapsed(false)}
                     className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
                     title={t('page.toggleSidebar')}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                      <line x1="9" y1="3" x2="9" y2="21" />
-                    </svg>
-                  </button>
-                )}
-                {/* L2 toggle button — shown when inline L2 is closed, or in tight mode to toggle floating */}
-                {(!showTeamDetailPanel || l2SpaceTight) && ((chatMode === 'channel' && activeTeamId) || (chatMode === 'direct' && currentAgent?.teamId)) && (
-                  <button
-                    onClick={toggleTeamDetailPanel}
-                    className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 ${
-                      l2Floating ? 'bg-brand-500/15 text-brand-500' : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'
-                    }`}
-                    title={t('chat.toggleTeamPanel')}
                   >
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
@@ -5307,12 +5133,26 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                           ({t('common:status.working')}<span className="working-dots" aria-hidden="true">...</span>)
                         </span>
                       )}
-                      {/* R9-3 eye layer on the desktop header too: the mobile branch already
-                          renders it, and a wait that is only visible after opening 概览 is
-                          not an eye layer at all. */}
-                      {chatMode === 'direct' && currentAgent && (
-                        <AgentWaitBadge wait={currentAgent.runtime?.wait} onClick={() => { if (!isProfileTab(mainTabRef.current)) switchToProfile(); }} />
+                      {headerStopped && (
+                        <span data-testid="header-stopped-badge" className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-gray-500/20 text-gray-400 font-medium leading-none">
+                          {t('common:status.offline')}
+                        </span>
                       )}
+                      {isAdminUser && showEntityInfo && (
+                        <button
+                          onClick={e => {
+                            if (chatMode === 'direct' && currentAgent) openEntityMenu('agent', currentAgent.id, currentAgent.teamId, e);
+                            else if (activeTeamId) openEntityMenu('team', activeTeamId, undefined, e);
+                          }}
+                          className="w-6 h-6 flex items-center justify-center rounded-md text-fg-muted hover:text-fg-primary hover:bg-surface-elevated transition-colors shrink-0"
+                          title={t('chat.rowActions')}
+                          data-testid="header-entity-manage"
+                        >
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+                        </button>
+                      )}
+                      {/* W23：桌面 header 去掉等待信息徽章（Owner 2026-12-07）——
+                          等待状态在「概览」里看，header 只留名字 + 管理齿轮。 */}
                     </div>
                     {(chatMode === 'direct' || (chatMode === 'channel' && activeTeamId)) && (
                       editingHeaderDesc ? (
@@ -5473,7 +5313,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       // previous session's live stream keeps its own buffer.
                       const key = currentConvKeyRef.current;
                       resetConv(key, NEW_CHAT_PLACEHOLDER_ID);
-                      setMessages([]);
+                      resetDisplay(key);
                     } else {
                       void switchSession(s);
                     }
@@ -5781,7 +5621,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               </span>
             </div>
           )}
-          <div ref={chatScrollRef} data-swipe-owner className={`${isEmptyChat ? 'hidden' : 'flex-1'} overflow-y-auto scrollbar-thin ${isMobile ? 'px-4 py-2' : `p-5 ${chatRightReserve}`}`} onScroll={handleChatScroll}>
+          <div ref={chatScrollRef} data-swipe-owner className={`${isEmptyChat ? 'hidden' : 'flex-1'} overflow-y-auto overscroll-y-contain scrollbar-thin ${isMobile ? 'px-4 py-2' : `p-5 ${chatRightReserve}`}`} onScroll={handleChatScroll}>
 
           {visibleMessages.length > 0 && (
           <div style={{ height: chatVirtualizer.getTotalSize(), width: '100%', position: 'relative' }}>
@@ -6005,26 +5845,17 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               distance is 0 either way.
               So: a zero-height sticky anchor, and the pill absolutely positioned
               inside it. The affordance can no longer influence its own trigger. */}
-          {showScrollBtn && mainTab === 'chat' && (
-            <div className="sticky bottom-0 z-20 h-0 pointer-events-none">
-              {/* 靠右：这是「去往下」的控件，靠右侧拇指区比居中更顺手，也不挡读正文。 */}
-              <div className="absolute inset-x-0 bottom-2 flex justify-end pr-4">
-                <button
-                  onClick={() => {
-                    // Explicit jump = the user handing the viewport back.
-                    resumeChatScrollFollow();
-                    scrollChatToBottom('smooth');
-                  }}
-                  className="pointer-events-auto flex items-center gap-1.5 px-3.5 py-2 bg-brand-600 text-on-brand rounded-full shadow-lg hover:bg-brand-500 transition-colors text-xs font-medium"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
-                  {newMsgCount > 0
-                    ? t('page.newMessages', { count: newMsgCount })
-                    : t('page.scrollToBottom')}
-                </button>
-              </div>
-            </div>
-          )}
+          <ScrollToBottomAffordance
+            show={showScrollBtn && mainTab === 'chat'}
+            newMsgCount={newMsgCount}
+            label={t('page.scrollToBottom')}
+            newMsgLabel={t('page.newMessages', { count: newMsgCount })}
+            onClick={() => {
+              // Explicit jump = the user handing the viewport back.
+              resumeChatScrollFollow();
+              scrollChatToBottom('smooth');
+            }}
+          />
         </div>
 
         {/* Avatar popover */}
@@ -6329,12 +6160,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               </button>
             </div>
           )}
-          <div className={composerIsStacked ? 'flex flex-col gap-2 min-w-0' : 'flex gap-2 items-end min-w-0'}>
+          <div className={composerIsStacked ? 'flex flex-col gap-2 min-w-0' : 'flex flex-wrap gap-2 items-end min-w-0'}>
             <div className={composerIsStacked ? 'flex gap-2 items-end min-w-0' : 'contents'}>
               <button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={chatMode === 'direct' && (!selectedAgent || isAgentOffline)}
-                className={`${compactComposer ? 'p-1.5' : 'px-2.5 py-2.5'} text-fg-tertiary hover:text-fg-secondary disabled:opacity-40 transition-colors rounded-xl hover:bg-surface-elevated shrink-0 self-end mb-0.5`}
+                className={`${compactComposer ? 'p-1.5 touch-hot' : 'px-2.5 py-2.5'} text-fg-tertiary hover:text-fg-secondary disabled:opacity-40 transition-colors rounded-xl hover:bg-surface-elevated shrink-0 self-end mb-0.5`}
                 title={t('page.attachFilesTitle')}
               >
                 <svg className={compactComposer ? 'w-[18px] h-[18px]' : 'w-5 h-5'} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -6344,6 +6175,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               <textarea
                 ref={textareaRef}
                 value={input}
+                onFocus={handleComposerFocus}
+                onBlur={handleComposerBlur}
                 onChange={e => {
                   handleInputChange(e.target.value);
                   adjustTextareaHeight();
@@ -6418,7 +6251,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 placeholder={placeholder}
                 disabled={chatMode === 'direct' && (!selectedAgent || isAgentOffline)}
                 rows={compactComposer ? 1 : 2}
-                className={`flex-1 min-w-0 w-full bg-transparent rounded-xl text-sm outline-none disabled:opacity-40 transition-colors resize-none overflow-y-auto leading-relaxed placeholder:text-fg-secondary ${
+                // min-w-[7rem]（不是 min-w-0）：这一行是单行 flex 且两侧都是
+                // shrink-0（回形针 / 模型选择器 + 发送按钮），只有 textarea 可缩。
+                // 写 min-w-0 会让它在窄桌面窗口被压到一个字宽 —— placeholder
+                // 「输入消息…」于是逐字换行变成竖排。给一个下限，宁可先由
+                // 模型名 truncate 让位，也不让输入区塌成不可读。
+                className={`flex-1 min-w-[7rem] w-full bg-transparent rounded-xl text-sm outline-none disabled:opacity-40 transition-colors resize-none overflow-y-auto leading-relaxed placeholder:text-fg-secondary ${
                   compactComposer ? 'px-2 py-1.5' : 'px-4 py-3'
                 }`}
                 style={{
@@ -6427,7 +6265,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 }}
               />
             </div>
-            <div className={`flex items-center gap-1.5 shrink-0 ${composerToolbarAlign(composerIsStacked)}`}>
+            <div className={`flex items-center gap-1.5 shrink-0 ml-auto ${composerToolbarAlign(composerIsStacked)}`}>
               {chatMode === 'direct' && (
                 <ChatModelMenu
                   value={agentBoundModel}
@@ -6454,7 +6292,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               {(chatMode === 'direct' ? sending && liveStreamForView : sending) && chatMode !== 'dm' ? (
                 <button
                   onClick={stopSending}
-                  className={`${compactComposer ? 'w-8 h-8 rounded-full flex items-center justify-center' : 'px-3 py-2.5 rounded-xl'} bg-red-600 hover:bg-red-500 text-white text-sm transition-colors`}
+                  className={`${compactComposer ? 'w-8 h-8 rounded-full flex items-center justify-center touch-hot' : 'px-3 py-2.5 rounded-xl'} bg-red-600 hover:bg-red-500 text-white text-sm transition-colors`}
                   title={t('page.stopAgent')}
                 >
                   <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
@@ -6467,7 +6305,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   disabled={(chatMode === 'direct' && (!selectedAgent || isAgentOffline)) || (!input.trim() && pendingImages.length === 0)}
                   className={
                     compactComposer
-                      ? 'w-8 h-8 rounded-full flex items-center justify-center bg-brand-600 hover:bg-brand-500 disabled:opacity-40 text-on-brand transition-colors'
+                      ? 'w-8 h-8 rounded-full flex items-center justify-center touch-hot bg-brand-600 hover:bg-brand-500 disabled:opacity-40 text-on-brand transition-colors'
                       : 'px-5 py-2.5 bg-brand-600 hover:bg-brand-500 disabled:opacity-40 text-on-brand text-sm rounded-xl transition-colors'
                   }
                   title={t('common:send')}
@@ -6505,12 +6343,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
           onClose={collapseRightPanel}
           width={rightPanelFullscreen ? containerWidth : effectiveRightPanelWidth}
           autoFlex={autoSplit && !rightPanelFullscreen}
+          autoFlexMinWidth={panelMinWidthFor(maxRightPanelWidth)}
           onResizeStart={onRightPanelResizeStart}
           onAddToChat={chip => {
             // Right panel hands over { kind, label, content }; the composer owns
             // chip identity (ids are what the range model deletes by).
             let seq = 0;
-            const normalized = normalizeChip(chip, () => `ctx_${Date.now()}_${++seq}`);
+            const normalized = normalizeChip(chip, () => `ctx_${Date.now()}_${++seq}`, t('chatChip.defaultLabel'));
             if (normalized) addChatContext(normalized);
           }}
           tabs={rightPanelTabs}

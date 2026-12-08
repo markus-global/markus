@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+// W42-3：明暗订阅与 MermaidBlock / ContentRenderer 共用 lib/useDarkMode.ts 这一份。
+// 本文件曾留第二份 isDarkMode/subscribeToTheme/useIsDarkMode —— 两份判据迟早分叉
+// （一张图切主题变色、另一张不变）。现在这里是消费者，不再自己嗅探 documentElement。
+import { useIsDarkMode } from '../lib/useDarkMode.ts';
 // Vite resolves the bare specifier and returns a URL to the asset
 import vizGlobalUrl from '@plantuml/core/viz-global.js?url';
 
@@ -9,6 +13,9 @@ type RenderToString = (
   onError: (msg: string) => void,
   options?: { dark?: boolean },
 ) => void;
+
+/** 流式稳定窗口（W8/RI-15）：streaming 中 code 要静默这么久才喂给渲染。 */
+const STABLE_WINDOW_MS = 300;
 
 let vizLoaded = false;
 let enginePromise: Promise<{ renderToString: RenderToString }> | null = null;
@@ -66,45 +73,46 @@ function enqueueRender(
   return job;
 }
 
-function isDarkMode(): boolean {
-  const html = document.documentElement;
-  if (html.classList.contains('light')) return false;
-  if (html.classList.contains('dark') || html.classList.contains('cyberpunk') || html.classList.contains('mono')) return true;
-  return !window.matchMedia('(prefers-color-scheme: light)').matches;
-}
-
-function subscribeToTheme(cb: () => void): () => void {
-  const mq = window.matchMedia('(prefers-color-scheme: dark)');
-  mq.addEventListener('change', cb);
-  const observer = new MutationObserver(cb);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-  return () => { mq.removeEventListener('change', cb); observer.disconnect(); };
-}
-
-function useIsDarkMode(): boolean {
-  return useSyncExternalStore(subscribeToTheme, () => isDarkMode());
-}
-
-export function PlantUMLBlock({ code }: { code: string }) {
+export function PlantUMLBlock({ code, streaming = false }: { code: string; streaming?: boolean }) {
   const { t } = useTranslation('common');
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // 稳定窗口：渲染 effect 只消费 stableCode，不直接消费 code。
+  const [stableCode, setStableCode] = useState(code);
   const renderedRef = useRef<{ code: string; dark: boolean } | null>(null);
   const dark = useIsDarkMode();
 
+  // 流式稳定窗口（W8/RI-15）：streaming 中 code 每变一次就重置 ~300ms 定时器，
+  // 只有静默期满后才把最新 code 提升为 stableCode —— 半截源码不再逐 token 重渲。
+  // streaming=false（历史消息）时零延迟直通，不回退既有渲染速度。
   useEffect(() => {
-    if (!code.trim()) return;
-    if (renderedRef.current && renderedRef.current.code === code && renderedRef.current.dark === dark) return;
+    if (!streaming) {
+      setStableCode(code);
+      return;
+    }
+    const timer = setTimeout(() => setStableCode(code), STABLE_WINDOW_MS);
+    return () => clearTimeout(timer);
+  }, [code, streaming]);
+
+  useEffect(() => {
+    // 空源码（```plantuml 后面还没写/本来就是空 fence）没有可渲染的东西。
+    // 旧代码直接 return，loading 永远停在初始 true → spinner 永久转圈（W42）。
+    if (!stableCode.trim()) {
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    if (renderedRef.current && renderedRef.current.code === stableCode && renderedRef.current.dark === dark) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
 
-    enqueueRender(code.trim(), dark)
+    enqueueRender(stableCode.trim(), dark)
       .then(result => {
         if (!cancelled) {
           setSvg(result);
-          renderedRef.current = { code, dark };
+          renderedRef.current = { code: stableCode, dark };
         }
       })
       .catch(e => {
@@ -115,9 +123,14 @@ export function PlantUMLBlock({ code }: { code: string }) {
       });
 
     return () => { cancelled = true; };
-  }, [code, dark]);
+  }, [stableCode, dark]);
 
-  if (error) {
+  // 错误降级（W8/RI-15）：流式半截源码必 parse error，终态前不闪红 ——
+  // streaming 中出错保持 pending（spinner），终态（streaming=false）才显示红框。
+  const showError = error !== null && !streaming;
+  const pending = loading || (error !== null && streaming);
+
+  if (showError) {
     return (
       <div className="my-2 rounded-lg overflow-hidden border border-red-500/30">
         <div className="flex items-center gap-1.5 px-3 py-1.5 bg-red-500/10 border-b border-red-500/20">
@@ -138,7 +151,7 @@ export function PlantUMLBlock({ code }: { code: string }) {
 
   return (
     <div className="not-prose my-2 rounded-lg bg-surface-secondary border border-border-subtle p-4 overflow-x-auto">
-      {loading && (
+      {pending && (
         <div className="flex items-center gap-2 text-xs text-fg-tertiary">
           <div className="w-4 h-4 border-2 border-fg-tertiary/30 border-t-fg-tertiary rounded-full animate-spin" />
           {t('markdown.renderingDiagram')}
@@ -146,7 +159,7 @@ export function PlantUMLBlock({ code }: { code: string }) {
       )}
       {svg && (
         <div
-          className={`flex justify-center [&>svg]:max-w-full${loading ? ' hidden' : ''}`}
+          className={`flex justify-center [&>svg]:max-w-full${pending ? ' hidden' : ''}`}
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       )}

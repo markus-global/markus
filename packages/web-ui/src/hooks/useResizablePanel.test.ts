@@ -10,17 +10,27 @@
  */
 import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import type { MouseEvent as ReactMouseEvent } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useResizablePanel } from './useResizablePanel.ts';
 
 /** The only surface these tests need; typed to match the hook so the fake event is honest. */
-type ResizeHandle = { onResizeStart: (e: ReactMouseEvent) => void };
+type ResizeHandle = { onResizeStart: (e: ReactPointerEvent) => void };
+
+/** happy-dom PointerEvent support varies; the hook only reads clientX/button, so a
+ *  plain Event carrying clientX is enough to drive it (LN-9: pointer, not mouse). */
+function pointerEvent(type: string, clientX: number): Event {
+  const ev = new Event(type);
+  Object.defineProperty(ev, 'clientX', { value: clientX });
+  return ev;
+}
 
 function drag(getHandle: () => ResizeHandle, fromX: number, toX: number) {
   act(() => {
-    getHandle().onResizeStart({ preventDefault() { /* noop */ }, clientX: fromX } as ReactMouseEvent);
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: toX }));
-    document.dispatchEvent(new MouseEvent('mouseup', { clientX: toX }));
+    getHandle().onResizeStart({
+      preventDefault() { /* noop */ }, clientX: fromX, button: 0,
+    } as unknown as ReactPointerEvent);
+    document.dispatchEvent(pointerEvent('pointermove', toX));
+    document.dispatchEvent(pointerEvent('pointerup', toX));
   });
 }
 

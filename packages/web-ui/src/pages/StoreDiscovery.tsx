@@ -5,6 +5,7 @@ import { hubApi, type HubItem } from '../api.ts';
 import { AssetCard } from '../components/AssetCard.tsx';
 import { Masonry } from '../components/Masonry.tsx';
 import { CreatorAvatar } from '../components/AssetIdentity.tsx';
+import { ListLoading, EmptyState, InlineError } from '../components/AsyncState.tsx';
 import {
   ASSET_TYPE_I18N,
   assetCoverGradient,
@@ -99,35 +100,37 @@ function Rail({ items, onOpen }: { items: HubItem[]; onOpen: (i: HubItem) => voi
 }
 
 function RailSkeleton() {
-  return (
-    <Masonry columns={3}>
-      {Array.from({ length: 6 }).map((_, i) => (
-        <div key={i} className="h-64 rounded-2xl skeleton" />
-      ))}
-    </Masonry>
-  );
+  return <ListLoading rows={4} />;
 }
 
 export function StoreDiscovery({ onOpenType }: StoreDiscoveryProps) {
   const { t } = useTranslation(['store', 'common']);
   const [items, setItems] = useState<HubItem[]>([]);
   const [loading, setLoading] = useState(true);
+  // Error is a first-class state: a failed hub search must be visible with a
+  // retry, not silently rendered as "empty ecosystem" (which lies to the user).
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setLoading(true);
+      setError(null);
       try {
         const res = await hubApi.search({ limit: 60, sort: 'popular' });
         if (!cancelled) setItems(res.items ?? []);
-      } catch {
-        if (!cancelled) setItems([]);
+      } catch (e) {
+        if (!cancelled) {
+          setItems([]);
+          setError(e instanceof Error ? e.message : String(e));
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [reloadKey]);
 
   const featured = useMemo(() => {
     const f = items.filter((i) => i.featured);
@@ -162,6 +165,13 @@ export function StoreDiscovery({ onOpenType }: StoreDiscoveryProps) {
 
   return (
     <div className="flex-1 overflow-y-auto px-5 md:px-7 py-5 space-y-8">
+      {error && (
+        <InlineError
+          text={t('common:error', { message: error, defaultValue: '加载失败：{{message}}' })}
+          onRetry={() => setReloadKey((k) => k + 1)}
+          retryLabel={t('common:retry', { defaultValue: '重试' })}
+        />
+      )}
       {/* Hero band */}
       <div className="hero-glow rounded-2xl border border-border-subtle bg-surface-secondary p-5 md:p-6">
         <h1 className="text-2xl font-bold text-gradient tracking-tight">{t('discover.title', 'Markus 广场')}</h1>
@@ -183,7 +193,7 @@ export function StoreDiscovery({ onOpenType }: StoreDiscoveryProps) {
 
       {/* Featured */}
       {loading ? (
-        <div className="h-52 rounded-2xl skeleton" />
+        <ListLoading rows={3} />
       ) : featured.length > 0 ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {featured.map((it) => (
@@ -198,7 +208,11 @@ export function StoreDiscovery({ onOpenType }: StoreDiscoveryProps) {
           title={t('discover.trending', '热门趋势')}
           subtitle={t('discover.trendingSub', '社区中下载与评分增长最快的资产')}
         />
-        {loading ? <RailSkeleton /> : trending.length > 0 ? <Rail items={trending} onOpen={openItem} /> : <EmptyHint />}
+        {/* Three states are mutually exclusive. This is the page's ONLY empty state;
+            the Featured (`) : null}`) and New-arrivals (`) : null}`) sections never
+            paint one. Gating on `error` first keeps a failed hub read from telling the
+            user both "loading failed" and "the ecosystem is empty" in the same breath. */}
+        {error ? null : loading ? <RailSkeleton /> : trending.length > 0 ? <Rail items={trending} onOpen={openItem} /> : <EmptyHint />}
       </section>
 
       {/* New arrivals */}
@@ -236,10 +250,11 @@ export function StoreDiscovery({ onOpenType }: StoreDiscoveryProps) {
 function EmptyHint() {
   const { t } = useTranslation(['store']);
   return (
-    <div className="text-center py-12 rounded-2xl border border-dashed border-border-default">
-      <div className="text-3xl mb-2 opacity-40"><Icon name="spark" size={28} /></div>
-      <div className="text-fg-secondary font-medium">{t('discover.empty', '生态正在成长中')}</div>
-      <div className="text-fg-tertiary text-sm mt-1">{t('discover.emptyHint', '成为首批创作者，分享你的第一个资产')}</div>
-    </div>
+    <EmptyState
+      icon={<Icon name="spark" size={28} />}
+      title={t('discover.empty')}
+      hint={t('discover.emptyHint')}
+      className="rounded-2xl border border-dashed border-border-default"
+    />
   );
 }

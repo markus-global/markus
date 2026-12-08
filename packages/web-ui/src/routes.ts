@@ -79,16 +79,100 @@ export function resolvePageId(raw: string): PageId {
   return HASH_ALIASES[raw] ?? PAGE.HOME;
 }
 
+/** True when a hash segment is a known slug, canonical id, or legacy alias. */
+export function isKnownHashSegment(raw: string): boolean {
+  return !!HASH_TO_PAGE[raw] || ALL_PAGE_IDS.has(raw) || !!HASH_ALIASES[raw];
+}
+
+/**
+ * Unknown segments already signalled — ONE console.warn per broken deep link,
+ * not one per read (getPageFromHash runs on every hashchange / page switch).
+ * LN-6: a mistyped bookmark used to be indistinguishable from the plain home
+ * page; now it leaves a signal.
+ */
+const _warnedUnknownSegments = new Set<string>();
+
 /** Read the current page from window.location.hash. */
 export function getPageFromHash(): PageId {
-  const hash = window.location.hash.slice(1).split('/')[0];
-  return resolvePageId(hash);
+  // LN-6 + W6: tolerate a leading slash ('#/team/d/x'). The old
+  // `slice(1).split('/')[0]` turned '#/team' into '' and silently resolved to
+  // HOME — a deep link that looks right in the address bar yet lands on the
+  // wrong page with no signal at all.
+  const raw = window.location.hash.replace(/^#/, '').replace(/^\//, '').split('/')[0] ?? '';
+  const page = resolvePageId(raw);
+  if (raw !== '' && !isKnownHashSegment(raw) && !_warnedUnknownSegments.has(raw)) {
+    _warnedUnknownSegments.add(raw);
+    console.warn(`[routes] unknown hash segment "${raw}" — falling back to "${page}"`);
+  }
+  return page;
 }
 
 /** Build a hash path like `#tasks/projectId`, using the address-bar slug. */
 export function hashPath(page: PageId, sub?: string): string {
   const slug = pageToHash(page);
   return sub ? `#${slug}/${sub}` : `#${slug}`;
+}
+
+// ── Team sub-route parsing (W6 · LN-10/LN-27) ─────────────────────────────
+
+/**
+ * The Team page is a three-layer machine:
+ *   L1 roster      `#team`
+ *   L2 team detail `#team/t/<teamId>`
+ *   L3 chat        `#team/d/<convKey>`   ← W6: the conversation is IN the URL
+ *
+ * This is the ONE parser for its hash. Team.tsx used to inline `startsWith` /
+ * regex matches, and the L3 chat layer carried no conversation id at all —
+ * the selected conversation lived only in React state + `markus_nav_*`
+ * localStorage (URL dual source of truth, LN-10/LN-27).
+ *
+ * Parsing rules (all guarded in routes.test.ts):
+ *  - a leading slash is tolerated (`#/team/d/x` === `#team/d/x`);
+ *  - the legacy `#chat` alias resolves like `#team` (see HASH_ALIASES);
+ *  - the convKey segment is percent-encoded (`ch:#general` → `ch:%23general`);
+ *  - unknown sub-segments fall back to the roster (self-heal, never blank).
+ */
+export type TeamHashLayer = 'roster' | 'team' | 'chat';
+
+export interface TeamHashRoute {
+  /** True when the first hash segment addresses the Team page. */
+  pageIsTeam: boolean;
+  layer: TeamHashLayer;
+  /** L2 only. */
+  teamId?: string;
+  /** L3 only — decoded; undefined for a legacy bare `#team/d`. */
+  convKey?: string;
+}
+
+export function parseTeamHash(hash: string): TeamHashRoute {
+  const raw = hash.replace(/^#/, '').replace(/^\//, '');
+  const segs = raw.split('/');
+  const first = segs[0] ?? '';
+  const isTeam = first === pageToHash(PAGE.TEAM) || first === 'chat'; // 'chat' = legacy alias
+  if (!isTeam) return { pageIsTeam: false, layer: 'roster' };
+  if (segs[1] === 't' && segs[2]) {
+    return { pageIsTeam: true, layer: 'team', teamId: decodeURIComponent(segs[2]) };
+  }
+  if (segs[1] === 'd') {
+    return { pageIsTeam: true, layer: 'chat', convKey: segs[2] ? decodeURIComponent(segs[2]) : undefined };
+  }
+  return { pageIsTeam: true, layer: 'roster' };
+}
+
+/** L3 chat hash for a conversation — `#team/d/<encodeURIComponent(convKey)>`.
+ *  ':' stays literal (readable address bar); decodeURIComponent on the parse
+ *  side accepts both forms. */
+function encodeHashSegment(value: string): string {
+  return encodeURIComponent(value).replace(/%3A/g, ':');
+}
+
+export function buildTeamChatHash(convKey: string): string {
+  return `#${pageToHash(PAGE.TEAM)}/d/${encodeHashSegment(convKey)}`;
+}
+
+/** L2 team-detail hash — `#team/t/<encodeHashSegment(teamId)>`. */
+export function buildTeamDetailHash(teamId: string): string {
+  return `#${pageToHash(PAGE.TEAM)}/t/${encodeHashSegment(teamId)}`;
 }
 
 // ── Mobile page consolidation ───────────────────────────────────────────────

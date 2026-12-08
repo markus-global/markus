@@ -89,7 +89,10 @@ const TICK_CLASSES = [
 export const TICK_SELECTOR = TICK_CLASSES.map(c => `.${c}`).join(', ');
 
 function shouldPause(): boolean {
-  return document.visibilityState !== 'visible' || document.hidden;
+  // W42-3：「页面在不在屏上」是一个事实。document 上的 hidden 布尔就是
+  // `visibilityState === 'hidden'` 的投影，两者写在一个 || 里等于同一判据两遍
+  // （且注释/真相容易漂：改为只看 visibilityState）。
+  return document.visibilityState !== 'visible';
 }
 
 let tickTimer: number | null = null;
@@ -151,6 +154,29 @@ export function installAnimationBudget(): void {
 
   // Resuming from a long sleep can leave the visibility state stale.
   window.addEventListener('pageshow', sync, { passive: true });
+}
+
+/**
+ * 拆除监听与计时器（幂等）。
+ *
+ * 旧实现只有 install、没有 uninstall：Vite HMR 重新执行 main.tsx 时 `installed`
+ * 是模块内布尔、随旧模块一起丢掉，于是新模块又装一遍 —— 两个 250ms interval 同时
+ * 写 `data-anim-tick`，同时两个 visibilitychange 监听器。HMR / 测试重挂都需要
+ * 一条显式拆除路径。
+ */
+export function uninstallAnimationBudget(): void {
+  if (!installed || typeof document === 'undefined') return;
+  installed = false;
+  document.removeEventListener('visibilitychange', sync);
+  window.removeEventListener('pageshow', sync);
+  stopTicking();
+  const root = document.documentElement;
+  root.removeAttribute(PAUSED_ATTR);
+  // 清掉已写上去的相位属性，避免留下「停在某一相位」的静态残留。
+  for (const cls of TICK_CLASSES) {
+    const live = document.getElementsByClassName(cls);
+    for (let i = 0; i < live.length; i++) live[i].removeAttribute(TICK_ATTR);
+  }
 }
 
 /** Exposed for tests / manual override. */

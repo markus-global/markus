@@ -17,7 +17,7 @@ export type RightPanelPayload =
 export type RightPanelMode = 'browser' | 'terminal';
 
 /** Keyboard focus zone for H/L pane navigation: L0 app rail ↔ L1 ↔ L2 (Team) ↔ content. */
-export type KeyboardPane = 'l0' | 'l1' | 'l2' | 'content';
+export type KeyboardPane = 'l0' | 'l1' | 'content';
 
 export interface RightPanelTab {
   id: string;
@@ -36,7 +36,7 @@ type PersistedRightPanel = {
   terminalTabs: Array<{ id: string; title: string; cwd?: string }>;
   terminalActiveId: string | null;
   /**
-   * Panel was collapsed (tabs live in last*Ref with empty visible state).
+   * Panel was collapsed (tabs live in the pool's stash with empty visible state).
    * Without this, persist wrote [] and Cmd+R wiped every stashed tab.
    */
   browserCollapsed?: boolean;
@@ -96,22 +96,23 @@ function newTabId(): string {
   return `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function evictOverLimit(tabs: RightPanelTab[]): RightPanelTab[] {
+/**
+ * Drop unpinned overflow (oldest-first). PURE: the evicted tabs are returned so
+ * the caller decides the destroy side-effects — a transition never does I/O.
+ */
+function evictOverLimit(tabs: RightPanelTab[]): { tabs: RightPanelTab[]; evicted: RightPanelTab[] } {
   let next = tabs;
+  const evicted: RightPanelTab[] = [];
   while (next.length > MAX_RIGHT_PANEL_TABS) {
     let idx = -1;
     for (let i = next.length - 1; i >= 0; i--) {
       if (!next[i]!.pinned) { idx = i; break; }
     }
     if (idx < 0) break;
-    const evicted = next[idx];
-    if (evicted) {
-      destroyBrowserIfNeeded(evicted.payload);
-      destroyTerminalIfNeeded(evicted.payload);
-    }
+    evicted.push(next[idx]!);
     next = next.filter((_, i) => i !== idx);
   }
-  return next;
+  return { tabs: next, evicted };
 }
 
 function destroyBrowserIfNeeded(payload: RightPanelPayload | undefined) {
@@ -191,31 +192,394 @@ function loadPersistedRightPanel(): PersistedRightPanel | null {
   }
 }
 
-function buildInitialRightPanelState(): {
+/** What the L1/L2 rails do on a right-panel open/close transition. */
+type RailsAction = 'collapse' | 'restore' | 'none';
+
+/**
+ * W1: the rails' response to a right-panel open/close transition.
+ * Emitted ONLY on the transition edge — closed→open presses the rails away
+ * (the panel needs the space), open→closed restores them. A rail state the
+ * user set while the panel was closed is never fought behind their back, and
+ * a panel that stays open across a mode switch emits nothing (LN-4).
+ */
+function railsForTransition(beforeOpen: boolean, afterOpen: boolean): RailsAction {
+  if (beforeOpen === afterOpen) return 'none';
+  return afterOpen ? 'collapse' : 'restore';
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// W2: the right panel as ONE state machine.
+//
+// A single state object owns the whole panel: mode, both tab pools (visible +
+// stash) and fullscreen. ONE pure reducer (transitionPanel) decides every
+// state change; the component only applies effects and emits rails. This kills:
+//  - five parallel useState values that could disagree mid-render;
+//  - the eight "*Ref" mirrors re-synced by hand during render (second sources);
+//  - side effects inside useState updaters — double-invoked under StrictMode,
+//    skipped when React defers the updater (LN-1/LN-2, the "Bilibili audio
+//    kept playing after the tab UI was gone" bug class);
+//  - restore/blank-tab logic copy-pasted across switchRightPanelMode,
+//    toggleRightPanel and toggleTerminalPanel (now ONE ensurePoolOpen).
+//
+// Per-pool invariant: while visible (tabs.length > 0) the stash MIRRORS the
+// visible set; collapsed ⇒ tabs=[] and the stash holds the last visible set.
+// Closing the last tab explicitly discards both (old close semantics: the
+// closed tab is gone, no restore point).
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface PanelPool {
+  tabs: RightPanelTab[];
+  activeId: string | null;
+  /** Last visible tabs while the pool is collapsed (panel hidden). */
+  stashTabs: RightPanelTab[];
+  stashActiveId: string | null;
+}
+
+interface RightPanelState {
   mode: RightPanelMode;
-  browserTabs: RightPanelTab[];
-  browserActiveId: string | null;
-  terminalTabs: RightPanelTab[];
-  terminalActiveId: string | null;
-  /** Full browser tab list for lastBrowserTabsRef (even when panel starts collapsed). */
-  stashedBrowserTabs: RightPanelTab[];
-  stashedBrowserActiveId: string | null;
-  stashedTerminalTabs: RightPanelTab[];
-  stashedTerminalActiveId: string | null;
-} {
-  const empty = {
-    mode: 'browser' as RightPanelMode,
-    browserTabs: [] as RightPanelTab[],
-    browserActiveId: null as string | null,
-    terminalTabs: [] as RightPanelTab[],
-    terminalActiveId: null as string | null,
-    stashedBrowserTabs: [] as RightPanelTab[],
-    stashedBrowserActiveId: null as string | null,
-    stashedTerminalTabs: [] as RightPanelTab[],
-    stashedTerminalActiveId: null as string | null,
-  };
+  fullscreen: boolean;
+  browser: PanelPool;
+  terminal: PanelPool;
+}
+
+/** Every mutation the right panel can receive — the reducer's whole input surface. */
+type PanelIntent =
+  | { type: 'open'; payload: RightPanelPayload }
+  | { type: 'closeTab'; tabId: string }
+  | { type: 'closeAll' }
+  | { type: 'activate'; tabId: string }
+  | { type: 'cycle'; delta: 1 | -1 }
+  | { type: 'activateAt'; index: number }
+  | { type: 'updateBrowser'; browserId: string; patch: { url?: string; title?: string; pageId?: number } }
+  | { type: 'updateTerminal'; terminalId: string; patch: { title?: string; cwd?: string } }
+  | { type: 'collapse' }
+  | { type: 'toggleMode'; mode: RightPanelMode }
+  | { type: 'switchMode'; mode: RightPanelMode }
+  | { type: 'setMode'; mode: RightPanelMode }
+  | { type: 'terminalExit'; terminalId: string }
+  | { type: 'setFullscreen'; value: boolean }
+  | { type: 'toggleFullscreen' };
+
+/** Side effects a transition needs the component to apply — the reducer stays pure. */
+interface PanelEffects {
+  /** Native browser views to destroy (closed/evicted url tabs, exited shells). */
+  destroyBrowser?: RightPanelPayload[];
+  /** PTYs to forget + destroy (closed/evicted terminal tabs). */
+  destroyTerminal?: RightPanelPayload[];
+  /** browser.hideAll() — switching to terminal mode or collapsing browser mode. */
+  hideBrowsers?: boolean;
+  /** rememberTerminalId() for freshly minted shells. */
+  rememberTerminal?: string[];
+}
+
+interface PanelTransition {
+  next: RightPanelState;
+  effects: PanelEffects;
+  rails: RailsAction;
+}
+
+function emptyPool(): PanelPool {
+  return { tabs: [], activeId: null, stashTabs: [], stashActiveId: null };
+}
+
+function blankBrowserTab(): RightPanelTab {
+  const browserId = `eb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  return { id: newTabId(), title: 'New Tab', payload: { kind: 'url', url: 'about:blank', title: 'New Tab', browserId } };
+}
+
+function blankTerminalTab(): RightPanelTab {
+  const terminalId = `term_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  return { id: newTabId(), title: 'Terminal', payload: { kind: 'terminal', terminalId, title: 'Terminal' } };
+}
+
+function poolFor(state: RightPanelState, mode: RightPanelMode): PanelPool {
+  return mode === 'terminal' ? state.terminal : state.browser;
+}
+
+/** rightPanelOpen at this instant: the current mode's pool has visible tabs. */
+function panelOpenIn(state: RightPanelState): boolean {
+  return poolFor(state, state.mode).tabs.length > 0;
+}
+
+/** Replace one pool; `nextMode` defaults to keeping the current mode. */
+function withPool(state: RightPanelState, mode: RightPanelMode, pool: PanelPool, nextMode: RightPanelMode = state.mode): RightPanelState {
+  return mode === 'terminal'
+    ? { ...state, mode: nextMode, terminal: pool }
+    : { ...state, mode: nextMode, browser: pool };
+}
+
+/** Collapse: visible → stash (the restore point), active cleared. */
+function collapsePool(pool: PanelPool): PanelPool {
+  return { tabs: [], activeId: null, stashTabs: pool.tabs, stashActiveId: pool.activeId };
+}
+
+/**
+ * Ensure a pool has a visible tab: keep as-is → restore the stash → mint a
+ * blank. The ONE home of the restore-or-create logic that used to be
+ * copy-pasted across three callbacks.
+ */
+function ensurePoolOpen(pool: PanelPool, mode: RightPanelMode): { pool: PanelPool; effects: PanelEffects } {
+  if (pool.tabs.length > 0) return { pool, effects: {} };
+  if (pool.stashTabs.length > 0) {
+    const tabs = pool.stashTabs;
+    const activeId = tabs.some(t => t.id === pool.stashActiveId) ? pool.stashActiveId! : tabs[0]!.id;
+    return { pool: { tabs, activeId, stashTabs: tabs, stashActiveId: activeId }, effects: {} };
+  }
+  const tab = mode === 'terminal' ? blankTerminalTab() : blankBrowserTab();
+  const effects: PanelEffects = tab.payload.kind === 'terminal'
+    ? { rememberTerminal: [tab.payload.terminalId] }
+    : {};
+  return { pool: { tabs: [tab], activeId: tab.id, stashTabs: [tab], stashActiveId: tab.id }, effects };
+}
+
+/**
+ * The pure reducer for the WHOLE right panel. Reads `state`, applies `intent`,
+ * returns the next state plus the effects and rails the component must apply.
+ * No I/O, no refs, no React — testable in isolation, and the single place any
+ * panel question gets answered ("which invariant does this break?").
+ */
+function transitionPanel(state: RightPanelState, intent: PanelIntent): PanelTransition {
+  const unchanged = (): PanelTransition => ({ next: state, effects: {}, rails: 'none' });
+
+  switch (intent.type) {
+    case 'open': {
+      const payload = intent.payload;
+      const key = payloadKey(payload);
+      const isTerm = isTerminalPayload(payload);
+      const targetMode: RightPanelMode = isTerm ? 'terminal' : 'browser';
+      const beforeOpen = panelOpenIn(state);
+      const effects: PanelEffects = {};
+      if (isTerm) {
+        effects.hideBrowsers = true;
+        if (payload.kind === 'terminal') effects.rememberTerminal = [payload.terminalId];
+      }
+      const pool = poolFor(state, targetMode);
+      // Dedupe by payload key: visible first, then stash. Re-opening a stashed
+      // tab restores it to the FRONT and the new visible set becomes the stash
+      // (old semantics — the rest of the stash yields to it).
+      const existing = pool.tabs.find(t => payloadKey(t.payload) === key)
+        ?? pool.stashTabs.find(t => payloadKey(t.payload) === key);
+      let evicted: RightPanelTab[];
+      let nextTabs: RightPanelTab[];
+      let nextActive: string;
+      if (existing && pool.tabs.some(t => t.id === existing.id)) {
+        nextTabs = pool.tabs;
+        nextActive = existing.id;
+        evicted = [];
+      } else {
+        const head = existing ?? { id: newTabId(), title: payloadTitle(payload), payload };
+        const result = evictOverLimit([head, ...pool.tabs]);
+        nextTabs = result.tabs;
+        evicted = result.evicted;
+        nextActive = head.id;
+      }
+      for (const t of evicted) {
+        if (t.payload.kind === 'url') (effects.destroyBrowser ??= []).push(t.payload);
+        else if (t.payload.kind === 'terminal') (effects.destroyTerminal ??= []).push(t.payload);
+      }
+      const nextPool: PanelPool = { tabs: nextTabs, activeId: nextActive, stashTabs: nextTabs, stashActiveId: nextActive };
+      return { next: withPool(state, targetMode, nextPool, targetMode), effects, rails: railsForTransition(beforeOpen, true) };
+    }
+
+    case 'closeTab': {
+      const tabId = intent.tabId;
+      // Locate the pool — browser pool checked first regardless of mode (old behaviour).
+      const browserIdx = state.browser.tabs.findIndex(t => t.id === tabId);
+      const mode: RightPanelMode = browserIdx >= 0 ? 'browser' : 'terminal';
+      const pool = poolFor(state, mode);
+      const idx = browserIdx >= 0 ? browserIdx : pool.tabs.findIndex(t => t.id === tabId);
+      if (idx < 0) return unchanged();
+      const closing = pool.tabs[idx]!;
+      const effects: PanelEffects = {};
+      if (closing.payload.kind === 'url') effects.destroyBrowser = [closing.payload];
+      else if (closing.payload.kind === 'terminal') effects.destroyTerminal = [closing.payload];
+      const beforeOpen = panelOpenIn(state);
+      const next = pool.tabs.filter(t => t.id !== tabId);
+      if (next.length === 0) {
+        // Last visible tab: the pool empties completely — an explicit close
+        // leaves no restore point (old semantics: stash emptied with it).
+        const cleared = withPool(state, mode, emptyPool());
+        const nextState: RightPanelState = state.mode === mode ? { ...cleared, fullscreen: false } : cleared;
+        return { next: nextState, effects, rails: railsForTransition(beforeOpen, panelOpenIn(nextState)) };
+      }
+      const displayedActive = pool.tabs.some(t => t.id === pool.activeId) ? pool.activeId : pool.tabs[0]!.id;
+      const nextActive = displayedActive === tabId ? next[Math.min(idx, next.length - 1)]!.id : pool.activeId;
+      const nextPool: PanelPool = { tabs: next, activeId: nextActive, stashTabs: next, stashActiveId: nextActive };
+      const nextState = withPool(state, mode, nextPool);
+      return { next: nextState, effects, rails: railsForTransition(beforeOpen, panelOpenIn(nextState)) };
+    }
+
+    case 'closeAll': {
+      const beforeOpen = panelOpenIn(state);
+      const effects: PanelEffects = {};
+      for (const t of state.browser.tabs) if (t.payload.kind === 'url') (effects.destroyBrowser ??= []).push(t.payload);
+      for (const t of state.terminal.tabs) if (t.payload.kind === 'terminal') (effects.destroyTerminal ??= []).push(t.payload);
+      const next: RightPanelState = { ...state, browser: emptyPool(), terminal: emptyPool(), fullscreen: false };
+      return { next, effects, rails: railsForTransition(beforeOpen, false) };
+    }
+
+    case 'activate': {
+      const pool = poolFor(state, state.mode);
+      if (!pool.tabs.some(t => t.id === intent.tabId)) return unchanged();
+      const nextPool: PanelPool = { ...pool, activeId: intent.tabId, stashActiveId: intent.tabId };
+      return { next: withPool(state, state.mode, nextPool), effects: {}, rails: 'none' };
+    }
+
+    case 'cycle': {
+      const pool = poolFor(state, state.mode);
+      if (pool.tabs.length < 2) return unchanged();
+      const curIdx = Math.max(0, pool.tabs.findIndex(t => t.id === pool.activeId));
+      const nextIdx = (curIdx + intent.delta + pool.tabs.length) % pool.tabs.length;
+      const nextId = pool.tabs[nextIdx]!.id;
+      const nextPool: PanelPool = { ...pool, activeId: nextId, stashActiveId: nextId };
+      return { next: withPool(state, state.mode, nextPool), effects: {}, rails: 'none' };
+    }
+
+    case 'activateAt': {
+      const pool = poolFor(state, state.mode);
+      const tab = pool.tabs[intent.index];
+      if (!tab) return unchanged();
+      const nextPool: PanelPool = { ...pool, activeId: tab.id, stashActiveId: tab.id };
+      return { next: withPool(state, state.mode, nextPool), effects: {}, rails: 'none' };
+    }
+
+    case 'updateBrowser': {
+      const pool = state.browser;
+      let changed = false;
+      const next = pool.tabs.map(t => {
+        if (t.payload.kind !== 'url' || t.payload.browserId !== intent.browserId) return t;
+        const url = intent.patch.url ?? t.payload.url;
+        const title = intent.patch.title || t.payload.title || url;
+        const pageId = intent.patch.pageId ?? t.payload.pageId;
+        if (
+          url === t.payload.url
+          && title === (t.payload.title || t.title)
+          && pageId === t.payload.pageId
+          && title === t.title
+        ) {
+          return t;
+        }
+        changed = true;
+        return {
+          ...t,
+          title,
+          payload: { ...t.payload, url, title, ...(pageId != null ? { pageId } : {}) },
+        };
+      });
+      if (!changed) return unchanged();
+      return { next: withPool(state, 'browser', { ...pool, tabs: next, stashTabs: next }), effects: {}, rails: 'none' };
+    }
+
+    case 'updateTerminal': {
+      const pool = state.terminal;
+      let changed = false;
+      const next = pool.tabs.map(t => {
+        if (t.payload.kind !== 'terminal' || t.payload.terminalId !== intent.terminalId) return t;
+        const title = intent.patch.title || t.payload.title || t.title;
+        const cwd = intent.patch.cwd ?? t.payload.cwd;
+        if (title === t.title && cwd === t.payload.cwd && title === (t.payload.title || t.title)) return t;
+        changed = true;
+        return { ...t, title, payload: { ...t.payload, title, ...(cwd != null ? { cwd } : {}) } };
+      });
+      if (!changed) return unchanged();
+      return { next: withPool(state, 'terminal', { ...pool, tabs: next, stashTabs: next }), effects: {}, rails: 'none' };
+    }
+
+    case 'collapse': {
+      const mode = state.mode;
+      const pool = poolFor(state, mode);
+      const beforeOpen = pool.tabs.length > 0;
+      const effects: PanelEffects = {};
+      if (mode === 'browser') effects.hideBrowsers = true;
+      const nextPool = pool.tabs.length === 0 ? { ...pool, activeId: null } : collapsePool(pool);
+      const next: RightPanelState = { ...withPool(state, mode, nextPool), fullscreen: false };
+      return { next, effects, rails: railsForTransition(beforeOpen, false) };
+    }
+
+    case 'toggleMode': {
+      const x = intent.mode;
+      const beforeOpen = panelOpenIn(state);
+      const currentPool = poolFor(state, state.mode);
+      if (state.mode === x && currentPool.tabs.length > 0) {
+        // Already showing X → collapse it (toggle off).
+        const effects: PanelEffects = {};
+        if (x === 'browser') effects.hideBrowsers = true;
+        const next: RightPanelState = { ...withPool(state, x, collapsePool(currentPool)), fullscreen: false };
+        return { next, effects, rails: 'restore' };
+      }
+      // Otherwise → switch to X and ensure a visible tab. The panel stays OPEN
+      // across a mode switch → rails fire only when it was closed before (LN-4:
+      // a switch is not close+open, so a user expand is not fought back).
+      const ensured = ensurePoolOpen(poolFor(state, x), x);
+      const effects: PanelEffects = { ...ensured.effects };
+      if (x === 'terminal') effects.hideBrowsers = true;
+      return { next: withPool(state, x, ensured.pool, x), effects, rails: railsForTransition(beforeOpen, true) };
+    }
+
+    case 'switchMode': {
+      const x = intent.mode;
+      const beforeOpen = panelOpenIn(state);
+      const ensured = ensurePoolOpen(poolFor(state, x), x);
+      const effects: PanelEffects = { ...ensured.effects };
+      if (x === 'terminal') effects.hideBrowsers = true;
+      return { next: withPool(state, x, ensured.pool, x), effects, rails: railsForTransition(beforeOpen, true) };
+    }
+
+    case 'setMode': {
+      const x = intent.mode;
+      if (state.mode === x) return unchanged();
+      const beforeOpen = panelOpenIn(state);
+      const effects: PanelEffects = {};
+      if (x === 'terminal') effects.hideBrowsers = true;
+      const next: RightPanelState = { ...state, mode: x };
+      return { next, effects, rails: railsForTransition(beforeOpen, poolFor(next, x).tabs.length > 0) };
+    }
+
+    case 'terminalExit': {
+      const pool = state.terminal;
+      const idx = pool.tabs.findIndex(t => t.payload.kind === 'terminal' && t.payload.terminalId === intent.terminalId);
+      if (idx < 0) {
+        // Not visible any more (already closed) — just forget/destroy the PTY.
+        return { next: state, effects: { destroyTerminal: [{ kind: 'terminal', terminalId: intent.terminalId }] }, rails: 'none' };
+      }
+      const tab = pool.tabs[idx]!;
+      if (pool.tabs.length > 1) {
+        // Multiple shells: close the exited tab through the SAME path as a
+        // manual close — one close semantics, no second implementation.
+        return transitionPanel(state, { type: 'closeTab', tabId: tab.id });
+      }
+      // Sole tab → swap in a fresh shell in place (keeps the tab id; old behaviour).
+      const newTerminalId = `term_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const title = tab.payload.kind === 'terminal' ? (tab.payload.title || tab.title || 'Terminal') : 'Terminal';
+      const cwd = tab.payload.kind === 'terminal' ? tab.payload.cwd : undefined;
+      const freshTab: RightPanelTab = { id: tab.id, title, payload: { kind: 'terminal', terminalId: newTerminalId, title, cwd } };
+      const beforeOpen = panelOpenIn(state);
+      const nextPool: PanelPool = { tabs: [freshTab], activeId: freshTab.id, stashTabs: [freshTab], stashActiveId: freshTab.id };
+      return {
+        next: withPool(state, 'terminal', nextPool, 'terminal'),
+        effects: { destroyTerminal: [tab.payload], rememberTerminal: [newTerminalId] },
+        rails: railsForTransition(beforeOpen, true),
+      };
+    }
+
+    case 'setFullscreen':
+      return { next: { ...state, fullscreen: intent.value }, effects: {}, rails: 'none' };
+
+    case 'toggleFullscreen':
+      return { next: { ...state, fullscreen: !state.fullscreen }, effects: {}, rails: 'none' };
+  }
+}
+
+/**
+ * Initial state from the persisted snapshot. Terminal tabs restore as FRESH
+ * shells (remembered cwd/title — no PTY scrollback); browserIds are re-minted;
+ * ephemeral auth tabs are dropped. The rememberTerminalId side effect lives
+ * HERE (initialisation, not a transition).
+ */
+function buildInitialRightPanelState(): RightPanelState {
+  const emptyState: RightPanelState = { mode: 'browser', fullscreen: false, browser: emptyPool(), terminal: emptyPool() };
   const saved = loadPersistedRightPanel();
-  if (!saved) return empty;
+  if (!saved) return emptyState;
 
   const hydratedBrowserTabs = saved.browserTabs
     .map((t, i) => {
@@ -227,7 +591,7 @@ function buildInitialRightPanelState(): {
       return true;
     });
 
-  const stashedBrowserActiveId = hydratedBrowserTabs.some(t => t.id === saved.browserActiveId)
+  const browserActiveId = hydratedBrowserTabs.some(t => t.id === saved.browserActiveId)
     ? saved.browserActiveId
     : (hydratedBrowserTabs[0]?.id ?? null);
 
@@ -247,33 +611,25 @@ function buildInitialRightPanelState(): {
     };
   });
 
-  const stashedTerminalActiveId = hydratedTerminalTabs.some(t => t.id === saved.terminalActiveId)
+  const terminalActiveId = hydratedTerminalTabs.some(t => t.id === saved.terminalActiveId)
     ? saved.terminalActiveId
     : (hydratedTerminalTabs[0]?.id ?? null);
 
   const browserCollapsed = !!saved.browserCollapsed && hydratedBrowserTabs.length > 0;
   const terminalCollapsed = !!saved.terminalCollapsed && hydratedTerminalTabs.length > 0;
 
-  const browserTabs = browserCollapsed ? [] : hydratedBrowserTabs;
-  const browserActiveId = browserCollapsed ? null : stashedBrowserActiveId;
-  const terminalTabs = terminalCollapsed ? [] : hydratedTerminalTabs;
-  const terminalActiveId = terminalCollapsed ? null : stashedTerminalActiveId;
+  const browser: PanelPool = browserCollapsed
+    ? { tabs: [], activeId: null, stashTabs: hydratedBrowserTabs, stashActiveId: browserActiveId }
+    : { tabs: hydratedBrowserTabs, activeId: browserActiveId, stashTabs: hydratedBrowserTabs, stashActiveId: browserActiveId };
+  const terminal: PanelPool = terminalCollapsed
+    ? { tabs: [], activeId: null, stashTabs: hydratedTerminalTabs, stashActiveId: terminalActiveId }
+    : { tabs: hydratedTerminalTabs, activeId: terminalActiveId, stashTabs: hydratedTerminalTabs, stashActiveId: terminalActiveId };
 
   let mode: RightPanelMode = saved.mode;
-  if (mode === 'terminal' && terminalTabs.length === 0 && !terminalCollapsed) mode = 'browser';
-  if (mode === 'browser' && browserTabs.length === 0 && terminalTabs.length > 0) mode = 'terminal';
+  if (mode === 'terminal' && terminal.tabs.length === 0 && !terminalCollapsed) mode = 'browser';
+  if (mode === 'browser' && browser.tabs.length === 0 && terminal.tabs.length > 0) mode = 'terminal';
 
-  return {
-    mode,
-    browserTabs,
-    browserActiveId,
-    terminalTabs,
-    terminalActiveId,
-    stashedBrowserTabs: hydratedBrowserTabs,
-    stashedBrowserActiveId,
-    stashedTerminalTabs: hydratedTerminalTabs,
-    stashedTerminalActiveId,
-  };
+  return { mode, fullscreen: false, browser, terminal };
 }
 
 export interface LayoutContextValue {
@@ -285,6 +641,10 @@ export interface LayoutContextValue {
    * writer: the Markus logo button. Coupling the two — the old behaviour, where
    * this flag was mirrored into the rail — made any keyboard-driven L1 expand
    * also expand the app rail, which the Owner explicitly does not want.
+   *
+   * W1: the rendered value is `spacePressure || userIntent` — the right panel
+   * taking the space, or the user's explicit Cmd+B. ONE owner (this context);
+   * pages consume it directly instead of mirroring it into local state.
    */
   leftCollapsed: boolean;
   setLeftCollapsed: (v: boolean) => void;
@@ -352,18 +712,24 @@ export interface LayoutContextValue {
 const LayoutContext = createContext<LayoutContextValue | null>(null);
 
 export function LayoutProvider({ children }: { children: React.ReactNode }) {
-  // L1/L2 rails always start EXPANDED. Restarting the app must never land the
-  // user on a page whose list is hidden, so this is a transient per-visit
-  // choice, not a persisted preference — and it is deliberately NOT derived
-  // from the L0 rail's key (`markus_sidebar_c`), which belongs to the rail.
-  const [leftCollapsed, setLeftCollapsedState] = useState(false);
+  // W2: ONE state object owns the whole right panel (mode, both pools,
+  // fullscreen). Its single writer is `transition()` below; `panelRef` gives
+  // synchronous reads between intents (React 18 does not run state updaters
+  // inline — the old eight hand-mirrored "*Ref" fields were second sources
+  // that could drift, and side effects inside updaters were skipped or
+  // double-run; LN-1/LN-2).
   const initialPanel = useMemo(() => buildInitialRightPanelState(), []);
-  const [mode, setMode] = useState<RightPanelMode>(initialPanel.mode);
-  const [browserTabs, setBrowserTabs] = useState<RightPanelTab[]>(initialPanel.browserTabs);
-  const [terminalTabs, setTerminalTabs] = useState<RightPanelTab[]>(initialPanel.terminalTabs);
-  const [browserActiveId, setBrowserActiveId] = useState<string | null>(initialPanel.browserActiveId);
-  const [terminalActiveId, setTerminalActiveId] = useState<string | null>(initialPanel.terminalActiveId);
-  const [fullscreen, setFullscreen] = useState(false);
+  const [panelState, setPanelState] = useState<RightPanelState>(initialPanel);
+  const panelRef = useRef<RightPanelState>(initialPanel);
+
+  // W1: TWO layers, ONE owner. `railsUserCollapsed` = the user's explicit
+  // Cmd+B intent; `railsSpacePressure` = the right panel taking the space.
+  // Rendered value = pressure || user. The old single boolean, mirrored into
+  // Team/Work local state, let "panel closed" stomp a manual collapse and
+  // "panel open" re-stomp an explicit user expand (LN-4/LN-7/LN-12).
+  const [railsUserCollapsed, setRailsUserCollapsed] = useState(false);
+  const [railsSpacePressure, setRailsSpacePressure] = useState(false);
+  const leftCollapsed = railsSpacePressure || railsUserCollapsed;
   const [hostAvailable, setHostAvailable] = useState(false);
   // Start on L0 so JK can switch pages immediately after launch (Overview focused).
   const [keyboardPane, setKeyboardPaneState] = useState<KeyboardPane>('l0');
@@ -402,7 +768,7 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
       const hit = e.target.closest('[data-keyboard-pane]');
       if (!hit) return;
       const pane = hit.getAttribute('data-keyboard-pane');
-      if (pane !== 'l0' && pane !== 'l1' && pane !== 'l2' && pane !== 'content') return;
+      if (pane !== 'l0' && pane !== 'l1' && pane !== 'content') return;
       setKeyboardPaneState(pane);
       if (pane === 'l0') {
         const pageEl = e.target.closest('[data-l0-page-id]');
@@ -414,52 +780,67 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, []);
 
-  const lastBrowserTabsRef = useRef<RightPanelTab[]>(
-    initialPanel.stashedBrowserTabs.length > 0
-      ? initialPanel.stashedBrowserTabs
-      : initialPanel.browserTabs,
-  );
-  const lastBrowserActiveRef = useRef<string | null>(
-    initialPanel.stashedBrowserActiveId ?? initialPanel.browserActiveId,
-  );
-  const lastTerminalTabsRef = useRef<RightPanelTab[]>(
-    initialPanel.stashedTerminalTabs.length > 0
-      ? initialPanel.stashedTerminalTabs
-      : initialPanel.terminalTabs,
-  );
-  const lastTerminalActiveRef = useRef<string | null>(
-    initialPanel.stashedTerminalActiveId ?? initialPanel.terminalActiveId,
-  );
-  const browserActiveIdRef = useRef<string | null>(initialPanel.browserActiveId);
-  const terminalActiveIdRef = useRef<string | null>(initialPanel.terminalActiveId);
-  const browserTabsRef = useRef<RightPanelTab[]>(initialPanel.browserTabs);
-  const terminalTabsRef = useRef<RightPanelTab[]>(initialPanel.terminalTabs);
-  const modeRef = useRef<RightPanelMode>(initialPanel.mode);
-  browserActiveIdRef.current = browserActiveId;
-  terminalActiveIdRef.current = terminalActiveId;
-  browserTabsRef.current = browserTabs;
-  terminalTabsRef.current = terminalTabs;
-  modeRef.current = mode;
+  /**
+   * The panel's single writer: reduce (pure) → commit → apply effects → emit
+   * rails. panelRef.current is updated BEFORE the re-render so consecutive
+   * intents inside one tick compose correctly (the old code raced this by
+   * reading hand-mirrored refs that only synced during render).
+   */
+  const transition = useCallback((intent: PanelIntent) => {
+    const { next, effects, rails } = transitionPanel(panelRef.current, intent);
+    panelRef.current = next;
+    setPanelState(next);
+    for (const payload of effects.destroyBrowser ?? []) destroyBrowserIfNeeded(payload);
+    for (const payload of effects.destroyTerminal ?? []) destroyTerminalIfNeeded(payload);
+    if (effects.hideBrowsers) void window.markusDesktop?.browser?.hideAll?.();
+    for (const id of effects.rememberTerminal ?? []) rememberTerminalId(id);
+    if (rails === 'collapse') setRailsSpacePressure(true);
+    else if (rails === 'restore') setRailsSpacePressure(false);
+  }, []);
+
+  const setLeftCollapsed = useCallback((v: boolean) => {
+    setRailsUserCollapsed(v);
+    // Explicit expand clears BOTH layers (pressure included — LN-4);
+    // explicit collapse only touches the user layer.
+    if (!v) setRailsSpacePressure(false);
+  }, []);
+  const toggleLeftCollapsed = useCallback(() => {
+    // Rendered-collapsed → expand and clear both layers; otherwise user-collapse.
+    if (railsSpacePressure || railsUserCollapsed) {
+      setRailsUserCollapsed(false);
+      setRailsSpacePressure(false);
+    } else {
+      setRailsUserCollapsed(true);
+    }
+  }, [railsSpacePressure, railsUserCollapsed]);
 
   // Restored terminal mode or collapsed browser → keep native browser views hidden.
   useEffect(() => {
-    if (
-      initialPanel.mode === 'terminal'
-      || initialPanel.browserTabs.length === 0
-    ) {
+    if (initialPanel.mode === 'terminal' || initialPanel.browser.tabs.length === 0) {
       void window.markusDesktop?.browser?.hideAll?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Persist right-panel tabs across app restarts / Cmd+R shell reload.
-  // When the panel is collapsed, visible state is [] but tabs live in last*Ref —
-  // persist those so a Markus reload does not wipe the session.
+  // W1: a panel RESTORED OPEN on mount (persisted tabs) presses the rails —
+  // this replaces the mount firing of the old Team.tsx mirror effect.
+  // One-shot and idempotent (StrictMode-safe).
   useEffect(() => {
-    const browserCollapsed = browserTabs.length === 0 && lastBrowserTabsRef.current.length > 0;
-    const terminalCollapsed = terminalTabs.length === 0 && lastTerminalTabsRef.current.length > 0;
-    const browserSource = browserCollapsed ? lastBrowserTabsRef.current : browserTabs;
-    const terminalSource = terminalCollapsed ? lastTerminalTabsRef.current : terminalTabs;
+    const openOnMount = initialPanel.mode === 'terminal'
+      ? initialPanel.terminal.tabs.length > 0
+      : initialPanel.browser.tabs.length > 0;
+    if (openOnMount) setRailsSpacePressure(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist right-panel tabs across app restarts / Cmd+R shell reload.
+  // A collapsed pool persists its STASH (visible=[] would wipe the session);
+  // the JSON shape is unchanged, so old snapshots restore as-is.
+  useEffect(() => {
+    const browserCollapsed = panelState.browser.tabs.length === 0 && panelState.browser.stashTabs.length > 0;
+    const terminalCollapsed = panelState.terminal.tabs.length === 0 && panelState.terminal.stashTabs.length > 0;
+    const browserSource = browserCollapsed ? panelState.browser.stashTabs : panelState.browser.tabs;
+    const terminalSource = terminalCollapsed ? panelState.terminal.stashTabs : panelState.terminal.tabs;
 
     const browserSerialized = browserSource
       .map(serializeBrowserTab)
@@ -472,103 +853,22 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
         cwd: t.payload.kind === 'terminal' ? t.payload.cwd : undefined,
       }));
     const payload: PersistedRightPanel = {
-      mode,
+      mode: panelState.mode,
       browserTabs: browserSerialized,
-      browserActiveId: browserCollapsed
-        ? lastBrowserActiveRef.current
-        : browserActiveId,
+      browserActiveId: browserCollapsed ? panelState.browser.stashActiveId : panelState.browser.activeId,
       terminalTabs: terminalSerialized,
-      terminalActiveId: terminalCollapsed
-        ? lastTerminalActiveRef.current
-        : terminalActiveId,
+      terminalActiveId: terminalCollapsed ? panelState.terminal.stashActiveId : panelState.terminal.activeId,
       browserCollapsed,
       terminalCollapsed,
     };
     try {
       localStorage.setItem(RIGHT_PANEL_STORAGE_KEY, JSON.stringify(payload));
     } catch { /* quota / private mode */ }
-  }, [mode, browserTabs, browserActiveId, terminalTabs, terminalActiveId]);
+  }, [panelState]);
 
-  const setLeftCollapsed = useCallback((v: boolean) => setLeftCollapsedState(v), []);
-  const toggleLeftCollapsed = useCallback(() => setLeftCollapsedState(v => !v), []);
-
-  const hideBrowsers = useCallback(() => {
-    void window.markusDesktop?.browser?.hideAll?.();
-  }, []);
-
-  const setRightPanelMode = useCallback((next: RightPanelMode) => {
-    setMode(prev => {
-      if (prev === next) return prev;
-      if (next === 'terminal') {
-        hideBrowsers();
-      }
-      return next;
-    });
-  }, [hideBrowsers]);
-
-  const switchRightPanelMode = useCallback((next: RightPanelMode) => {
-    if (next === 'terminal') {
-      hideBrowsers();
-      setMode('terminal');
-      setLeftCollapsedState(true);
-      // Already showing terminal tabs — just switch.
-      if (terminalTabs.length > 0) return;
-      if (lastTerminalTabsRef.current.length > 0) {
-        const restored = lastTerminalTabsRef.current;
-        const active = lastTerminalActiveRef.current && restored.some(t => t.id === lastTerminalActiveRef.current)
-          ? lastTerminalActiveRef.current
-          : restored[0]!.id;
-        setTerminalTabs(restored);
-        setTerminalActiveId(active);
-        lastTerminalActiveRef.current = active;
-        return;
-      }
-      const blankTabId = newTabId();
-      const terminalId = `term_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-      rememberTerminalId(terminalId);
-      const tab: RightPanelTab = {
-        id: blankTabId,
-        title: 'Terminal',
-        payload: { kind: 'terminal', terminalId, title: 'Terminal' },
-      };
-      lastTerminalTabsRef.current = [tab];
-      setTerminalTabs([tab]);
-      setTerminalActiveId(tab.id);
-      lastTerminalActiveRef.current = tab.id;
-      return;
-    }
-
-    setMode('browser');
-    setLeftCollapsedState(true);
-    if (browserTabs.length > 0) return;
-    if (lastBrowserTabsRef.current.length > 0) {
-      const restored = lastBrowserTabsRef.current;
-      const active = lastBrowserActiveRef.current && restored.some(t => t.id === lastBrowserActiveRef.current)
-        ? lastBrowserActiveRef.current
-        : restored[0]!.id;
-      setBrowserTabs(restored);
-      setBrowserActiveId(active);
-      lastBrowserActiveRef.current = active;
-      return;
-    }
-    const blankTabId = newTabId();
-    const blankBrowserId = `eb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-    const tab: RightPanelTab = {
-      id: blankTabId,
-      title: 'New Tab',
-      payload: { kind: 'url', url: 'about:blank', title: 'New Tab', browserId: blankBrowserId },
-    };
-    lastBrowserTabsRef.current = [tab];
-    setBrowserTabs([tab]);
-    setBrowserActiveId(tab.id);
-    lastBrowserActiveRef.current = tab.id;
-  }, [browserTabs.length, terminalTabs.length, hideBrowsers]);
+  // ── Public API: thin wrappers over transition() — stable identities ──
 
   const openRightPanel = useCallback((payload: RightPanelPayload) => {
-    const key = payloadKey(payload);
-    const newId = newTabId();
-    const isTerm = isTerminalPayload(payload);
-
     // Visit history: the single write point for file / deliverable opens — every
     // entry path in the app funnels through here (chat file links, deliverable
     // cards, entity cards, markdown links inside a preview). Recording before the
@@ -576,478 +876,67 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     // recency (dedupe + bump happen inside recordHistoryVisit).
     const visit = historyVisitForPanel(payload);
     if (visit) recordHistoryVisit(visit);
+    transition({ type: 'open', payload });
+  }, [transition]);
 
-    // Compute next tabs + active id synchronously via refs.
-    // (React 18 does not run useState updaters inline, so assigning nextActiveId
-    // inside setX(prev => …) left the previous tab selected when opening a file.)
-    if (isTerm) {
-      if (payload.kind === 'terminal') rememberTerminalId(payload.terminalId);
-      setMode('terminal');
-      hideBrowsers();
-      const prev = terminalTabsRef.current;
-      const existing = prev.find(t => payloadKey(t.payload) === key)
-        ?? lastTerminalTabsRef.current.find(t => payloadKey(t.payload) === key);
-      let next: RightPanelTab[];
-      let nextActiveId: string;
-      if (existing) {
-        nextActiveId = existing.id;
-        next = prev.some(t => t.id === existing.id)
-          ? prev
-          : evictOverLimit([existing, ...prev]);
-      } else {
-        const tab: RightPanelTab = {
-          id: newId,
-          title: payloadTitle(payload),
-          payload,
-        };
-        next = evictOverLimit([tab, ...prev]);
-        nextActiveId = newId;
-      }
-      lastTerminalTabsRef.current = next;
-      terminalTabsRef.current = next;
-      setTerminalTabs(next);
-      setTerminalActiveId(nextActiveId);
-      lastTerminalActiveRef.current = nextActiveId;
-      terminalActiveIdRef.current = nextActiveId;
-    } else {
-      setMode('browser');
-      const prev = browserTabsRef.current;
-      const existing = prev.find(t => payloadKey(t.payload) === key)
-        ?? lastBrowserTabsRef.current.find(t => payloadKey(t.payload) === key);
-      let next: RightPanelTab[];
-      let nextActiveId: string;
-      if (existing) {
-        nextActiveId = existing.id;
-        next = prev.some(t => t.id === existing.id)
-          ? prev
-          : evictOverLimit([existing, ...prev]);
-      } else {
-        const tab: RightPanelTab = {
-          id: newId,
-          title: payloadTitle(payload),
-          payload,
-        };
-        next = evictOverLimit([tab, ...prev]);
-        nextActiveId = newId;
-      }
-      lastBrowserTabsRef.current = next;
-      browserTabsRef.current = next;
-      setBrowserTabs(next);
-      setBrowserActiveId(nextActiveId);
-      lastBrowserActiveRef.current = nextActiveId;
-      browserActiveIdRef.current = nextActiveId;
-    }
-    setLeftCollapsedState(true);
-  }, [hideBrowsers]);
+  const closeRightPanel = useCallback(() => transition({ type: 'closeAll' }), [transition]);
 
-  const closeRightPanelTab = useCallback((tabId: string) => {
-    // Read from refs synchronously — React 18 does not run useState updaters
-    // inline. Side effects inside setX(prev => …) (destroy native view / PTY)
-    // were skipped, leaving Bilibili audio playing after the tab UI was gone.
-    const browserPrev = browserTabsRef.current;
-    const browserIdx = browserPrev.findIndex(t => t.id === tabId);
-    if (browserIdx >= 0) {
-      const closingPayload = browserPrev[browserIdx]?.payload;
-      const next = browserPrev.filter(t => t.id !== tabId);
-      const currentBrowserActive = browserActiveIdRef.current;
-      const displayedActive = browserPrev.some(t => t.id === currentBrowserActive)
-        ? currentBrowserActive
-        : (browserPrev[0]?.id ?? null);
-      const nextActive = (displayedActive === tabId || next.length === 0)
-        ? (next[Math.min(browserIdx, next.length - 1)]?.id ?? null)
-        : undefined;
+  const closeRightPanelTab = useCallback((tabId: string) => transition({ type: 'closeTab', tabId }), [transition]);
 
-      lastBrowserTabsRef.current = next;
-      browserTabsRef.current = next;
-      setBrowserTabs(next);
-      if (next.length === 0 && modeRef.current === 'browser') setFullscreen(false);
-      if (nextActive !== undefined) {
-        setBrowserActiveId(nextActive);
-        lastBrowserActiveRef.current = nextActive;
-        browserActiveIdRef.current = nextActive;
-      }
-      destroyBrowserIfNeeded(closingPayload);
-      return;
-    }
+  const setActiveRightPanelTab = useCallback((tabId: string) => transition({ type: 'activate', tabId }), [transition]);
 
-    const terminalPrev = terminalTabsRef.current;
-    const terminalIdx = terminalPrev.findIndex(t => t.id === tabId);
-    if (terminalIdx < 0) return;
-    const closingPayload = terminalPrev[terminalIdx]?.payload;
-    const next = terminalPrev.filter(t => t.id !== tabId);
-    const currentTerminalActive = terminalActiveIdRef.current;
-    const displayedActive = terminalPrev.some(t => t.id === currentTerminalActive)
-      ? currentTerminalActive
-      : (terminalPrev[0]?.id ?? null);
-    const nextActive = (displayedActive === tabId || next.length === 0)
-      ? (next[Math.min(terminalIdx, next.length - 1)]?.id ?? null)
-      : undefined;
+  const updateRightPanelBrowserTab = useCallback(
+    (browserId: string, patch: { url?: string; title?: string; pageId?: number }) =>
+      transition({ type: 'updateBrowser', browserId, patch }),
+    [transition],
+  );
 
-    lastTerminalTabsRef.current = next;
-    terminalTabsRef.current = next;
-    setTerminalTabs(next);
-    if (next.length === 0 && modeRef.current === 'terminal') setFullscreen(false);
-    if (nextActive !== undefined) {
-      setTerminalActiveId(nextActive);
-      lastTerminalActiveRef.current = nextActive;
-      terminalActiveIdRef.current = nextActive;
-    }
-    destroyTerminalIfNeeded(closingPayload);
-  }, []);
+  const updateRightPanelTerminalTab = useCallback(
+    (terminalId: string, patch: { title?: string; cwd?: string }) =>
+      transition({ type: 'updateTerminal', terminalId, patch }),
+    [transition],
+  );
 
-  const closeRightPanel = useCallback(() => {
-    // Same React 18 rule: collect payloads from refs, not from setState updaters.
-    const browserDestroy = browserTabsRef.current.map(t => t.payload);
-    const terminalDestroy = terminalTabsRef.current.map(t => t.payload);
-    browserTabsRef.current = [];
-    terminalTabsRef.current = [];
-    lastBrowserTabsRef.current = [];
-    lastBrowserActiveRef.current = null;
-    lastTerminalTabsRef.current = [];
-    lastTerminalActiveRef.current = null;
-    browserActiveIdRef.current = null;
-    terminalActiveIdRef.current = null;
-    setBrowserTabs([]);
-    setTerminalTabs([]);
-    setBrowserActiveId(null);
-    setTerminalActiveId(null);
-    setFullscreen(false);
-    for (const payload of browserDestroy) destroyBrowserIfNeeded(payload);
-    for (const payload of terminalDestroy) destroyTerminalIfNeeded(payload);
-  }, []);
+  const collapseRightPanelOnly = useCallback(() => transition({ type: 'collapse' }), [transition]);
 
-  const setActiveRightPanelTab = useCallback((tabId: string) => {
-    if (modeRef.current === 'terminal') {
-      setTerminalActiveId(tabId);
-      lastTerminalActiveRef.current = tabId;
-    } else {
-      setBrowserActiveId(tabId);
-      lastBrowserActiveRef.current = tabId;
-    }
-  }, []);
+  /** Toggle browser-mode right panel (Cmd/Ctrl+L). */
+  const toggleRightPanel = useCallback(() => transition({ type: 'toggleMode', mode: 'browser' }), [transition]);
 
-  const updateRightPanelBrowserTab = useCallback((browserId: string, patch: { url?: string; title?: string; pageId?: number }) => {
-    setBrowserTabs(prev => {
-      let changed = false;
-      const next = prev.map(t => {
-        if (t.payload.kind !== 'url' || t.payload.browserId !== browserId) return t;
-        const url = patch.url ?? t.payload.url;
-        const title = patch.title || t.payload.title || url;
-        const pageId = patch.pageId ?? t.payload.pageId;
-        if (
-          url === t.payload.url
-          && title === (t.payload.title || t.title)
-          && pageId === t.payload.pageId
-          && title === t.title
-        ) {
-          return t;
-        }
-        changed = true;
-        return {
-          ...t,
-          title,
-          payload: { ...t.payload, url, title, ...(pageId != null ? { pageId } : {}) },
-        };
-      });
-      if (changed) lastBrowserTabsRef.current = next;
-      return changed ? next : prev;
-    });
-  }, []);
+  /** Toggle terminal-mode right panel (Cmd/Ctrl+J). */
+  const toggleTerminalPanel = useCallback(() => transition({ type: 'toggleMode', mode: 'terminal' }), [transition]);
 
-  const updateRightPanelTerminalTab = useCallback((terminalId: string, patch: { title?: string; cwd?: string }) => {
-    setTerminalTabs(prev => {
-      let changed = false;
-      const next = prev.map(t => {
-        if (t.payload.kind !== 'terminal' || t.payload.terminalId !== terminalId) return t;
-        const title = patch.title || t.payload.title || t.title;
-        const cwd = patch.cwd ?? t.payload.cwd;
-        if (title === t.title && cwd === t.payload.cwd && title === (t.payload.title || t.title)) {
-          return t;
-        }
-        changed = true;
-        return {
-          ...t,
-          title,
-          payload: { ...t.payload, title, ...(cwd != null ? { cwd } : {}) },
-        };
-      });
-      if (changed) lastTerminalTabsRef.current = next;
-      return changed ? next : prev;
-    });
-  }, []);
+  const setRightPanelMode = useCallback((mode: RightPanelMode) => transition({ type: 'setMode', mode }), [transition]);
 
-  const collapseRightPanelOnly = useCallback(() => {
-    if (modeRef.current === 'terminal') {
-      setTerminalTabs(prev => {
-        if (prev.length === 0) return prev;
-        lastTerminalTabsRef.current = prev;
-        if (terminalActiveIdRef.current) lastTerminalActiveRef.current = terminalActiveIdRef.current;
-        return [];
-      });
-      setTerminalActiveId(null);
-    } else {
-      setBrowserTabs(prev => {
-        if (prev.length === 0) return prev;
-        lastBrowserTabsRef.current = prev;
-        if (browserActiveIdRef.current) lastBrowserActiveRef.current = browserActiveIdRef.current;
-        return [];
-      });
-      setBrowserActiveId(null);
-      hideBrowsers();
-    }
-    setFullscreen(false);
-  }, [hideBrowsers]);
+  const switchRightPanelMode = useCallback((mode: RightPanelMode) => transition({ type: 'switchMode', mode }), [transition]);
 
-  /** Open/restore browser mode, or collapse if already showing browser tabs. */
-  const toggleRightPanel = useCallback(() => {
-    // Another mode open → switch to browser (restore or blank), don't collapse terminal.
-    if (modeRef.current === 'terminal' && terminalTabs.length > 0) {
-      setMode('browser');
-      if (browserTabs.length > 0) {
-        setLeftCollapsedState(true);
-        return;
-      }
-      if (lastBrowserTabsRef.current.length > 0) {
-        const restored = lastBrowserTabsRef.current;
-        const active = lastBrowserActiveRef.current && restored.some(t => t.id === lastBrowserActiveRef.current)
-          ? lastBrowserActiveRef.current
-          : restored[0]!.id;
-        setBrowserTabs(restored);
-        setBrowserActiveId(active);
-        lastBrowserActiveRef.current = active;
-        setLeftCollapsedState(true);
-        return;
-      }
-      const blankTabId = newTabId();
-      const blankBrowserId = `eb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-      const tab: RightPanelTab = {
-        id: blankTabId,
-        title: 'New Tab',
-        payload: { kind: 'url', url: 'about:blank', title: 'New Tab', browserId: blankBrowserId },
-      };
-      lastBrowserTabsRef.current = [tab];
-      setBrowserTabs([tab]);
-      setBrowserActiveId(tab.id);
-      lastBrowserActiveRef.current = tab.id;
-      setLeftCollapsedState(true);
-      return;
-    }
+  const cycleRightPanelTab = useCallback((delta: 1 | -1) => transition({ type: 'cycle', delta }), [transition]);
 
-    const blankTabId = newTabId();
-    const blankBrowserId = `eb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-    let nextActive: string | null | undefined;
-    let collapseLeft = false;
-    let collapsed = false;
-    setMode('browser');
-    setBrowserTabs(prev => {
-      if (prev.length > 0) {
-        lastBrowserTabsRef.current = prev;
-        if (browserActiveIdRef.current) lastBrowserActiveRef.current = browserActiveIdRef.current;
-        collapsed = true;
-        nextActive = null;
-        return [];
-      }
-      if (lastBrowserTabsRef.current.length > 0) {
-        collapseLeft = true;
-        const restored = lastBrowserTabsRef.current;
-        const active = lastBrowserActiveRef.current && restored.some(t => t.id === lastBrowserActiveRef.current)
-          ? lastBrowserActiveRef.current
-          : restored[0]!.id;
-        nextActive = active;
-        return restored;
-      }
-      collapseLeft = true;
-      const tab: RightPanelTab = {
-        id: blankTabId,
-        title: 'New Tab',
-        payload: { kind: 'url', url: 'about:blank', title: 'New Tab', browserId: blankBrowserId },
-      };
-      lastBrowserTabsRef.current = [tab];
-      nextActive = tab.id;
-      return [tab];
-    });
-    if (collapseLeft) setLeftCollapsedState(true);
-    if (collapsed) {
-      setBrowserActiveId(null);
-      setFullscreen(false);
-      hideBrowsers();
-    } else if (nextActive !== undefined && nextActive !== null) {
-      setBrowserActiveId(nextActive);
-      lastBrowserActiveRef.current = nextActive;
-    }
-  }, [browserTabs.length, terminalTabs.length, hideBrowsers]);
-
-  /** Open/restore terminal mode, or collapse if already showing terminal tabs. */
-  const toggleTerminalPanel = useCallback(() => {
-    if (modeRef.current === 'browser' && browserTabs.length > 0) {
-      setMode('terminal');
-      hideBrowsers();
-      if (terminalTabs.length > 0) {
-        setLeftCollapsedState(true);
-        return;
-      }
-      if (lastTerminalTabsRef.current.length > 0) {
-        const restored = lastTerminalTabsRef.current;
-        const active = lastTerminalActiveRef.current && restored.some(t => t.id === lastTerminalActiveRef.current)
-          ? lastTerminalActiveRef.current
-          : restored[0]!.id;
-        setTerminalTabs(restored);
-        setTerminalActiveId(active);
-        lastTerminalActiveRef.current = active;
-        setLeftCollapsedState(true);
-        return;
-      }
-      const blankTabId = newTabId();
-      const terminalId = `term_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-      rememberTerminalId(terminalId);
-      const tab: RightPanelTab = {
-        id: blankTabId,
-        title: 'Terminal',
-        payload: { kind: 'terminal', terminalId, title: 'Terminal' },
-      };
-      lastTerminalTabsRef.current = [tab];
-      setTerminalTabs([tab]);
-      setTerminalActiveId(tab.id);
-      lastTerminalActiveRef.current = tab.id;
-      setLeftCollapsedState(true);
-      return;
-    }
-
-    const blankTabId = newTabId();
-    const terminalId = `term_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-    rememberTerminalId(terminalId);
-    let nextActive: string | null | undefined;
-    let collapseLeft = false;
-    let collapsed = false;
-    setMode('terminal');
-    hideBrowsers();
-    setTerminalTabs(prev => {
-      if (prev.length > 0) {
-        lastTerminalTabsRef.current = prev;
-        if (terminalActiveIdRef.current) lastTerminalActiveRef.current = terminalActiveIdRef.current;
-        collapsed = true;
-        nextActive = null;
-        return [];
-      }
-      if (lastTerminalTabsRef.current.length > 0) {
-        collapseLeft = true;
-        const restored = lastTerminalTabsRef.current;
-        const active = lastTerminalActiveRef.current && restored.some(t => t.id === lastTerminalActiveRef.current)
-          ? lastTerminalActiveRef.current
-          : restored[0]!.id;
-        nextActive = active;
-        return restored;
-      }
-      collapseLeft = true;
-      const tab: RightPanelTab = {
-        id: blankTabId,
-        title: 'Terminal',
-        payload: { kind: 'terminal', terminalId, title: 'Terminal' },
-      };
-      lastTerminalTabsRef.current = [tab];
-      nextActive = tab.id;
-      return [tab];
-    });
-    if (collapseLeft) setLeftCollapsedState(true);
-    if (collapsed) {
-      setTerminalActiveId(null);
-      setFullscreen(false);
-    } else if (nextActive !== undefined && nextActive !== null) {
-      setTerminalActiveId(nextActive);
-      lastTerminalActiveRef.current = nextActive;
-    }
-  }, [browserTabs.length, terminalTabs.length, hideBrowsers]);
-
-  const cycleRightPanelTab = useCallback((delta: 1 | -1) => {
-    const tabs = modeRef.current === 'terminal' ? terminalTabs : browserTabs;
-    if (tabs.length < 2) return;
-    const activeId = modeRef.current === 'terminal' ? terminalActiveIdRef.current : browserActiveIdRef.current;
-    const curIdx = Math.max(0, tabs.findIndex(t => t.id === activeId));
-    const nextIdx = (curIdx + delta + tabs.length) % tabs.length;
-    const nextId = tabs[nextIdx]!.id;
-    if (modeRef.current === 'terminal') {
-      setTerminalActiveId(nextId);
-      lastTerminalActiveRef.current = nextId;
-    } else {
-      setBrowserActiveId(nextId);
-      lastBrowserActiveRef.current = nextId;
-    }
-  }, [browserTabs, terminalTabs]);
-
-  const activateRightPanelTabAt = useCallback((index: number) => {
-    const tabs = modeRef.current === 'terminal' ? terminalTabs : browserTabs;
-    const tab = tabs[index];
-    if (!tab) return;
-    if (modeRef.current === 'terminal') {
-      setTerminalActiveId(tab.id);
-      lastTerminalActiveRef.current = tab.id;
-    } else {
-      setBrowserActiveId(tab.id);
-      lastBrowserActiveRef.current = tab.id;
-    }
-  }, [browserTabs, terminalTabs]);
+  const activateRightPanelTabAt = useCallback((index: number) => transition({ type: 'activateAt', index }), [transition]);
 
   /** Cmd/Ctrl+T — blank browser tab or new shell in the active right-panel mode. */
   const openNewRightPanelTab = useCallback(() => {
-    if (modeRef.current === 'terminal') {
+    if (panelRef.current.mode === 'terminal') {
       const terminalId = `term_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-      openRightPanel({ kind: 'terminal', terminalId, title: 'Terminal' });
+      transition({ type: 'open', payload: { kind: 'terminal', terminalId, title: 'Terminal' } });
       return;
     }
     const browserId = `eb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-    openRightPanel({
-      kind: 'url',
-      url: 'about:blank',
-      title: 'New Tab',
-      browserId,
-    });
-  }, [openRightPanel]);
+    transition({ type: 'open', payload: { kind: 'url', url: 'about:blank', title: 'New Tab', browserId } });
+  }, [transition]);
 
-  const handleTerminalExit = useCallback((terminalId: string) => {
-    const prev = terminalTabsRef.current;
-    const idx = prev.findIndex(
-      t => t.payload.kind === 'terminal' && t.payload.terminalId === terminalId,
-    );
-    if (idx < 0) {
-      forgetTerminalId(terminalId);
-      void window.markusDesktop?.terminal?.destroy(terminalId);
-      return;
-    }
-    const tab = prev[idx]!;
+  const handleTerminalExit = useCallback(
+    (terminalId: string) => transition({ type: 'terminalExit', terminalId }),
+    [transition],
+  );
 
-    // Multiple shells: close the exited tab (destroy PTY + remove from strip).
-    if (prev.length > 1) {
-      closeRightPanelTab(tab.id);
-      return;
-    }
+  const setRightPanelFullscreen = useCallback((v: boolean) => transition({ type: 'setFullscreen', value: v }), [transition]);
+  const toggleRightPanelFullscreen = useCallback(() => transition({ type: 'toggleFullscreen' }), [transition]);
 
-    // Sole tab: swap in a fresh shell instead of leaving a dead "exited" pane.
-    forgetTerminalId(terminalId);
-    void window.markusDesktop?.terminal?.destroy(terminalId);
-    const newTerminalId = `term_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-    rememberTerminalId(newTerminalId);
-    const title = tab.payload.kind === 'terminal'
-      ? (tab.payload.title || tab.title || 'Terminal')
-      : 'Terminal';
-    const cwd = tab.payload.kind === 'terminal' ? tab.payload.cwd : undefined;
-    const nextTab: RightPanelTab = {
-      id: tab.id,
-      title,
-      payload: { kind: 'terminal', terminalId: newTerminalId, title, cwd },
-    };
-    lastTerminalTabsRef.current = [nextTab];
-    setTerminalTabs([nextTab]);
-    setTerminalActiveId(nextTab.id);
-    lastTerminalActiveRef.current = nextTab.id;
-    if (modeRef.current !== 'terminal') setMode('terminal');
-  }, [closeRightPanelTab]);
+  // ── Derived view (single source: panelState) ──
 
-  const setRightPanelFullscreen = useCallback((v: boolean) => setFullscreen(v), []);
-  const toggleRightPanelFullscreen = useCallback(() => setFullscreen(v => !v), []);
-
-  const tabs = mode === 'terminal' ? terminalTabs : browserTabs;
-  const activeTabId = mode === 'terminal' ? terminalActiveId : browserActiveId;
-  const activeTab = tabs.find(t => t.id === activeTabId) ?? tabs[0] ?? null;
+  const activePool = panelState.mode === 'terminal' ? panelState.terminal : panelState.browser;
+  const tabs = activePool.tabs;
+  const activeTab = tabs.find(t => t.id === activePool.activeId) ?? tabs[0] ?? null;
   const rightPanel = activeTab?.payload ?? null;
   const rightPanelOpen = tabs.length > 0;
 
@@ -1059,7 +948,7 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     setKeyboardPane,
     l0FocusPageId,
     setL0FocusPageId,
-    rightPanelMode: mode,
+    rightPanelMode: panelState.mode,
     setRightPanelMode,
     switchRightPanelMode,
     rightPanel,
@@ -1079,7 +968,7 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     activateRightPanelTabAt,
     openNewRightPanelTab,
     handleTerminalExit,
-    rightPanelFullscreen: fullscreen,
+    rightPanelFullscreen: panelState.fullscreen,
     setRightPanelFullscreen,
     toggleRightPanelFullscreen,
     hostAvailable,
@@ -1087,12 +976,13 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
   }), [
     leftCollapsed, setLeftCollapsed, toggleLeftCollapsed,
     keyboardPane, setKeyboardPane, l0FocusPageId, setL0FocusPageId,
-    mode, setRightPanelMode, switchRightPanelMode, rightPanel, rightPanelOpen, tabs, activeTab,
+    panelState, rightPanel, rightPanelOpen, tabs, activeTab,
     openRightPanel, closeRightPanel, closeRightPanelTab,
     setActiveRightPanelTab, updateRightPanelBrowserTab, updateRightPanelTerminalTab,
     toggleRightPanel, toggleTerminalPanel, collapseRightPanelOnly,
     cycleRightPanelTab, activateRightPanelTabAt, openNewRightPanelTab, handleTerminalExit,
-    fullscreen, setRightPanelFullscreen, toggleRightPanelFullscreen, hostAvailable,
+    setRightPanelMode, switchRightPanelMode,
+    setRightPanelFullscreen, toggleRightPanelFullscreen, hostAvailable,
   ]);
 
   return <LayoutContext.Provider value={value}>{children}</LayoutContext.Provider>;

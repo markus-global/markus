@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
+import { useEscapeDismiss } from '../hooks/useEscapeStack.ts';
 
 interface CheckboxOption {
   id: string;
@@ -44,6 +45,9 @@ export function ConfirmModal({
 }: Props) {
   const { t } = useTranslation('common');
   useNativeBrowserOverlay(true);
+  // W13: Escape dismisses the topmost dialog via the shared stack (one Escape =
+  // one layer). This covers every ConfirmModal in the app in one place.
+  useEscapeDismiss(true, onCancel);
   const [checks, setChecks] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
     for (const cb of checkboxes ?? []) init[cb.id] = cb.defaultChecked ?? false;
@@ -60,6 +64,8 @@ export function ConfirmModal({
   return createPortal(
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[10050] p-4" onClick={onCancel}>
       <div
+        role="dialog"
+        aria-modal="true"
         className="bg-surface-secondary border border-border-default rounded-xl p-6 w-[360px] max-w-[calc(100vw-2rem)] shadow-2xl"
         onClick={e => e.stopPropagation()}
       >

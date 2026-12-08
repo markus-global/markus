@@ -15,7 +15,7 @@ export interface ProjectSidebarProps {
   onCreateProject: () => void;
   onCollapse?: () => void;
   width?: number;
-  onResizeStart?: (e: React.MouseEvent) => void;
+  onResizeStart?: (e: React.PointerEvent) => void;
   hidden?: boolean;
   focused?: boolean;
   /** Called when the user pointer-activates this L1 rail (in addition to data-keyboard-pane). */
@@ -199,8 +199,8 @@ export function ProjectSidebar({
       </div>
       {!hidden && onResizeStart && (
         <div
-          className="w-1.5 shrink-0 cursor-col-resize group relative flex items-center justify-center"
-          onMouseDown={onResizeStart}
+          className="w-1.5 shrink-0 cursor-col-resize touch-none group relative flex items-center justify-center"
+          onPointerDown={onResizeStart}
         >
           <div className="w-px h-2/3 border-l border-dashed border-transparent group-hover:border-border-default group-active:border-fg-tertiary transition-colors" />
         </div>

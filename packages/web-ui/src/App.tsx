@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, memo, lazy, Suspense, useSyncExternalStore } from 'react';
 import { type PageId, PAGE, resolvePageId, getPageFromHash, hashPath, pageToHash, MOBILE_REDIRECTS, L0_NAV_PAGES, PAGES_WITH_L1 } from './routes.ts';
 import { setNativeBrowserPagePaintAllowed } from './lib/nativeBrowserOverlay.ts';
+// W10(MB-1)：resolveForViewport 与 useIsMobile 共用同一断点查询串（token 单点，见 lib/breakpoints.ts）。
+import { MOBILE_MQL } from './lib/breakpoints.ts';
 import { isEphemeralAuthBrowserUrl } from './lib/browserAuthUrl.ts';
 import { useNavRingSwipe, ringStep, currentRingSub, requestRingSub } from './lib/navRing.ts';
 import { requestHistoryModal } from './lib/historyModal.ts';
@@ -34,6 +36,7 @@ import { useResizablePanel } from './hooks/useResizablePanel.ts';
 import { useLayout, isBrowserTabReopenSuppressed } from './contexts/LayoutContext.tsx';
 import { useTheme } from './hooks/useTheme.ts';
 import { useIsMobile } from './hooks/useIsMobile.ts';
+import { isElectron } from './hooks/useElectron.ts';
 import { getDocScrollBlocked, subscribeDocScrollBlocked } from './lib/mobileDocScroll.ts';
 import { getMobileNavDepths, getMobileNavDepthsServer, isTopLevelPage, subscribeMobileNavDepth } from './lib/mobileNavDepth.ts';
 import { prefetch, PREFETCH_KEYS } from './prefetchCache.ts';
@@ -198,11 +201,22 @@ const PageSlot = memo(function PageSlot({
 
 // Preserve sub-path hashes (e.g. #team/d) across page switches
 const _savedPageHashes: Record<string, string> = {};
+/**
+ * LN-14 writer consolidation: the ONLY write path into `_savedPageHashes`.
+ * `full === null` clears the entry — a plain page hash is not a sub-route and
+ * must not be restored as one.
+ */
+function rememberPageHash(base: string, full: string | null) {
+  if (full) _savedPageHashes[base] = full;
+  else delete _savedPageHashes[base];
+}
 
 // Resolve a page for the current viewport: on mobile some pages are folded into
 // others (e.g. Store lives inside the Assets page), so apply MOBILE_REDIRECTS.
+// W15(MB-9)：Electron 桌面壳的窄窗不是手机 —— 重定向与 useIsMobile 同源判定，
+// 唯一判定点在 hooks/useIsMobile.ts，这里只消费同一条件，不另造状态。
 function resolveForViewport(p: PageId): PageId {
-  if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
+  if (!isElectron() && typeof window !== 'undefined' && window.matchMedia(MOBILE_MQL).matches) {
     return MOBILE_REDIRECTS[p] ?? p;
   }
   return p;
@@ -218,7 +232,6 @@ export function App() {
   // 全屏引导向导只由「登录首次」「邀请流」显式触发（见 onLogin / inviteMatch），
   // 初始恒为 false。恢复会话（auth.me）的已登录用户绝不被引导打扰。
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
   const isMobile = useIsMobile();
   // Mobile document-root scrolling: on phones (<= 767px) we let <html>/<body>
   // scroll so the browser can auto-hide its own toolbar. Excluded on Team, whose
@@ -289,8 +302,9 @@ export function App() {
   const setL0FocusPageId = layout?.setL0FocusPageId;
   const pageRef = useRef(page);
   pageRef.current = page;
-  /** Page shown before entering Settings — H / Back restores it. */
-  const pageBeforeSettingsRef = useRef<PageId>(PAGE.HOME);
+  // LN-14: the settings-return fact has ONE owner — navBus._settingsReturnPage
+  // (written below when entering Settings). The old `pageBeforeSettingsRef`
+  // mirror here was written and never read.
   const toggleRightPanel = layout?.toggleRightPanel;
   const toggleTerminalPanel = layout?.toggleTerminalPanel;
   const cycleRightPanelTab = layout?.cycleRightPanelTab;
@@ -566,13 +580,11 @@ export function App() {
     // slugs — otherwise a plain page hash looks like a sub-route and gets saved.
     const curBase = getPageFromHash();
     const curFull = window.location.hash.slice(1);
-    if (curFull !== pageToHash(curBase)) _savedPageHashes[curBase] = curFull;
-    else delete _savedPageHashes[curBase];
+    rememberPageHash(curBase, curFull !== pageToHash(curBase) ? curFull : null);
 
     const fromPage = pageRef.current;
     // Remember origin before Settings so H / Back can restore it.
     if (normalized === PAGE.SETTINGS && fromPage !== PAGE.SETTINGS) {
-      pageBeforeSettingsRef.current = fromPage;
       navBus.setSettingsReturnPage(fromPage);
       // Settings hides the app rail — land on its L1 tab sidebar for JK.
       setKeyboardPane?.('l1');
@@ -588,7 +600,7 @@ export function App() {
     // previous settings sub-hash like #settings/appearance.
     if (normalized === PAGE.SETTINGS && params?.tab) {
       const settingsHash = `settings/${params.tab}`;
-      _savedPageHashes[normalized] = settingsHash;
+      rememberPageHash(normalized, settingsHash);
       history.pushState(null, '', '#' + settingsHash);
       window.dispatchEvent(new HashChangeEvent('hashchange'));
       setPage(normalized);
@@ -602,20 +614,17 @@ export function App() {
     // Work page manages its own project/filter state in React; don't restore
     // a saved project-specific hash (e.g. work/proj_xxx) when clicking "Work".
     const savedHash = normalized !== PAGE.WORK ? _savedPageHashes[normalized] : undefined;
-    if (savedHash && savedHash !== pageToHash(normalized)) {
-      history.pushState(null, '', hashPath(normalized));
-      history.pushState(null, '', '#' + savedHash);
-    } else {
-      history.pushState(null, '', hashPath(normalized));
-    }
+    // LN-13: ONE page switch = ONE history entry. Push the FINAL url directly;
+    // the old double pushState (page root, then the saved sub-hash) left an
+    // intermediate entry that was never rendered, so browser Back had to be
+    // pressed twice to leave the page.
+    history.pushState(null, '', '#' + (savedHash && savedHash !== pageToHash(normalized) ? savedHash : pageToHash(normalized)));
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     setPage(normalized);
     setMountedPages(prev => prev.has(normalized) ? prev : new Set([...prev, normalized]));
   }, [isMobile, setKeyboardPane, setL0FocusPageId]);
 
-  useEffect(() => {
-    navBus.setHandler((p, params) => navigate(p, params));
-  }, [navigate]);
+  useEffect(() => navBus.subscribeNav((p, params) => navigate(p, params)), [navigate]);
 
   // Horizontal swipe ring (owner spec, 2026-10-17): overview → team L1 → approvals
   // → notifications → tasks(backlog/kanban/dag/workflows) → deliverables → wrap.
@@ -740,12 +749,10 @@ export function App() {
     if (!window.markusDesktop) return;
     window.markusDesktop.onNotificationClick((nav) => {
       if (nav.page) {
-        const page = resolvePageId(nav.page as PageId);
-        if (nav.params) {
-          Object.entries(nav.params).forEach(([k, v]) => localStorage.setItem(`markus_nav_${k}`, v));
-        }
-        navigate(page);
-        window.dispatchEvent(new CustomEvent('markus:navigate', { detail: { page, params: nav.params } }));
+        // LN-15: go through the bus. This path used to hand-copy its two steps
+        // (localStorage params + CustomEvent dispatch) — a second implementation
+        // of the same contract that could drift from navBus.navigate.
+        navBus.navigate(resolvePageId(nav.page as PageId), nav.params);
         return;
       }
       // Payload carries no destination (a plain notification with no task/agent
@@ -784,11 +791,11 @@ export function App() {
     }
     const qs = urlParams.toString();
     window.history.replaceState(null, '', `${window.location.pathname}?${qs}${hashPath(PAGE.STORE)}`);
-    const go = () => navBus.navigate(PAGE.STORE, { storeTab, installItem: installItemId });
-    // Immediate + delayed: Store may not be mounted yet (auth gate / lazy chunk).
-    go();
-    setTimeout(go, 500);
-    setTimeout(go, 1500);
+    // LN-16: ONE navigation. Store / MobileBuilderTabs consume the deep link on
+    // mount (peekInstallDeepLink reads the markus_nav_* keys and ?install=), so
+    // the old 0/500/1500ms re-fire timers — a race patch for lazy mounting —
+    // only re-delivered duplicate events to late listeners.
+    navBus.navigate(PAGE.STORE, { storeTab, installItem: installItemId });
   }, []);
 
   useEffect(() => {
@@ -908,13 +915,21 @@ export function App() {
   // 提示音接线点（回合结束 / 审批 / 待验收 / 失败）：常驻根部，与当前页面无关。
   // 事件与音色目录见 lib/notificationSounds.ts，开关在设置 → 通用。
   useNotificationSounds(!!currentUser);
+  // W15(LN-22)：pageElements 的闭包只能引用稳定引用 —— theme.setMode 的稳定性
+  // 过去靠注释「大概率稳定」侥幸成立。收进 ref，元素永远读到最新 setter，
+  // useMemo 的依赖表回到真实依赖（不再用 eslint-disable 掩盖）。
+  const themeSetModeRef = useRef(theme.setMode);
+  themeSetModeRef.current = theme.setMode;
   const pageElements = useMemo<Partial<Record<PageId, React.JSX.Element>>>(() => {
+    // LN-22：读 ref 里的最新 setter，元素不再固化某个时刻的闭包。
+    const onThemeChange = (m: Parameters<typeof themeSetModeRef.current>[0]) =>
+      themeSetModeRef.current(m);
     if (isMobile) {
       return {
         [PAGE.HOME]: <HomePage authUser={currentUser} />,
         [PAGE.TEAM]: <TeamPage authUser={currentUser} />,
         [PAGE.BUILDER]: <MobileBuilderTabs authUser={currentUser} />,
-        [PAGE.SETTINGS]: <Settings theme={theme.mode} onThemeChange={theme.setMode} authUser={currentUser} onLogout={() => { api.auth.logout().catch(() => {}); clearHubAuth(); setAuthUser(null); }} onUserUpdated={(u) => setAuthUser(u)} />,
+        [PAGE.SETTINGS]: <Settings theme={theme.mode} onThemeChange={onThemeChange} authUser={currentUser} onLogout={() => { api.auth.logout().catch(() => {}); clearHubAuth(); setAuthUser(null); }} onUserUpdated={(u) => setAuthUser(u)} />,
         [PAGE.WORK]: <WorkPage authUser={currentUser} />,
         [PAGE.DELIVERABLES]: <DeliverablesPage authUser={currentUser} />,
         [PAGE.SEARCH]: <SearchPage />,
@@ -928,7 +943,7 @@ export function App() {
     return {
       [PAGE.HOME]: <HomePage authUser={currentUser} />,
       [PAGE.TEAM]: <TeamPage authUser={currentUser} />,
-      [PAGE.SETTINGS]: <Settings theme={theme.mode} onThemeChange={theme.setMode} authUser={currentUser} onLogout={() => { api.auth.logout().catch(() => {}); clearHubAuth(); setAuthUser(null); }} onUserUpdated={(u) => setAuthUser(u)} />,
+      [PAGE.SETTINGS]: <Settings theme={theme.mode} onThemeChange={onThemeChange} authUser={currentUser} onLogout={() => { api.auth.logout().catch(() => {}); clearHubAuth(); setAuthUser(null); }} onUserUpdated={(u) => setAuthUser(u)} />,
       [PAGE.STORE]: <StorePage authUser={currentUser} />,
       [PAGE.BUILDER]: <AgentBuilder authUser={currentUser} />,
       [PAGE.WORK]: <WorkPage authUser={currentUser} />,
@@ -937,8 +952,7 @@ export function App() {
         ? { [PAGE.AUDIT]: <AuditFactsPage role={currentUser?.role} authUser={currentUser} /> }
         : {}),
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser?.id, currentUser?.role, theme.mode, isMobile]);
+  }, [currentUser, theme.mode, isMobile]);
 
   if (authUser === 'loading' || (authUser === null && systemInitialized === null)) {
     return (
@@ -1051,7 +1065,6 @@ export function App() {
               currentPage={page}
               onNavigate={(p) => {
                 navigate(p);
-                setSidebarOpen(false);
                 // Clicking the app rail claims L0 — never dump into content (that kills JK/HL).
                 setKeyboardPane?.('l0');
                 setL0FocusPageId?.(p);
@@ -1066,20 +1079,23 @@ export function App() {
           </div>
 
           <div
-            className={`${sidebar.collapsed ? 'w-0' : 'w-1.5 cursor-col-resize'} shrink-0 group relative z-10 flex items-center justify-center`}
-            onMouseDown={sidebar.collapsed ? undefined : sidebar.onResizeStart}
+            className={`${sidebar.collapsed ? 'w-0' : 'w-1.5 cursor-col-resize touch-none'} shrink-0 group relative z-10 flex items-center justify-center`}
+            onPointerDown={sidebar.collapsed ? undefined : sidebar.onResizeStart}
           >
             {!sidebar.collapsed && <div className="w-px h-2/3 border-l border-dashed border-transparent group-hover:border-border-default group-active:border-fg-tertiary transition-colors" />}
           </div>
         </>
       )}
 
-      <div className={`flex-1 ${docScroll ? '' : 'overflow-hidden'} flex flex-col min-w-0 ${showBottomNav ? 'pb-14' : ''}`}>
+      {/* W10(MB-8)：内容留白 = BottomNav 实高（h-14 + safe-area-inset-bottom；高度事实
+          owner：BottomNav.tsx + index.css .safe-area-bottom）。原固定 pb-14 不含 inset，
+          带 home indicator 的 iPhone 上文档滚到底时最后一行会落在底栏垫高区被遮。 */}
+      <div className={`flex-1 ${docScroll ? '' : 'overflow-hidden'} flex flex-col min-w-0 ${showBottomNav ? 'pb-[calc(3.5rem+env(safe-area-inset-bottom,0px))]' : ''}`}>
         {llmConfigured === false && !llmBannerDismissed && page !== PAGE.SETTINGS && (
           <div className="flex items-center justify-between px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 text-amber-600 text-sm shrink-0">
             <span className={isMobile ? 'text-xs' : ''}>{t('llmBanner.message')}</span>
             <div className="flex items-center gap-3">
-              <button onClick={() => { window.location.hash = '#settings/providers'; }} className="px-3 py-1 bg-amber-700/50 hover:bg-amber-700/70 text-white text-xs rounded-lg transition-colors">
+              <button onClick={() => navigate(PAGE.SETTINGS, { tab: 'providers' })} className="px-3 py-1 bg-amber-700/50 hover:bg-amber-700/70 text-white text-xs rounded-lg transition-colors">
                 {t('llmBanner.goToSettings')}
               </button>
               <button onClick={() => setLlmBannerDismissed(true)} className="text-amber-500 hover:text-amber-600 text-xs">{t('dismiss')}</button>
@@ -1109,7 +1125,7 @@ export function App() {
           <div className="flex items-center justify-between px-4 py-2 bg-emerald-500/10 border-b border-emerald-500/25 text-emerald-600 dark:text-emerald-400 text-sm shrink-0">
             <span className={isMobile ? 'text-xs' : ''}>{t('lanNotice.message', { host: lanNotice.host })}</span>
             <span className="flex items-center gap-3 shrink-0">
-              <button onClick={() => { window.location.hash = '#settings/network'; }} className="text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 transition-colors">
+              <button onClick={() => navigate(PAGE.SETTINGS, { tab: 'network' })} className="text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 transition-colors">
                 {t('lanNotice.goToSettings')}
               </button>
               <button onClick={() => { acknowledgeLanNotice(lanNotice.host); setLanNoticeDismissed(true); }} className="text-fg-tertiary hover:text-fg-secondary text-xs shrink-0">{t('dismiss')}</button>

@@ -1,5 +1,6 @@
 {
   "chatChip": {
+    "defaultLabel": "Context",
     "kind": {
       "task": "Task",
       "requirement": "Requirement",
@@ -48,6 +49,7 @@
     "expandTeam": "Expand",
     "collapseTeam": "Collapse",
     "moreOptions": "More options",
+    "rowActions": "Manage",
     "extBadge": "EXT",
     "resumeAllTooltip": "Resume all agents",
     "failedToCreateTeam": "Failed to create team: {{message}}",
@@ -66,6 +68,9 @@
     "announcements": "Announcements",
     "norms": "Norms",
     "settings": "Settings",
+    "themeColor": "Theme color",
+    "themeColorDefault": "Default (from team ID)",
+    "themeColorReset": "Reset to default",
     "annPlaceholder": "Write team announcements here (Markdown supported)...",
     "normsPlaceholder": "Define team norms and working agreements (Markdown supported)...",
     "noAnnouncements": "No announcements yet. Click to add.",
@@ -510,7 +515,9 @@
     "applyAgent": "Apply to current agent",
     "noAgent": "Select an agent to apply per-agent",
     "empty": "No enabled providers / models",
-    "chatOnlyHint": "Only models with a chat interface are listed"
+    "chatOnlyHint": "Only models with a chat interface are listed",
+    "loadFailed": "Failed to load models",
+    "truncated": "…+{{count}} more — search to narrow"
   },
   "history": {
     "unreadUnknown": "Unread count unknown (load failed)",

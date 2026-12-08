@@ -82,14 +82,24 @@ export function isAtBottom(el: ScrollMetrics): boolean {
 export const AFFORDANCE_MIN_DISTANCE_RATIO = 0.5;
 
 /**
- * 该不该显示「回到底部」：离底距离超过 `ratio × 视口高`。
+ * 该不该显示「回到底部」——**两个来源，一个入口**：
+ *
+ * - `following: true`（默认，跟随中）：沿用距离口径，离底超过 `ratio × 视口高` 才给，
+ *   避免「稍微离开底部就弹按钮」的噪声（Owner 2026-11-28）。
+ * - `following: false`（用户接管 / 不跟随）：**只要内容可滚动就必须可见**，完全不看
+ *   离底距离。这是唯一的恢复入口 —— 旧实现只按距离判，用户上滑后又回到底部不足
+ *   半屏时既没恢复跟随、也没有按钮，等于把视口锁死、没有任何回头路（Owner W42 反馈）。
+ *
  * 不可滚动的内容永远不需要这个入口（没有“下面”可回）。
  */
 export function shouldShowScrollAffordance(
   el: ScrollMetrics,
-  ratio: number = AFFORDANCE_MIN_DISTANCE_RATIO,
+  opts: { ratio?: number; following?: boolean } = {},
 ): boolean {
   if (!isScrollable(el)) return false;
+  // 用户接管时：可滚动即给按钮，距离不参与判定（距离正是「为什么需要恢复入口」的成因）。
+  if (opts.following === false) return true;
+  const ratio = opts.ratio ?? AFFORDANCE_MIN_DISTANCE_RATIO;
   return distanceFromBottom(el) > el.clientHeight * ratio;
 }
 
@@ -196,16 +206,32 @@ export function decideScrollFollow(i: ScrollFollowInput): ScrollFollowDecision {
     return 'follow';
   }
 
-  // Takeover: only an arrival at the bottom gives control back. Requiring the
-  // last gesture to have been downwards (or directionless, i.e. a scrollbar
-  // drag) keeps a leftover upward gesture from re-arming follow. One exact
-  // bottom position while a virtualizer remeasure shrinks the list by accident
-  // is not a user action.
-  if (i.gestureDirection === 'up') return 'hold';
+  // Takeover: only an arrival at the bottom gives control back. A *live* upward
+  // gesture still owns the viewport (mid-flick), but its direction must expire
+  // with the gesture window — otherwise a single swipe would pin the viewport
+  // forever and the user could never get follow back (Owner W42).
+  if (activeGestureDirection(i.gestureDirection, i.gestureActive) === 'up') return 'hold';
   // 在途滚动意图（跳转 / 翻页补偿 / 位置记忆）正驱动视口：它产生的滚动事件不是用户行为，
   // 不得据此把视口交还给贴底。见 ScrollFollowInput.intentPending。
   if (i.intentPending) return 'hold';
   return i.distance <= AT_BOTTOM_EPSILON ? 'resume' : 'hold';
+}
+
+/**
+ * A recorded gesture direction only counts while its gesture window is still
+ * open. `Team.tsx` keeps `gestureDirectionRef` sticky (it is only cleared on a
+ * real resume), so without this gate a single upward swipe would suppress follow
+ * **forever** — the direction would keep answering "up" long after the user
+ * stopped gesturing, and the takeover branch would refuse to hand the viewport
+ * back even when the user is back at the bottom.
+ *
+ * This is the windowing the contract needs: intent expires, intent is not state.
+ */
+export function activeGestureDirection(
+  direction: GestureDirection,
+  gestureActive: boolean,
+): GestureDirection {
+  return gestureActive ? direction : 'none';
 }
 
 /** May the follow loop scroll right now? */

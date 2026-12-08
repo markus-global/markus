@@ -13,6 +13,7 @@ import {
   keyDirection,
   maxScrollTop,
   shouldShowScrollAffordance,
+  activeGestureDirection,
   touchDirection,
   wheelDirection,
   type ScrollFollowInput,
@@ -145,8 +146,11 @@ describe('decideScrollFollow — the anti-jitter contract', () => {
 
   it('stays pinned while the user is away from the bottom', () => {
     expect(decideScrollFollow(atBottom({ takeover: true, distance: 400 }))).toBe('hold');
-    // Even at the bottom, a leftover *upward* gesture must not re-arm follow.
-    expect(decideScrollFollow(atBottom({ takeover: true, gestureDirection: 'up' }))).toBe('hold');
+    // A *live* upward gesture (window open) still owns the viewport…
+    expect(decideScrollFollow(atBottom({ takeover: true, gestureDirection: 'up', gestureActive: true }))).toBe('hold');
+    // …but once the gesture window closes the direction expires (:activeGestureDirection),
+    // so a genuinely-arrived-at-bottom position resumes instead of being pinned forever.
+    expect(decideScrollFollow(atBottom({ takeover: true, gestureDirection: 'up', gestureActive: false }))).toBe('resume');
   });
 
   it('resumes once the user genuinely returns to the bottom', () => {
@@ -213,7 +217,67 @@ describe('shouldShowScrollAffordance —— 离底超过半屏才给「回到底
   });
 
   it('比例可覆盖（比如更克制的 0.8 屏）', () => {
-    expect(shouldShowScrollAffordance(viewport(800, 500), 0.8)).toBe(false);
-    expect(shouldShowScrollAffordance(viewport(800, 700), 0.8)).toBe(true);
+    expect(shouldShowScrollAffordance(viewport(800, 500), { ratio: 0.8 })).toBe(false);
+    expect(shouldShowScrollAffordance(viewport(800, 700), { ratio: 0.8 })).toBe(true);
+  });
+});
+
+/**
+ * 窗口化方向：一次上滑不能永久压制跟随。
+ *
+ * 现场：`Team.tsx` 的 `gestureDirectionRef` 是 sticky 的（只在真正 resume 时才清），
+ * 所以一个残留的 'up' 会在手势窗口关闭后继续回答 "up"，takeover 分支据此一直 hold ——
+ * 用户回到底部也不恢复跟随。修法：方向随手势窗口过期，`activeGestureDirection` 是唯一闸门。
+ */
+describe('窗口化方向 —— 残留上滑不能永久压制跟随', () => {
+  it('手势窗口内：上滑方向继续 hold（不抢视口，防止抖动）', () => {
+    expect(decideScrollFollow(atBottom({ takeover: true, gestureDirection: 'up', gestureActive: true })))
+      .toBe('hold');
+  });
+
+  it('窗口过期后：同一残留方向不再压制，回到底部即 resume（旧实现永久 hold = 红）', () => {
+    expect(decideScrollFollow(atBottom({ takeover: true, gestureDirection: 'up', gestureActive: false })))
+      .toBe('resume');
+  });
+
+  it('窗口过期但仍离底：保持 hold（不越权把视口拽回去）', () => {
+    expect(decideScrollFollow(atBottom({ takeover: true, gestureDirection: 'up', gestureActive: false, distance: 300 })))
+      .toBe('hold');
+  });
+
+  it('activeGestureDirection 纯函数边界', () => {
+    expect(activeGestureDirection('up', true)).toBe('up');
+    expect(activeGestureDirection('up', false)).toBe('none');
+    expect(activeGestureDirection('down', false)).toBe('none');
+    expect(activeGestureDirection('none', true)).toBe('none');
+  });
+});
+
+/**
+ * 「回到底部」的恢复入口：用户接管（不跟随）时必须可见。
+ *
+ * 旧实现只按「离底半屏」判，用户上滑后又回到底部不足半屏时既没恢复跟随、按钮也不出现
+ * → 视口被锁死、没有回头路。修法：`following: false` 时只要可滚动就给按钮。
+ */
+describe('shouldShowScrollAffordance —— 不跟随时必须给恢复入口', () => {
+  const viewport = (clientHeight: number, distance: number) => ({
+    scrollHeight: 10_000,
+    clientHeight,
+    scrollTop: 10_000 - clientHeight - distance,
+  });
+
+  it('接管 + 可滚动 + 离底不足半屏 → 仍然显示（旧实现漏给 = 无恢复入口）', () => {
+    expect(shouldShowScrollAffordance(viewport(800, 0), { following: false })).toBe(true);
+    expect(shouldShowScrollAffordance(viewport(800, 40), { following: false })).toBe(true);
+    expect(shouldShowScrollAffordance(viewport(800, 399), { following: false })).toBe(true);
+  });
+
+  it('跟随中（following: true）→ 仍按半屏阈值（不噪声）', () => {
+    expect(shouldShowScrollAffordance(viewport(800, 40), { following: true })).toBe(false);
+    expect(shouldShowScrollAffordance(viewport(800, 401), { following: true })).toBe(true);
+  });
+
+  it('接管但内容不可滚动 → 不给（没有“下面”可回）', () => {
+    expect(shouldShowScrollAffordance({ scrollHeight: 500, clientHeight: 500, scrollTop: 0 }, { following: false })).toBe(false);
   });
 });

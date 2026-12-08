@@ -9,6 +9,8 @@ import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import 'katex/dist/katex.min.css';
 import { useLayout } from '../contexts/LayoutContext.tsx';
+// W10(MB-1)：窄视口次轴默认值取断点 token 模块（对齐 Tailwind sm=640，不再手写 640）。
+import { NARROW_MAX_PX } from '../lib/breakpoints.ts';
 import {
   transformOutsideCode, normalizeMathDelimiters, protectCurrencyDollarSigns,
   preprocessMentions, preprocessEntityLinksInCode, preprocessEntityIds,
@@ -39,6 +41,14 @@ const REHYPE_PLUGINS: any[] = [
   [rehypeHighlight, { detect: true, ignoreMissing: true }],
 ];
 
+// 轻管线（W8 稳定窗口）：流式中丢掉 remarkMath/rehypeKatex/rehypeHighlight ——
+// 半截公式与代码逐 token 闪动；收尾（streaming=false）后全管线补全。
+// remarkGfm/remarkBreaks/slugify 保留：列表与换行结构在流式中不能跳。
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const REMARK_PLUGINS_LIGHT: any[] = [remarkGfm, remarkBreaks];
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const REHYPE_PLUGINS_LIGHT: any[] = [rehypeSlugifyHeadings];
+
 // URL transform: allow internal entity schemes + local filesystem paths
 //
 // Note the ordering trap: `mdast-util-to-hast` already ran `normalizeUri()` on this
@@ -67,8 +77,24 @@ interface Props {
    * `CopyVariant`. Defaults to `inline` (chat message).
    */
   copyVariant?: CopyVariant;
+  /**
+   * 流式稳定窗口（W8）：true = 这条消息仍在流式中。两个行为：
+   * ① 轻管线 —— 关 katex/highlight，半截公式/代码不逐 token 闪，收尾全管线补全；
+   * ② 未闭合 `<thinking>` 尾巴归入 thinking 桶，不再正文↔details 跳。
+   * 调用方按身份传：只有紧邻 live delta 的末段正文 / live delta 本身才是
+   * streaming（见 AgentMessageBody / ProcessTimeline / StreamingText）。
+   */
+  streaming?: boolean;
 }
 
+/**
+ * 上游脏数据有两种标记形（44f588a0 迁移残留，兜历史消息）：
+ *   `<thinking>` —— 规范形；
+ *   ` thinking`（空格前缀、无 `<`）—— 部分旧上游产物的 legacy 形。
+ * 两者都以 `</thinking>` 闭合。本正则只取**成对**块；流式中的未闭合尾巴由
+ * `streaming` 参数在下面处理（单写者：分段层已结构化剥离 thinking，这里是
+ * 文本路径的兜底，两处不重复解释同一事实）。
+ */
 const thinkRegex = /(?:<thinking>| thinking)([\s\S]*?)<\/thinking>/g;
 
 function extractThinkBlocks(text: string): { thinking: string[]; rest: string } {
@@ -78,6 +104,16 @@ function extractThinkBlocks(text: string): { thinking: string[]; rest: string } 
     if (trimmed) thinking.push(trimmed);
     return '';
   });
+  // 未闭合的 `<thinking>` 尾巴一律归桶 —— **不再只在 streaming 时处理**。
+  // 回合被中断 / 报错 / 触顶时，收尾那一帧 streaming 已翻成 false，若此时才
+  // 只删标签，半截推理会从 <details> 里蹦出来变成正式答复正文（W42）。
+  // 只认规范形：legacy ` thinking` 词形在正文里太常见，不能拿来猜未闭合块。
+  const unclosed = rest.match(/<thinking>([\s\S]*)$/i);
+  if (unclosed) {
+    const tail = (unclosed[1] ?? '').trim();
+    if (tail) thinking.push(tail);
+    rest = rest.slice(0, unclosed.index);
+  }
   rest = rest.replace(/<thinking>/gi, '').replace(/<\/thinking>/gi, '');
   return { thinking, rest: rest.trim() };
 }
@@ -109,7 +145,9 @@ export type CopyVariant = 'inline' | 'preview';
  */
 const COPY_VARIANTS: Record<CopyVariant, { wrapper: string; button: string; icon: string; labelled: boolean }> = {
   inline: {
-    wrapper: 'absolute top-1 right-1 z-10 opacity-0 focus-within:opacity-100 group-hover/md:opacity-100 transition-opacity',
+    // W10(MB-4)：触屏没有 hover 状态机——@media (hover:none) 下常显，否则 Android
+    // 用户永远够不到复制按钮（iOS 首次 tap 触发 :hover 仅部分缓解，不可靠）。
+    wrapper: 'absolute top-1 right-1 z-10 opacity-0 focus-within:opacity-100 group-hover/md:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity',
     button: 'p-1.5 rounded-lg bg-brand-600 text-on-brand hover:bg-brand-500 shadow-sm transition-colors',
     icon: 'w-4 h-4',
     labelled: false,
@@ -128,15 +166,16 @@ const COPY_VARIANT_CONTENT_PADDING: Record<CopyVariant, string> = {
   preview: 'pr-2 sm:pr-24',
 };
 
-function useIsNarrow(breakpoint = 640) {
-  const [narrow, setNarrow] = useState(() => window.innerWidth < breakpoint);
+// W10(MB-1)：窄视口次轴默认值从断点 token 模块取值（与 Tailwind sm=640 对齐）。
+function useIsNarrow(maxPx = NARROW_MAX_PX) {
+  const [narrow, setNarrow] = useState(() => window.innerWidth <= maxPx);
   useEffect(() => {
-    const mq = window.matchMedia(`(max-width: ${breakpoint - 1}px)`);
+    const mq = window.matchMedia(`(max-width: ${maxPx}px)`);
     const handler = (e: MediaQueryListEvent) => setNarrow(e.matches);
     mq.addEventListener('change', handler);
     setNarrow(mq.matches);
     return () => mq.removeEventListener('change', handler);
-  }, [breakpoint]);
+  }, [maxPx]);
   return narrow;
 }
 
@@ -150,6 +189,8 @@ function CopyMenu({ content, contentRef, variant }: {
   const [showInfo, setShowInfo] = useState(false);
   const [showTypography, setShowTypography] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (flashTimer.current) clearTimeout(flashTimer.current); }, []);
   const menuRef = useRef<HTMLDivElement>(null);
   const isNarrow = useIsNarrow();
 
@@ -168,7 +209,8 @@ function CopyMenu({ content, contentRef, variant }: {
 
   const showFlash = useCallback((msg: string) => {
     setFlash(msg);
-    setTimeout(() => setFlash(null), 1500);
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlash(null), 1500);
   }, []);
 
   const handleCopyMd = async () => {
@@ -205,6 +247,8 @@ function CopyMenu({ content, contentRef, variant }: {
         onClick={() => setOpen(o => !o)}
         className={styles.button}
         title={t('markdown.copyContent')}
+        aria-haspopup="menu"
+        aria-expanded={open}
       >
         <svg className={styles.icon} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
@@ -212,7 +256,7 @@ function CopyMenu({ content, contentRef, variant }: {
         {styles.labelled && <span className="leading-none">{t('markdown.copy')}</span>}
       </button>
       {open && (
-        <div className="absolute right-0 top-full mt-1 bg-surface-elevated border border-border-default rounded-lg shadow-xl py-1 min-w-[180px]">
+        <div role="menu" className="absolute right-0 top-full mt-1 bg-surface-elevated border border-border-default rounded-lg shadow-xl py-1 min-w-[180px]">
           {showTypography ? (
             <TypographySettings onClose={() => setShowTypography(false)} />
           ) : showInfo ? (
@@ -284,7 +328,7 @@ function CopyMenu({ content, contentRef, variant }: {
 
 // ─── MarkdownMessage ─────────────────────────────────────────────────────────
 
-export const MarkdownMessage = memo(function MarkdownMessage({ content, className = '', onMentionClick, knownNames, basePath, copyVariant = 'inline' }: Props) {
+export const MarkdownMessage = memo(function MarkdownMessage({ content, className = '', onMentionClick, knownNames, basePath, copyVariant = 'inline', streaming = false }: Props) {
   const { t } = useTranslation('common');
   const { thinking, rest } = extractThinkBlocks(content);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -306,7 +350,20 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
   }, [knownNames]);
 
   const processedRest = useMemo(() => preprocess(rest), [rest, preprocess]);
+  // W42-3：思考全文的预处理曾在 JSX 里内联调用 preprocess 渲染思考全文——每次渲染
+  // 都重跑整条预处理链，且作用在**累计增长**的 thinking 全文上（长思考时逐帧掉帧）。
+  // 提到顶层 memo，按 thinking 全文与 preprocess 依赖缓存。
+  const thinkingFull = thinking.length > 0 ? thinking.join('\n\n') : '';
+  const processedThinking = useMemo(
+    () => (thinkingFull ? preprocess(thinkingFull) : ''),
+    [thinkingFull, preprocess],
+  );
   const contentPadding = COPY_VARIANT_CONTENT_PADDING[copyVariant];
+
+  // 稳定窗口（W8）：流式中用轻管线（关 katex/highlight），收尾后全管线补全。
+  // 两组插件数组都是模块级常量 —— 引用稳定，无需 useMemo。
+  const remarkPlugins = streaming ? REMARK_PLUGINS_LIGHT : REMARK_PLUGINS;
+  const rehypePlugins = streaming ? REHYPE_PLUGINS_LIGHT : REHYPE_PLUGINS;
 
   const components = useMarkdownComponents({
     onMentionClick,
@@ -315,6 +372,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
     contentRef,
     hostAvailable: layout?.hostAvailable,
     openRightPanel: layout?.openRightPanel,
+    streaming,
   });
 
   return (
@@ -327,7 +385,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
         >
         <div className={`prose prose-sm max-w-none msg-break-anywhere ${contentPadding} text-fg-secondary ${className}`}>
           {thinking.length > 0 && (() => {
-            const full = thinking.join('\n\n');
+            const full = thinkingFull;
             const firstLine = full.split('\n')[0] ?? '';
             const preview = firstLine.length > 80 ? firstLine.slice(0, 80) + '…' : firstLine;
             return (
@@ -341,15 +399,15 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
                 </summary>
                 <div className="px-3 pb-3 border-t border-border-default/50">
                   <div className="mt-2 pl-3 border-l-2 border-brand-500/40 text-xs text-fg-secondary leading-relaxed">
-                    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components} urlTransform={chatUrlTransform}>
-                      {preprocess(full)}
+                    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={chatUrlTransform}>
+                      {processedThinking}
                     </ReactMarkdown>
                   </div>
                 </div>
               </details>
             );
           })()}
-          <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components} urlTransform={chatUrlTransform}>
+          <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={chatUrlTransform}>
             {processedRest}
           </ReactMarkdown>
         </div>
@@ -363,6 +421,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
   && prev.className === next.className
   && prev.basePath === next.basePath
   && prev.copyVariant === next.copyVariant
+  && prev.streaming === next.streaming
   && prev.onMentionClick === next.onMentionClick
   && arraysShallowEqual(prev.knownNames, next.knownNames));
 
