@@ -21,6 +21,32 @@ export interface SendToIntent {
   chips: string | null;
 }
 
+/**
+ * 能不能落到这个会话？
+ *
+ * 一是会话存在；二是它的归属与意图里的 agent 一致。
+ *
+ * 第二条是第一性原理层面的：会话自身唯一确定它是谁的（`session.agentId`）。
+ * 当意图与这个事实矛盾时，没有任何「正确的目的地」——必须中止，而不是
+ * 退而求其次落到当前会话（那正是「发错地方」本身）。
+ */
+export type LandPlan =
+  | { action: 'land'; sessionId: string }
+  | { action: 'abort'; reason: 'session-missing' | 'agent-mismatch' };
+
+export function planSendToLanding(args: {
+  intentAgentId: string;
+  intentSessionId: string;
+  found: { id: string; agentId?: string | null } | null | undefined;
+}): LandPlan {
+  const { intentAgentId, intentSessionId, found } = args;
+  if (!found) return { action: 'abort', reason: 'session-missing' };
+  if (found.agentId && found.agentId !== intentAgentId) {
+    return { action: 'abort', reason: 'agent-mismatch' };
+  }
+  return { action: 'land', sessionId: found.id || intentSessionId };
+}
+
 /** 是否应该「立即」消费意图（因为不存在一次 agent 切换会来触发 effect）。 */
 export function shouldConsumeSendToNow(
   intent: Pick<SendToIntent, 'agentId'> | null | undefined,

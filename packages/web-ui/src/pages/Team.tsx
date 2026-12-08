@@ -22,7 +22,7 @@ import { ToolApprovalModal } from '../components/ToolApprovalModal.tsx';
 import { NotifyUserModal } from '../components/NotifyUserModal.tsx';
 import { notifTitle, notifBody } from '../lib/notifyText.ts';
 import { ActivityIndicator, type ActivityStep } from '../components/ActivityIndicator.tsx';
-import { nextActiveSessionOnAgentChange, shouldConsumeSendToNow } from '../lib/sendToLanding.ts';
+import { nextActiveSessionOnAgentChange, planSendToLanding, shouldConsumeSendToNow } from '../lib/sendToLanding.ts';
 
 /**
  * 稳定的空数组常量。
@@ -1870,6 +1870,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         }
       }
     };
+    // 「发送到对话」冷挂载（刷新 / 重登后首次进页面）：意图是**一对**
+    // (agentId, sessionId)，必须整体消费。这里以前只读 agentId 与 chips，从
+    // 不读 sessionId —— 于是点完「发送到对话」再刷新，目标会话被静默丢掉，
+    // 落到该 agent 的「上次会话」，chip 也先落进了那个错误的会话。
+    const navSessionId = localStorage.getItem('markus_nav_sessionId');
+    if (navSessionId) localStorage.removeItem('markus_nav_sessionId');
     const navAgent = localStorage.getItem('markus_nav_agentId');
     if (navAgent) {
       localStorage.removeItem('markus_nav_agentId');
@@ -1882,6 +1888,17 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       } else {
         setMainTab('chat');
         if (isMobile) enterMobileDetail();
+      }
+      if (navSessionId) {
+        // 收起来，交给同一条落地握手（切完会话再落 chip）；否则下面那段
+        // 会先把 chip 落进「冷挂载时的当前会话」，也就是错误的目的地。
+        const chipsForLanding = localStorage.getItem('markus_nav_chatChips');
+        if (chipsForLanding) localStorage.removeItem('markus_nav_chatChips');
+        pendingSendToRef.current = {
+          agentId: navAgent,
+          sessionId: navSessionId,
+          chips: chipsForLanding,
+        };
       }
     }
     const navDm = localStorage.getItem('markus_nav_dm');
@@ -3986,30 +4003,34 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     try {
       const { sessions: rows } = await api.sessions.listByAgent(agentId, 50);
       if (sendToSeqRef.current !== seq) return; // 已被更新的意图取代
-      const target = rows.find(s => s.id === pending.sessionId);
-      if (!target) {
-        // 目标已不存在（被删 / 翻页外）：不静默什么都不做 —— chip 仍要落，
-        // 否则用户以为「发送成功」却什么也看不到。
-        // 但一定要留可诊断痕迹：这里静默会让「会话没切」永远查不出原因。
-        console.warn('[send-to-chat] target session not found in list', {
+      const target = rows.find(s => s.id === pending.sessionId) ?? null;
+      const plan = planSendToLanding({
+        intentAgentId: agentId,
+        intentSessionId: pending.sessionId,
+        found: target,
+      });
+      if (plan.action === 'abort' || !target) {
+        // 目的地自相矛盾（会话属于别的 agent）或已消失。这里**绝不能**把 chip
+        // 落进「当前那个」会话 —— 那正是「发错地方」本身：用户会以为那就是目标。
+        // 会话说自己是谁才是唯一权威，宁可不动，并留下可诊断痕迹。
+        console.warn('[send-to-chat] abort landing', {
+          reason: plan.action === 'abort' ? plan.reason : 'session-missing',
           agentId, sessionId: pending.sessionId, listed: rows.length,
         });
-        if (pending.chips) applyNavChatChips(pending.chips);
         return;
       }
       await switchSession(target);
       if (sendToSeqRef.current !== seq) return;
-      // 把会话归属**显式钉在意图里的 agent 上**：不依赖 switchSession 闭包里的
-      // selectedAgent（它可能还是上一个 agent），也不好两个 agent 共享一个会话 id。
-      setStoredActiveSession(agentId, target.id);
+      // 把会话归属**显式钉在会话自己的 agentId 上**（退化到意图值）：不依赖
+      // switchSession 闭包里的 selectedAgent，也不让两个 agent 共享一个会话 id。
+      setStoredActiveSession(target.agentId ?? agentId, target.id);
       if (pending.chips) applyNavChatChips(pending.chips);
     } catch (err) {
-      // 与上面同理：不要静默吞错。吞错 = 用户看到「什么也没发生」，而我们连
-      // 是哪一步炸的都不知道。保留 chip 落地，同时把错误暴露到控制台。
+      // 与上面同理：不要静默吞错，也不要在失败路径上把 chip 落进当前会话。
+      // 落进去 = 让用户拿着「以为在对的地方」的内容发出去，正是要修的 bug。
       console.error('[send-to-chat] failed to land on target conversation', err, {
         agentId, sessionId: pending.sessionId,
       });
-      if (pending.chips) applyNavChatChips(pending.chips);
     }
   }, [switchSession, applyNavChatChips, setStoredActiveSession]);
   consumePendingSendToRef.current = runPendingSendTo;

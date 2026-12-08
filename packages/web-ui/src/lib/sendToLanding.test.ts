@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { nextActiveSessionOnAgentChange, shouldConsumeSendToNow } from './sendToLanding.ts';
+import {
+  nextActiveSessionOnAgentChange,
+  planSendToLanding,
+  shouldConsumeSendToNow,
+} from './sendToLanding.ts';
 
 /**
  * 「发送到对话」选 B 却发给 A 的根因是会话 id 与 agent id 不同源。
@@ -7,6 +11,42 @@ import { nextActiveSessionOnAgentChange, shouldConsumeSendToNow } from './sendTo
  *  1. 已停在该 agent 上时，意图必须立即消费（同值 setState 不重渲染）；
  *  2. 切 agent 时绝不继承旧 agent 的会话 id。
  */
+describe('planSendToLanding', () => {
+  it('lands when the session exists and belongs to the intended agent', () => {
+    expect(
+      planSendToLanding({
+        intentAgentId: 'B', intentSessionId: 'S_B2',
+        found: { id: 'S_B2', agentId: 'B' },
+      }),
+    ).toEqual({ action: 'land', sessionId: 'S_B2' });
+  });
+
+  it('lands when the session row carries no agentId (older rows)', () => {
+    expect(
+      planSendToLanding({
+        intentAgentId: 'B', intentSessionId: 'S_B2',
+        found: { id: 'S_B2' },
+      }),
+    ).toEqual({ action: 'land', sessionId: 'S_B2' });
+  });
+
+  it('aborts when the session is gone — never falls back to "whatever is open"', () => {
+    // 回退到当前会话就是「发错地方」本身：用户会以为那就是目标。
+    expect(
+      planSendToLanding({ intentAgentId: 'B', intentSessionId: 'S_B2', found: null }),
+    ).toEqual({ action: 'abort', reason: 'session-missing' });
+  });
+
+  it('aborts when the session belongs to another agent (intent is self-contradictory)', () => {
+    expect(
+      planSendToLanding({
+        intentAgentId: 'B', intentSessionId: 'S_A1',
+        found: { id: 'S_A1', agentId: 'A' },
+      }),
+    ).toEqual({ action: 'abort', reason: 'agent-mismatch' });
+  });
+});
+
 describe('shouldConsumeSendToNow', () => {
   it('consumes immediately when the target agent is already selected', () => {
     expect(shouldConsumeSendToNow({ agentId: 'B' }, 'B')).toBe(true);
