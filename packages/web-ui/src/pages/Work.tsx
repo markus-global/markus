@@ -6705,7 +6705,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   // `mode !== 'closed'`, which also mounted the RIGHT container while the project panel was open
   // on the LEFT, leaving an empty column (Owner report 2026-11-28).
   const hasSelectedItem = !!(selectedTask || selectedReq);
-  const { showProjectSlot, showDetailSlot } = resolveDetailSlots({
+  const { showDetailSlot } = resolveDetailSlots({
     isMobile,
     mode: rightDetailMode,
     hasSelectedItem,
@@ -6713,7 +6713,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     mobileShowDetail,
   });
   /** Any detail surface visible — used by the DAG view to reserve room. */
-  const hasDetail = showProjectSlot || showDetailSlot;
+  const hasDetail = showDetailSlot;
   const dualDetail = !isMobile && !!(selectedTask && selectedReq) && rightDetailMode === 'item';
   const showRightPanel = !isMobile ? hasDetail : mobileShowDetail;
 
@@ -6799,19 +6799,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         />
       )}
 
-      {/* ── Project detail panel — LEFT of the board (desktop). Shares the item detail
-           panel's width and never coexists with it (see projectDetailPanel). ── */}
-      {!isMobile && showProjectSlot && projectDetailPanel && (
-        <>
-          <div className="shrink-0 overflow-hidden min-w-0 flex border-r border-border-default/60"
-            style={{ width: effectiveDetailWidth }}>
-            {projectDetailPanel}
-          </div>
-          <div className="w-1.5 shrink-0 cursor-col-resize group relative flex items-center justify-center" onMouseDown={(e) => onDetailResizeStart(e, 'left')}>
-            <div className="w-px h-2/3 border-l border-dashed border-transparent group-hover:border-border-default group-active:border-fg-tertiary transition-colors" />
-          </div>
-        </>
-      )}
+      {/* W54（Owner 2026-12-08）：项目详情不再在主体左侧单独占一列 ——
+          统一走右下那个详情槽，与需求/任务详情同一个落点。 */}
 
       {/* ── Task Board + Project Context (main) ── */}
       <div
@@ -7341,7 +7330,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       {showDetailSlot && (
         <div className={`${isMobile ? 'flex-1' : dualDetail ? 'flex-1' : 'shrink-0'} overflow-hidden min-w-0 flex border-l border-border-default/60`}
           style={isMobile || dualDetail ? undefined : { width: effectiveDetailWidth }}>
-          {isMobile && rightDetailMode === 'project' && projectDetailPanel ? (
+          {rightDetailMode === 'project' && projectDetailPanel ? (
             projectDetailPanel
           ) : rightDetailMode === 'empty' ? (
             <div className="flex-1 flex items-center justify-center p-8">
