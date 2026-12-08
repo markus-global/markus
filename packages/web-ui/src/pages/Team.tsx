@@ -474,6 +474,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    * switchSession / applyNavChatChips，而 handleNav 在它们之前就要能调用。
    */
   const consumePendingSendToRef = useRef<null | (() => Promise<void>)>(null);
+  /** 落地序号：后来的意图顶掉前面的，避免旧回调把 chip / 会话写错地方。 */
+  const sendToSeqRef = useRef(0);
 
   // L2 team panel 已移除（Owner 2026-12-07）：团队成员在 L1 内联展开，点击 L1
   // 团队行会同时展开/收起成员并切到该团队的群聊，不再需要第二列侧栏。
@@ -3973,21 +3975,43 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const pending = pendingSendToRef.current;
     if (!pending) return;
     pendingSendToRef.current = null;
+    // 本次落地的身份令牌。"发送到对话"的是**一对** (agentId, sessionId)，
+    // 而 switchSession 内部用闭包里的 selectedAgent 去写
+    // markus_active_session_<agent> —— 如果这次回调是 agent 切换完成前那一帧
+    // 创建的，就会把目标会话 id 写到**旧 agent** 名下，目标 agent 那边什么也没写，
+    // 表现为「选了 B 却发给 A」。所以下面所有写操作都显式绑定 pending.agentId，
+    // 并用自己的 seq 防被后来的意图顶掉。
+    const agentId = pending.agentId;
+    const seq = ++sendToSeqRef.current;
     try {
-      const { sessions: rows } = await api.sessions.listByAgent(pending.agentId, 50);
+      const { sessions: rows } = await api.sessions.listByAgent(agentId, 50);
+      if (sendToSeqRef.current !== seq) return; // 已被更新的意图取代
       const target = rows.find(s => s.id === pending.sessionId);
       if (!target) {
         // 目标已不存在（被删 / 翻页外）：不静默什么都不做 —— chip 仍要落，
         // 否则用户以为「发送成功」却什么也看不到。
+        // 但一定要留可诊断痕迹：这里静默会让「会话没切」永远查不出原因。
+        console.warn('[send-to-chat] target session not found in list', {
+          agentId, sessionId: pending.sessionId, listed: rows.length,
+        });
         if (pending.chips) applyNavChatChips(pending.chips);
         return;
       }
       await switchSession(target);
+      if (sendToSeqRef.current !== seq) return;
+      // 把会话归属**显式钉在意图里的 agent 上**：不依赖 switchSession 闭包里的
+      // selectedAgent（它可能还是上一个 agent），也不好两个 agent 共享一个会话 id。
+      setStoredActiveSession(agentId, target.id);
       if (pending.chips) applyNavChatChips(pending.chips);
-    } catch {
+    } catch (err) {
+      // 与上面同理：不要静默吞错。吞错 = 用户看到「什么也没发生」，而我们连
+      // 是哪一步炸的都不知道。保留 chip 落地，同时把错误暴露到控制台。
+      console.error('[send-to-chat] failed to land on target conversation', err, {
+        agentId, sessionId: pending.sessionId,
+      });
       if (pending.chips) applyNavChatChips(pending.chips);
     }
-  }, [switchSession, applyNavChatChips]);
+  }, [switchSession, applyNavChatChips, setStoredActiveSession]);
   consumePendingSendToRef.current = runPendingSendTo;
 
   useEffect(() => {
