@@ -1,10 +1,9 @@
 /**
- * Lock the avatar upload policy — the numbers users actually feel.
+ * 锁住头像上传的体积策略 —— 用户真正能感觉到的那几个数字。
  *
- * 回归要点（Owner 2026-12-08：「为什么设置 agent 头像大小不能超过 2MB」）：
- * 旧代码在 `Avatar.tsx` 里写死 2MB 直接拒，而服务端能收 10MB decoded / 10MB
- * body。这张表把「不会再有 2MB 这道墙」锁成断言：一张 3MB 的正常照片必须
- * 走降采样而不是被拒。
+ * 回归要点（Owner 2026-12-08「为什么头像不能超过 2MB」）：旧代码写死 2MB 直接拒，
+ * 而服务端能收 10MB decoded / 10MB body。核心断言就是下面那条 3MB：必须走降采样，
+ * 不能被拒。
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -15,68 +14,58 @@ import {
   planAvatarUpload,
 } from './avatarImage.ts';
 
+const MB = 1024 * 1024;
+const plan = (size: number, type = 'image/jpeg') => planAvatarUpload({ size, type }).action;
+
 describe('fitWithin', () => {
-  it('keeps images already inside the edge, without upscaling', () => {
+  it('保留已在边长内的图，不放大', () => {
     expect(fitWithin(128, 64)).toEqual({ width: 128, height: 64 });
     expect(fitWithin(AVATAR_MAX_EDGE, AVATAR_MAX_EDGE)).toEqual({ width: 1024, height: 1024 });
   });
 
-  it('scales the long edge down and preserves aspect ratio', () => {
+  it('长边缩到上限并保持比例', () => {
     expect(fitWithin(4000, 3000)).toEqual({ width: 1024, height: 768 });
     expect(fitWithin(3000, 4000)).toEqual({ width: 768, height: 1024 });
   });
 
-  it('never returns a zero dimension for extreme aspect ratios', () => {
-    const r = fitWithin(10000, 3);
-    expect(r.width).toBe(1024);
-    expect(r.height).toBeGreaterThanOrEqual(1);
+  it('极端长宽比不会缩出 0', () => {
+    expect(fitWithin(10000, 3)).toEqual({ width: 1024, height: 1 });
   });
 
-  it('treats broken dimensions as a square of the max edge', () => {
+  it('尺寸非法时退化成正方形', () => {
     expect(fitWithin(0, 0)).toEqual({ width: 1024, height: 1024 });
     expect(fitWithin(Number.NaN, 10)).toEqual({ width: 1024, height: 1024 });
   });
 });
 
 describe('planAvatarUpload', () => {
-  it('rejects non-images', () => {
+  it('非图片拒绝', () => {
     expect(planAvatarUpload({ size: 1024, type: 'application/pdf' })).toEqual({
       action: 'reject',
       reason: 'not-image',
     });
   });
 
-  it('uploads small images untouched', () => {
-    expect(planAvatarUpload({ size: 1024, type: 'image/png' })).toEqual({ action: 'passthrough' });
-    expect(planAvatarUpload({ size: AVATAR_DOWNSCALE_OVER_BYTES, type: 'image/jpeg' })).toEqual({
-      action: 'passthrough',
-    });
+  it('小图原样传（2MB 是边界，含等号）', () => {
+    expect(plan(1024)).toBe('passthrough');
+    expect(plan(AVATAR_DOWNSCALE_OVER_BYTES)).toBe('passthrough');
   });
 
-  // 这一条是本次修复的核心：3MB 照片曾经被 2MB 那道墙挡死。
-  it('downscales a normal 3MB photo instead of rejecting it', () => {
-    expect(planAvatarUpload({ size: 3 * 1024 * 1024, type: 'image/jpeg' })).toEqual({
-      action: 'resize',
-      width: 0,
-      height: 0,
-    });
+  // 本次修复的核心：3MB 照片曾被 2MB 那道墙挡死。
+  it('3MB 正常照片走降采样，而不是被拒', () => {
+    expect(plan(3 * MB)).toBe('resize');
   });
 
-  it('only rejects files past the source guard', () => {
-    expect(planAvatarUpload({ size: AVATAR_MAX_SOURCE_BYTES, type: 'image/jpeg' })).toEqual({
-      action: 'resize',
-      width: 0,
-      height: 0,
-    });
+  it('只有超过源文件硬上限才拒', () => {
+    expect(plan(AVATAR_MAX_SOURCE_BYTES)).toBe('resize');
     expect(planAvatarUpload({ size: AVATAR_MAX_SOURCE_BYTES + 1, type: 'image/jpeg' })).toEqual({
       action: 'reject',
       reason: 'too-large',
     });
   });
 
-  it('leaves no dead zone between passthrough and resize', () => {
-    const justOver = AVATAR_DOWNSCALE_OVER_BYTES + 1;
-    expect(planAvatarUpload({ size: justOver, type: 'image/webp' }).action).toBe('resize');
-    expect(planAvatarUpload({ size: justOver - 1, type: 'image/webp' }).action).toBe('passthrough');
+  it('passthrough 与 resize 之间没有死区', () => {
+    expect(plan(AVATAR_DOWNSCALE_OVER_BYTES + 1)).toBe('resize');
+    expect(plan(AVATAR_DOWNSCALE_OVER_BYTES - 1)).toBe('passthrough');
   });
 });

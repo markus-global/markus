@@ -133,29 +133,18 @@ export function AvatarUpload({ currentUrl, name, size = 64, targetType = 'user',
   const showImage = !!displayUrl && !imgFailed;
 
   const handleFile = useCallback(async (file: File) => {
-    // 决策在 `lib/avatarImage.ts`：小图原样传，大图先降采样，只有荒谬的大文件
-    // 才拒。原先这里写死 2MB 直接拒 —— 比服务端真实上限（10MB body /
-    // UPLOAD_IMAGE_MAX_BYTES）严得多，等于客户端凭空立了一道墙。
+    // 体积策略在 lib/avatarImage.ts：小图原样、大图降采样、只有荒谬的大文件才拒。
     const plan = planAvatarUpload(file);
     if (plan.action === 'reject') {
       setNotice(t(plan.reason === 'not-image' ? 'imageNotSupported' : 'imageTooLarge'));
       return;
     }
     setUploading(true);
-    let dataUrl: string | null = null;
     try {
-      dataUrl = await prepareAvatarUpload(file);
-    } catch {
-      dataUrl = null;
-    }
-    if (!dataUrl) {
-      setUploading(false);
-      setNotice(t('imageProcessFailed'));
-      return;
-    }
-    setPreviewUrl(dataUrl);
-    setImgFailed(false);
-    try {
+      const dataUrl = await prepareAvatarUpload(file);
+      if (!dataUrl) { setNotice(t('imageProcessFailed')); return; }
+      setPreviewUrl(dataUrl);
+      setImgFailed(false);
       const { avatarUrl } = await api.auth.uploadAvatar(dataUrl, targetType, targetId);
       onUploaded?.(avatarUrl);
     } catch {
