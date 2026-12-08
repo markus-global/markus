@@ -36,7 +36,9 @@ interface MarkusDesktopAPI {
   setLoginItemSettings(openAtLogin: boolean): Promise<{ openAtLogin: boolean; error?: string }>;
   onUpdateAvailable(callback: (info: { version: string }) => void): void;
   onUpdateDownloaded(callback: (info: { version: string }) => void): void;
-  onAppShortcut?(callback: (event: { type: 'close-tab' | 'new-tab' }) => void): () => void;
+  onAppShortcut?(callback: (event: {
+    type: 'close-tab' | 'new-tab' | 'toggle-browser-panel' | 'toggle-terminal-panel';
+  }) => void): () => void;
   onNotification(callback: (data: { title: string; body: string; type: string }) => void): void;
   onNotificationClick(callback: (nav: { page?: string; params?: Record<string, string>; openNotifications?: boolean }) => void): void;
   onDeepLinkAuth(callback: (data: { session: string }) => void): void;

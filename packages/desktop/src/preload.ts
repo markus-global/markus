@@ -55,9 +55,13 @@ contextBridge.exposeInMainWorld('markusDesktop', {
   /** Restart into the already-downloaded update. */
   installUpdate: () => ipcRenderer.invoke('app:install-update') as Promise<{ ok: boolean; error?: string }>,
 
-  /** Menu accelerators (Cmd/Ctrl+W / T) → right-panel tab actions. */
-  onAppShortcut: (callback: (event: { type: 'close-tab' | 'new-tab' }) => void) => {
-    const handler = (_: unknown, event: { type: 'close-tab' | 'new-tab' }) => callback(event);
+  /** Menu accelerators + guest chords (Cmd/Ctrl+W/T/R, and +L/J panels) → right-panel actions. */
+  onAppShortcut: (callback: (event: {
+    type: 'close-tab' | 'new-tab' | 'toggle-browser-panel' | 'toggle-terminal-panel';
+  }) => void) => {
+    const handler = (_: unknown, event: {
+      type: 'close-tab' | 'new-tab' | 'toggle-browser-panel' | 'toggle-terminal-panel';
+    }) => callback(event);
     ipcRenderer.on('app:shortcut', handler);
     return () => { ipcRenderer.removeListener('app:shortcut', handler); };
   },

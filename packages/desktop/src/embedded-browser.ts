@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { toChromiumBypassRules } from './chromium-proxy.js';
 import { shouldHandFocusToShell, shouldRestoreGuestFocus } from './browser-focus.js';
+import { guestShortcutIntent } from './guest-shortcuts.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -814,24 +815,22 @@ export async function createEmbeddedBrowser(
       return { ok: false, error: 'Browser was closed' };
     }
 
-    // When the embedded page has focus, route Cmd/Ctrl+W/T to the app (close/new tab)
-    // and Cmd/Ctrl+R to reload this tab (menu also handles R via handleReloadShortcut).
+    // Chords pressed inside the guest that the SHELL owns globally, most
+    // importantly Cmd/Ctrl+L and J — the very shortcuts that open/close this
+    // panel. Once the panel opens, focus moves into the guest; without claiming
+    // them here the panel could be opened with a shortcut but never closed with
+    // the same one, because the guest renderer received the key instead.
     view.webContents.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown') return;
-      const mod = process.platform === 'darwin' ? input.meta : input.control;
-      if (!mod || input.alt) return;
-      const key = (input.key || '').toLowerCase();
-      if (key === 'r') {
-        // Stop Chromium default; reload painted tab (menu may also fire — debounced).
-        event.preventDefault();
+      const action = guestShortcutIntent(input, process.platform);
+      if (!action) return;
+      event.preventDefault();
+      if (action === 'reload-tab') {
+        // Stop Chromium default; reload painted tab (menu may also fire, debounced).
         handleReloadShortcut({ ignoreCache: !!input.shift });
         return;
       }
-      if (input.shift) return;
-      if (key !== 'w' && key !== 't') return;
-      event.preventDefault();
       try {
-        win.webContents.send('app:shortcut', { type: key === 'w' ? 'close-tab' : 'new-tab' });
+        win.webContents.send('app:shortcut', { type: action });
       } catch { /* window gone */ }
     });
 

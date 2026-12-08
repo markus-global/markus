@@ -457,6 +457,9 @@ export function App() {
   }, [rightPanelOpen, activeRightPanelTabId, closeRightPanelTab]);
 
   // Desktop menu accelerators (Cmd/Ctrl+W / T) arrive via IPC so they never close the window.
+  // Cmd/Ctrl+L and J arrive the same way when the embedded browser owns the keyboard:
+  // the guest is a separate renderer, so its keys never reach the handlers below.
+  // Without this the panel could be opened with a shortcut but not closed with it.
   useEffect(() => {
     const unsub = window.markusDesktop?.onAppShortcut?.((event) => {
       if (event.type === 'close-tab') {
@@ -465,10 +468,20 @@ export function App() {
       }
       if (event.type === 'new-tab') {
         openNewRightPanelTab?.();
+        return;
+      }
+      // Same guard as the in-renderer shortcuts: panel toggles are Team-only.
+      if (page !== PAGE.TEAM) return;
+      if (event.type === 'toggle-browser-panel') {
+        toggleRightPanel?.();
+        return;
+      }
+      if (event.type === 'toggle-terminal-panel') {
+        toggleTerminalPanel?.();
       }
     });
     return () => { unsub?.(); };
-  }, [closeActiveRightPanelTab, openNewRightPanelTab]);
+  }, [closeActiveRightPanelTab, openNewRightPanelTab, page, toggleRightPanel, toggleTerminalPanel]);
 
   // Layout shortcuts: B left, L browser panel, J terminal panel, / help,
   // Shift+] / [ cycle tabs, 1–9 jump tab, W close tab, T new tab.
