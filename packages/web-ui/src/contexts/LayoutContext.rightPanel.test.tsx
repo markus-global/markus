@@ -85,6 +85,32 @@ describe('LayoutContext · rails 两层：userIntent × spacePressure（W1）', 
     expect(layout!.leftCollapsed).toBe(false);
   });
 
+  /**
+   * 回归：右栏每次刷新都自己开回来（Owner 2026-12-08）。
+   *
+   * 旧实现只折叠 `state.mode` 那个池，另一个模式继续 tabs>0 / collapsed=false。
+   * 而 `mode` 本身也被持久化 —— 刷新后 `panelOpenIn()` 看的就是 mode 那一池，
+   * 于是右栏自己开回来。真机快照：{mode:'terminal', terminalTabs:10,
+   * terminalCollapsed:false, browserCollapsed:true}。
+   *
+   * 判据：关闭是**一个**事实 —— 两个池都必须折叠。
+   */
+  it('关闭面板时两个模式一起折叠（否则另一池会让它在刷新后自己开回来）', () => {
+    mount();
+    act(() => layout!.openRightPanel(FILE_A));              // browser 池有 tab
+    act(() => layout!.switchRightPanelMode('terminal'));     // terminal 池也被 ensurePoolOpen 造出 tab
+    act(() => layout!.switchRightPanelMode('browser'));      // 回到 browser 再关
+    act(() => layout!.collapseRightPanelOnly());
+
+    expect(layout!.rightPanelOpen).toBe(false);
+    const saved = JSON.parse(localStorage.getItem(PANEL_KEY)!) as {
+      browserCollapsed: boolean; terminalCollapsed: boolean;
+    };
+    expect(saved.browserCollapsed).toBe(true);
+    // 旧实现这里是 false（terminal 不是当时激活的模式）→ 刷新即重新打开
+    expect(saved.terminalCollapsed).toBe(true);
+  });
+
   it('closing the last tab closes the panel and restores the rails', () => {
     mount();
     act(() => layout!.openRightPanel(FILE_A));

@@ -486,13 +486,26 @@ function transitionPanel(state: RightPanelState, intent: PanelIntent): PanelTran
     }
 
     case 'collapse': {
-      const mode = state.mode;
-      const pool = poolFor(state, mode);
-      const beforeOpen = pool.tabs.length > 0;
+      // 「关掉面板」是**一个**事实，不是每个 mode 各一份。
+      //
+      // 旧实现只折叠 `state.mode` 那个池。于是：你在浏览器模式关掉它，终端池
+      // 仍然 tabs=10 / collapsed=false；而 `mode` 本身也被持久化 —— 刷新后
+      // `panelOpenIn()` 看 mode 那一池有 tab，右栏就自己开回来了。
+      // 真机快照：{mode:'terminal', terminalTabs:10, terminalCollapsed:false,
+      //            browserCollapsed:true} → 每次刷新都自动打开。
+      const beforeOpen = panelOpenIn(state);
       const effects: PanelEffects = {};
-      if (mode === 'browser') effects.hideBrowsers = true;
-      const nextPool = pool.tabs.length === 0 ? { ...pool, activeId: null } : collapsePool(pool);
-      const next: RightPanelState = { ...withPool(state, mode, nextPool), fullscreen: false };
+      if (state.browser.tabs.length > 0) effects.hideBrowsers = true;
+      // 已空的池不能走 collapsePool：它会把 stashTabs 覆盖成空，丢掉那批会话
+      // （与旧实现同一个保护，只是现在对两个池都成立）。
+      const collapseOne = (pool: PanelPool): PanelPool =>
+        pool.tabs.length === 0 ? { ...pool, activeId: null } : collapsePool(pool);
+      const next: RightPanelState = {
+        ...state,
+        browser: collapseOne(state.browser),
+        terminal: collapseOne(state.terminal),
+        fullscreen: false,
+      };
       return { next, effects, rails: railsForTransition(beforeOpen, false) };
     }
 
