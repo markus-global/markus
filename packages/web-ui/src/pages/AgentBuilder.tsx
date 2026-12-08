@@ -12,6 +12,9 @@ import { ArtifactDetail } from './ArtifactDetail.tsx';
 import { AssetCard } from '../components/AssetCard.tsx';
 import { Masonry } from '../components/Masonry.tsx';
 import { ConfirmModal } from '../components/ConfirmModal.tsx';
+import { DeletionJobRows } from '../components/DeletionJobRows.tsx';
+import { useDeletionJobs } from '../hooks/useDeletionJobs.ts';
+import { deletionJobStore } from '../lib/deletionJobStore.ts';
 
 function shortenPath(p: string): string {
   const home = '~/.markus/builder-artifacts/';
@@ -127,6 +130,9 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
   const [orgItemsLoading, setOrgItemsLoading] = useState(false);
   const [orgFilterType, setOrgFilterType] = useState<string>('all');
 
+  const { jobs: deletionJobs, retry: retryDeletionJob, dismiss: dismissDeletionJob } =
+    useDeletionJobs({ kinds: ['agent', 'team', 'skill'] });
+
   const loadAll = useCallback(() => {
     setLoading(true);
     Promise.all([
@@ -170,6 +176,13 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
       setInstalledMap(detected);
     }).finally(() => setLoading(false));
   }, []);
+
+  // A skill's directory stays on disk until its deletion job finishes, and the skills
+  // list is derived from a disk scan — so a skill can only disappear (and the artifact
+  // list can only be trusted) after a terminal event, never on the 202 itself.
+  useEffect(() => deletionJobStore.subscribeTerminal(job => {
+    if (job.kind === 'skill') loadAll();
+  }), [loadAll]);
 
   useEffect(() => {
     loadAll();
@@ -215,8 +228,22 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
     if (!installedMap.has(key)) return;
     setActionInProgress({ key, action: 'uninstall' });
     try {
-      await api.builder.artifacts.uninstall(art.type, art.name);
-      setInstalledMap(prev => { const m = new Map(prev); m.delete(key); return m; });
+      const result = await api.builder.artifacts.uninstall(art.type, art.name);
+      const jobKind = art.type === 'team' ? 'team' : art.type === 'agent' ? 'agent' : 'skill';
+      if (result?.jobId) {
+        deletionJobStore.trackResponse({
+          jobId: result.jobId,
+          kind: jobKind,
+          labels: [String(art.meta.displayName || art.meta.name || art.name)],
+        });
+      }
+      // team / agent rows are gone in the same transaction that enqueued the job, so
+      // dropping them now is accurate. A skill keeps its directory until the job is done
+      // (`GET /api/skills` re-scans disk) — leave it installed until the job terminal
+      // event and let the reload in handleSkillJobTerminal re-read the truth.
+      if (jobKind !== 'skill' || !result?.jobId) {
+        setInstalledMap(prev => { const m = new Map(prev); m.delete(key); return m; });
+      }
       window.dispatchEvent(new CustomEvent('markus:data-changed'));
     } catch (err) {
       console.error('Uninstall failed:', err);
@@ -514,6 +541,20 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
         </div>
 
         {/* Artifact management section */}
+        {deletionJobs.length > 0 && (
+          <div className="mb-4" data-testid="builder-deletion-jobs">
+            <DeletionJobRows
+              jobs={deletionJobs}
+              onRetry={async id => {
+                try { await retryDeletionJob(id); }
+                catch (err) {
+                  setNotice({ title: t('common:uninstall'), message: t('uninstallFailed', { error: String(err) }), variant: 'danger' });
+                }
+              }}
+              onDismiss={dismissDeletionJob}
+            />
+          </div>
+        )}
         <div className="mb-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">

@@ -61,6 +61,17 @@
   "detecting": "Detección...",
   "importing": "Importación...",
   "deleting": "Eliminación...",
+  "deletionJobs": {
+    "cleaning": "Limpiando…",
+    "recovering": "Reanudando limpieza…",
+    "partialFailed": "Limpieza incompleta",
+    "retry": "Reintentar",
+    "dismiss": "Descartar",
+    "moreItems": "+{{count}}",
+    "queuedToast": "Eliminación iniciada: los archivos se limpian en segundo plano",
+    "doneToast": "Limpieza completada",
+    "requestFailed": "Error al eliminar: {{error}}"
+  },
   "approve": "Aprobar",
   "reject": "Rechazo",
   "verified": "Verificado",
