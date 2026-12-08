@@ -313,6 +313,31 @@ function collapsePool(pool: PanelPool): PanelPool {
   return { tabs: [], activeId: null, stashTabs: pool.tabs, stashActiveId: pool.activeId };
 }
 
+/** One pool: visible → stash；已空的池只清 activeId（保住它已有的 stash）。 */
+function collapseOnePool(pool: PanelPool): PanelPool {
+  return pool.tabs.length === 0 ? { ...pool, activeId: null } : collapsePool(pool);
+}
+
+/**
+ * 关掉右栏 = 折叠**两个**池。这是「关闭」的唯一实现，所有关闭通道共用。
+ *
+ * `RightPanelState` 里的 browser / terminal 是**同一块面板的两种视图**，不是两块
+ * 面板。任何一条关闭路径如果只折叠当前 mode 那个池，另一个池会继续 tabs>0，而
+ * `mode` 本身也被持久化 —— 刷新后 `buildInitialRightPanelState()` 见那一池有 tab
+ * 就把面板开回来。用户侧看到的现象就是「关不掉，得再按另一个快捷键」。
+ *
+ * 真机踩过两次：右上角「收起面板」(Owner 2026-12-08 第 1 次)、Cmd+J / Cmd+L
+ * (同一天第 2 次反问「是不是要两个都关才有效？」)。所以这里只能有一个实现。
+ */
+function collapseEveryPool(state: RightPanelState): RightPanelState {
+  return {
+    ...state,
+    browser: collapseOnePool(state.browser),
+    terminal: collapseOnePool(state.terminal),
+    fullscreen: false,
+  };
+}
+
 /**
  * Ensure a pool has a visible tab: keep as-is → restore the stash → mint a
  * blank. The ONE home of the restore-or-create logic that used to be
@@ -486,27 +511,12 @@ function transitionPanel(state: RightPanelState, intent: PanelIntent): PanelTran
     }
 
     case 'collapse': {
-      // 「关掉面板」是**一个**事实，不是每个 mode 各一份。
-      //
-      // 旧实现只折叠 `state.mode` 那个池。于是：你在浏览器模式关掉它，终端池
-      // 仍然 tabs=10 / collapsed=false；而 `mode` 本身也被持久化 —— 刷新后
-      // `panelOpenIn()` 看 mode 那一池有 tab，右栏就自己开回来了。
-      // 真机快照：{mode:'terminal', terminalTabs:10, terminalCollapsed:false,
-      //            browserCollapsed:true} → 每次刷新都自动打开。
+      // 「关掉面板」是**一个**事实，不是每个 mode 各一份 —— 实现只在
+      // `collapseEveryPool()` 一处，见它的注释（真机踩过两次）。
       const beforeOpen = panelOpenIn(state);
       const effects: PanelEffects = {};
       if (state.browser.tabs.length > 0) effects.hideBrowsers = true;
-      // 已空的池不能走 collapsePool：它会把 stashTabs 覆盖成空，丢掉那批会话
-      // （与旧实现同一个保护，只是现在对两个池都成立）。
-      const collapseOne = (pool: PanelPool): PanelPool =>
-        pool.tabs.length === 0 ? { ...pool, activeId: null } : collapsePool(pool);
-      const next: RightPanelState = {
-        ...state,
-        browser: collapseOne(state.browser),
-        terminal: collapseOne(state.terminal),
-        fullscreen: false,
-      };
-      return { next, effects, rails: railsForTransition(beforeOpen, false) };
+      return { next: collapseEveryPool(state), effects, rails: railsForTransition(beforeOpen, false) };
     }
 
     case 'toggleMode': {
@@ -514,11 +524,15 @@ function transitionPanel(state: RightPanelState, intent: PanelIntent): PanelTran
       const beforeOpen = panelOpenIn(state);
       const currentPool = poolFor(state, state.mode);
       if (state.mode === x && currentPool.tabs.length > 0) {
-        // Already showing X → collapse it (toggle off).
+        // 已经在看 X → 按的是「关」，关掉的是**这块面板**，不是这一个模式。
+        //
+        // 旧实现只 `collapsePool(currentPool)`：另一个池继续 tabs>0，于是
+        // 「Cmd+J 关终端」之后浏览器池仍在，用户得再按 Cmd+L 才真的关干净
+        // （Owner 2026-12-08 亲测：「需要 Cmd+L 和 Cmd+J 都关才有效吗？」）。
+        // 关 = 折叠两个池，与右上角 × 走同一个实现。
         const effects: PanelEffects = {};
-        if (x === 'browser') effects.hideBrowsers = true;
-        const next: RightPanelState = { ...withPool(state, x, collapsePool(currentPool)), fullscreen: false };
-        return { next, effects, rails: 'restore' };
+        if (state.browser.tabs.length > 0) effects.hideBrowsers = true;
+        return { next: collapseEveryPool(state), effects, rails: railsForTransition(beforeOpen, false) };
       }
       // Otherwise → switch to X and ensure a visible tab. The panel stays OPEN
       // across a mode switch → rails fire only when it was closed before (LN-4:

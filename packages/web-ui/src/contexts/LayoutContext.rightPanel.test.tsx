@@ -111,6 +111,70 @@ describe('LayoutContext · rails 两层：userIntent × spacePressure（W1）', 
     expect(saved.terminalCollapsed).toBe(true);
   });
 
+  /**
+   * 回归：Owner 2026-12-08「是不是要 Cmd+L 和 Cmd+J 都关才有效？」。
+   *
+   * 同一个 bug 的第二条通道：右上角 × 走 `collapse`，而两个快捷键走
+   * `toggleMode`，它的关闭分支只 `collapsePool(currentPool)` —— 于是
+   * 「Cmd+J 关掉终端」之后浏览器池仍活着，用户被迫再按 Cmd+L 才关干净。
+   * 判据：关的是**这块面板**，不是那一个模式；任一快捷键一次即整体关闭。
+   */
+  it('Cmd+J 关掉终端时浏览器池一起折叠（不必再按 Cmd+L）', () => {
+    mount();
+    act(() => layout!.openRightPanel(FILE_A));            // browser 池有 tab
+    act(() => layout!.switchRightPanelMode('terminal'));  // terminal 池被 ensure，mode=terminal
+    expect(layout!.rightPanelMode).toBe('terminal');
+
+    act(() => layout!.toggleTerminalPanel());             // Cmd+J → 关
+    expect(layout!.rightPanelOpen).toBe(false);
+
+    const saved = JSON.parse(localStorage.getItem(PANEL_KEY)!) as {
+      browserCollapsed: boolean; terminalCollapsed: boolean;
+    };
+    expect(saved.browserCollapsed).toBe(true);
+    // 旧实现这里是 false → 再刷新，mode 一翻转浏览器池就把面板顶开
+    expect(saved.terminalCollapsed).toBe(true);
+  });
+
+  it('Cmd+L 关掉浏览器时终端池一起折叠（不必再按 Cmd+J）', () => {
+    mount();
+    act(() => layout!.openRightPanel(FILE_A));
+    act(() => layout!.switchRightPanelMode('terminal'));
+    act(() => layout!.switchRightPanelMode('browser'));
+    expect(layout!.rightPanelMode).toBe('browser');
+
+    act(() => layout!.toggleRightPanel());                // Cmd+L → 关
+    expect(layout!.rightPanelOpen).toBe(false);
+
+    const saved = JSON.parse(localStorage.getItem(PANEL_KEY)!) as {
+      browserCollapsed: boolean; terminalCollapsed: boolean;
+    };
+    expect(saved.browserCollapsed).toBe(true);
+    expect(saved.terminalCollapsed).toBe(true);
+  });
+
+  it('关掉之后重开只还原该模式，不把另一个池连坐打开', () => {
+    mount();
+    act(() => layout!.openRightPanel(FILE_A));
+    act(() => layout!.switchRightPanelMode('terminal'));
+    const termId = layout!.rightPanelTabs[0]!.id;
+
+    act(() => layout!.toggleTerminalPanel());             // 关（两个池都折叠）
+    expect(layout!.rightPanelOpen).toBe(false);
+
+    act(() => layout!.toggleTerminalPanel());             // 再开 → 只还原终端
+    expect(layout!.rightPanelMode).toBe('terminal');
+    expect(layout!.rightPanelOpen).toBe(true);
+    expect(layout!.rightPanelTabs[0]!.id).toBe(termId);
+
+    // 浏览器池仍然折叠着：stash 保留（会话没丢），但没有可见 tab
+    const saved = JSON.parse(localStorage.getItem(PANEL_KEY)!) as {
+      browserCollapsed: boolean; browserTabs: unknown[];
+    };
+    expect(saved.browserCollapsed).toBe(true);
+    expect(saved.browserTabs).toHaveLength(1);
+  });
+
   it('closing the last tab closes the panel and restores the rails', () => {
     mount();
     act(() => layout!.openRightPanel(FILE_A));
