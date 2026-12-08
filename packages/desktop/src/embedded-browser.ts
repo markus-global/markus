@@ -608,14 +608,53 @@ type ViewWithVisibility = WebContentsView & {
   setVisible?: (visible: boolean) => void;
 };
 
+/**
+ * Hand the keyboard to the Markus shell.
+ *
+ * Only meaningful when the guest is going away: a window whose only webContents
+ * (the guest) just lost focus has NO focused webContents at all, so the shell
+ * renderer receives nothing — every shortcut dies and macOS answers with a beep.
+ */
+function handKeyboardToShell(): void {
+  const win = getWin();
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+  try { win.webContents.focus(); } catch { /* ignore */ }
+}
+
+/**
+ * Remember focus ownership BEFORE the view is hidden, and report whether the
+ * guest held it.
+ *
+ * This must run before `setVisible(false)`: hiding drops the guest's keyboard
+ * focus synchronously, so any `isFocused()` check after the hide reads false and
+ * the handoff silently never happens.
+ */
+function captureGuestFocusBeforeHide(slot: BrowserSlot): boolean {
+  let focused = false;
+  try {
+    const wc = slot.view.webContents;
+    focused = !wc.isDestroyed() && wc.isFocused();
+  } catch { /* view torn down mid-sync */ }
+  if (focused) {
+    slot.guestHadFocus = true;
+    slot.hiddenAt = Date.now();
+  }
+  return focused;
+}
+
 /** Hide/show painting without destroying the page viewport (no 0×0 shrink). */
 function setSlotPainted(slot: BrowserSlot, painted: boolean): void {
+  // Single choke point for every hide (panel collapse, page leave, overlay,
+  // one-frame 0×0 rect). Keyboard ownership is captured here, before the hide,
+  // and handed to the shell right after it — otherwise focus dangles.
+  const hadFocus = !painted && slot.visible ? captureGuestFocusBeforeHide(slot) : false;
   slot.visible = painted;
   // Do not mute on hide — background tabs should keep playing audio (music, etc.).
   // Media is halted only in destroyEmbeddedBrowser when the tab is closed.
   const view = slot.view as ViewWithVisibility;
   if (typeof view.setVisible === 'function') {
     try { view.setVisible(painted); } catch { /* ignore */ }
+    if (shouldHandFocusToShell(hadFocus)) handKeyboardToShell();
     return;
   }
   // Fallback for older Electron: park off-screen but keep width/height.
@@ -633,6 +672,7 @@ function setSlotPainted(slot: BrowserSlot, painted: boolean): void {
       view.setBounds({ x: -10000, y: -10000, width: w, height: h });
     }
   } catch { /* ignore */ }
+  if (shouldHandFocusToShell(hadFocus)) handKeyboardToShell();
 }
 
 function ensureWorkingViewport(slot: BrowserSlot): void {
@@ -983,6 +1023,15 @@ export async function destroyEmbeddedBrowser(
   closePopupsForOpener(id);
 
   const pageId = slot.pageId;
+  // A destroyed guest cannot keep the keyboard. Capture ownership BEFORE the view
+  // goes away, then hand it to the shell — a dangling focus leaves the window
+  // with no focused webContents, so every shell shortcut dies and macOS beeps.
+  let guestHadFocus = false;
+  try {
+    const wc = slot.view.webContents;
+    guestHadFocus = !wc.isDestroyed() && wc.isFocused();
+  } catch { /* already torn down */ }
+  if (shouldHandFocusToShell(guestHadFocus)) handKeyboardToShell();
   const view = slot.view;
   const wc = view.webContents;
   try {
@@ -1114,27 +1163,10 @@ export function setEmbeddedBrowserBounds(
       // Hide painting only — keep last/default viewport so background agent
       // tools (snapshot/screenshot/click) still see a real page size.
       ensureWorkingViewport(slot);
+      // setSlotPainted owns the keyboard handoff: hiding drops the guest's focus
+      // synchronously, so it captures ownership first and returns it to the shell.
       setSlotPainted(slot, false);
       slot.layoutAligned = false;
-      // Keyboard handoff: the guest keeps focus after a hide, so a blank tab's
-      // address bar could never take it. BUT hiding is triggered on very loose
-      // conditions (overlay open, one-frame 0×0 rect, paint-gate flip), and the
-      // old code pulled focus to the shell unconditionally with no path back —
-      // the embedded page then kept painting while silently receiving no keys.
-      // Hand it over only if the guest actually had it, and remember so the show
-      // path can give it back (see `shouldRestoreGuestFocus`).
-      let guestHadFocus = false;
-      try {
-        guestHadFocus = !slot.view.webContents.isDestroyed() && slot.view.webContents.isFocused();
-      } catch { /* view torn down mid-sync */ }
-      slot.guestHadFocus = guestHadFocus;
-      slot.hiddenAt = Date.now();
-      if (shouldHandFocusToShell(guestHadFocus)) {
-        const win = getWin();
-        if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
-          try { win.webContents.focus(); } catch { /* ignore */ }
-        }
-      }
     } else {
       const sizeChanged = slot.lastUiWidth !== w || slot.lastUiHeight !== h;
       const becomingVisible = !slot.visible;
