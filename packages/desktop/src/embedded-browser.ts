@@ -10,6 +10,7 @@
  */
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { toChromiumBypassRules } from './chromium-proxy.js';
+import { shouldHandFocusToShell, shouldRestoreGuestFocus } from './browser-focus.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -591,6 +592,15 @@ interface BrowserSlot {
   lastUiHeight?: number;
   /** True after we've aligned CSS viewport to the painted host at least once. */
   layoutAligned?: boolean;
+  /**
+   * True when the guest owned the keyboard at the moment we hid it, so the show
+   * path knows it may hand the keyboard back. Set/consumed by the focus rules in
+   * `browser-focus.ts` — the guest is a separate renderer, so focus is the only
+   * channel through which it can "lose" its shortcuts.
+   */
+  guestHadFocus?: boolean;
+  /** When the hide happened (ms). Gates the transient-only restore rule. */
+  hiddenAt?: number;
 }
 
 type ViewWithVisibility = WebContentsView & {
@@ -1107,11 +1117,24 @@ export function setEmbeddedBrowserBounds(
       ensureWorkingViewport(slot);
       setSlotPainted(slot, false);
       slot.layoutAligned = false;
-      // Guest WebContentsView often keeps keyboard focus after hide; return it
-      // to the Markus shell so Cmd+T blank tabs can focus the address bar.
-      const win = getWin();
-      if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
-        try { win.webContents.focus(); } catch { /* ignore */ }
+      // Keyboard handoff: the guest keeps focus after a hide, so a blank tab's
+      // address bar could never take it. BUT hiding is triggered on very loose
+      // conditions (overlay open, one-frame 0×0 rect, paint-gate flip), and the
+      // old code pulled focus to the shell unconditionally with no path back —
+      // the embedded page then kept painting while silently receiving no keys.
+      // Hand it over only if the guest actually had it, and remember so the show
+      // path can give it back (see `shouldRestoreGuestFocus`).
+      let guestHadFocus = false;
+      try {
+        guestHadFocus = !slot.view.webContents.isDestroyed() && slot.view.webContents.isFocused();
+      } catch { /* view torn down mid-sync */ }
+      slot.guestHadFocus = guestHadFocus;
+      slot.hiddenAt = Date.now();
+      if (shouldHandFocusToShell(guestHadFocus)) {
+        const win = getWin();
+        if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+          try { win.webContents.focus(); } catch { /* ignore */ }
+        }
       }
     } else {
       const sizeChanged = slot.lastUiWidth !== w || slot.lastUiHeight !== h;
@@ -1132,6 +1155,23 @@ export function setEmbeddedBrowserBounds(
       slot.lastUiWidth = w;
       slot.lastUiHeight = h;
       setSlotPainted(slot, true);
+      // Symmetric half of the hide branch: give the keyboard back if (and only
+      // if) the guest owned it and the hide was transient. A stale flag from a
+      // long detour must never yank focus out of the address bar or composer.
+      if (
+        shouldRestoreGuestFocus({
+          guestHadFocus: !!slot.guestHadFocus,
+          becomingVisible,
+          hiddenAt: slot.hiddenAt,
+          now: Date.now(),
+        })
+      ) {
+        try { slot.view.webContents.focus(); } catch { /* ignore */ }
+      }
+      if (becomingVisible) {
+        slot.guestHadFocus = false;
+        slot.hiddenAt = undefined;
+      }
       // Re-align when size changes, when first shown, or when agent left a
       // sticky device-metrics override (common after snapshot/resize_page).
       if (sizeChanged || becomingVisible || slot.hasDeviceMetricsOverride || !slot.layoutAligned) {
@@ -1140,6 +1180,27 @@ export function setEmbeddedBrowserBounds(
       }
       flushPendingUrl(slot);
     }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * Move the keyboard into the guest page.
+ *
+ * The guest is a separate renderer, so focus is the ONLY way keystrokes can
+ * reach it. Called when a browser tab becomes the visible panel surface — the
+ * user just opened that surface, so it should own the keyboard rather than
+ * leaving it in the chat composer (where every shortcut is swallowed as text).
+ */
+export function focusEmbeddedBrowser(id: string): { ok: boolean; error?: string } {
+  const slot = slots.get(id);
+  if (!slot) return { ok: false, error: 'Browser not found' };
+  try {
+    const wc = slot.view.webContents;
+    if (wc.isDestroyed()) return { ok: false, error: 'Browser destroyed' };
+    wc.focus();
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

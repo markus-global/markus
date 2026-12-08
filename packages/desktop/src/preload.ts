@@ -94,6 +94,7 @@ contextBridge.exposeInMainWorld('markusDesktop', {
     destroy: (id: string) => ipcRenderer.invoke('browser:destroy', id),
     setBounds: (id: string, bounds: { x: number; y: number; width: number; height: number }, visible?: boolean) =>
       ipcRenderer.invoke('browser:set-bounds', id, bounds, visible),
+    focus: (id: string) => ipcRenderer.invoke('browser:focus', id),
     hideAll: () => ipcRenderer.invoke('browser:hide-all'),
     navigate: (id: string, url: string) => ipcRenderer.invoke('browser:navigate', id, url),
     action: (id: string, action: 'back' | 'forward' | 'reload' | 'stop') =>

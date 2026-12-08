@@ -48,6 +48,8 @@ interface MarkusDesktopAPI {
     create(id: string, url?: string): Promise<{ ok: boolean; pageId?: number; error?: string }>;
     destroy(id: string): Promise<{ ok: boolean }>;
     setBounds(id: string, bounds: { x: number; y: number; width: number; height: number }, visible?: boolean): Promise<{ ok: boolean; error?: string }>;
+    /** Move the keyboard into the guest page (right panel owns the surface). */
+    focus?(id: string): Promise<{ ok: boolean; error?: string }>;
     hideAll(): Promise<{ ok: boolean }>;
     navigate(id: string, url: string): Promise<{ ok: boolean; error?: string }>;
     action(id: string, action: 'back' | 'forward' | 'reload' | 'stop'): Promise<{ ok: boolean; error?: string }>;
