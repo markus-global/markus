@@ -899,25 +899,56 @@ CREATE INDEX IF NOT EXISTS idx_external_sources_kind_enabled ON external_sources
 -- 全站请求排队（实测单目录最高 196 万文件）。请求路径必须只写这一行然后返回 202，
 -- 文件清理在后台按行推进。行是唯一的任务真相：内存里不留第二份状态。
 --
--- 唯一写者 = DeletionJobService（enqueue 写 pending；runner 推进 running/done/failed）。
--- paths / agent_ids / human_user_ids 是 JSON 数组：文本列，不推断结构，只存清单。
--- status in (pending, running) 即「未完成」，启动时按此续跑 —— 幂等由 force rm 保证，
--- 不需要断点续传这种第二份真相。
+-- 唯一写者 = DeletionJobService（enqueue 写 pending；runner 认领/续租/收口）。
+--
+-- 状态机：pending -> running -> done | failed。failed 是**终态**，唯一出口是显式
+-- 重试（requeue：failed -> pending，attempts 归零），不给「重启自动重跑一个必失败
+-- 的删除」留口子，也不留「只能改库才能恢复」的终态。
+--
+-- 为什么有 lease_until：删除不可逆。'running' 僵尸同时意味着「永不重试」和
+-- 「人工重跑 = 双跑」。口径对齐 work_units：认领时写 now + 90s，runner 用心跳
+-- （30s）续租；租约过期 ⇒ 回收成 pending 且 attempts + 1；attempts 达上限 ⇒ failed。
+-- 单进程串行消费是**正确性前提**（团队 job 与其成员 agent job 的 paths 会重叠），
+-- 不是性能选择 —— 租约只用来判死，不用来并发。
+--
+-- org_id NOT NULL：本库每张业务表都有 org 维度；没有它，「同一目标是否已有未完成任务」
+-- 的去重查询会跨组织命中（一个组织删 skill 被另一个组织的记录挡住，甚至读到别人的
+-- paths）。kind='skill' 时 team_id 为空，但 org 不会空。
+--
+-- kind / status 用 CHECK 由 DB 强制：TS 联合类型挡不住线上脏值，一个字符写错
+-- （如 runing）这行就永久掉出「还欠着活」的集合，静默变成孤儿目录且没有任何报警。
+-- 注意：本文件按分号切分执行，约束内不得出现分号（注释里也不许出现，
+-- 否则注释会被切成两半，报错位置指向几十行之后，极难定位）。
+--
+-- paths 是「延迟执行的任意目录删除能力」：只存**唯一写者校验过**的值
+-- （assertSafeDeletionPaths：绝对路径、无 .. 段、解析最近存在祖先后的真实路径必须
+-- 严格位于允许根内）。不另设 validated_paths 列 —— 那只是同一事实的第二份真相。
+--
+-- labels 是 write-once 快照（只 INSERT 时写，永不 UPDATE）：name 的事实源在
+-- teams / agents 表，labels 只是「对象已不存在时给 UI 看的遗照」。一旦允许刷新，
+-- 同一个 name 就有了两个写者。隐性约束：没有任何 UPDATE 语句可以写 labels。
+--
+-- JSON 列（agent_ids / human_user_ids / paths / labels）一律经 arrayToJson /
+-- arrayFromJson 存取，不裸 JSON.stringify —— 否则 null / 单元素 / 混合形态会漂。
 CREATE TABLE IF NOT EXISTS deletion_jobs (
   id             TEXT PRIMARY KEY,
-  kind           TEXT NOT NULL,
-  status         TEXT NOT NULL,
+  org_id         TEXT NOT NULL REFERENCES organizations(id),
+  kind           TEXT NOT NULL CHECK (kind IN ('team','agent','skill')),
+  status         TEXT NOT NULL CHECK (status IN ('pending','running','done','failed')),
   team_id        TEXT,
   agent_ids      TEXT NOT NULL DEFAULT '[]',
   human_user_ids TEXT NOT NULL DEFAULT '[]',
   paths          TEXT NOT NULL DEFAULT '[]',
+  labels         TEXT NOT NULL DEFAULT '[]',
   error          TEXT,
   attempts       INTEGER NOT NULL DEFAULT 0,
+  lease_until    TEXT,
   created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at     TEXT NOT NULL DEFAULT (datetime('now')),
   started_at     TEXT,
   finished_at    TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_deletion_jobs_status ON deletion_jobs(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_deletion_jobs_org_status ON deletion_jobs(org_id, status, created_at);
 `;
 
 /**
@@ -8057,48 +8088,71 @@ export function migrateToExecutionStreamLogs(db: DatabaseSync): void {
 // ─── 删除异步化：Durable deletion jobs ────────────────────────────────────────
 
 /**
- * A deletion job row — the ONLY durable truth about "this delete is still running".
+ * A deletion job row — the ONLY durable truth about "this delete is still owed".
  *
  * Structural only: the org-manager's `DeletionJobService` owns the meaning of
- * `kind` / `status`, this repo just stores exactly what it is told. No rule of its
- * own (no expiry, no retry decision, no re-derivation) — that is what keeps it a
- * single-writer mirror rather than a second opinion.
+ * `kind` / `status` and every policy (lease length, attempt ceiling, what a retry
+ * means). This repo deliberately exposes **narrow operations**, never a generic
+ * `updateStatus(id, status)`: a general setter is exactly the hole through which a
+ * second writer grows.
  */
 export interface DeletionJobRow {
   id: string;
+  orgId: string;
   kind: string;
   status: string;
   teamId?: string;
   agentIds: string[];
   humanUserIds: string[];
-  /** Absolute paths to remove. Empty = the job only does runtime teardown. */
+  /** Absolute paths to remove — already validated by the sole writer. Empty = runtime-only. */
   paths: string[];
+  /** Write-once snapshot for the UI, taken before the object itself was deleted. */
+  labels: string[];
   error?: string;
   attempts: number;
+  /** ISO deadline of the current claim. NULL when not running. */
+  leaseUntil?: string;
   createdAt: string;
+  updatedAt: string;
   startedAt?: string;
   finishedAt?: string;
 }
 
+/** ISO timestamp `ms` from now — the same clock/format `now()` writes. */
+function leaseFromNow(ms: number): string {
+  return new Date(Date.now() + ms).toISOString();
+}
+
+/**
+ * Durable deletion jobs. Narrow, policy-free operations only.
+ *
+ * Timestamps are all written through `now()` (ISO-8601 UTC), so `lease_until < ?`
+ * is a sound string comparison — mixing `datetime('now')` and ISO would silently
+ * break that ordering.
+ */
 export class SqliteDeletionJobRepo {
   constructor(private db: DatabaseSync) {}
 
   create(row: DeletionJobRow): void {
     this.db.prepare(
       `INSERT INTO deletion_jobs
-         (id, kind, status, team_id, agent_ids, human_user_ids, paths, error, attempts, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, org_id, kind, status, team_id, agent_ids, human_user_ids, paths, labels,
+          error, attempts, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       row.id,
+      row.orgId,
       row.kind,
       row.status,
       row.teamId ?? null,
       arrayToJson(row.agentIds),
       arrayToJson(row.humanUserIds),
       arrayToJson(row.paths),
+      arrayToJson(row.labels),
       row.error ?? null,
       row.attempts,
       row.createdAt,
+      row.updatedAt,
     );
   }
 
@@ -8110,74 +8164,174 @@ export class SqliteDeletionJobRepo {
   }
 
   /**
-   * Claim a job for execution. Conditional update = atomic single-writer handoff:
-   * only a row still in `pending` (or a crashed `running` one being retried by this
-   * very process at startup) can be claimed, and `attempts` increments exactly once.
-   * Returns false when another writer already moved the row on.
+   * Atomically claim the oldest `pending` job: `pending -> running`, attempts + 1,
+   * fresh lease. Returns undefined when nothing is pending.
+   *
+   * Deliberately does **not** claim an expired-lease `running` row — that is
+   * `reclaimExpired`'s job, so a crash costs exactly one extra attempt and the two
+   * paths never double-count. The conditional WHERE is what makes the handoff
+   * atomic: a row already moved on by another writer yields `changes === 0`.
    */
-  markRunning(id: string): boolean {
+  claimNext(leaseMs: number): DeletionJobRow | undefined {
+    return runInTransaction(this.db, () => {
+      const row = this.db
+        .prepare(`SELECT id FROM deletion_jobs WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1`)
+        .get() as { id?: string } | undefined;
+      const id = row?.id;
+      if (!id) return undefined;
+
+      const ts = now();
+      const res = this.db
+        .prepare(
+          `UPDATE deletion_jobs
+              SET status = 'running', attempts = attempts + 1,
+                  started_at = COALESCE(started_at, ?), lease_until = ?, updated_at = ?
+            WHERE id = ? AND status = 'pending'`,
+        )
+        .run(ts, leaseFromNow(leaseMs), ts, id);
+      if (Number(res.changes) !== 1) return undefined;
+      return this.findById(id);
+    });
+  }
+
+  /**
+   * Heartbeat: push the lease out while work is genuinely in progress.
+   *
+   * Why a timer and not "renew per target": one target is an entire directory tree,
+   * and `rm -rf` on a 2M-entry tree can far exceed one lease window. Renewing only
+   * at target boundaries would let a healthy runner be declared dead mid-tree.
+   * Only a live process can renew, so a dead process's lease lapses on schedule —
+   * which is exactly the semantics we want.
+   */
+  renewLease(id: string, leaseMs: number): boolean {
     const res = this.db
-      .prepare(
-        `UPDATE deletion_jobs
-            SET status = 'running', attempts = attempts + 1, started_at = ?
-          WHERE id = ? AND status IN ('pending', 'running')`,
-      )
-      .run(now(), id);
+      .prepare(`UPDATE deletion_jobs SET lease_until = ?, updated_at = ? WHERE id = ? AND status = 'running'`)
+      .run(leaseFromNow(leaseMs), now(), id);
     return Number(res.changes) === 1;
   }
 
   markDone(id: string): void {
     this.db
-      .prepare(`UPDATE deletion_jobs SET status = 'done', error = NULL, finished_at = ? WHERE id = ?`)
-      .run(now(), id);
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = 'done', error = NULL, lease_until = NULL, finished_at = ?, updated_at = ?
+          WHERE id = ?`,
+      )
+      .run(now(), now(), id);
   }
 
   markFailed(id: string, error: string): void {
     this.db
-      .prepare(`UPDATE deletion_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?`)
-      .run(error.slice(0, 2000), now(), id);
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = 'failed', error = ?, lease_until = NULL, finished_at = ?, updated_at = ?
+          WHERE id = ?`,
+      )
+      .run(error.slice(0, 2000), now(), now(), id);
   }
 
-  /** Every job that is still owed work — pending or interrupted mid-run. */
-  listUnfinished(): DeletionJobRow[] {
-    return (
-      this.db
-        .prepare(`SELECT * FROM deletion_jobs WHERE status IN ('pending', 'running') ORDER BY created_at ASC`)
-        .all() as Record<string, unknown>[]
-    ).map(r => this._map(r));
+  /**
+   * Reclaim `running` rows whose lease lapsed (process died mid-delete).
+   *
+   * `attempts + 1 >= maxAttempts` goes straight to `failed` (loud, needs a human or
+   * an explicit retry) instead of looping a doomed delete on every boot. Returns the
+   * number of rows touched, so callers can log/expose it.
+   *
+   * `lease_until IS NULL` counts as expired: a legitimate `running` row always has a
+   * lease (claimNext/renewLease set it), so NULL means the row predates the lease
+   * column or was written by hand — both must be reclaimed, not trusted.
+   */
+  reclaimExpired(maxAttempts: number): number {
+    const ts = now();
+    const res = this.db
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = CASE WHEN attempts + 1 >= ? THEN 'failed' ELSE 'pending' END,
+                attempts = attempts + 1,
+                error = 'reclaimed: lease expired',
+                lease_until = NULL,
+                updated_at = ?
+          WHERE status = 'running' AND (lease_until IS NULL OR lease_until < ?)`,
+      )
+      .run(maxAttempts, ts, ts);
+    return Number(res.changes);
   }
 
-  /** UI polling list. `statuses` empty/undefined = everything, newest first. */
-  list(statuses?: string[], limit = 50): DeletionJobRow[] {
+  /**
+   * Explicit retry of a `failed` job: `failed -> pending`, attempts reset, error
+   * and finished_at cleared. **Only** `failed` may be requeued (the WHERE clause
+   * enforces it), so a retry can never resurrect or double-run a live job.
+   *
+   * `labels` / `paths` are intentionally untouched: paths were validated at insert
+   * time and labels are a write-once snapshot. Re-reading the object's name here
+   * would be pointless too — the team/agent row is already gone.
+   */
+  requeue(id: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = 'pending', attempts = 0, error = NULL,
+                lease_until = NULL, finished_at = NULL, updated_at = ?
+          WHERE id = ? AND status = 'failed'`,
+      )
+      .run(now(), id);
+    return Number(res.changes) === 1;
+  }
+
+  /**
+   * The team-scoped de-duplication query. Pushed down to SQL so the service does not
+   * scan the table itself, and scoped by `orgId` so one org's pending delete can
+   * never suppress another org's — nor leak its `paths`.
+   */
+  findUnfinishedByTeam(orgId: string, teamId: string): DeletionJobRow | undefined {
+    const r = this.db
+      .prepare(
+        `SELECT * FROM deletion_jobs
+          WHERE org_id = ? AND team_id = ? AND status IN ('pending', 'running')
+          ORDER BY created_at ASC LIMIT 1`,
+      )
+      .get(orgId, teamId) as Record<string, unknown> | undefined;
+    return r ? this._map(r) : undefined;
+  }
+
+  /** UI polling list, org-scoped. `statuses` empty/undefined = everything, newest first. */
+  list(orgId: string, statuses?: string[], limit = 50): DeletionJobRow[] {
     const cap = Math.max(1, Math.min(200, limit));
     if (!statuses || statuses.length === 0) {
       return (
         this.db
-          .prepare('SELECT * FROM deletion_jobs ORDER BY created_at DESC LIMIT ?')
-          .all(cap) as Record<string, unknown>[]
+          .prepare('SELECT * FROM deletion_jobs WHERE org_id = ? ORDER BY created_at DESC LIMIT ?')
+          .all(orgId, cap) as Record<string, unknown>[]
       ).map(r => this._map(r));
     }
     const placeholders = statuses.map(() => '?').join(',');
     return (
       this.db
-        .prepare(`SELECT * FROM deletion_jobs WHERE status IN (${placeholders}) ORDER BY created_at DESC LIMIT ?`)
-        .all(...statuses, cap) as Record<string, unknown>[]
+        .prepare(
+          `SELECT * FROM deletion_jobs WHERE org_id = ? AND status IN (${placeholders})
+            ORDER BY created_at DESC LIMIT ?`,
+        )
+        .all(orgId, ...statuses, cap) as Record<string, unknown>[]
     ).map(r => this._map(r));
   }
 
   private _map(r: Record<string, unknown>): DeletionJobRow {
     const out: DeletionJobRow = {
       id: r['id'] as string,
+      orgId: r['org_id'] as string,
       kind: r['kind'] as string,
       status: r['status'] as string,
       agentIds: arrayFromJson(r['agent_ids'] as string | null),
       humanUserIds: arrayFromJson(r['human_user_ids'] as string | null),
       paths: arrayFromJson(r['paths'] as string | null),
+      labels: arrayFromJson(r['labels'] as string | null),
       attempts: Number(r['attempts'] ?? 0),
       createdAt: r['created_at'] as string,
+      updatedAt: (r['updated_at'] as string | null) ?? (r['created_at'] as string),
     };
     if (r['team_id'] != null) out.teamId = r['team_id'] as string;
     if (r['error'] != null) out.error = r['error'] as string;
+    if (r['lease_until'] != null) out.leaseUntil = r['lease_until'] as string;
     if (r['started_at'] != null) out.startedAt = r['started_at'] as string;
     if (r['finished_at'] != null) out.finishedAt = r['finished_at'] as string;
     return out;

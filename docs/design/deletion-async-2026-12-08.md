@@ -42,17 +42,35 @@
 - runner 是唯一把行推进到 `running` / `done` / `failed` 的代码；
 - runner 全进程单循环、串行消费 ⇒ 同一时刻只有一个删除在跑，不会两个 runner 抢同一个 job。
 
-### 3.3 状态机
+### 3.3 状态机（**failed 是终态，唯一出口是显式 retry**）
 
 ```
-pending ──(runner 认领)──> running ──(全部目标删净)──> done
-                                   └─(有目标失败)────> failed(partial, error 记录)
-failed / running / pending ──(进程重启，启动时 recover)──> 重新 running ──> done|failed
+pending ──claimNext(原子条件更新)──> running ──全部目标删净──> done
+                                       │
+                                       ├─有目标抛错(EBUSY/EACCES)──> failed  ← 终态，等 retry
+                                       │
+                                       └─进程死亡 ⇒ 租约(90s)过期
+                                            └─reclaimExpired(): attempts+1
+                                                 ├─ attempts < 3 ──> pending（重新认领，从头再跑）
+                                                 └─ attempts ≥ 3 ──> failed（不再重投，避免每次启动重跑必失败删除）
+
+failed ──POST /api/deletion-jobs/:id/retry（requeue：attempts 归零）──> pending
 ```
 
-- **幂等**：`fs.rm({force:true})` 对已不存在的目录是 no-op；`removeAgent` 对不在内存的 agent 是 no-op；
+三条纪律（此前文档承诺与代码不一致，现已对齐）：
+
+1. **failed 不会在重启时自动重跑**。这是刻意的：一个反复失败的删除每次启动重跑一次，
+   只会把启动拖慢并把日志刷满。恢复出口是**显式**的 `retry()`（`POST /api/deletion-jobs/:id/retry`），
+   它走 repo 的条件更新 `requeue()`（`WHERE status='failed'`），因此**不会**复活或双跑活任务。
+   有了这条，2/3 卡承诺的「失败重试」在后端才有路。
+2. **崩溃 ≠ 失败**。进程死亡留下的是 `running` + 过期租约，由 `reclaimExpired()` 回收重跑
+   （最多 3 次），所以「中途重启必续跑」与「不会无限重跑」同时成立。
+3. **租约是僵尸的唯一判据**：认领写 `now + 90s`，runner 用 30s **心跳**续租（与目标边界无关 ——
+   `rm -rf` 一棵大目录可以远超一个租约窗口）。只有活进程能续租，因此进程死 ⇒ 租约自然过期。
+   `recover()` 与 `reconcileExpired()` 调同一个 `reconcileAndKick()`：「谁还欠着活」只有一份定义。
+
+- **幂等**：`fs.rm({force:true})` 对已不存在的目录是 no-op；`removeAgentRuntime` 对不在内存的 agent 是 no-op；
   因此续跑 = 整条 job 从头再跑一遍，不需要「进度断点」这种第二份真相。
-- **重启续跑**：`pending` / `running` 都视为未完成，启动时全部重新入队 —— 中途崩溃不会留孤儿目录。
 
 ### 3.4 删除期间的一致性
 
@@ -65,14 +83,49 @@ failed / running / pending ──(进程重启，启动时 recover)──> 重�
 - `DELETE /api/teams/:id?deleteMembers=&purgeFiles=` → **202** `{ deleted:true, jobId, status:'pending', purgedFiles }`
 - `DELETE /api/agents/:id?purgeFiles=true` → **202** `{ deleted:true, jobId, status:'pending' }`
   （不带 `purgeFiles` 时仍 200：没有文件活，本来就不阻塞）
-- `GET /api/deletion-jobs/:jobId` → `{ job: { id, kind, status, teamId, error, attempts, createdAt, startedAt, finishedAt } }`
-- `GET /api/deletion-jobs?status=pending,running&limit=50` → `{ jobs: [...] }`（UI 恢复未完成列表用）
+- `DELETE /api/skills/installed/:name` → **202** `{ deleted:true, jobId, status:'pending', removedFromAgents }`
+- `GET /api/deletion-jobs/:jobId` → `{ job }`（job 含 `id/orgId/kind/status/teamId/labels/error/attempts/leaseUntil/createdAt/updatedAt/startedAt/finishedAt`）
+- `GET /api/deletion-jobs?status=pending,running&limit=50` → `{ jobs: [...] }`，**按 org 过滤**
+- `POST /api/deletion-jobs/:jobId/retry` → **202** `{ job, status:'pending' }`；非 `failed` → **409** `DELETION_JOB_NOT_FAILED`
+- 路径校验失败（fail-closed）→ **400** `UNSAFE_DELETE_PATH`（一行不写、目录不动）
+
+`labels` 是 **write-once** 快照：在删除前取名字（团队名 / agent 名 / 技能名），只 INSERT 时写、
+永不 UPDATE —— 对象行已删时重读只会拿到空。没有 `resolveLabels` 回调、也没有任何改 labels 的 repo 方法。
 
 ### 3.6 表结构（纯新增）
 
-`deletion_jobs`：`id` / `kind` / `status` / `team_id` / `agent_ids`(JSON) / `human_user_ids`(JSON) /
-`paths`(JSON, 绝对路径) / `error` / `attempts` / `created_at` / `started_at` / `finished_at`，
-索引 `idx_deletion_jobs_status(status, created_at)`。既有表 / 列 / 迁移数组一律不动。
+`deletion_jobs`：`id` PK / `org_id` NOT NULL REFERENCES organizations(id) / `kind` CHECK(team|agent|skill) /
+`status` CHECK(pending|running|done|failed) / `team_id` / `agent_ids`(JSON) / `human_user_ids`(JSON) /
+`paths`(JSON, **已校验**的绝对路径) / `labels`(JSON, write-once) / `error` / `attempts` / `lease_until` /
+`created_at` / `updated_at` / `started_at` / `finished_at`，
+索引 `idx_deletion_jobs_org_status(org_id, status, created_at)`。既有表 / 列 / 迁移数组一律不动。
+
+- **org_id NOT NULL**：kind='skill' 时 team_id 为空但 org 不会空。去重查询 `findUnfinishedByTeam(orgId, teamId)`
+  下推到 SQL 且带 org 维度 —— 否则一个组织删 skill 会被另一个组织的记录挡住，甚至读到别人的 `paths`。
+- **CHECK 由 DB 强制**：TS 联合类型挡不住线上脏值。写错一个字符（如 `runing`）这行就永久掉出
+  「还欠着活」的集合、静默变成孤儿目录 —— 这是评审打回的第二项。
+- **repo 只暴露窄方法**：`create / findById / claimNext / renewLease / markDone / markFailed /
+  reclaimExpired / requeue / findUnfinishedByTeam / list`。**没有** `updateStatus(id, status)`：
+  状态机属于治理语义，通用 setter 就是第二写者的口子。
+- **schema 语义归属**：数据与治理工程师；DDL 由本卡一次提交，经其 review 通过。
+
+## 3.7 已知限制（明确记录，不静默）
+
+1. **串行消费是正确性前提，不是性能选择。** 删 team A 与删其成员 agent X 两条 job 的 `paths` 会重叠；
+   只有「单 job 串行 + force 幂等」才让它良性。**将来若要提速改成并发池，必须先补路径重叠锁**，
+   否则同一棵树会被两个执行者同时删。
+   （租约只用来判死，不用来并发：`claimNext` 只认 `pending`，绝不抢租约未过期的 `running`。）
+2. **`enqueue` 不自己 kick 事务**：首次认领被延到下一 macrotask（`setImmediate`），
+   而 `runInTransaction` 是同步的 ⇒ 认领必然发生在 commit/rollback **之后**。事务回滚时行本就不存在，
+   runner 自然找不到它，不存在「202 带着一个不存在的 jobId」。
+3. **`deleteTeam` 的 DB 事务 catch 之后仍在内存里改过状态**：这是既有形状（不在本卡范围），
+   catch 处已显式注释「台账可能说谎」，由下一次 reconcile 收敛。属已知债务，不静默。
+4. **单进程假设已由租约解除**：两进程共享同一 sqlite 时，`claimNext` 的「只认 pending」+ 租约过期回收
+   足以避免双跑（不再依赖「markRunning 允许抢 running」那种会双跑的实现）。
+5. **门禁的边界**：`deletion-no-sync-rm` 覆盖已知写法（`rmSync` / `rmdirSync` / `unlinkSync` /
+   `execSync rm -rf` / `exec rm -rf`）+ 两条结构断言（storage 内禁止文件系统删除、runner 必须
+   `import fs/promises`）。正则门禁只能挡已知形状；结构断言是更难绕过的那一半。
+   `purgeOrphanedAgentDirs`（启动期孤儿清理）仍是 `rmSync`，属卡外范围，已登记。
 
 ## 4. 测试计划
 

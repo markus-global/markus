@@ -7,6 +7,7 @@ import {
   generateId,
   userId,
   HEARTBEAT_STARTUP_JITTER_MS,
+  markusPath,
   DEFAULT_HEARTBEAT_INTERVAL_MS,
   type Organization,
   type Team,
@@ -277,7 +278,11 @@ export class OrganizationService {
   }
 
   getTeamDataDir(teamId: string): string {
-    return join(homedir(), '.markus', 'teams', teamId);
+    // ONE definition of "where team data lives" — must follow markusHome(), because
+    // DeletionJobService's allowed roots are derived from markusHome() too. Hardcoding
+    // `homedir()/.markus` here made a MARKUS_HOME install fail its own delete
+    // validation (team dir outside the allowed roots → 400, directory never removed).
+    return markusPath('teams', teamId);
   }
 
   ensureTeamDataDir(teamId: string, announcements?: string, norms?: string): void {
@@ -374,6 +379,23 @@ export class OrganizationService {
    * directory removal falls back to inline async `purgeTeamDataDir` so the delete
    * still completes (just not deferred), and the caller gets `jobId: undefined`.
    */
+  /**
+   * Delete a team. **The request path only books the work** — it never removes a
+   * directory here.
+   *
+   * Why: a member home directory can hold ~2M entries (worktrees). Removing that
+   * synchronously blocks the single Node event loop, freezing every page and poll
+   * in the app. So this method does three cheap things and returns:
+   *   1. validate the paths (fail-closed, before touching anything),
+   *   2. in-memory bookkeeping (team / membership maps),
+   *   3. ONE transaction that clears DB references and writes one deletion job row.
+   * The background runner then removes the directories with async fs ops.
+   *
+   * Throws `UnsafeDeletionPathError` (`code = 'UNSAFE_DELETE_PATH'`) when a path
+   * escapes the allowed roots. That throw happens **before** any mutation, so a
+   * rejected delete leaves memory and DB untouched and the directory in place:
+   * better to fail the delete than to delete the wrong directory.
+   */
   async deleteTeam(
     teamId: string,
     deleteMembers = false,
@@ -386,6 +408,7 @@ export class OrganizationService {
       throw err;
     }
 
+    const orgId = team.orgId;
     const memberAgentIds = [...team.memberAgentIds];
     const memberHumanIds = [...(team.humanMemberIds ?? [])];
 
@@ -395,7 +418,26 @@ export class OrganizationService {
       ? memberHumanIds.filter(id => this.humans.get(id)?.role !== 'owner')
       : [];
 
-    // ── in-memory bookkeeping (no IO) ───────────────────────────────────────
+    // ── 1. path validation, BEFORE any mutation (fail-closed) ───────────────
+    const rawPaths: string[] = [];
+    if (opts?.purgeFiles) {
+      for (const id of agentIds) rawPaths.push(join(this.agentManager.getDataDir(), id));
+      rawPaths.push(this.getTeamDataDir(teamId));
+    }
+    const paths = this.deletionJobs ? this.deletionJobs.assertPaths(rawPaths) : rawPaths;
+
+    // ── labels snapshot, taken while the objects still exist ────────────────
+    // Decorative and write-once: after the 202 these rows are gone, so this is the
+    // last photo the UI can show. Never refreshed, never used for any decision.
+    const labels: string[] = [];
+    try {
+      if (team.name) labels.push(team.name);
+      for (const id of agentIds) {
+        try { const n = this.agentManager.getAgent(id).config.name; if (n) labels.push(n); } catch { /* gone */ }
+      }
+    } catch { /* fail-open: labels may be empty */ }
+
+    // ── 2. in-memory bookkeeping (no IO) ────────────────────────────────────
     if (!deleteMembers) {
       for (const agentId of memberAgentIds) {
         try {
@@ -411,15 +453,14 @@ export class OrganizationService {
     this.teams.delete(teamId);
     for (const userId of humanIds) this.humans.delete(userId);
 
-    // ── durable bookkeeping: refs + the one job row, atomically ─────────────
-    const paths: string[] = [];
-    if (opts?.purgeFiles) {
-      for (const id of agentIds) paths.push(join(this.agentManager.getDataDir(), id));
-      paths.push(join(homedir(), '.markus', 'teams', teamId));
-    }
-    const plan: DeletionPlan = { kind: 'team', teamId, agentIds, humanUserIds: humanIds, paths };
+    // ── 3. durable bookkeeping: refs + the one job row, atomically ──────────
+    // Re-Deleting a team id must not stack a second job (e.g. id reused after a
+    // failed create): reuse the unfinished one, org-scoped so another org's row
+    // can never suppress this delete or leak its paths.
+    const existing = this.deletionJobs?.findUnfinishedTeamJob(orgId, teamId);
+    const plan: DeletionPlan = { orgId, kind: 'team', teamId, agentIds, humanUserIds: humanIds, paths, labels };
 
-    let jobId: string | undefined;
+    let jobId: string | undefined = existing?.id;
     if (this.storage) {
       try {
         this.storage.runInTransaction(() => {
@@ -439,17 +480,25 @@ export class OrganizationService {
               log.warn('Failed to delete member user row', { teamId, userId: id, error: String(err) });
             }
           }
-          jobId = this.deletionJobs?.enqueue(plan);
+          if (jobId === undefined) jobId = this.deletionJobs?.enqueue(plan);
         });
       } catch (error) {
-        log.error('Failed to delete team from DB', { teamId, error: String(error) });
+        // The transaction rolled back, so the team row is still there — but the
+        // in-memory maps were already mutated above. This catch keeps the old
+        // behaviour on purpose (refs may outlive the failure); it is recorded
+        // loudly because the ledger can now disagree with disk until the next
+        // reconcile. Not silently swallowed.
+        log.error('Failed to delete team from DB — in-memory state already changed', {
+          teamId,
+          error: String(error),
+        });
       }
     } else {
-      jobId = this.deletionJobs?.enqueue(plan);
+      if (jobId === undefined) jobId = this.deletionJobs?.enqueue(plan);
     }
 
     // Fallback: no job service wired → still must not rmSync. Use async rm and let
-    // the caller's promise resolve when the tree is gone (old behaviour, unblocked).
+    // the background promise clean up (old behaviour, without blocking the loop).
     if (jobId === undefined && paths.length > 0) {
       void this.purgeDirsInline(paths);
     }
@@ -852,33 +901,55 @@ export class OrganizationService {
     opts?: { purgeFiles?: boolean },
   ): Promise<{ jobId?: string }> {
     const purgeFiles = !!opts?.purgeFiles;
+    // Capture identity + paths BEFORE the agent row and runtime disappear.
+    const orgId = this.findAgentOrgId(agentId) ?? 'default';
+    let label: string | undefined;
+    try { label = this.agentManager.getAgent(agentId).config.name; } catch { /* already gone */ }
+    const rawPaths = purgeFiles ? [join(this.agentManager.getDataDir(), agentId)] : [];
+    // Fail-closed validation before the irreversible part (row + runtime).
+    const paths = this.deletionJobs ? this.deletionJobs.assertPaths(rawPaths) : rawPaths;
+
     await this.fireAgent(agentId, { purgeFiles, deferFiles: purgeFiles });
 
     let jobId: string | undefined;
     if (purgeFiles) {
       const plan: DeletionPlan = {
+        orgId,
         kind: 'agent',
         agentIds: [agentId],
-        paths: [join(this.agentManager.getDataDir(), agentId)],
+        paths,
+        labels: label ? [label] : [],
       };
       jobId = this.deletionJobs?.enqueue(plan);
       if (jobId === undefined) {
         // No job service wired: still never rmSync — async inline removal.
-        void this.purgeDirsInline(plan.paths);
+        void this.purgeDirsInline(paths);
       }
     }
     return { jobId };
   }
 
-  /** Enqueue removal of one plain directory (skill uninstall). Never removes inline-blocking. */
-  requestPathDeletion(kind: 'skill' | 'agent' | 'team', paths: string[], extra?: {
-    teamId?: string;
-    agentIds?: string[];
-    humanUserIds?: string[];
-  }): string | undefined {
-    const plan: DeletionPlan = { kind, paths, ...extra };
+  /**
+   * Enqueue removal of plain directories (skill uninstall / builder uninstall).
+   * Never removes inline-blocking, and validates fail-closed exactly like the
+   * team/agent paths — this is the same "delayed arbitrary directory delete"
+   * capability, so it must not have a laxer door.
+   */
+  requestPathDeletion(
+    orgId: string,
+    kind: 'skill' | 'agent' | 'team',
+    paths: string[],
+    extra?: {
+      teamId?: string;
+      agentIds?: string[];
+      humanUserIds?: string[];
+      labels?: string[];
+    },
+  ): string | undefined {
+    const validated = this.deletionJobs ? this.deletionJobs.assertPaths(paths) : paths;
+    const plan: DeletionPlan = { orgId, kind, paths: validated, ...extra };
     const jobId = this.deletionJobs?.enqueue(plan);
-    if (jobId === undefined && paths.length > 0) void this.purgeDirsInline(paths);
+    if (jobId === undefined && validated.length > 0) void this.purgeDirsInline(validated);
     return jobId;
   }
 

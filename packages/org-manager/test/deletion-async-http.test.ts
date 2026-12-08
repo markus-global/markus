@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { createTestServer, request } from './api-server-test-helpers.js';
 import { createMockAgentManager } from './api-server-test-helpers.js';
 import { OrganizationService } from '../src/org-service.js';
-import { DeletionJobService } from '../src/deletion-job-service.js';
+import { DeletionJobService, defaultDeletionRoots } from '../src/deletion-job-service.js';
 import { initStorage } from '../src/storage-bridge.js';
 import type { DeletionJobRow } from '@markus/storage';
 
@@ -32,24 +32,62 @@ class MemRepo {
   }
   markRunning(id: string): boolean {
     const r = this.rows.get(id);
-    if (!r || !['pending', 'running'].includes(r.status)) return false;
+    if (!r || r.status !== 'pending') return false;
     r.status = 'running';
     r.attempts += 1;
     return true;
   }
+  claimNext(leaseMs: number): DeletionJobRow | undefined {
+    const r = [...this.rows.values()].find(x => x.status === 'pending');
+    if (!r) return undefined;
+    r.status = 'running';
+    r.attempts += 1;
+    r.leaseUntil = new Date(Date.now() + leaseMs).toISOString();
+    return { ...r };
+  }
+  renewLease(id: string, leaseMs: number): boolean {
+    const r = this.rows.get(id);
+    if (!r || r.status !== 'running') return false;
+    r.leaseUntil = new Date(Date.now() + leaseMs).toISOString();
+    return true;
+  }
+  reclaimExpired(maxAttempts: number): number {
+    let n = 0;
+    for (const r of this.rows.values()) {
+      if (r.status !== 'running') continue;
+      if (r.leaseUntil && Date.parse(r.leaseUntil) >= Date.now()) continue;
+      r.attempts += 1;
+      r.error = 'reclaimed: lease expired';
+      r.leaseUntil = undefined;
+      r.status = r.attempts >= maxAttempts ? 'failed' : 'pending';
+      n += 1;
+    }
+    return n;
+  }
+  requeue(id: string): boolean {
+    const r = this.rows.get(id);
+    if (!r || r.status !== 'failed') return false;
+    r.status = 'pending';
+    r.attempts = 0;
+    delete r.error;
+    return true;
+  }
+  findUnfinishedByTeam(orgId: string, teamId: string): DeletionJobRow | undefined {
+    return [...this.rows.values()].find(
+      r => r.orgId === orgId && r.teamId === teamId && (r.status === 'pending' || r.status === 'running'),
+    );
+  }
   markDone(id: string): void {
     const r = this.rows.get(id);
-    if (r) { r.status = 'done'; r.finishedAt = new Date().toISOString(); }
+    if (r) { r.status = 'done'; r.leaseUntil = undefined; r.finishedAt = new Date().toISOString(); }
   }
   markFailed(id: string, error: string): void {
     const r = this.rows.get(id);
-    if (r) { r.status = 'failed'; r.error = error; }
+    if (r) { r.status = 'failed'; r.error = error; r.leaseUntil = undefined; }
   }
-  listUnfinished(): DeletionJobRow[] {
-    return [...this.rows.values()].filter(r => r.status === 'pending' || r.status === 'running');
-  }
-  list(statuses?: string[], limit = 50): DeletionJobRow[] {
+  list(orgId: string, statuses?: string[], limit = 50): DeletionJobRow[] {
     return [...this.rows.values()]
+      .filter(r => r.orgId === orgId)
       .filter(r => !statuses || statuses.length === 0 || statuses.includes(r.status))
       .slice(0, limit);
   }
@@ -102,9 +140,9 @@ describe('DELETE 契约：202 + jobId + 任务查询', () => {
     const repo = new MemRepo();
     ctx.server.setStorage({ ...ctx.storage, deletionJobRepo: repo } as never);
     repo.create({
-      id: 'del_x', kind: 'team', status: 'done', teamId: 'team-1',
-      agentIds: [], humanUserIds: [], paths: [], attempts: 1,
-      createdAt: new Date().toISOString(),
+      id: 'del_x', orgId: 'default', kind: 'team', status: 'done', teamId: 'team-1',
+      agentIds: [], humanUserIds: [], paths: [], labels: [], attempts: 1,
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     });
 
     const one = await request(ctx.server, 'GET', '/api/deletion-jobs/del_x');
@@ -159,6 +197,9 @@ describe('真实 deleteTeam：请求路径只记账，重活在后台', () => {
     const repo = (bridge as unknown as { deletionJobRepo: MemRepo & { findById(id: string): DeletionJobRow | undefined } }).deletionJobRepo;
     const svc = new DeletionJobService({
       repo: bridge!.deletionJobRepo,
+      // 生产里由 defaultDeletionRoots(agentDataDir) 一处定义；这里同源取用，
+      // 保证「团队目录 ~/.markus/teams/<id>」在允许根内（否则 fail-closed 会拒）。
+      allowedRoots: defaultDeletionRoots(join(tmp, 'agents')),
       removeAgentRuntime: async () => {},
     });
     orgService.setDeletionJobService(svc);

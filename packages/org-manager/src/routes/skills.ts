@@ -346,17 +346,30 @@ export async function handleSkillsRoutes(
       }
 
       let deletedFs = false;
+      let jobId: string | undefined;
 
       // Try delete from filesystem (~/.markus/skills/)
       const skillsDir = join(homedir(), '.markus', 'skills');
       const safeName = skillName.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
       const targetDir = join(skillsDir, safeName);
       if (existsSync(targetDir)) {
+        // Why not `execSync('rm -rf ...')`: it blocks the single event loop for as
+        // long as the tree takes (this endpoint used to sit here for up to 10s of
+        // sync IO). Same job table as team/agent deletes, same 202 semantics.
         try {
-          execSync(`rm -rf "${targetDir}"`, { timeout: 10000 });
+          jobId = server.orgService.requestPathDeletion('default', 'skill', [targetDir], {
+            labels: [skillName],
+          });
           deletedFs = true;
         } catch (err) {
-          console.warn(`[skills/uninstall] fs delete failed: ${String(err)}`);
+          if ((err as { code?: string }).code === 'UNSAFE_DELETE_PATH') {
+            server.json(res, 400, {
+              error: 'UNSAFE_DELETE_PATH',
+              message: String((err as Error).message ?? err),
+            });
+            return true;
+          }
+          log.warn('[skills/uninstall] failed to enqueue fs delete', { skillName, error: String(err) });
         }
       }
 
@@ -387,7 +400,15 @@ export async function handleSkillsRoutes(
         } catch { /* agent not accessible */ }
       }
 
-      server.json(res, 200, { deleted: true, name: skillName, deletedFs, removedFromAgents: affectedAgents });
+      // 202 = accepted: the directory is still being removed in the background.
+      server.json(res, 202, {
+        deleted: true,
+        name: skillName,
+        deletedFs,
+        jobId: jobId ?? null,
+        status: jobId ? 'pending' : 'done',
+        removedFromAgents: affectedAgents,
+      });
       return true;
     }
 
@@ -756,9 +777,13 @@ export async function handleSkillsRoutes(
           } else if (type === 'skill') {
             const skillDir = join(homedir(), '.markus', 'skills', name);
             if (existsSync(skillDir)) {
-              // 目录大小不可控 → 交给删除任务在后台异步删，请求不再被 rmSync 卡住
-              // （技能包可能带 node_modules）。注册表注销是内存操作，同步做掉。
-              server.orgService.requestPathDeletion('skill', [skillDir]);
+              // 目录大小不可控 → 交给删除任务在后台异步删（技能包可能带 node_modules），
+              // 请求不再被同步 rm 卡住。注册表注销是内存操作，同步做掉。
+              try {
+                server.orgService.requestPathDeletion('default', 'skill', [skillDir], { labels: [name] });
+              } catch (err) {
+                log.warn('Failed to enqueue skill directory deletion', { name, error: String(err) });
+              }
               if (server.skillRegistry) {
                 try { server.skillRegistry.unregister(name); } catch { /* skip */ }
               }

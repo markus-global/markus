@@ -49,7 +49,7 @@ import {
 } from '@markus/core';
 import type { ChannelMsg } from '@markus/storage';
 import type { OrganizationService } from './org-service.js';
-import { DeletionJobService } from './deletion-job-service.js';
+import { DeletionJobService, defaultDeletionRoots } from './deletion-job-service.js';
 import type { ExternalSourceService } from './external-source-service.js';
 import { persistChatImages } from './chat-attachments.js';
 import { getManifest } from '@markus/comms';
@@ -2297,6 +2297,9 @@ export class APIServer {
     try {
       this.deletionJobs = new DeletionJobService({
         repo: storage?.deletionJobRepo,
+        // 允许根集合只有一处定义（Markus 自己拥有的目录）。调用方从不传根：
+        // 可配置的根集合就是「什么可以被删」的第二处决定点。
+        allowedRoots: defaultDeletionRoots(this.orgService.getAgentManager().getDataDir()),
         // 运行时收尾（stop / 释放 MCP·browser·terminal 作用域）走 fireAgent 这一条语义，
         // 不另开「只清一半」的第二条路径；它不碰文件，所以不会阻塞事件循环。
         removeAgentRuntime: async (agentId: string) => {
@@ -2341,6 +2344,15 @@ export class APIServer {
     } catch (err) {
       // 纠偏失败不阻断启动/心跳，但要说出来（静默失败比不纠偏更坏）。
       log.warn('Failed to reconcile stale running WorkUnits', { error: String(err) });
+    }
+    // 删除任务的僵死回收挂在**这个已有的 60s tick** 上，不新增第二个 timer：
+    // 它只做「租约过期 → 回 pending / 达上限 → failed」，不承担消费（消费是事件驱动、
+    // 202 后立刻 kick），所以一个大目录不会拖慢别的定时任务。与 recover() 共用
+    // 同一个 reconcileAndKick，口径只有一份。
+    try {
+      this.deletionJobs?.reconcileExpired();
+    } catch (err) {
+      log.warn('Failed to reclaim expired deletion jobs', { error: String(err) });
     }
   }
 
@@ -6062,7 +6074,19 @@ export class APIServer {
       // 不带 purgeFiles 时只剩内存/DB 记账，本来就快，保持 200 兼容既有调用方。
       let jobId: string | undefined;
       if (purgeFiles) {
-        ({ jobId } = await this.orgService.requestAgentDeletion(agentId, { purgeFiles: true }));
+        try {
+          ({ jobId } = await this.orgService.requestAgentDeletion(agentId, { purgeFiles: true }));
+        } catch (err) {
+          // Path validation is fail-closed: nothing was deleted, nothing written.
+          if ((err as { code?: string }).code === 'UNSAFE_DELETE_PATH') {
+            this.json(res, 400, {
+              error: 'UNSAFE_DELETE_PATH',
+              message: String((err as Error).message ?? err),
+            });
+            return;
+          }
+          throw err;
+        }
       } else {
         await this.orgService.fireAgent(agentId, { purgeFiles: false });
       }
@@ -6349,8 +6373,17 @@ export class APIServer {
         const result = await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles });
         jobId = result?.jobId;
       } catch (err) {
-        if ((err as { code?: string }).code === 'TEAM_NOT_FOUND') {
+        const code = (err as { code?: string }).code;
+        if (code === 'TEAM_NOT_FOUND') {
           this.json(res, 404, { error: 'Team not found' });
+          return;
+        }
+        if (code === 'UNSAFE_DELETE_PATH') {
+          // Fail-closed: no row written, no team removed, no directory touched.
+          this.json(res, 400, {
+            error: 'UNSAFE_DELETE_PATH',
+            message: String((err as Error).message ?? err),
+          });
           return;
         }
         throw err;
@@ -6374,13 +6407,50 @@ export class APIServer {
       return;
     }
 
+    // Explicit retry of a failed delete. `failed` is terminal BY DESIGN — this is its
+    // only exit, so an operator never has to UPDATE the table by hand (and nobody
+    // gets to be a second writer). Only `failed` may be requeued; anything else is
+    // 409, so a retry can never resurrect or double-run a live job.
+    if (path.match(/^\/api\/deletion-jobs\/[^/]+\/retry$/) && req.method === 'POST') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      const jobId = path.split('/')[3]!;
+      const job = this.deletionJobs?.get(jobId);
+      if (!job) {
+        this.json(res, 404, { error: 'Deletion job not found' });
+        return;
+      }
+      if (!this.deletionJobs?.retry(jobId)) {
+        this.json(res, 409, {
+          error: 'DELETION_JOB_NOT_FAILED',
+          message: `Only a failed job can be retried (current status: ${job.status})`,
+        });
+        return;
+      }
+      this.auditService?.record({
+        orgId: job.orgId,
+        type: 'deletion_job_retry',
+        action: 'retry_deletion',
+        detail: `Deletion job ${jobId} requeued (${job.kind})`,
+        userId: authUser?.userId,
+        success: true,
+        metadata: { jobId, kind: job.kind },
+      });
+      this.json(res, 202, { job: this.deletionJobs?.get(jobId) ?? job, status: 'pending' });
+      return;
+    }
+
     if (path === '/api/deletion-jobs' && req.method === 'GET') {
       const authUser = await this.requireAuth(req, res);
       if (!authUser) return;
+      // Org-scoped: one org must never see (or be blocked by) another org's deletes.
+      const orgId = (authUser as { orgId?: string }).orgId ?? 'default';
       const statusParam = url.searchParams.get('status');
       const statuses = statusParam ? statusParam.split(',').map(s => s.trim()).filter(Boolean) : undefined;
       const limit = Number(url.searchParams.get('limit') ?? 50);
-      this.json(res, 200, { jobs: this.deletionJobs?.list(statuses, Number.isFinite(limit) ? limit : 50) ?? [] });
+      this.json(res, 200, {
+        jobs: this.deletionJobs?.list(orgId, statuses, Number.isFinite(limit) ? limit : 50) ?? [],
+      });
       return;
     }
 
