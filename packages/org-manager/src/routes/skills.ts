@@ -756,7 +756,9 @@ export async function handleSkillsRoutes(
           } else if (type === 'skill') {
             const skillDir = join(homedir(), '.markus', 'skills', name);
             if (existsSync(skillDir)) {
-              rmSync(skillDir, { recursive: true, force: true });
+              // 目录大小不可控 → 交给删除任务在后台异步删，请求不再被 rmSync 卡住
+              // （技能包可能带 node_modules）。注册表注销是内存操作，同步做掉。
+              server.orgService.requestPathDeletion('skill', [skillDir]);
               if (server.skillRegistry) {
                 try { server.skillRegistry.unregister(name); } catch { /* skip */ }
               }

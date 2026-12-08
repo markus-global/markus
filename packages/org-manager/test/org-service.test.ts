@@ -439,14 +439,30 @@ describe('OrganizationService', () => {
       expect(agentManager.removeAgent).not.toHaveBeenCalled();
     });
 
-    it('fires agents when deleteMembers is true', async () => {
+    it('books member removal into the deletion job when deleteMembers is true', async () => {
       const team = await service.createTeam('org-1', 'Remove All');
       const agent = createMockAgent({ id: 'agent-remove', config: { orgId: 'org-1' } });
       agentManager._agents.set('agent-remove', agent);
       service.addMemberToTeam(team.id, 'agent-remove', 'agent');
 
-      await service.deleteTeam(team.id, true);
-      expect(agentManager.removeAgent).toHaveBeenCalledWith('agent-remove', { purgeFiles: undefined });
+      const enqueue = vi.fn(() => 'del_1');
+      service.setDeletionJobService({ enqueue } as never);
+      const removeAgentMock = agentManager.removeAgent as unknown as ReturnType<typeof vi.fn>;
+      removeAgentMock.mockClear();
+
+      const { jobId } = await service.deleteTeam(team.id, true, { purgeFiles: true });
+
+      // 请求路径只记账：成员运行时收尾 + 目录删除都归删除任务，不在这里同步做
+      expect(jobId).toBe('del_1');
+      expect(removeAgentMock).not.toHaveBeenCalled();
+      const plan = enqueue.mock.calls[0]![0] as { agentIds: string[]; paths: string[]; kind: string };
+      expect(plan.kind).toBe('team');
+      expect(plan.agentIds).toEqual(['agent-remove']);
+      expect(plan.paths.some(p => p.endsWith('agent-remove'))).toBe(true);
+    });
+
+    it('throws TEAM_NOT_FOUND for a missing team (the route turns this into 404)', async () => {
+      await expect(service.deleteTeam('missing', true)).rejects.toMatchObject({ code: 'TEAM_NOT_FOUND' });
     });
   });
 

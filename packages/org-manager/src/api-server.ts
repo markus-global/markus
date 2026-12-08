@@ -49,6 +49,7 @@ import {
 } from '@markus/core';
 import type { ChannelMsg } from '@markus/storage';
 import type { OrganizationService } from './org-service.js';
+import { DeletionJobService } from './deletion-job-service.js';
 import type { ExternalSourceService } from './external-source-service.js';
 import { persistChatImages } from './chat-attachments.js';
 import { getManifest } from '@markus/comms';
@@ -613,6 +614,11 @@ export class APIServer {
   public licenseService?: LicenseService;
   private telemetryService?: TelemetryService;
   public storage?: StorageBridge;
+  /**
+   * 删除异步化的**唯一**执行者：DELETE 只写一行任务，文件清理在这里的后台循环里跑。
+   * `setStorage()` 装配（任何启动路径都必先 setStorage），因此不会有一条启动路径漏掉。
+   */
+  private deletionJobs?: DeletionJobService;
   private _conservator?: AgentConservator;
   public llmRouter?: LLMRouter;
   public markusConfigPath?: string;
@@ -2284,6 +2290,24 @@ export class APIServer {
 
   setStorage(storage: StorageBridge): void {
     this.storage = storage;
+    // 删除异步化：任务服务与存储同时装配 ——「有 storage」是删除任务存在的前提，
+    // 任何启动路径都必先 setStorage，因此不会有一条路径漏装配（同 wireWorkUnits 的理由）。
+    // 装配后立刻 recover()：上次进程中途断掉的 pending/running 任务在这里续跑，
+    // 否则磁盘上会留下没人认领的孤儿目录（幂等由 force rm 保证，重跑安全）。
+    try {
+      this.deletionJobs = new DeletionJobService({
+        repo: storage?.deletionJobRepo,
+        // 运行时收尾（stop / 释放 MCP·browser·terminal 作用域）走 fireAgent 这一条语义，
+        // 不另开「只清一半」的第二条路径；它不碰文件，所以不会阻塞事件循环。
+        removeAgentRuntime: async (agentId: string) => {
+          await this.orgService.fireAgent(agentId, { purgeFiles: false });
+        },
+      });
+      this.orgService.setDeletionJobService(this.deletionJobs);
+      this.deletionJobs.recover();
+    } catch (err) {
+      log.warn('Failed to wire deletion job service', { error: String(err) });
+    }
     // 存储被替换（或首次接入）时，WorkUnit 服务必须重新从新存储派生，
     // 否则它仍指向旧 repo —— 同一份数据两个句柄，写到哪份取决于谁先建。
     this._workUnits = undefined;
@@ -6034,7 +6058,14 @@ export class APIServer {
         }
       }
       const purgeFiles = url.searchParams.get('purgeFiles') === 'true';
-      await this.orgService.fireAgent(agentId, { purgeFiles });
+      // purgeFiles 才涉及不可控大小的目录删除 → 交给后台任务，202 受理。
+      // 不带 purgeFiles 时只剩内存/DB 记账，本来就快，保持 200 兼容既有调用方。
+      let jobId: string | undefined;
+      if (purgeFiles) {
+        ({ jobId } = await this.orgService.requestAgentDeletion(agentId, { purgeFiles: true }));
+      } else {
+        await this.orgService.fireAgent(agentId, { purgeFiles: false });
+      }
       this.auditService?.record({
         orgId: 'default',
         type: 'agent_fire',
@@ -6043,9 +6074,13 @@ export class APIServer {
         userId: authUser?.userId,
         agentId,
         success: true,
-        metadata: { purgeFiles },
+        metadata: { purgeFiles, jobId },
       });
-      this.json(res, 200, { deleted: true, purgedFiles: purgeFiles });
+      this.json(res, purgeFiles ? 202 : 200, {
+        deleted: true,
+        purgedFiles: purgeFiles,
+        ...(purgeFiles ? { jobId: jobId ?? null, status: 'pending' } : {}),
+      });
       return;
     }
 
@@ -6303,8 +6338,49 @@ export class APIServer {
       const teamId = path.split('/')[3]!;
       const deleteMembers = url.searchParams.get('deleteMembers') === 'true';
       const purgeFiles = url.searchParams.get('purgeFiles') === 'true';
-      await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles });
-      this.json(res, 200, { deleted: true, purgedFiles: purgeFiles });
+      // 请求路径只记账：引用清理 + 一条删除任务行在一个事务里落库，文件清理交给
+      // 后台 runner。返回 202 而不是 200 —— 「已受理」是准确的语义：目录还在被删。
+      // 为什么不能 await：成员家目录可能含 196 万文件的 worktrees，同步/等待式递归
+      // 删除会占满单线程事件循环，全站请求排队（历史事故）。
+      let jobId: string | undefined;
+      try {
+        // 防御：一个只返回 void 的旧实现/桩不应该把路由变成 500 —— 没有 jobId 就
+        // 只是「重活已就地异步处理」，响应仍然准确（202 受理）。
+        const result = await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles });
+        jobId = result?.jobId;
+      } catch (err) {
+        if ((err as { code?: string }).code === 'TEAM_NOT_FOUND') {
+          this.json(res, 404, { error: 'Team not found' });
+          return;
+        }
+        throw err;
+      }
+      this.json(res, 202, { deleted: true, purgedFiles: purgeFiles, jobId: jobId ?? null, status: 'pending' });
+      return;
+    }
+
+    // ── Deletion jobs（删除异步化）────────────────────────────────────────────
+    // 前端在 202 之后轮询这里拿状态；启动后也可用列表接口恢复「删除中」的条目。
+    if (path.match(/^\/api\/deletion-jobs\/[^/]+$/) && req.method === 'GET') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      const jobId = path.split('/')[3]!;
+      const job = this.deletionJobs?.get(jobId);
+      if (!job) {
+        this.json(res, 404, { error: 'Deletion job not found' });
+        return;
+      }
+      this.json(res, 200, { job });
+      return;
+    }
+
+    if (path === '/api/deletion-jobs' && req.method === 'GET') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      const statusParam = url.searchParams.get('status');
+      const statuses = statusParam ? statusParam.split(',').map(s => s.trim()).filter(Boolean) : undefined;
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      this.json(res, 200, { jobs: this.deletionJobs?.list(statuses, Number.isFinite(limit) ? limit : 50) ?? [] });
       return;
     }
 

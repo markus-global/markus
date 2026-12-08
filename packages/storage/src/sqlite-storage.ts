@@ -892,6 +892,32 @@ CREATE TABLE IF NOT EXISTS external_sources (
 );
 CREATE INDEX IF NOT EXISTS idx_external_sources_org ON external_sources(org_id);
 CREATE INDEX IF NOT EXISTS idx_external_sources_kind_enabled ON external_sources(kind, enabled);
+
+-- 删除异步化：一条「删除任务」= 请求路径只记的账，重活由后台 runner 执行。
+--
+-- 为什么必须有这张表：DELETE 团队/成员时若同步递归删除目录，单线程事件循环被占满，
+-- 全站请求排队（实测单目录最高 196 万文件）。请求路径必须只写这一行然后返回 202，
+-- 文件清理在后台按行推进。行是唯一的任务真相：内存里不留第二份状态。
+--
+-- 唯一写者 = DeletionJobService（enqueue 写 pending；runner 推进 running/done/failed）。
+-- paths / agent_ids / human_user_ids 是 JSON 数组：文本列，不推断结构，只存清单。
+-- status in (pending, running) 即「未完成」，启动时按此续跑 —— 幂等由 force rm 保证，
+-- 不需要断点续传这种第二份真相。
+CREATE TABLE IF NOT EXISTS deletion_jobs (
+  id             TEXT PRIMARY KEY,
+  kind           TEXT NOT NULL,
+  status         TEXT NOT NULL,
+  team_id        TEXT,
+  agent_ids      TEXT NOT NULL DEFAULT '[]',
+  human_user_ids TEXT NOT NULL DEFAULT '[]',
+  paths          TEXT NOT NULL DEFAULT '[]',
+  error          TEXT,
+  attempts       INTEGER NOT NULL DEFAULT 0,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+  started_at     TEXT,
+  finished_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_deletion_jobs_status ON deletion_jobs(status, created_at);
 `;
 
 /**
@@ -8026,4 +8052,134 @@ export function migrateToExecutionStreamLogs(db: DatabaseSync): void {
       log.info(`Migration: copied ${actLogCount} agent_activity_logs to execution_stream_logs`);
     }
   });
+}
+
+// ─── 删除异步化：Durable deletion jobs ────────────────────────────────────────
+
+/**
+ * A deletion job row — the ONLY durable truth about "this delete is still running".
+ *
+ * Structural only: the org-manager's `DeletionJobService` owns the meaning of
+ * `kind` / `status`, this repo just stores exactly what it is told. No rule of its
+ * own (no expiry, no retry decision, no re-derivation) — that is what keeps it a
+ * single-writer mirror rather than a second opinion.
+ */
+export interface DeletionJobRow {
+  id: string;
+  kind: string;
+  status: string;
+  teamId?: string;
+  agentIds: string[];
+  humanUserIds: string[];
+  /** Absolute paths to remove. Empty = the job only does runtime teardown. */
+  paths: string[];
+  error?: string;
+  attempts: number;
+  createdAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export class SqliteDeletionJobRepo {
+  constructor(private db: DatabaseSync) {}
+
+  create(row: DeletionJobRow): void {
+    this.db.prepare(
+      `INSERT INTO deletion_jobs
+         (id, kind, status, team_id, agent_ids, human_user_ids, paths, error, attempts, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      row.id,
+      row.kind,
+      row.status,
+      row.teamId ?? null,
+      arrayToJson(row.agentIds),
+      arrayToJson(row.humanUserIds),
+      arrayToJson(row.paths),
+      row.error ?? null,
+      row.attempts,
+      row.createdAt,
+    );
+  }
+
+  findById(id: string): DeletionJobRow | undefined {
+    const r = this.db.prepare('SELECT * FROM deletion_jobs WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return r ? this._map(r) : undefined;
+  }
+
+  /**
+   * Claim a job for execution. Conditional update = atomic single-writer handoff:
+   * only a row still in `pending` (or a crashed `running` one being retried by this
+   * very process at startup) can be claimed, and `attempts` increments exactly once.
+   * Returns false when another writer already moved the row on.
+   */
+  markRunning(id: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = 'running', attempts = attempts + 1, started_at = ?
+          WHERE id = ? AND status IN ('pending', 'running')`,
+      )
+      .run(now(), id);
+    return Number(res.changes) === 1;
+  }
+
+  markDone(id: string): void {
+    this.db
+      .prepare(`UPDATE deletion_jobs SET status = 'done', error = NULL, finished_at = ? WHERE id = ?`)
+      .run(now(), id);
+  }
+
+  markFailed(id: string, error: string): void {
+    this.db
+      .prepare(`UPDATE deletion_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?`)
+      .run(error.slice(0, 2000), now(), id);
+  }
+
+  /** Every job that is still owed work — pending or interrupted mid-run. */
+  listUnfinished(): DeletionJobRow[] {
+    return (
+      this.db
+        .prepare(`SELECT * FROM deletion_jobs WHERE status IN ('pending', 'running') ORDER BY created_at ASC`)
+        .all() as Record<string, unknown>[]
+    ).map(r => this._map(r));
+  }
+
+  /** UI polling list. `statuses` empty/undefined = everything, newest first. */
+  list(statuses?: string[], limit = 50): DeletionJobRow[] {
+    const cap = Math.max(1, Math.min(200, limit));
+    if (!statuses || statuses.length === 0) {
+      return (
+        this.db
+          .prepare('SELECT * FROM deletion_jobs ORDER BY created_at DESC LIMIT ?')
+          .all(cap) as Record<string, unknown>[]
+      ).map(r => this._map(r));
+    }
+    const placeholders = statuses.map(() => '?').join(',');
+    return (
+      this.db
+        .prepare(`SELECT * FROM deletion_jobs WHERE status IN (${placeholders}) ORDER BY created_at DESC LIMIT ?`)
+        .all(...statuses, cap) as Record<string, unknown>[]
+    ).map(r => this._map(r));
+  }
+
+  private _map(r: Record<string, unknown>): DeletionJobRow {
+    const out: DeletionJobRow = {
+      id: r['id'] as string,
+      kind: r['kind'] as string,
+      status: r['status'] as string,
+      agentIds: arrayFromJson(r['agent_ids'] as string | null),
+      humanUserIds: arrayFromJson(r['human_user_ids'] as string | null),
+      paths: arrayFromJson(r['paths'] as string | null),
+      attempts: Number(r['attempts'] ?? 0),
+      createdAt: r['created_at'] as string,
+    };
+    if (r['team_id'] != null) out.teamId = r['team_id'] as string;
+    if (r['error'] != null) out.error = r['error'] as string;
+    if (r['started_at'] != null) out.startedAt = r['started_at'] as string;
+    if (r['finished_at'] != null) out.finishedAt = r['finished_at'] as string;
+    return out;
+  }
 }

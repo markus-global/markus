@@ -473,6 +473,58 @@ const INVARIANT_RULES = [
   },
 ];
 
+/**
+ * 删除异步化（req: 团队/成员删除改为后台异步清理）：
+ *
+ * 判据：**删除请求路径上不允许出现同步递归删除**。`rmSync(recursive)` 是「一轮
+ * 同步系统调用」，期间单线程事件循环不返回 —— 一个含 worktrees 的成员家目录
+ * （实测 196 万文件）会让整站请求排队。所以：
+ *   · 团队删除语义的唯一家 `org-service.ts` 不得再出现 `rmSync(`；
+ *   · 后台执行者 `deletion-job-service.ts` 必须走 `node:fs/promises` 且不得 `rmSync(`；
+ *   · `api-server.ts` 的团队 DELETE 必须把活记到删除任务并回 202，
+ *     而不是等删完再 `json(200)`。
+ *
+ * 证伪：把任一删除换回 `rmSync` / 把 202 改回等完成 ⇒ 本规则红。
+ */
+INVARIANT_RULES.push({
+  id: 'deletion-no-sync-rm',
+  title: '删除路径不得同步递归删除',
+  checks: [
+    {
+      file: 'packages/org-manager/src/org-service.ts',
+      label: '团队删除语义不再含 rmSync(',
+      hint: '同步递归删目录会占满事件循环 → 全站卡死（本次需求的根因）',
+      detect: t => !/\brmSync\s*\(/.test(stripComments(t)),
+      fixtures: {
+        ok: 'await rm(teamDir, { recursive: true, force: true });',
+        bad: 'rmSync(teamDir, { recursive: true, force: true });',
+      },
+    },
+    {
+      file: 'packages/org-manager/src/deletion-job-service.ts',
+      label: '后台删除执行者走 fs/promises 且不含 rmSync(',
+      hint: '后台 runner 一旦退回同步删除，事件循环同样被按住',
+      detect: t => /node:fs\/promises/.test(t) && !/\brmSync\s*\(/.test(stripComments(t)),
+      fixtures: {
+        ok: "import { rm } from 'node:fs/promises';\nawait rm(p, { recursive: true, force: true });",
+        bad: "import { rmSync } from 'node:fs';\nrmSync(p, { recursive: true, force: true });",
+      },
+    },
+    {
+      file: 'packages/org-manager/src/api-server.ts',
+      label: '团队 DELETE 把重活记到删除任务（不 await 整棵目录再回 200）',
+      hint: '请求路径等待删除完成 = 全站排队；应写任务行后 202',
+      detect: t =>
+        /await this\.orgService\.deleteTeam\(/.test(t) &&
+        /jobId: jobId \?\? null, status: 'pending'/.test(t),
+      fixtures: {
+        ok: "({ jobId } = await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles }));\n      this.json(res, 202, { deleted: true, purgedFiles: purgeFiles, jobId: jobId ?? null, status: 'pending' });",
+        bad: "await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles });\n      this.json(res, 200, { deleted: true, purgedFiles: purgeFiles });",
+      },
+    },
+  ],
+});
+
 /** 门禁自检：每条检测器都必须「命中违规样本、放过合规样本」。 */
 function selfTestInvariants() {
   const failures = [];
