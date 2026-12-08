@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, hubApi } from '../api.ts';
 import { ConfirmModal } from './ConfirmModal.tsx';
+import { planAvatarUpload, prepareAvatarUpload } from '../lib/avatarImage.ts';
 
 /** Prefer local Markus avatar; resolve Hub-relative paths against Hub origin. */
 export function resolveUserAvatarSrc(localUrl?: string | null, hubUrl?: string | null): string | null {
@@ -132,27 +133,36 @@ export function AvatarUpload({ currentUrl, name, size = 64, targetType = 'user',
   const showImage = !!displayUrl && !imgFailed;
 
   const handleFile = useCallback(async (file: File) => {
-    if (!file.type.startsWith('image/')) return;
-    if (file.size > 2 * 1024 * 1024) {
-      setNotice(t('imageTooLarge'));
+    // 决策在 `lib/avatarImage.ts`：小图原样传，大图先降采样，只有荒谬的大文件
+    // 才拒。原先这里写死 2MB 直接拒 —— 比服务端真实上限（10MB body /
+    // UPLOAD_IMAGE_MAX_BYTES）严得多，等于客户端凭空立了一道墙。
+    const plan = planAvatarUpload(file);
+    if (plan.action === 'reject') {
+      setNotice(t(plan.reason === 'not-image' ? 'imageNotSupported' : 'imageTooLarge'));
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = reader.result as string;
-      setPreviewUrl(dataUrl);
-      setImgFailed(false);
-      setUploading(true);
-      try {
-        const { avatarUrl } = await api.auth.uploadAvatar(dataUrl, targetType, targetId);
-        onUploaded?.(avatarUrl);
-      } catch {
-        setPreviewUrl(null);
-      } finally {
-        setUploading(false);
-      }
-    };
-    reader.readAsDataURL(file);
+    setUploading(true);
+    let dataUrl: string | null = null;
+    try {
+      dataUrl = await prepareAvatarUpload(file);
+    } catch {
+      dataUrl = null;
+    }
+    if (!dataUrl) {
+      setUploading(false);
+      setNotice(t('imageProcessFailed'));
+      return;
+    }
+    setPreviewUrl(dataUrl);
+    setImgFailed(false);
+    try {
+      const { avatarUrl } = await api.auth.uploadAvatar(dataUrl, targetType, targetId);
+      onUploaded?.(avatarUrl);
+    } catch {
+      setPreviewUrl(null);
+    } finally {
+      setUploading(false);
+    }
   }, [targetType, targetId, onUploaded, t]);
 
   return (
@@ -208,7 +218,7 @@ export function AvatarUpload({ currentUrl, name, size = 64, targetType = 'user',
         <ConfirmModal
           alertOnly
           variant="danger"
-          title={t('error', { defaultValue: 'Error' })}
+          title={t('errorTitle')}
           message={notice}
           onConfirm={() => setNotice(null)}
           onCancel={() => setNotice(null)}
