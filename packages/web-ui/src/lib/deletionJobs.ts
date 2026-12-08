@@ -127,6 +127,25 @@ export function mayRemoveOptimistically(kind: DeletionJobKind): boolean {
   return kind !== 'skill';
 }
 
+/**
+ * Find the server-side job that refers to a given artifact / skill name.
+ *
+ * Needed because `POST /api/builder/artifacts/:type/:name/uninstall` does NOT return
+ * a jobId (routes/skills.ts answers `200 {uninstalled,type,name,removedAgents,removedTeamId}`
+ * and drops the `requestPathDeletion()` return value) even though it does enqueue a
+ * background directory delete for skills. So the only way to bind a tracked row is to
+ * ask the job list and match on the write-once `labels` snapshot (falling back to the
+ * paths, which carry the artifact directory name).
+ */
+export function matchJobForLabel(jobs: DeletionJob[], name: string): DeletionJob | undefined {
+  if (!name) return undefined;
+  const suffix = `/${name}`;
+  return jobs.find(job =>
+    job.labels.some(l => l === name) ||
+    job.paths.some(p => p === name || p.endsWith(suffix)),
+  );
+}
+
 /** Poll statuses that represent unfinished work (used by the recovery list call). */
 export const UNFINISHED_STATUSES: ReadonlyArray<DeletionJobStatus> = ['pending', 'running', 'failed'];
 

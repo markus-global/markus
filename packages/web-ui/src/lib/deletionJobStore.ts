@@ -161,15 +161,31 @@ export class DeletionJobStore {
     this.drop(id);
   }
 
-  /** One-shot reconciliation with the server (also the "restart resume" view). */
-  async recover(): Promise<void> {
+  /**
+   * Re-read the unfinished jobs from the server and merge them into the row set.
+   *
+   * Re-entrant on purpose: the first subscription already runs it once, but a mutation
+   * that cannot report its own jobId (builder artifact uninstall) needs a *second*
+   * chance to pick the row up. Still the store that writes — callers only read back.
+   */
+  async refreshFromServer(): Promise<DeletionJob[]> {
+    const merged: DeletionJob[] = [];
     try {
       const { jobs } = await this.client.list({ statuses: [...UNFINISHED_STATUSES], limit: 50 });
-      for (const job of jobs) this.merge(job, { notify: false });
+      for (const job of jobs) {
+        this.merge(job, { notify: false });
+        merged.push(job);
+      }
       if (this.hasLiveRows()) { this.streak = 0; this.schedule(0); }
     } catch {
-      // Recovery is best-effort: a failed list call must not break the page.
+      // Best-effort: a failed list call must not break the page.
     }
+    return merged;
+  }
+
+  /** One-shot reconciliation with the server (also the "restart resume" view). */
+  async recover(): Promise<void> {
+    await this.refreshFromServer();
   }
 
   /** Stop polling and forget every row (tests / logout). */

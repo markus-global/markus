@@ -2543,12 +2543,14 @@ export const api = {
     install: (opts: { name: string; source?: string; slug?: string; sourceUrl?: string; description?: string; category?: string; version?: string; githubRepo?: string; githubSkillPath?: string }) =>
       request<{ installed: boolean; name: string; path: string; method: string }>('/skills/install', { method: 'POST', body: JSON.stringify(opts) }),
     /**
-     * 202 + deletion job. `deleted` only means "accepted": the skill directory is still
-     * on disk until the job is done, and `GET /api/skills` re-scans well-known dirs — so
-     * the UI must NOT remove the entry optimistically (see lib/deletionJobs.ts).
+     * Real backend shape (packages/org-manager/src/routes/skills.ts, uninstallMatch):
+     * `200 {deleted, name, deletedFs, jobId, status, removedFromAgents}`.
+     * `jobId` is `string | null` and `status` is derived from it — NOT a fixed 'pending'.
+     * The directory is still on disk while the job runs, and `GET /api/skills` re-scans
+     * well-known dirs, so a caller must not drop the entry before the job is done.
      */
     uninstall: (name: string) =>
-      request<{ deleted: boolean; kind: 'skill'; name: string; jobId: string | null; status?: 'pending'; removedFromAgents: string[] }>(`/skills/installed/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+      request<{ deleted: boolean; name: string; deletedFs: boolean; jobId: string | null; status: 'pending' | 'done'; removedFromAgents: string[] }>(`/skills/installed/${encodeURIComponent(name)}`, { method: 'DELETE' }),
     getFilesMap: (name: string) =>
       request<{ files: Record<string, string> }>(`/skills/${encodeURIComponent(name)}/files`),
   },
@@ -2585,8 +2587,14 @@ export const api = {
         request<{ type: string; name: string; path: string }>('/builder/artifacts/import', { method: 'POST', body: JSON.stringify({ type, name, files, source, version }) }),
       install: (type: string, name: string) =>
         request<Record<string, unknown>>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}/install`, { method: 'POST' }),
+      /**
+       * Real backend shape (routes/skills.ts uninstallMatch): `200 {uninstalled, type, name,
+       * removedAgents, removedTeamId}` — **no jobId**, even though the skill branch enqueues a
+       * background directory deletion and drops its return value. Callers must not assume the
+       * field: they resolve their tracked row via `deletionJobStore.refreshFromServer()`.
+       */
       uninstall: (type: string, name: string) =>
-        request<{ uninstalled: boolean; type: string; name: string; jobId: string | null; status?: 'pending'; removedAgents?: string[]; removedTeamId?: string }>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}/uninstall`, { method: 'POST' }),
+        request<{ uninstalled: boolean; type: string; name: string; removedAgents: string[]; removedTeamId?: string }>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}/uninstall`, { method: 'POST' }),
       delete: (type: string, name: string) =>
         request<{ deleted: boolean }>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}`, { method: 'DELETE' }),
       /** Auto-convert legacy Chinese / invalid folder names to a valid English kebab-case slug. */
