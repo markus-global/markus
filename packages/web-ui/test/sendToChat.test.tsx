@@ -19,7 +19,10 @@ const sessionsApi = vi.hoisted(() => ({
   getMessages: vi.fn(),
 }));
 
-vi.mock('../src/api.ts', () => ({ api: { sessions: sessionsApi } }));
+/** 群聊列表：选择器现在会把群聊列为第三类目标。 */
+const groupChatsApi = vi.hoisted(() => ({ list: vi.fn() }));
+
+vi.mock('../src/api.ts', () => ({ api: { sessions: sessionsApi, groupChats: groupChatsApi } }));
 
 vi.mock('../src/navBus.ts', () => ({ navBus: { navigate: nav.navigate } }));
 vi.mock('react-i18next', () => {
@@ -62,6 +65,9 @@ beforeEach(() => {
   nav.navigate.mockClear();
   sessionsApi.listByAgent.mockReset();
   sessionsApi.getMessages.mockReset();
+  groupChatsApi.list.mockReset();
+  // 默认无群聊：智能体 / 成员的旧断言不受影响。
+  groupChatsApi.list.mockResolvedValue({ chats: [] });
   // Default: exactly one existing conversation with one message.
   sessionsApi.listByAgent.mockResolvedValue({
     sessions: [{ id: 's1', agentId: 'a2', title: '唯一对话', lastMessageAt: '2026-11-05T10:00:00Z' }],
@@ -103,7 +109,7 @@ describe('send-to-chat picker — recipients', () => {
     expect(scrollSpy).toHaveBeenCalledTimes(1);
 
     // searching re-renders the list; the initial scroll must not repeat
-    const search = screen.getByPlaceholderText('搜索智能体或成员…');
+    const search = screen.getByPlaceholderText('搜索智能体、成员或群聊…');
     fireEvent.change(search, { target: { value: 'Beta' } });
     expect(scrollSpy).toHaveBeenCalledTimes(1);
   });
@@ -190,6 +196,50 @@ describe('send-to-chat picker — recipients', () => {
     await waitFor(() => expect(nav.navigate).toHaveBeenCalled());
     expect(sessionsApi.listByAgent).not.toHaveBeenCalled();
     expect(nav.navigate).toHaveBeenCalledWith('team', expect.objectContaining({ dm: 'u1' }));
+  });
+});
+
+describe('send-to-chat picker — 群聊目标', () => {
+  const groups = [
+    { id: 'g1', name: 'Markus 平台研发团队', type: 'team', channelKey: 'group:team_1', memberCount: 5 },
+    { id: 'g2', name: '自建群', type: 'custom', channelKey: 'group:custom:gc_1', memberCount: 3 },
+  ];
+
+  it('把群聊列为第三个分组，并显示成员数', async () => {
+    groupChatsApi.list.mockResolvedValue({ chats: groups });
+    const { container } = renderModal();
+    await waitFor(() => expect(container.textContent).toContain('Markus 平台研发团队'));
+    expect(container.textContent).toContain('群聊');
+    expect(container.textContent).toContain('5 位成员');
+  });
+
+  it('发到群聊走 channel 参数，且 channelKey 里的冒号完整保留', async () => {
+    groupChatsApi.list.mockResolvedValue({ chats: groups });
+    const { container } = renderModal();
+    await waitFor(() => expect(container.textContent).toContain('自建群'));
+    const row = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('自建群'))!;
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole('button', { name: '发送到对话' }));
+
+    await waitFor(() => expect(nav.navigate).toHaveBeenCalled());
+    const params = (nav.navigate.mock.calls[0] as [string, Record<string, string>])[1];
+    // 关键断言：`group:custom:gc_1` 必须原样，不能被按冒号切成 'group'
+    expect(params.channel).toBe('group:custom:gc_1');
+    expect(params.agentId).toBeUndefined();
+    expect(params.dm).toBeUndefined();
+    // 群聊没有会话维度，绝不能问「哪个对话」
+    expect(sessionsApi.listByAgent).not.toHaveBeenCalled();
+  });
+
+  it('群聊拉取失败时可见提示，但智能体照常可选', async () => {
+    groupChatsApi.list.mockRejectedValue(new Error('boom'));
+    const { container } = renderModal();
+    await waitFor(() =>
+      expect(container.querySelector('[data-send-to-groups-error]')).toBeTruthy(),
+    );
+    // 群聊没了，但原有目标不受影响
+    expect(container.textContent).toContain('Alpha 经理');
+    expect(container.textContent).toContain('老板');
   });
 });
 

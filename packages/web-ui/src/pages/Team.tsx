@@ -324,6 +324,28 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const collapseRightPanel = layout?.collapseRightPanelOnly ?? layout?.toggleRightPanel;
   const openRightPanel = layout?.openRightPanel;
 
+  /**
+   * 跳转到聊天页时把 L1 展开，并把「当前会话」那一行露出来。
+   *
+   * 补的是两个缺口：
+   *   1) 侧栏被 Cmd+B 收起后，任何导航落地都不会展开它 —— 用户被送到一个会话，
+   *      却看不到它在名单里的位置。
+   *   2) L1 只恢复「上次停在哪」（滚动记忆），而导航落地要的是「目标在哪」；
+   *      两者常常不是同一个位置，于是目标行落在视口外，等于没跳。
+   *
+   * 用显式 seq 信号而不是监听 selection 变化：只有**导航落地**才抢滚动与展开，
+   * 用户自己点行 / 滚列表时一律不干预（否则会和手势打架）。
+   */
+  const [l1RevealSeq, setL1RevealSeq] = useState(0);
+  const revealL1Active = useCallback(() => {
+    if (isMobile) return; // 移动端 L1 是独立层（roster layer），语义不同
+    if (layoutLeftCollapsed) layout?.setLeftCollapsed(false);
+    setL1RevealSeq(n => n + 1);
+  }, [isMobile, layoutLeftCollapsed, layout]);
+  // handleNav / 冷挂载 effect 的闭包可能来自旧 render，读 ref 保证用当前版本。
+  const revealL1ActiveRef = useRef(revealL1Active);
+  revealL1ActiveRef.current = revealL1Active;
+
   // Right-side resource panel (preview / selection-to-agent).
   // The rendered width is derived reactively from the space actually available in
   // the team container (see effectiveRightPanelWidth further below), so the panel
@@ -1771,6 +1793,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const handleNav = (e: Event) => {
       const detail = (e as CustomEvent<{ page: string; params?: Record<string, string> }>).detail;
       if (resolvePageId(detail.page) === PAGE.TEAM) {
+        // 导航落地：展开 L1（若被收起）+ 把目标行滚进视口。
+        revealL1ActiveRef.current();
         if (detail.params?.agentId) {
           if (detail.params.profileTab) {
             handleViewProfile(detail.params.agentId, { tab: detail.params.profileTab as ProfileTab });
@@ -1884,6 +1908,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         }
       }
     };
+    // 冷挂载（刷新 / 新标签页 / 重新登录）同样要展开 L1 并露出目标行 ——
+    // 与运行时导航同一条规则，否则「点完链接再刷新」就退回旧行为。
+    // 必须放在下面消费 nav key **之前**，否则键已被移除，判定不到。
+    if (['markus_nav_agentId', 'markus_nav_selectAgent', 'markus_nav_channel', 'markus_nav_dm', 'markus_nav_selectTeam']
+      .some(k => localStorage.getItem(k) !== null)) {
+      revealL1ActiveRef.current();
+    }
     // 「发送到对话」冷挂载（刷新 / 重登后首次进页面）：意图是**一对**
     // (agentId, sessionId)，必须整体消费。这里以前只读 agentId 与 chips，从
     // 不读 sessionId —— 于是点完「发送到对话」再刷新，目标会话被静默丢掉，
@@ -5023,6 +5054,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         onResizeStart={isMobile ? undefined : chatSidebar.onResizeStart}
         hidden={(isMobile && mobileLayer !== 'roster') || (!isMobile && layoutLeftCollapsed)}
         onCollapse={() => layout?.setLeftCollapsed(true)}
+        revealActiveSeq={l1RevealSeq}
         initialLoading={initialLoading}
         focused={!isMobile && !layoutLeftCollapsed && keyboardPane === 'l1'}
         openMenuRequest={entityMenuRequest}

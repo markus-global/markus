@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PAGE } from '../routes.ts';
 import { navBus } from '../navBus.ts';
-import { api, type AgentInfo, type HumanUserInfo } from '../api.ts';
+import { api, type AgentInfo, type HumanUserInfo, type GroupChatInfo } from '../api.ts';
 import { Avatar } from './Avatar.tsx';
 import { inferChipKind, type ChipKind } from '../lib/chatChips.ts';
+import { parseSendTarget, sendTargetNavParam, type SendToTargetRow } from '../lib/sendToTarget.ts';
 
 /**
  * One row of the conversation picker.
@@ -133,32 +134,59 @@ export function SendToChatButton({ onClick, label, className }: {
  * click). The chosen session travels as `sessionId` on the navigation params and
  * Team.tsx switches to it.
  */
-export function SendToChatModal({ chipKind, chipLabel, chipContent, agents, users, defaultTarget, onClose }: {
+export function SendToChatModal({ chipKind, chipLabel, chipContent, agents, users, groupChats: groupChatsProp, defaultTarget, onClose }: {
   chipKind?: ChipKind;
   chipLabel: string;
   chipContent: string;
   agents: AgentInfo[];
   users: HumanUserInfo[];
+  /** 可选的群聊列表；不传时弹窗自己拉一次（打开时才发，不在渲染里）。 */
+  groupChats?: GroupChatInfo[];
   defaultTarget?: string;
   onClose: () => void;
 }) {
   const { t } = useTranslation(['work', 'common']);
   const [target, setTarget] = useState(() => defaultTarget || resolveDefaultChatTarget(undefined, agents, users));
   const [query, setQuery] = useState('');
+  // 群聊：调用方有就传，没有就自己拉。
+  const [groupChats, setGroupChats] = useState<GroupChatInfo[]>(groupChatsProp ?? []);
+  const [groupsState, setGroupsState] = useState<'idle' | 'loading' | 'ok' | 'error'>(
+    groupChatsProp ? 'ok' : 'loading',
+  );
+  useEffect(() => {
+    if (groupChatsProp) { setGroupChats(groupChatsProp); setGroupsState('ok'); return; }
+    let alive = true;
+    setGroupsState('loading');
+    api.groupChats.list()
+      .then(d => { if (!alive) return; setGroupChats(d.chats ?? []); setGroupsState('ok'); })
+      // 拉不到群聊不能拖垮整个选择器：智能体 / 成员照常可选，只是没有群聊分组。
+      .catch(() => { if (!alive) return; setGroupsState('error'); });
+    return () => { alive = false; };
+  }, [groupChatsProp]);
   // Second level: which conversation of the picked agent.
   const [sessionStep, setSessionStep] = useState(false);
   const [sessionState, setSessionState] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [sessionRows, setSessionRows] = useState<SendToSessionRow[]>([]);
   const sessionLoadSeq = useRef(0);
 
-  const rows = useMemo(() => {
+  const rows = useMemo((): SendToTargetRow[] => {
     const q = query.trim().toLowerCase();
     const hit = (label: string) => !q || label.toLowerCase().includes(q);
     return [
-      ...agents.filter(a => hit(a.name)).map(a => ({ value: `agent:${a.id}`, name: a.name, meta: a.status, isAgent: true, avatarUrl: a.avatarUrl })),
-      ...users.filter(u => hit(u.name)).map(u => ({ value: `human:${u.id}`, name: u.name, meta: '', isAgent: false, avatarUrl: u.avatarUrl })),
+      ...agents.filter(a => hit(a.name)).map((a): SendToTargetRow => ({
+        value: `agent:${a.id}`, name: a.name, meta: a.status, kind: 'agent', avatarUrl: a.avatarUrl,
+      })),
+      ...users.filter(u => hit(u.name)).map((u): SendToTargetRow => ({
+        value: `human:${u.id}`, name: u.name, meta: '', kind: 'human', avatarUrl: u.avatarUrl,
+      })),
+      ...groupChats.filter(g => hit(g.name)).map((g): SendToTargetRow => ({
+        value: `channel:${g.channelKey}`,
+        name: g.name,
+        meta: g.memberCount ? t('work:task.sendToChatGroupMembers', { defaultValue: '{{n}} 位成员', n: g.memberCount }) : '',
+        kind: 'channel',
+      })),
     ];
-  }, [agents, users, query]);
+  }, [agents, users, groupChats, query, t]);
 
   // Open the picker on the *selected* row: with 20+ agents the current target
   // used to sit below the fold, so the modal looked like nothing was chosen.
@@ -178,10 +206,12 @@ export function SendToChatModal({ chipKind, chipLabel, chipContent, agents, user
     } catch { /* jsdom / older engines: no layout, nothing to scroll */ }
   }, [rows]);
 
-  const [targetType, targetId] = target.split(':');
+  const { type: targetType, id: targetId } = parseSendTarget(target);
   const targetName = targetType === 'agent'
     ? (agents.find(a => a.id === targetId)?.name ?? '')
-    : (users.find(u => u.id === targetId)?.name ?? '');
+    : targetType === 'channel'
+      ? (groupChats.find(g => g.channelKey === targetId)?.name ?? '')
+      : (users.find(u => u.id === targetId)?.name ?? '');
 
   // Legacy callers pass only a label: resolve the kind ONCE, here, so everything
   // downstream (pill + payload) uses the structured value.
@@ -189,13 +219,13 @@ export function SendToChatModal({ chipKind, chipLabel, chipContent, agents, user
 
   const sendTo = (sessionId?: string) => {
     if (!target) return;
-    const [type, id] = target.split(':');
     const params: Record<string, string> = {
       chatChips: JSON.stringify([{ kind, label: chipLabel, content: chipContent }]),
+      // 目标 → 导航参数（agentId / channel / dm）的映射在 lib/sendToTarget，
+      // 单独成模块是因为「群聊 channelKey 自带冒号」这条规则必须能被单测证明。
+      ...sendTargetNavParam(target),
     };
-    if (type === 'agent') params.agentId = id;
-    else params.dm = id;
-    // Only agents own conversations; a human DM has no session dimension.
+    // Only agents own conversations; a human DM / group chat has no session dimension.
     if (sessionId) params.sessionId = sessionId;
     navBus.navigate(PAGE.TEAM, params);
     onClose();
@@ -220,7 +250,7 @@ export function SendToChatModal({ chipKind, chipLabel, chipContent, agents, user
 
   const handleSend = () => {
     if (!target) return;
-    const [type, id] = target.split(':');
+    const { type, id } = parseSendTarget(target);
     if (type !== 'agent') { sendTo(); return; }
     // Ask "which conversation" only when there is a real choice.
     void (async () => {
@@ -293,7 +323,7 @@ export function SendToChatModal({ chipKind, chipLabel, chipContent, agents, user
                 <div className="mt-1.5 flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => { const [, id] = target.split(':'); if (id) void loadSessions(id); }}
+                    onClick={() => { const { id } = parseSendTarget(target); if (id) void loadSessions(id); }}
                     className="underline hover:no-underline"
                     data-send-to-sessions-retry
                   >
@@ -363,7 +393,7 @@ export function SendToChatModal({ chipKind, chipLabel, chipContent, agents, user
             <input
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder={t('work:task.sendToChatSearch', { defaultValue: '搜索智能体或成员…' })}
+              placeholder={t('work:task.sendToChatSearch', { defaultValue: '搜索智能体、成员或群聊…' })}
               className="w-full pl-8 pr-3 py-2 bg-surface-elevated border border-border-default rounded-lg text-sm text-fg-primary outline-none focus:border-brand-500 placeholder:text-fg-tertiary"
             />
           </div>
@@ -381,15 +411,17 @@ export function SendToChatModal({ chipKind, chipLabel, chipContent, agents, user
               {t('work:task.sendToChatEmpty', { defaultValue: '没有匹配的对象' })}
             </div>
           ) : rows.map((r, i) => {
-            const newGroup = i === 0 || rows[i - 1]!.isAgent !== r.isAgent;
+            const newGroup = i === 0 || rows[i - 1]!.kind !== r.kind;
             const selected = r.value === target;
             return (
               <div key={r.value}>
                 {newGroup && (
                   <div className="px-3 pt-2 pb-1 text-[10px] font-semibold text-fg-tertiary uppercase tracking-wider">
-                    {r.isAgent
+                    {r.kind === 'agent'
                       ? t('work:task.sendToChatAgents', { defaultValue: '智能体' })
-                      : t('work:task.sendToChatHumans', { defaultValue: '成员' })}
+                      : r.kind === 'channel'
+                        ? t('work:task.sendToChatGroups', { defaultValue: '群聊' })
+                        : t('work:task.sendToChatHumans', { defaultValue: '成员' })}
                   </div>
                 )}
                 <button
@@ -405,7 +437,7 @@ export function SendToChatModal({ chipKind, chipLabel, chipContent, agents, user
                     name={r.name}
                     avatarUrl={r.avatarUrl}
                     size={22}
-                    fallback={r.isAgent ? 'initials' : 'icon'}
+                    fallback={r.kind === 'human' ? 'icon' : 'initials'}
                   />
                   <span className="flex-1 min-w-0 truncate text-sm">{r.name}</span>
                   {r.meta && <span className="text-[10px] text-fg-tertiary shrink-0">{r.meta}</span>}
@@ -418,6 +450,12 @@ export function SendToChatModal({ chipKind, chipLabel, chipContent, agents, user
               </div>
             );
           })}
+          {/* 群聊拉不到时明说：静默少一个分组，用户会以为「本来就没有群聊」。 */}
+          {groupsState === 'error' && (
+            <div className="mx-1 mt-1 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-500 leading-relaxed" data-send-to-groups-error>
+              {t('work:task.sendToChatGroupsError', { defaultValue: '群聊列表读取失败，暂时只能发到智能体或成员。' })}
+            </div>
+          )}
         </div>
 
         {/* Footer: context preview + actions */}

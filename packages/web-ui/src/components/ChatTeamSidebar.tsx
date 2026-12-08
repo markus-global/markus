@@ -98,6 +98,11 @@ interface ChatTeamSidebarProps {
   width?: number;
   onResizeStart?: (e: React.PointerEvent) => void;
   hidden?: boolean;
+  /**
+   * 导航落地信号（单调递增）。变化时把「当前会话」那一行滚进视口。
+   * 用序号而不是布尔：连续两次落到同一行也要能再露一次。
+   */
+  revealActiveSeq?: number;
   /** Callback to collapse both L1 and L2 sidebars */
   onCollapse?: () => void;
   /** True while the initial data load is in progress; sidebar shows skeleton placeholders */
@@ -249,7 +254,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
   onManageGroupMembers,
   unreadByAgent,
   unreadByChannel,
-  width, onResizeStart, hidden, onCollapse,
+  width, onResizeStart, hidden, revealActiveSeq, onCollapse,
   initialLoading,
   previewMode,
   focused,
@@ -1366,6 +1371,48 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     selectedTeamId: selectedTeamId ?? null,
     authUserId: authUser?.id,
   }), [chatMode, selectedAgent, activeChannel, activeDmUserId, selectedTeamId, authUser?.id]);
+
+  /**
+   * 导航落地时把「当前会话」那一行滚进视口。
+   *
+   * 为什么不复用上面的滚动记忆：记忆回答的是「上次停在哪」，导航要的是
+   * 「目标在哪」。两者不是同一个位置时，目标行就落在视口外 —— 用户被送到
+   * 一个会话，却在名单里找不到它。
+   *
+   * 只在 revealActiveSeq 变化（导航落地）时抢滚动；用户自己点行 / 滚列表
+   * 一律不干预。落地即作废滚动记忆，否则下面 80ms / 260ms 的补偿还原会把
+   * 视口拽回旧位置。
+   */
+  useEffect(() => {
+    if (!revealActiveSeq || hidden || isMobile) return;
+    _l1ScrollTop = 0;
+    _l1DocScrollTop = 0;
+    let raf = 0;
+    let tries = 0;
+    const reveal = () => {
+      const idx = resolveCursor();
+      const item = idx >= 0 ? rosterRef.current[idx] : null;
+      if (!item) return;
+      // 目标行可能不在 DOM 里：团队群聊渲染在**可折叠的团队行**下面，团队收起时
+      // 它没有节点（真机实测：channel:group:team_xxx 查不到，team:team_xxx 在）。
+      // 退到它的团队行 —— 至少把用户带到正确的位置；不去自动展开团队，
+      // 那是会落盘的侧栏偏好，不该被一次导航改掉。
+      const candidates = [item.id];
+      const ck = (item as { channelKey?: string }).channelKey;
+      if (ck && ck.startsWith('group:team_')) {
+        candidates.push(`team:${ck.slice('group:team_'.length)}`);
+      }
+      for (const id of candidates) {
+        const el = document.querySelector<HTMLElement>(`[data-l1-nav-id="${id}"]`);
+        if (el) { el.scrollIntoView({ block: 'nearest' }); return; }
+      }
+      // 列表还在渲染（首次数据未到）→ 再等一帧。
+      if (tries++ < 12) raf = requestAnimationFrame(reveal);
+    };
+    reveal();
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealActiveSeq, hidden, isMobile]);
 
   const activateL1Item = useCallback((item: L1RosterItem) => {
     if (item.kind === 'dm') onSelectDm(item.userId);
