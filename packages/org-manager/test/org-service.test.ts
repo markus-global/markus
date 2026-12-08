@@ -446,7 +446,12 @@ describe('OrganizationService', () => {
       service.addMemberToTeam(team.id, 'agent-remove', 'agent');
 
       const enqueue = vi.fn(() => 'del_1');
-      service.setDeletionJobService({ enqueue } as never);
+      // 桩必须实现写者用到的全部入口：assertPaths（fail-closed 校验）与
+      // findUnfinishedTeamJob（team 去重）。缺任何一个都是桩不完整，不是生产路径；
+      // 校验规则与去重语义分别由 deletion-job-service.test.ts / deletion-jobs.test.ts 覆盖。
+      const assertPaths = vi.fn((p: string[]) => p);
+      const findUnfinishedTeamJob = vi.fn(() => undefined);
+      service.setDeletionJobService({ enqueue, assertPaths, findUnfinishedTeamJob } as never);
       const removeAgentMock = agentManager.removeAgent as unknown as ReturnType<typeof vi.fn>;
       removeAgentMock.mockClear();
 
