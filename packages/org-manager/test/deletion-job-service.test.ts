@@ -6,7 +6,8 @@
  *      证明探针有效（换回同步删除必须变红）。
  *   2. 串行消费是**正确性前提**（team job 与其成员 agent job 的 paths 会重叠）。
  *   3. 幂等 + 重启续跑：只有 durable 行是线索。
- *   4. 租约：活着的心跳续租，不会被误回收；死掉的过期回收，达上限才 failed。
+ *   4. 僵尸判定只看「进程有没有重启」：启动扫描把 running 全放回 pending，
+ *      运行期的 tick 只裁 done，终态写入带 status=running 守卫。
  *   5. `failed` 是终态，唯一出口 `retry()`；labels write-once、fail-open。
  *   6. paths fail-closed：写入前校验，runner 落地前二次校验。
  */
@@ -35,7 +36,6 @@ function row(over: Partial<DeletionJobRow> & { id: string }): DeletionJobRow {
     humanUserIds: [],
     paths: [],
     labels: [],
-    attempts: 0,
     createdAt: ts,
     updatedAt: ts,
     ...over,
@@ -45,7 +45,6 @@ function row(over: Partial<DeletionJobRow> & { id: string }): DeletionJobRow {
 /** In-memory repo: same contract as SqliteDeletionJobRepo (narrow methods, no setters). */
 class MemRepo implements DeletionJobRepoLike {
   rows = new Map<string, DeletionJobRow>();
-  leaseRenews = 0;
 
   create(r: DeletionJobRow): void {
     this.rows.set(r.id, { ...r });
@@ -54,62 +53,57 @@ class MemRepo implements DeletionJobRepoLike {
     const r = this.rows.get(id);
     return r ? { ...r } : undefined;
   }
-  claimNext(leaseMs: number): DeletionJobRow | undefined {
+  claimNext(): DeletionJobRow | undefined {
     const r = [...this.rows.values()]
       .filter(x => x.status === 'pending')
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
     if (!r) return undefined;
     r.status = 'running';
-    r.attempts += 1;
     r.startedAt = r.startedAt ?? new Date().toISOString();
-    r.leaseUntil = new Date(Date.now() + leaseMs).toISOString();
     return { ...r };
   }
-  renewLease(id: string, leaseMs: number): boolean {
+  /** Guarded by `status === 'running'` — mirrors the SQL `AND status='running'`. */
+  markDone(id: string): boolean {
     const r = this.rows.get(id);
     if (!r || r.status !== 'running') return false;
-    this.leaseRenews += 1;
-    r.leaseUntil = new Date(Date.now() + leaseMs).toISOString();
-    return true;
-  }
-  markDone(id: string): void {
-    const r = this.rows.get(id);
-    if (!r) return;
     r.status = 'done';
     delete r.error;
-    r.leaseUntil = undefined;
     r.finishedAt = new Date().toISOString();
+    return true;
   }
-  markFailed(id: string, error: string): void {
+  markFailed(id: string, error: string): boolean {
     const r = this.rows.get(id);
-    if (!r) return;
+    if (!r || r.status !== 'running') return false;
     r.status = 'failed';
     r.error = error;
-    r.leaseUntil = undefined;
     r.finishedAt = new Date().toISOString();
+    return true;
   }
-  reclaimExpired(maxAttempts: number): number {
+  /** Boot only: every `running` row was left by a dead process. */
+  reclaimOrphaned(): number {
     let n = 0;
     for (const r of this.rows.values()) {
       if (r.status !== 'running') continue;
-      const expired = !r.leaseUntil || Date.parse(r.leaseUntil) < Date.now();
-      if (!expired) continue;
-      r.attempts += 1;
-      r.error = 'reclaimed: lease expired';
-      r.leaseUntil = undefined;
-      r.status = r.attempts >= maxAttempts ? 'failed' : 'pending';
+      r.status = 'pending';
+      r.error = 'reclaimed: previous process died mid-delete';
       n += 1;
     }
     return n;
+  }
+  /** Bounded `done` prune; `failed` never pruned. */
+  pruneDone(olderThanIso: string, limit = 500): number {
+    const victims = [...this.rows.values()]
+      .filter(r => r.status === 'done' && r.updatedAt < olderThanIso)
+      .slice(0, limit);
+    for (const r of victims) this.rows.delete(r.id);
+    return victims.length;
   }
   requeue(id: string): boolean {
     const r = this.rows.get(id);
     if (!r || r.status !== 'failed') return false;
     r.status = 'pending';
-    r.attempts = 0;
     delete r.error;
     delete r.finishedAt;
-    r.leaseUntil = undefined;
     // labels / paths deliberately untouched — write-once snapshot.
     return true;
   }
@@ -264,20 +258,14 @@ describe('DeletionJobService — 生命周期与单写者', () => {
     expect(repo.findById(id)!.status).toBe('done');
   });
 
-  it('重启续跑：租约已过期的 running 行被回收并干完（不留孤儿目录）', async () => {
+  it('重启续跑：上个进程死在 running 的行，启动扫描后干完（不留孤儿目录）', async () => {
     const dir = join(root, 'resume', 'dir');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'x.txt'), 'x');
 
     const repo = new MemRepo();
-    repo.create(row({
-      id: 'del_crashed',
-      status: 'running',
-      teamId: 't-crashed',
-      paths: [dir],
-      attempts: 1,
-      leaseUntil: new Date(Date.now() - 60_000).toISOString(), // 进程已死
-    }));
+    // 没有任何租约/attempts 线索，只有「状态是 running」这一个事实
+    repo.create(row({ id: 'del_crashed', status: 'running', teamId: 't-crashed', paths: [dir] }));
 
     const svc = svcWith(repo);
     svc.recover();
@@ -285,8 +273,6 @@ describe('DeletionJobService — 生命周期与单写者', () => {
 
     const r = repo.findById('del_crashed')!;
     expect(r.status).toBe('done');
-    // 1(原 running) + 1(回收) + 1(重新认领) —— 三条都是一次真实的状态推进
-    expect(r.attempts).toBe(3);
     expect(existsSync(dir)).toBe(false);
   });
 
@@ -327,101 +313,114 @@ describe('DeletionJobService — 生命周期与单写者', () => {
   });
 });
 
-describe('DeletionJobService — 租约（zombie reclaim 的唯一判据）', () => {
-  it('租约未过期的 running 行：reconcileExpired 一根手指都不碰（可能是别的进程在跑）', () => {
+describe('DeletionJobService — 僵尸判定只看「进程有没有重启」，不看时钟', () => {
+  it('启动扫描：所有 running 行都是上一个进程的遗物 → 回 pending 并续跑干完', async () => {
+    const dir = join(root, 'orphan', 'dir');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'x.txt'), 'x');
+
     const repo = new MemRepo();
+    repo.create(row({ id: 'del_orphan', status: 'running', teamId: 't-orphan', paths: [dir] }));
+
     const svc = svcWith(repo);
-    repo.create(row({
-      id: 'del_live',
-      status: 'running',
-      attempts: 1,
-      leaseUntil: new Date(Date.now() + 60_000).toISOString(),
-    }));
-
-    svc.reconcileExpired();
-
-    const r = repo.findById('del_live')!;
-    expect(r.status).toBe('running');
-    expect(r.attempts).toBe(1);
-    expect(r.error).toBeUndefined();
-  });
-
-  it('租约过期 → 回 pending、attempts + 1、error 记 reclaimed，随后被重新认领干完', async () => {
-    const repo = new MemRepo();
-    const svc = svcWith(repo);
-    repo.create(row({
-      id: 'del_dead',
-      status: 'running',
-      attempts: 1,
-      leaseUntil: new Date(Date.now() - 1000).toISOString(),
-      paths: [],
-    }));
-
-    svc.reconcileExpired();
-    // 回收只把行放回 pending；真正的删除由 drain loop 在下一 macrotask 认领
+    svc.recover(); // 等价于进程重启
     await svc.whenIdle();
 
-    const r = repo.findById('del_dead')!;
-    // 回收后立刻被 drain loop 重新认领跑完（paths 为空 → 无 IO → done）
-    expect(r.status).toBe('done');
-    expect(r.attempts).toBe(3); // 1(原) +1(回收) +1(重认领)
+    expect(repo.findById('del_orphan')!.status).toBe('done');
+    expect(existsSync(dir)).toBe(false);
   });
 
-  it('attempts 达上限：不再重投，置 failed 等人工（不无限重跑一个必失败的删除）', () => {
-    const repo = new MemRepo();
-    const svc = svcWith(repo, { maxAttempts: 3 });
-    repo.create(row({
-      id: 'del_doomed',
-      status: 'running',
-      attempts: 2, // 再 +1 即达上限
-      leaseUntil: new Date(Date.now() - 1000).toISOString(),
-    }));
-
-    const reclaimed = repo.reclaimExpired(3);
-
-    expect(reclaimed).toBe(1);
-    const r = repo.findById('del_doomed')!;
-    expect(r.status).toBe('failed');
-    expect(r.attempts).toBe(3);
-    expect(r.error).toContain('reclaimed');
-  });
-
-  it('心跳续租：长任务执行期间租约被推后，并发的 reconcileExpired 不会把它判死', async () => {
-    const dir = join(root, 'lease', 'slow');
+  it('运行期不回收：慢任务的 running 行不会被 tick 判死（没有租约就没有「疑似死亡」）', async () => {
+    const dir = join(root, 'live', 'slow');
     mkdirSync(dir, { recursive: true });
 
     const repo = new MemRepo();
     const svc = svcWith(repo, {
-      leaseMs: 60,
-      leaseRenewMs: 15, // 心跳远比租约快
       removePath: async (p: string) => {
-        // 一棵"大目录"：刻意超过一个租约窗口
-        await new Promise<void>(r => setTimeout(r, 150));
+        // 一棵"大目录"：刻意跨过好几个 tick
+        await new Promise<void>(r => setTimeout(r, 120));
         await rm(p, { recursive: true, force: true });
       },
     });
 
     const id = svc.enqueue({ orgId: 'default', kind: 'team', paths: [dir] })!;
-    // 任务跑到一半时，另一个 tick 来做僵死回收
-    await new Promise<void>(r => setTimeout(r, 80));
-    svc.reconcileExpired();
+    await new Promise<void>(r => setTimeout(r, 40));
+    expect(repo.findById(id)!.status).toBe('running');
+
+    // tick 只裁 done，running 一根手指都不碰
+    expect(svc.pruneDone()).toBe(0);
+    expect(repo.findById(id)!.status).toBe('running');
 
     await svc.whenIdle();
-
-    const r = repo.findById(id)!;
-    expect(r.status).toBe('done');
-    expect(r.attempts).toBe(1); // 只有一次认领 —— 没被误回收重跑
-    expect(repo.leaseRenews).toBeGreaterThan(0); // 心跳确实发生过
+    expect(repo.findById(id)!.status).toBe('done');
+    expect(existsSync(dir)).toBe(false);
   }, 20_000);
+
+  it('终态写入带 status=running 守卫：行被回收后，老持有者 markDone 打不进去（0 changes）', () => {
+    const repo = new MemRepo();
+    repo.create(row({ id: 'del_lost', status: 'running' }));
+
+    // 上一个进程死了 → 启动扫描把行放回 pending（★证伪点：去掉守卫则下面的断言红）
+    expect(repo.reclaimOrphaned()).toBe(1);
+    expect(repo.findById('del_lost')!.status).toBe('pending');
+
+    // 老持有者仍以为自己持有它：两种终态写入都必须落 0 changes
+    expect(repo.markDone('del_lost')).toBe(false);
+    expect(repo.markFailed('del_lost', 'boom')).toBe(false);
+    const r = repo.findById('del_lost')!;
+    expect(r.status).toBe('pending');
+    expect(r.error).toBe('reclaimed: previous process died mid-delete');
+  });
+
+  it('pruneDone：只裁「够旧 + done」，failed/pending 永不裁', () => {
+    const repo = new MemRepo();
+    const old = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
+    const fresh = new Date().toISOString();
+    repo.create(row({ id: 'd-old', status: 'done', updatedAt: old }));
+    repo.create(row({ id: 'd-fresh', status: 'done', updatedAt: fresh }));
+    repo.create(row({ id: 'f-old', status: 'failed', updatedAt: old }));
+    repo.create(row({ id: 'p-old', status: 'pending', updatedAt: old }));
+
+    const svc = svcWith(repo);
+    expect(svc.pruneDone()).toBe(1);
+    expect(repo.findById('d-old')).toBeUndefined();
+    expect(repo.findById('d-fresh')).toBeDefined();
+    expect(repo.findById('f-old')).toBeDefined(); // failed 永不裁
+    expect(repo.findById('p-old')).toBeDefined(); // pending 永不裁
+  });
+
+  it('pruneDone 有界：一次最多 500 条（★证伪点：去掉 LIMIT 500 则 1200 条一次删光，断言红）', () => {
+    const repo = new MemRepo();
+    const old = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
+    for (let i = 0; i < 1200; i++) repo.create(row({ id: `bulk-${i}`, status: 'done', updatedAt: old }));
+
+    const svc = svcWith(repo);
+    expect(svc.pruneDone()).toBe(500);
+    expect(repo.rows.size).toBe(700);
+    // 再跑一轮继续推进（批删，不是一次删完）
+    expect(svc.pruneDone()).toBe(500);
+    expect(repo.rows.size).toBe(200);
+  });
+
+  it('pruneDone 失败不污染 tick：repo 抛错只 log，不向上抛', () => {
+    const repo = new MemRepo();
+    const svc = svcWith(repo);
+    (repo as unknown as { pruneDone: () => number }).pruneDone = () => {
+      throw new Error('EBUSY: database is locked');
+    };
+    expect(() => svc.pruneDone()).not.toThrow();
+    expect(svc.pruneDone()).toBe(0);
+  });
 });
 
 describe('DeletionJobService — failed 是终态，唯一出口 retry()', () => {
-  it('requeue：failed → pending，attempts 归零，error 清空，labels 原样保留', () => {
+  it('requeue：failed → pending，error/finishedAt 清空，labels 与 startedAt 原样保留', () => {
     const repo = new MemRepo();
+    const startedAt = new Date(Date.now() - 60_000).toISOString();
     repo.create(row({
       id: 'del_f',
       status: 'failed',
-      attempts: 2,
+      startedAt,
       error: 'EACCES: permission denied',
       finishedAt: new Date().toISOString(),
       labels: ['研发一组'],
@@ -432,9 +431,10 @@ describe('DeletionJobService — failed 是终态，唯一出口 retry()', () =>
     expect(repo.requeue('del_f')).toBe(true);
     const r = repo.findById('del_f')!;
     expect(r.status).toBe('pending');
-    expect(r.attempts).toBe(0);
     expect(r.error).toBeUndefined();
     expect(r.finishedAt).toBeUndefined();
+    // started_at = 首次认领时间，重试不刷新
+    expect(r.startedAt).toBe(startedAt);
     // write-once 快照：重投不重新读 name（此时 team 行已删），沿用原值
     expect(r.labels).toEqual(['研发一组']);
   });
