@@ -22,8 +22,6 @@ function makeJob(partial: Partial<DeletionJob> & { id: string }): DeletionJob {
     paths: [],
     labels: [],
     error: null,
-    attempts: 0,
-    leaseUntil: null,
     createdAt: '2026-12-08T10:00:00.000Z',
     updatedAt: '2026-12-08T10:00:00.000Z',
     startedAt: null,
@@ -75,7 +73,7 @@ describe('DeletionJobStore / 202 tracking', () => {
 
   it('polls the job it just tracked (immediate first tick)', async () => {
     const client = makeClient({
-      get: vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'running', leaseUntil: '2999-01-01T00:00:00.000Z' }) })),
+      get: vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'running' }) })),
     });
     const store = makeStore(client);
     const unsubscribe = store.subscribe(() => {});
@@ -92,7 +90,7 @@ describe('DeletionJobStore / 202 tracking', () => {
 describe('DeletionJobStore / polling progress', () => {
   it('advances pending → running → done, then drops the row and notifies once', async () => {
     const responses = [
-      makeJob({ id: 'job_1', status: 'running', leaseUntil: '2999-01-01T00:00:00.000Z' }),
+      makeJob({ id: 'job_1', status: 'running' }),
       makeJob({ id: 'job_1', status: 'done', finishedAt: '2026-12-08T10:00:05.000Z' }),
     ];
     const get = vi.fn(async () => ({ job: responses.shift()! }));
@@ -150,7 +148,7 @@ describe('DeletionJobStore / polling progress', () => {
 
   it('pauses polling while the page is hidden and resumes on visibilitychange', async () => {
     hidden = true;
-    const get = vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'running', leaseUntil: '2999-01-01T00:00:00.000Z' }) }));
+    const get = vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'running' }) }));
     const client = makeClient({ get });
     const store = makeStore(client);
     const unsubscribe = store.subscribe(() => {});
@@ -169,7 +167,7 @@ describe('DeletionJobStore / polling progress', () => {
 
 describe('DeletionJobStore / failed jobs and retry', () => {
   it('keeps a failed row (with its error) instead of silently dropping it', async () => {
-    const get = vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'failed', error: 'EBUSY: resource busy', attempts: 3 }) }));
+    const get = vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'failed', error: 'EBUSY: resource busy' }) }));
     const client = makeClient({ get });
     const onTerminal = vi.fn();
     const store = makeStore(client, onTerminal);
@@ -187,8 +185,8 @@ describe('DeletionJobStore / failed jobs and retry', () => {
   });
 
   it('retry re-uses the same job id and flips the row back to pending', async () => {
-    const get = vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'failed', error: 'boom', attempts: 3 }) }));
-    const retry = vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'pending', attempts: 0 }), status: 'pending' as const }));
+    const get = vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'failed', error: 'boom' }) }));
+    const retry = vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'pending' }), status: 'pending' as const }));
     const client = makeClient({ get, retry });
     const store = makeStore(client);
     const unsubscribe = store.subscribe(() => {});
@@ -200,7 +198,6 @@ describe('DeletionJobStore / failed jobs and retry', () => {
     await store.retry('job_1');
     expect(retry).toHaveBeenCalledWith('job_1');
     expect(store.getSnapshot()[0].status).toBe('pending');
-    expect(store.getSnapshot()[0].attempts).toBe(0);
     unsubscribe();
   });
 
@@ -226,8 +223,8 @@ describe('DeletionJobStore / recovery', () => {
   it('picks up unfinished jobs from the list endpoint (restart resume)', async () => {
     const list = vi.fn(async () => ({
       jobs: [
-        makeJob({ id: 'job_a', kind: 'team', status: 'running', leaseUntil: '2999-01-01T00:00:00.000Z', labels: ['Team A'] }),
-        makeJob({ id: 'job_b', kind: 'skill', status: 'failed', error: 'EACCES', attempts: 3, labels: ['skill-x'] }),
+        makeJob({ id: 'job_a', kind: 'team', status: 'running', labels: ['Team A'] }),
+        makeJob({ id: 'job_b', kind: 'skill', status: 'failed', error: 'EACCES', labels: ['skill-x'] }),
       ],
     }));
     const client = makeClient({ list });
