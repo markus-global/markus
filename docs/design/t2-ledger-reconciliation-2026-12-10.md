@@ -164,10 +164,13 @@ MARKUS_HOME=$ROOT/.markus HOME=$ROOT node scripts/e2e-agent-model.mjs --keep
      从**提示词正文**反推（R3：语义从文本反解）。正解是让产出点在消息里带一个结构化字段
      （如 `extra.heartbeatKind`），label 表读字段而不读正文 —— 那要动 core 的构造处，另立卡。
 
-5. **`'Loop Turn'` 残留核查（口径更正）**：全仓 **0 处 label 值残留**；**3 处非值引用**——
-   本报告 §2.2 的负向裁定说明（「不是 `'Internal Operation'`、也不是 `'Loop Turn'`」，应保留）、
-   `metrics-service.test.ts` 夹具注释、`session-workspace.ts:21` 的英文 docstring
-   （`single permanent Loop turn`，自然语言）。先前说「只剩一处」是错的，已按实测更正。
+5. **`'Loop Turn'` 残留核查（口径更正两次）**：全仓 **0 处 label 值残留**；非值引用**按位置列，不写总数**——
+   - `packages/core/src/session-workspace.ts:21` 的英文 docstring（`single permanent Loop turn`，描述 forever-loop 机制，自然语言）；
+   - `packages/org-manager/src/metrics-service.test.ts:76` 的夹具注释（说明夹具串为何必须用真实产出串）；
+   - 本报告 §2.2 的负向裁定说明（「不是 `'Internal Operation'`、也不是 `'Loop Turn'`」，应保留）。
+
+   **为什么不写总数**：这类句子是**自指**的 —— 它本身包含被数的字面量，写下「3 处」之后再 `git grep` 复算必然多出本节这几行（上一轮写「只剩一处」已被推翻，本轮若写「3 处」同样会被下一次 grep 推翻）。
+   通例：**凡「声明全局计数的句子」，要么显式排除自身（「除本节外」），要么只列位置不写数。**
 
 ---
 

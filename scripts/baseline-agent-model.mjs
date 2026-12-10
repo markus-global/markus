@@ -307,11 +307,29 @@ const METRIC_SEMANTICS = {
   'ledger.allActivitiesWithTokens': 'v2 修正 population：全表（不带窗口谓词）派生 token > 0 的行数，恢复 v1 键名承诺的「全量」语义（v1 读原列 ⇒ 恒 0）。v1→v2 的 0 → 13 万不是暴涨，是原列墓碑被揭开。窗口口径见 winActivitiesWithTokens。',
 };
 
+/**
+ * **非幂等键**（population 是全表、不受 `--as-of` 约束 ⇒ 线上库一直在长，同一窗口连跑两次也会变）。
+ *
+ * 【为什么写进输出结构，而不只写在 docstring 里（运行时工程师 2026-12-10 建议）】
+ * 比对工具按统一规则遍历键时不会读 docstring，会把 `all*` 当成基线，于是每次都飘。
+ * 「不幂等」必须是**数据自带的属性**，读的人不需要记得任何注释。
+ * ⇒ 这些键不进 `comparison.changes`（那会伪造回归），单独落 `comparison.nonReproducible`。
+ */
+const NON_IDEMPOTENT_KEYS = [
+  'ledger.allDecisionsPick',
+  'ledger.allMailboxItems',
+  'ledger.allActivities',
+  'ledger.allActivitiesWithTokens',
+  'facts.total',
+  'facts.byPredicateFamily',
+];
+
 // ── 汇总（确定性键序）──────────────────────────────────────────────────────
 const report = {
   schema: 'markus.baseline.v1',
   baselineVersion: BASELINE_VERSION,
   metricSemantics: METRIC_SEMANTICS,
+  nonIdempotentKeys: NON_IDEMPOTENT_KEYS,
   window: { days, startIso, asOfIso },
   // 注意：dbSizeBytes 不进正文——线上库每一秒都在变大，会让「同一闭合窗口连跑两次」不相等。
   // 体积作为易变附注打到 stderr。
@@ -375,11 +393,16 @@ if (comparePath && comparePath !== true) {
   const b = flatten(report);
   const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
   const changes = [];
+  const nonReproducible = [];
   for (const k of keys) {
     if (k.startsWith('window.')) continue; // 窗口端点天然随 as-of 漂移
     if (k.startsWith('metricSemantics.')) continue; // 语义表随版本走，不是数据
+    if (k === 'nonIdempotentKeys') continue;
     if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) {
-      changes.push({ key: k, before: a[k] ?? null, after: b[k] ?? null });
+      const row = { key: k, before: a[k] ?? null, after: b[k] ?? null };
+      // 非幂等键的差异不是回归（population 是全表、线上库一直在长），单独一栏。
+      if (NON_IDEMPOTENT_KEYS.includes(k)) nonReproducible.push(row);
+      else changes.push(row);
     }
   }
   // 口径版本不一致 ⇒ 差异里混着「换了尺子」和「数据真变了」，必须显式警告，
@@ -400,6 +423,8 @@ if (comparePath && comparePath !== true) {
     versionMismatch,
     changedCount: changes.length,
     changes,
+    // 非幂等键的差异单独一栏：它们是「全表 population 在长」，不是回归。
+    nonReproducible,
   };
 }
 
