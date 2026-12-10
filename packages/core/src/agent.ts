@@ -6065,9 +6065,29 @@ export class Agent {
         case 'workflow_action':
           actLabel = 'Workflow Action';
           break;
-        default:
+        // 永久 Loop 回合（forever-loop M2）：agent 自己在决策，**不是**人类对话。
+        //
+        // 2026-12-10 之前这里没有 case，于是它落进下面的 `default` ⇒ 标签
+        // `'Human Chat'`，而 type 走 SCENARIO_ACTIVITY_TYPE 正确记为 `'internal'`。
+        // 结果：真实库里 `internal` + `Human Chat` 1978 条（7 天窗口 404 条），
+        // 而同期真正的人类对话只有 21 条 —— 同一件事被两个表说成两种东西（T2）。
+        case 'loop':
+          actLabel = peerName ? `Loop turn with ${peerName}` : 'Loop Turn';
+          break;
+        // 人类/群聊/同伴提问/任务执行回合：标签依赖对方名字（数据），所以留在这里。
+        case 'chat':
+        case 'group_chat':
+        case 'peer_query':
+        case 'task_execution':
           actLabel = peerName ? `Chat with ${peerName}` : 'Human Chat';
           break;
+        default: {
+          // 穷举闭合：给 AgentScenario 加一个成员却没有在上表表态 ⇒ **编译期报错**。
+          // 与 SCENARIO_ACTIVITY_TYPE 同一条纪律。`type` 早就穷举了，`label` 之前靠
+          // `default` 兜底，于是新场景静默继承了旧语义——这就是上面那条事故的形状。
+          const unhandled: never = scenario;
+          actLabel = unhandled;
+        }
       }
       // taskId 来自**回合作用域**（taskAsyncContext），不是 agent 实例字段：
       // 同一 agent 的并发回合各自读到自己的 taskId，不会互相污染；
