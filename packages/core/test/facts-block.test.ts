@@ -270,14 +270,16 @@ describe('[CLAIMS:] directory', () => {
     expect(fresh).not.toContain('⚠stale');
   });
 
-  it('footer prints no number and never points at claim_get (the dropped rows print no id)', () => {
+  it('footer prints no number and names claim_get (card F10 wording), never a count', () => {
     const rows: ClaimsRow[] = [];
     for (let i = 0; i < 40; i += 1) rows.push(row('agent.capability_claim', { id: id(i) }));
     const out = renderClaimsDirectory(rows, { now: NOW });
-    const footer = out.split('\n').filter(l => l.includes('more')).join('\n');
-    expect(footer).not.toBe('');
+    const footer = out.split('\n').filter(l => l.includes('claim_get')).join('\n');
+    expect(footer, 'a truncated directory must end with a footer').not.toBe('');
+    // No digits: the window remainder has no computable count, so a digit is fabricated.
     expect(footer).not.toMatch(/[0-9]/);
-    expect(footer).not.toContain('claim_get');
+    // The card pins the wording; dropping the channel name is a regression, not a style choice.
+    expect(footer).toContain('claim_get');
   });
 
   it('stays within the directory character cap and row cap', () => {

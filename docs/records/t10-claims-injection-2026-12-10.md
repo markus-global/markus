@@ -137,22 +137,33 @@ L3（Owner Gate-2 真机可读性）。本卡只交 L1。
 ## 5. 页脚口径的冲突消解（写给人看的一句）
 
 卡面 C2-c（16:50 终稿）要求**目录页脚无数字、且不含 `claim_get`**；同一卡面的 F10 又写「目录页脚 = 更多 · claim_get」。
-两条互斥，**取 C2-c 终稿**，理由是行为性的：`claim_get` 只接受完整 id，而被窗口切掉的行**没有打印任何 id**
-⇒ 指向它的那一句对「它自己说的那批行」是死链（这正是我 16:48 提的问题，研发负责人 16:50 采纳并给了可测腿
-`not.toContain('claim_get')`）。F10 的统一措辞只落在 `[FACTS:]`（单 subject，被切的行可再用 `fact_query` 重读）。
+**终稿 = F10（研发负责人 17:14 裁定，也写进了卡面）**：两个块的页脚**措辞统一**为 `claim_get` —— 目录
+是 `… 更多 · claim_get`（无数字），`[FACTS:]` 是 `+N more (pull by id · claim_get)`。
+
+为什么与 16:48 那条相反（该推理被推翻，留档防翻案）：`claim_get` 只接受完整 id，而被窗口切掉的行没有
+打印任何 id ⇒ 标题里「对它自己说的那批行是死链」**仍然成立**。但结论必须是「登记为已知限制」，而不是
+「换一个不提拉取通道的措辞」：同一个读取通道在两处用两套叫法，模型得学两次；而「窗口外不可达」这条缺口
+在 F10 里被显式登记为 known-limit ②。⇒ 因此 `not.toContain('claim_get')` 这条断言**已作废、不得再写回**。
 
 另一处：C2-c 的目录页脚文案自带「limit ≤ 1000」，与同节的 `not.toMatch(/[0-9]/)` 直接冲突（数字禁令的意图是
 「禁编造条数」，不是「禁任何数字」）。处理：把 1000 从**渲染文案**里拿掉，只留在本文件的 known-limit。
-渲染出的页脚因此同时满足「有页脚 / 无数字 / 无死链」三条腿。
+渲染出的页脚因此同时满足「有页脚 / 无数字 / **点名 `claim_get`**（F10 终稿）」三条腿。
 
 ## 6. 已知限制（逐条，不静默）
 
-1. **`scripts/architecture-guard.mjs` 的模型面白名单不变量仍是「六键 ∪ `{active_only}`」**。删掉 `active_only`
-   后守卫与实现打架；该文件属 `scripts/`（数据与治理侧），本卡未改。**需一行改成恰好六键**，T14 收口前必做。
-2. **L2 / L3 未跑**（见 §3 末）。L2 的溢出夹具必须用 `agent.conclusion`（index 可见族）造 21 条，
-   再用 21 条 task 主体行做「一条都不进目录」的反向断言 —— 拿 task 造溢出会恒真假绿。
+1. **模型面白名单的锁在 core 自己的测试里，且本卡已清空**。`scripts/architecture-guard.mjs` **没有**
+   「六键 ∪ `{active_only}`」这条不变量（`git grep -n 'active_only' fbf94934 -- scripts/` = 0 命中）——上一版
+   把归属写成它，是归因错误。真正的锁是 `packages/core/test/fact-query-read-surface.test.ts` 的
+   `PENDING_REMOVAL_IN_T10`：本卡已把它清空为 `[]`，并把标题「9 点」改正为实测的 **13 点**。
+   反向保留：该文件现已断言「extras 必须为空」，任何重新加回宽化键的动作会直接红。
+2. **L2 已跑（进程级 + 真 SQLite）**：`scripts/l2-claims-directory-2026-12-10.mjs`，夹具 = `agent.conclusion`
+   （index 可见族）21 条造溢出 + 21 条 task 主体行做「一条都不进目录」的反向断言 + 2 条 `requirement` draft
+   证明 states 过滤（拿 task 造溢出会恒真假绿）。端点：`buildClaimsDirectoryQueries` → 真 `SqliteFactService`
+   → `renderClaimsDirectory`。读数见 §7。
 3. **`queryActive` 消费点从 9 → 13**（packages 10 + scripts 3）。本卡新增 4 处：`fact-tools.ts` 的 `claim_get`
-   两次查询、`agent-manager.ts` 的目录 T1/T2。T9b 的冻结集合断言已同步更新，**数字变了不是漂移**。
+   两次查询、`facts/claims-directory.ts` 的目录 T1/T2（本轮把查询形状从 `agent-manager` 的 provider 闭包抽成
+   这个纯函数，所以 ⑤ 的期望集是 `agent-manager: 1` + `claims-directory: 2`，总数不变）。T9b 的冻结集合断言
+   已同步，**数字变了不是漂移**。
 4. **`viewer.teamIds` 取 `agent.config.teamId`**（单值）。多团队 agent / 跨团队可见性今天没有数据支撑，
    本卡不发明第二套归属解析。
 5. **`claim_get` 的 history 用「同 subject+predicate 的全状态行」表达取代链**。今天 facts 的写法保证一条链上
@@ -164,4 +175,37 @@ L3（Owner Gate-2 真机可读性）。本卡只交 L1。
 8. **迁移回填行在目录里可能既不 stale 也不标未核验**：迁移把已登记谓词一律回填 `state='active'`，不看有无裁决
    ⇒ `requiresSecondVerification=false` 的三族（`agent.focus/procedure/conclusion`）回填行按设计无需裁决，不标是对的；
    需第二核验的族回填行走族门控会标 `⚠未核验`，这一半是闭合的。
+9. **`[CLAIMS:]` 的 T1 层（本回合 subject 的 index 行）在当前族策略下不可达**（L2 实测，不是推测）：
+   `task` 族 `injection='prereq'` ⇒ task 主体没有任何 index 行；而 DB 触发器拒绝 `draft → active`
+   （L2 尝试 SQL 提升时实测 `illegal facts.state transition (draft -> active -> superseded|expired)`），
+   所以连夹具也造不出「task 主体 + index + active」。⇒ 生产上 T1 恒返回 0 行，目录实际由 T2 单层服务。
+   **保留 T1 而不删**：卡面 C2 明确要求该层，且它是「某族若改回 index 立刻生效」的唯一入口；删掉就是拿今天的
+   策略表去砍明天的能力。**不静默**：L2 有专门一条断言 `T1 不可达已核实：task 主体没有任何 index 行`，
+   将来族策略改了、这条断言会红，提醒把 T1 接进验收。
+10. **写团队可见行时不传 `scopeId` ⇒ `scope_id=''` ⇒ 谁都看不见**（L2 实测）：`task` 族 `visibility='team'`，
+    `insert` 对非 agent 主体默认 `scope_kind='team', scope_id=''`；而可见性过滤按 `viewer.teamIds` 匹配 `scope_id`，
+    空串匹配不上任何团队 ⇒ 行落库成功但**没有任何读者**。L2 首次 seed 时 `prereq` 查询返回 0 行、补
+    `scopeKind/scopeId` 后返回 2 行，即此。归属 = **写入侧默认值**（T9/T9b 域，数据与治理），本卡不改写入语义；
+    消费侧无法补救（行已经写进库了）。登记理由：这是「写入成功 + 永不可见」的静默失败形状，比报错更难发现。
+
+## 7. L2 读数（2026-12-10 17:29，交付树；命令 = `node scripts/l2-claims-directory-2026-12-10.mjs`）
+
+进程级 + 真 SQLite（scratch 库），跑的是产品代码本身（`queryClaimsDirectory` → 真 `SqliteFactService` → 渲染器）：
+
+| 项 | 读数 |
+|---|---|
+| 夹具 | 46 行：`index/active=21`、`index/draft=2`、`prereq/draft=23`；draft 合计 25 |
+| 目录窗口 | 21 条 index/active ⇒ 取 20 行 + `truncated=true` |
+| 目录渲染 | **1186 字符 / 12 行**（上限 1200），footer = `… 更多 · claim_get`（无数字） |
+| 每行行首 | 全部匹配 `^· fact_[0-9a-f]{24} `（29 字符完整 id） |
+| 反向断言 | 21 条 task 主体行**一条都没进目录**（injections 过滤）；2 条 index/draft 的 `team.*` 行**被 states 过滤** |
+| 可达性 | 被窗口切掉的 1 行，在 `limit 1000` 的全量 index/active 查询里**取得到** |
+| excludeSubject | 端口层：不带 = 21 行 / 带 `{agent, viewer}` = **0 行**（走 WHERE，不是先取后丢） |
+| `[FACTS:]` | 本回合主体 2 行（prereq+draft）→ 2 行 fact、均带完整 id、均带 `⚠未核验`；未截断不出页脚，`truncated:true` 必出页脚 |
+| viewer | 陌生 agent 读 private 结论 = **0 行**；**不传 viewer = 21 行**（⇒ viewer 必须运行时注入，不能做成模型面可选键） |
+
+**L2 自己出过三次假红，全部是夹具违背写入侧契约，产品代码一行未改**（留档，防下一个人重踩）：
+① 21 条 `agent.conclusion` 用 `asserted_by≠subject_id` 造 ⇒ `owner-only` 拒收（该族 assertor=owner-agent）；
+② 同一 subject + 谓词只能一条 live 行（`must_supersede`）⇒「21 条 task 主体行」必须是 **21 个不同主体**；
+③ 不传 `scopeId` 的团队行不可见（见 known-limit ⑩）。
 

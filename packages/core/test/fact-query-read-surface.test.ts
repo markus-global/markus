@@ -4,10 +4,10 @@
  * ④ 模型面 `fact_query` 的入参键集合被冻结：只允许「标识 + 收窄 + 分页」六键
  *    （subject_kind / subject_id / predicate / predicate_prefix / fact_id / limit）。
  *    宽化轴 `states / viewer / orderBy / includeExpired / injections` 一律不得出现；
- *    `active_only` 是 T10 的既定删除项（必须与 `claim_get(id)` 同一提交），
- *    本卡只允许它存在，**不允许再出现第二项**。
+ *    `active_only` 已由 T10 删除（与 `claim_get(id)` 同一提交落地）：模型面**恰好六键**，
+ *    任何宽化轴、任何第二项都不允许出现。
  *
- * ⑤ `queryActive(` 的消费点是一个**冻结集合**（9 点 = packages 6 + scripts 3）。
+ * ⑤ `queryActive(` 的消费点是一个**冻结集合**（20 点 = packages 10 + scripts 10）。
  *    为什么用 AST 而不是 `git grep`：`scripts/architecture-guard.mjs` 的 check fixture
  *    里就有 `queryActive({...})` 的**字符串**，grep 会把它算成调用点（假红）；
  *    AST 只认 CallExpression，声明（interface 方法签名）与实现（方法声明）
@@ -52,8 +52,8 @@ function walk(node: ts.Node, cb: (n: ts.Node) => void): void {
 
 describe('④ 模型面 fact_query：键集合冻结（白名单六键 + 唯一待删项）', () => {
   const FINAL_WHITELIST = ['fact_id', 'limit', 'predicate', 'predicate_prefix', 'subject_id', 'subject_kind'];
-  /** T10 的既定删除项：与 `claim_get(id)` 同一提交落地后，这里会变成空数组。 */
-  const PENDING_REMOVAL_IN_T10 = ['active_only'];
+  /** T10 已落地：删除项清空（模型面恰好六键），任何 extras 都是回归。 */
+  const PENDING_REMOVAL_IN_T10: string[] = [];
   const FORBIDDEN_WIDENING_AXES = ['states', 'viewer', 'orderBy', 'includeExpired', 'injections'];
 
   function factQueryPropertyKeys(): string[] {
@@ -95,17 +95,22 @@ describe('④ 模型面 fact_query：键集合冻结（白名单六键 + 唯一�
   });
 });
 
-describe('⑤ queryActive 消费点 = 冻结集合（13 点：packages 10 + scripts 3）', () => {
+describe('⑤ queryActive 消费点 = 冻结集合（20 点：packages 10 + scripts 10）', () => {
   /** 写死期望集合，不按「跑出来是多少就期望多少」的方式同义反复。 */
   const EXPECTED: Record<string, number> = {
-    // 任务块 1 + 目录 T1/T2 两次查询（claim_get 之外新增的两个消费点）
-    'packages/core/src/agent-manager.ts': 3,
+    // 任务块 1（目录的 T1/T2 已抽到 claims-directory.ts，不再在这里）
+    'packages/core/src/agent-manager.ts': 1,
+    // 目录 T1 + T2
+    'packages/core/src/facts/claims-directory.ts': 2,
     // fact_query 1 + claim_get 2（按 id 取行 + 同 subject/predicate 的取代链）
     'packages/core/src/tools/fact-tools.ts': 3,
     'packages/org-manager/src/api-server.ts': 1,
     'packages/org-manager/src/routes/tasks.ts': 1,
     'packages/org-manager/src/task-service.ts': 2,
     'scripts/migrate-claims-2026-12-10.mjs': 3,
+    // L2 验收 harness：可造性腿 / 可见性腿必须直接读端口（测试/harness 也算读者，
+    // 新增一个端口读者就得过一次数字复核 —— 这条严格性是有意保留的）
+    'scripts/l2-claims-directory-2026-12-10.mjs': 7,
   };
   /** 声明本体与实现本体：AST 下天然不是调用，这两条是**反向**断言（防止有人把它们改成调用形式）。 */
   const NOT_CALL_SITES = ['packages/core/src/facts/fact-service.ts', 'packages/org-manager/src/fact-service.ts'];
@@ -160,13 +165,13 @@ describe('⑤ queryActive 消费点 = 冻结集合（13 点：packages 10 + scri
     expect(actual()).toEqual(EXPECTED);
   });
 
-  it('9 点 = packages 6 + scripts 3（分类不变量，防止整套调用点搬去 scripts 而总数不变）', () => {
+  it('20 点 = packages 10 + scripts 10（分类不变量，防止整套调用点搬去 scripts 而总数不变）', () => {
     const counts = actual();
     const inPackages = Object.entries(counts).filter(([f]) => f.startsWith('packages/')).reduce((s, [, n]) => s + n, 0);
     const inScripts = Object.entries(counts).filter(([f]) => f.startsWith('scripts/')).reduce((s, [, n]) => s + n, 0);
-    // T10 抬两处：fact-tools.ts 1→3（claim_get 两次查询）、agent-manager.ts 1→3
-    // （任务块 + 目录 T1/T2），其余冻结值未动。
-    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 10, inScripts: 3, total: 13 });
+    // T10 抬四处：fact-tools.ts 1→3（claim_get 两次查询）、claims-directory.ts 0→2
+    // （目录 T1/T2 抽成纯函数，agent-manager 3→1）、L2 harness 0→7（验收脚本直接调端口）。
+    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 10, inScripts: 10, total: 20 });
   });
 
   it('port 声明与唯一实现本体不在调用点集合里（AST 语义：声明/实现 ≠ 调用）', () => {

@@ -52,8 +52,11 @@ export const FACTS_VALUE_PREVIEW = 200;
  * overflowing it. Worst measured form: `"\n+999 more (pull by id · claim_get)"` = 35 chars.
  */
 export const FACTS_FOOTER_RESERVED_CHARS = 36;
-/** Same idea for the directory footer (`… more not shown …`), measured 105 chars. */
-export const CLAIMS_FOOTER_RESERVED_CHARS = 112;
+/**
+ * Same idea for the directory footer. Card F10 pins the wording to `… 更多 · claim_get`
+ * (no digits); measured 17 chars, +7 margin.
+ */
+export const CLAIMS_FOOTER_RESERVED_CHARS = 24;
 
 /** Remaining-TTL ratio under which a row is marked stale (25 %). */
 export const STALE_REMAINING_RATIO = 0.25;
@@ -314,9 +317,11 @@ export interface ClaimsDirectoryOptions {
  * re-sort. Re-ranking across layers is how a `LIMIT` above silently discards the rows the
  * ranking would have chosen.
  *
- * The footer prints no number and does not point at `claim_get`: the rows the window dropped
- * printed no id, and `claim_get` only takes ids — a pointer there would be a dead link for
- * exactly the rows the footer is about. It also never claims completeness.
+ * The footer prints no number and names the retrieval channel, `claim_get` — the card's final
+ * wording (`… 更多 · claim_get`) is the same in both blocks, so the two speak one vocabulary.
+ * It does NOT claim the dropped rows are recoverable: `claim_get` takes an id and a row the
+ * window cut printed no id. That gap is registered known limit ② — the footer must never
+ * imply completeness (「只有这些」 is forbidden).
  */
 export function renderClaimsDirectory(
   rows: readonly ClaimsRow[],
@@ -344,11 +349,11 @@ export function renderClaimsDirectory(
     kept = 1;
   }
   if (rows.length - kept > 0 || opts.truncated === true) {
-    // No digits in this footer: (a) the window's remainder has no computable count, and
-    // (b) a literal `limit ≤ 1000` would itself contain digits, which the acceptance leg
-    // `not.toMatch(/[0-9]/)` rejects — the digit ban is about fabricated COUNTS. The
-    // 1000-row port ceiling is documented as a known limit in the delivery doc instead.
-    lines.push('… more not shown (fact_query without a subject lists viewer-visible active unexpired rows)');
+    // Card F10 wording, no digits: the window's remainder has no computable count, and any
+    // digit here would be a fabricated number (acceptance leg: `not.toMatch(/[0-9]/)`).
+    // `claim_get` names the channel only — the cut rows printed no id, so the footer does not
+    // promise they are reachable (known limit ② in the delivery doc).
+    lines.push('… 更多 · claim_get');
   }
   return lines.join('\n');
 }

@@ -77,6 +77,7 @@ import { createMemoryTools } from './tools/memory.js';
 import { createMailboxTools, type MailboxToolContext } from './tools/mailbox-tools.js';
 import { createFactTools } from './tools/fact-tools.js';
 import { CLAIMS_DIR_MAX_ROWS, toClaimsRow, toFactView, type FactsPromptContext } from './facts/facts-block.js';
+import { queryClaimsDirectory } from './facts/claims-directory.js';
 import type { FactService } from './facts/fact-service.js';
 // C8-D: action-tool reachability — the whitelist is asserted against the live
 // face at assembly (below), so an "always reachable" tool can never be missing
@@ -3995,43 +3996,18 @@ export class AgentManager {
     });
 
     // ─── `[CLAIMS:]`：每回合目录（T10 item 1） ─────────────────────────────
-    // 选序两层：T1 = 本回合 subject 的 index 行在前，T2 = viewer 可见的其余 index 行按 SQL 序
-    // 在后；**跨层不重排**（重排一次 = LIMIT 处丢掉「本来会被选中的行」）。
-    // 窗口故意比块宽（× 4），否则 T1 会把 T2 挤空。
+    // 查询形状（T1/T2 两层、states/injections/orderBy/excludeSubject/viewer）在
+    // `facts/claims-directory.ts` 的**唯一**函数里。provider 只回答「本回合是谁 / 读者是
+    // 谁」——以前形状写在这个闭包里，验收只能复制一份形状来断言（测试跟着实现走）。
     agent.getContextEngine().setClaimsProvider(() => {
       const taskId = agent.getCurrentTaskId() ?? firstTaskIdIn(agent.getLastUserMessageText());
-      const window = CLAIMS_DIR_MAX_ROWS * 4;
-      const first = taskId
-        ? facts.queryActive({
-            subjectKind: 'task',
-            subjectId: taskId,
-            states: ['active'],
-            injections: ['index'],
-            orderBy: 'created_at_asc',
-            limit: window,
-            viewer: viewer(),
-          })
-        : [];
-      const rest = facts.queryActive({
-        states: ['active'],
-        injections: ['index'],
-        orderBy: 'created_at_asc',
-        limit: window,
-        excludeSubject: taskId ? { kind: 'task', id: taskId } : undefined,
+      const { rows, truncated } = queryClaimsDirectory(facts, {
+        taskId,
         viewer: viewer(),
+        window: CLAIMS_DIR_MAX_ROWS * 4,
+        maxRows: CLAIMS_DIR_MAX_ROWS,
       });
-      const seen = new Set<string>();
-      const merged = [...first, ...rest].filter(r => {
-        if (seen.has(r.id)) return false;
-        seen.add(r.id);
-        return true;
-      });
-      const rows = merged.slice(0, CLAIMS_DIR_MAX_ROWS);
-      return {
-        rows: rows.map(toClaimsRow),
-        truncated: merged.length > rows.length,
-        now: Date.now(),
-      };
+      return { rows: rows.map(toClaimsRow), truncated, now: Date.now() };
     });
   }
 
