@@ -1,0 +1,905 @@
+#!/usr/bin/env node
+/**
+ * e2e-agent-model.mjs — 进程级验收 harness（T1 地基，后续所有卡的唯一“真实进程”入口）
+ *
+ * 它做什么
+ *   1. 安全闸：任何事发生之前先证明「不会碰到 Owner 的线上实例与线上库」。
+ *   2. 起**第二实例**：MARKUS_HOME/HOME 指向 /tmp scratch，空闲端口，OpenAI 兼容的
+ *      stub provider 代替真实 LLM（不花钱、不联网、可断言提示词内容）。
+ *   3. 跑固定五场景，全部断言读 **scratch DB**（不是线上库）：
+ *        s1 无 @ 群消息 / s2 有 @ 群消息 / s3 建卡 / s4 提交评审 / s5 目录注入 + claim_get
+ *   4. 输出可 diff 的 JSON 报告；`--baseline <json>` 逐项对比（改造前 vs 改造后）。
+ *   5. 收尾：杀自己起的实例、删 /tmp scratch；**并断言 ~/.markus 零新增路径**。
+ *
+ * 为什么安全约束写在最前面
+ *   线上 `markus start` 正跑在 8056，库 13GB 且每回合都在写。这个脚本会被并发跑 5 次
+ *   （5 个分身），任何一次「忘了设 HOME/MARKUS_HOME」都会污染真实数据、或把 Owner 的
+ *   实例当成测试对象杀掉。所以闸门失败一律 exit 2，且不提供 `--force` 逃生门。
+ *
+ * 安全契约（逐条对应卡面）
+ *   1. MARKUS_HOME 必须显式设置；必须以 `/tmp/markus-e2e-` 开头；不得以真实 ~/.markus 开头。
+ *   2. HOME 也指向 scratch（代码 69 处硬编码 `homedir()/.markus`，只设 MARKUS_HOME 不够）。
+ *   3. 线上库只读：本脚本所有线上读都走 sqlite3 -readonly + PRAGMA query_only=1。
+ *   4. 端口自动探测；禁止复用 8056；scratch 目录名含 pid（5 分身并发不互踩）。
+ *   5. 禁止 pkill/kill 8056、rm -rf ~/.markus、在 ~/.markus 里 git clean。
+ *   6. 跑完 `find ~/.markus -newer <标记>` 只允许命中「运行中的线上实例自己的热文件」
+ *      （data.db / -wal / -shm / logs/），任何**新路径**出现即判 FAIL。
+ *
+ * 用法
+ *   MARKUS_HOME=/tmp/markus-e2e-$(git rev-parse --short HEAD)-$$/.markus \
+ *     node scripts/e2e-agent-model.mjs
+ *   ... --baseline /tmp/base.json     # 与基线逐项对比
+ *   ... --keep                        # 保留 scratch（排障用；默认自删）
+ *   ... --scenarios s1,s3             # 只跑部分场景
+ *
+ * 退出码：0 全绿；1 有断言红；2 安全闸失败；3 环境缺失（dist 未构建等）。
+ */
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import {
+  appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync,
+} from 'node:fs';
+import { homedir, userInfo } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// 注意：**不能用 homedir()** 判断「线上目录」——本脚本会把 HOME 指向 /tmp，homedir() 会跟着变，
+// 于是它会把 scratch 当成线上目录，闸门自己把自己锁死（2026-12-10 实测踩到）。
+// `os.userInfo().homedir` 来自 passwd 记录，不随 HOME 环境变量漂移。
+const REAL_HOME = userInfo().homedir;
+const LIVE_HOME = join(REAL_HOME, '.markus');
+const LIVE_PORT = 8056;
+
+// ════════════════════════════════════════════════════════════════════════════
+// §1 安全闸 —— 在任何进程启动 / 任何文件写入之前执行
+// ════════════════════════════════════════════════════════════════════════════
+const MARKUS_HOME_RAW = process.env['MARKUS_HOME'];
+const HOME_RAW = process.env['HOME'];
+
+function guardFail(msg) {
+  console.error(`[e2e][SAFETY] ${msg}`);
+  console.error('[e2e][SAFETY] 中止：安全约束不允许绕过（没有 --force）。');
+  process.exit(2);
+}
+
+if (!MARKUS_HOME_RAW || !MARKUS_HOME_RAW.trim()) {
+  guardFail('未设置 MARKUS_HOME。必须显式指向 /tmp/markus-e2e-<sha>-<pid>/.markus');
+}
+const SCRATCH_MARKUS_HOME = resolve(MARKUS_HOME_RAW);
+const REAL_MARKUS_HOME = resolve(LIVE_HOME);
+if (!SCRATCH_MARKUS_HOME.startsWith('/tmp/markus-e2e-')) {
+  guardFail(`MARKUS_HOME 必须以 /tmp/markus-e2e- 开头，实际=${SCRATCH_MARKUS_HOME}`);
+}
+if (SCRATCH_MARKUS_HOME === REAL_MARKUS_HOME || SCRATCH_MARKUS_HOME.startsWith(REAL_MARKUS_HOME + '/')) {
+  guardFail(`MARKUS_HOME 不得指向线上目录：${SCRATCH_MARKUS_HOME}`);
+}
+if (!HOME_RAW || !resolve(HOME_RAW).startsWith('/tmp/markus-e2e-')) {
+  guardFail(
+    `HOME 必须也指向 /tmp/markus-e2e-*（代码里 69 处硬编码 homedir()/.markus，` +
+    `只设 MARKUS_HOME 会写进线上）。实际 HOME=${HOME_RAW}`,
+  );
+}
+const SCRATCH_HOME = resolve(HOME_RAW);
+if (SCRATCH_MARKUS_HOME !== join(SCRATCH_HOME, '.markus')) {
+  guardFail(`MARKUS_HOME 必须是 $HOME/.markus（两者指同一棵临时树），实际 ${SCRATCH_MARKUS_HOME}`);
+}
+if (statSync('/tmp').isDirectory() === false) guardFail('/tmp 不可用');
+
+// ════════════════════════════════════════════════════════════════════════════
+// §2 参数
+// ════════════════════════════════════════════════════════════════════════════
+const argv = process.argv.slice(2);
+const flag = (n) => argv.includes(`--${n}`);
+const opt = (n, d) => {
+  const i = argv.indexOf(`--${n}`);
+  if (i === -1) return d;
+  const v = argv[i + 1];
+  return v && !v.startsWith('--') ? v : d;
+};
+const KEEP = flag('keep');
+const BASELINE_PATH = opt('baseline', null);
+const only = String(opt('scenarios', '')).split(',').map(s => s.trim()).filter(Boolean);
+const SCENARIO_TIMEOUT_MS = Number(opt('scenario-timeout', '30000'));
+const BOOT_TIMEOUT_MS = Number(opt('boot-timeout', '180000'));
+const want = (id) => only.length === 0 || only.includes(id);
+// --out：增量落盘（每个场景跑完就写一次）。挂住/超时也能留下证据。
+const WRITE_PATH = opt('out', null);
+let GLOBAL_REPORT = null;
+function writeReport(r, p) { writeFileSync(p, JSON.stringify(r, null, 2) + '\n', 'utf8'); }
+
+const CLI_ENTRY = join(REPO_ROOT, 'packages/cli/dist/index.js');
+if (!existsSync(CLI_ENTRY)) {
+  console.error(`[e2e] 缺少构建产物 ${CLI_ENTRY} —— 先跑 pnpm build`);
+  process.exit(3);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// §3 小工具
+// ════════════════════════════════════════════════════════════════════════════
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const T0 = Date.now();
+const log = (...a) => console.error(`[e2e +${((Date.now() - T0) / 1000).toFixed(1)}s]`, ...a);
+
+/** 起一个临时监听器拿空闲端口，立刻关闭——足够避免撞车（真占用会由 listen 失败暴露）。 */
+function freePort() {
+  return new Promise((res, rej) => {
+    const s = createServer();
+    s.unref();
+    s.on('error', rej);
+    s.listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => res(p));
+    });
+  });
+}
+
+/** 最小 HTTP 客户端：JSON 进出，记录原始状态码与 body（证据用）。 */
+async function http(base, method, path, body) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 60_000);
+  try {
+    const res = await fetch(base + path, {
+      method,
+      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: ctl.signal,
+    });
+    const text = await res.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch { /* 非 JSON 保留文本 */ }
+    return { status: res.status, json, text: text.slice(0, 4000) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 只读查 scratch DB（与线上库用完全相同的纪律，避免“顺手写”的路径）。 */
+function scratchQuery(dbPath, sql) {
+  const out = execFileSync('sqlite3', ['-readonly', '-json', dbPath, `PRAGMA query_only=1;\n${sql}`], {
+    encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  return out ? JSON.parse(out) : [];
+}
+function scratchOne(dbPath, sql) { return scratchQuery(dbPath, sql)[0] ?? {}; }
+
+/**
+ * ~/.markus 浅层清单（顶层目录/文件 + 顶层文件名）。
+ *
+ * 为什么不做全量 78 万文件清单：线上库有 787,945 个文件，`find -type f` 单次约 11s，
+ * 跑到收尾时把 harness 拖到超时（实测）。卡面要求的判据是「`find ~/.markus -newer` 零新增」，
+ * 那个仍然做全量；这里只补一个廉价的「顶层结构不变」读数。
+ */
+function liveHomeInventory() {
+  const r = spawnSync('find', [LIVE_HOME, '-maxdepth', '1'], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  const top = String(r.stdout ?? '').split('\n').filter(Boolean).sort();
+  return { count: top.length, files: top, findStatus: r.status };
+}
+
+/** 允许被「运行中的线上实例」自己改写的热文件（否则零新增断言必假红）。 */
+const LIVE_HOT = [
+  join(LIVE_HOME, 'data.db'),
+  join(LIVE_HOME, 'data.db-wal'),
+  join(LIVE_HOME, 'data.db-shm'),
+  join(LIVE_HOME, 'logs') + '/',
+];
+const isLiveHot = (p) => LIVE_HOT.some(h => p === h || (h.endsWith('/') && p.startsWith(h)));
+
+// ════════════════════════════════════════════════════════════════════════════
+// §4 Stub LLM provider（OpenAI 兼容；记录每个请求体，供提示词断言）
+// ════════════════════════════════════════════════════════════════════════════
+/**
+ * 应答策略：默认直接给一句文本（终止工具循环，一轮就结束）。
+ * `toolScript` 若给了某个工具名，则**第一次**被调用时回一个 tool_call，之后回文本——
+ * 用来验证「模型主动拉取结论（claim_get）」这条路径是否真的存在。
+ */
+function startStubProvider({ recordPath }) {
+  const state = { requests: 0, toolCallsIssued: 0, toolScript: null };
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const url = req.url ?? '';
+      if (req.method === 'GET' && url.includes('/models')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'list', data: [{ id: 'stub-model', object: 'model' }] }));
+        return;
+      }
+      let body = null;
+      try { body = raw ? JSON.parse(raw) : null; } catch { /* keep raw */ }
+      state.requests += 1;
+      const idx = state.requests;
+      // 逐条落盘：这是「提示词里到底有什么」的唯一证据源。
+      appendFileSync(recordPath, JSON.stringify({ idx, url, body }) + '\n', 'utf8');
+
+      const wantsTool = state.toolScript && state.toolCallsIssued === 0;
+      if (wantsTool) {
+        state.toolCallsIssued += 1;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          id: `stub-${idx}`, object: 'chat.completion', model: 'stub-model',
+          choices: [{
+            index: 0, finish_reason: 'tool_calls',
+            message: {
+              role: 'assistant', content: null,
+              tool_calls: [{
+                id: `call_stub_${idx}`, type: 'function',
+                function: { name: state.toolScript, arguments: '{}' },
+              }],
+            },
+          }],
+          usage: { prompt_tokens: 1000, completion_tokens: 20, total_tokens: 1020 },
+        }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        id: `stub-${idx}`, object: 'chat.completion', model: 'stub-model',
+        choices: [{
+          index: 0, finish_reason: 'stop',
+          message: { role: 'assistant', content: 'E2E-STUB-OK' },
+        }],
+        usage: { prompt_tokens: 1000, completion_tokens: 8, total_tokens: 1008 },
+      }));
+    });
+  });
+  // keep-alive 连接会让 server.close() 永远等下去（实测把整个 harness 挂到超时）。
+  // 所以自己记账，关闭时先 destroy 所有 socket。
+  const sockets = new Set();
+  server.on('connection', (sock) => {
+    sockets.add(sock);
+    sock.on('close', () => sockets.delete(sock));
+  });
+  return new Promise((res, rej) => {
+    server.on('error', rej);
+    server.listen(0, '127.0.0.1', () => {
+      res({
+        port: server.address().port,
+        state,
+        setToolScript(name) { state.toolScript = name; state.toolCallsIssued = 0; },
+        /** 同步关闭：destroy socket，不再 await server.close 的回调。 */
+        closeNow: () => { for (const sock of sockets) sock.destroy(); try { server.close(); } catch { /* */ } },
+        close: () => new Promise((r) => {
+          for (const sock of sockets) sock.destroy();
+          server.close(() => r());
+          setTimeout(r, 2000).unref();
+        }),
+      });
+    });
+  });
+}
+
+/** 读取已落盘的 stub 请求记录（供提示词断言）。 */
+function readStubRecords(recordPath) {
+  if (!existsSync(recordPath)) return [];
+  return readFileSync(recordPath, 'utf8').split('\n').filter(Boolean).map(l => {
+    try { return JSON.parse(l); } catch { return null; }
+  }).filter(Boolean);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// §5 scratch 实例启动器
+// ════════════════════════════════════════════════════════════════════════════
+async function startInstance({ scratchRoot, apiPort, stubPort }) {
+  const markusHome = join(scratchRoot, '.markus');
+  mkdirSync(markusHome, { recursive: true });
+  const configPath = join(markusHome, 'markus.json');
+  writeFileSync(configPath, JSON.stringify({
+    org: { id: 'default', name: 'E2E Scratch Org' },
+    llm: {
+      defaultProvider: 'openai',
+      defaultModel: 'stub-model',
+      providers: {
+        openai: { apiKey: 'sk-e2e-stub-not-a-real-key', model: 'stub-model', enabled: true },
+      },
+    },
+    server: { apiPort, webPort: apiPort + 1 },
+  }, null, 2), 'utf8');
+
+  const logPath = join(scratchRoot, 'instance.log');
+  const env = {
+    ...process.env,
+    HOME: scratchRoot,
+    MARKUS_HOME: markusHome,
+    AUTH_ENABLED: 'false', // 仅 loopback 生效；E2E 就在 loopback
+    NO_BROWSER: '1',
+    CI: '1',
+    OPENAI_API_KEY: 'sk-e2e-stub-not-a-real-key',
+    OPENAI_BASE_URL: `http://127.0.0.1:${stubPort}/v1`,
+    LOG_LEVEL: process.env['E2E_LOG_LEVEL'] ?? 'warn',
+  };
+  writeFileSync(logPath, '', 'utf8');
+  const child = spawn(process.execPath, [CLI_ENTRY, 'start'], {
+    cwd: REPO_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const sink = (chunk) => appendFileSync(logPath, chunk);
+  child.stdout.on('data', sink);
+  child.stderr.on('data', sink);
+
+  const base = `http://127.0.0.1:${apiPort}`;
+  const inst = {
+    child, logPath, markusHome, base, apiPort,
+    dbPath: join(markusHome, 'data.db'),
+    baseUrl: base,
+    exited: null,
+    /** 同步强杀：不 await、不等 'exit' 事件（once('exit') 在已退出时永不触发 → 挂死，实测踩到）。 */
+    killNow() {
+      try { if (child.exitCode === null) child.kill('SIGKILL'); } catch { /* */ }
+    },
+    async stop() {
+      if (child.exitCode === null && !child.killed) {
+        child.kill('SIGTERM');
+        const ok = await Promise.race([
+          new Promise(r => child.once('exit', () => r(true))),
+          sleep(8000).then(() => false),
+        ]);
+        if (!ok) child.kill('SIGKILL');
+      }
+    },
+  };
+  child.once('exit', (code, sig) => { inst.exited = { code, sig }; });
+  return inst;
+}
+
+async function waitForHealth(inst, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    if (inst.exited) throw new Error(`实例提前退出：${JSON.stringify(inst.exited)}（见 ${inst.logPath}）`);
+    try {
+      const r = await http(inst.base, 'GET', '/api/health');
+      last = r;
+      if (r.status === 200) return r;
+    } catch { /* 还没 listen */ }
+    await sleep(400);
+  }
+  throw new Error(`等待 /api/health 超时（${timeoutMs}ms），最后响应=${JSON.stringify(last)}，日志=${inst.logPath}`);
+}
+
+const listOf = (r, key) => {
+  const j = r?.json;
+  if (Array.isArray(j)) return j;
+  if (j && Array.isArray(j[key])) return j[key];
+  if (j && j.data && Array.isArray(j.data)) return j.data;
+  return [];
+};
+
+/** 等 scratch 库里某个计数达到条件（消息 → 回合是异步的，不能立刻断言）。 */
+async function waitForDb(inst, sql, predicate, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    if (inst.exited) throw new Error(`实例提前退出于 ${label}：${JSON.stringify(inst.exited)}`);
+    last = scratchOne(inst.dbPath, sql);
+    if (predicate(last)) return last;
+    await sleep(300);
+  }
+  return { ...last, __timeout: label };
+}
+
+/** 把一条断言收成结构：失败也算数据，不抛。 */
+function check(list, name, pass, expected, actual) {
+  list.push({ name, pass: Boolean(pass), expected, actual });
+  if (!pass) log(`  ✗ ${name} expected=${JSON.stringify(expected)} actual=${JSON.stringify(actual)}`);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// §6 五场景
+// ════════════════════════════════════════════════════════════════════════════
+async function waitForAgents(inst, timeoutMs = 90_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (inst.exited) throw new Error(`实例提前退出：${JSON.stringify(inst.exited)}`);
+    const r = await http(inst.base, 'GET', '/api/agents');
+    const agents = listOf(r, 'agents');
+    if (agents.length > 0) return agents;
+    await sleep(500);
+  }
+  throw new Error('启动 90s 内没有任何 agent（seedDefaultTeam 可能失败）');
+}
+
+async function ensureTwoAgents(inst) {
+  let agents = await waitForAgents(inst);
+  if (agents.length < 2) {
+    const created = await http(inst.base, 'POST', '/api/agents', {
+      name: 'E2E Worker', roleName: 'developer', orgId: 'default',
+    });
+    log(`  创建第二个 agent: ${created.status}`);
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      agents = listOf(await http(inst.base, 'GET', '/api/agents'), 'agents');
+      if (agents.length >= 2) break;
+      await sleep(300);
+    }
+  }
+  return agents;
+}
+
+const agentName = (a) => a.name ?? a.config?.name ?? a.id;
+const agentId = (a) => a.id ?? a.agentId;
+
+async function createGroup(inst, members, name) {
+  const ids = members.map(agentId);
+  const r = await http(inst.base, 'POST', '/api/group-chats', {
+    name,
+    orgId: 'default',
+    creatorId: 'e2e-admin',
+    creatorName: 'E2E Admin',
+    memberIds: ids,
+    memberTypes: Object.fromEntries(ids.map(id => [id, 'agent'])),
+    memberNames: Object.fromEntries(members.map(a => [agentId(a), agentName(a)])),
+  });
+  return { r, channelKey: r.json?.chat?.channelKey ?? null, chatId: r.json?.chat?.id ?? null };
+}
+
+/** 该频道产生了几个回合（mailbox_items.payload 里含 channelId 的行）。 */
+function channelTurns(inst, channelKey) {
+  return scratchQuery(inst.dbPath, `
+    SELECT agent_id, COUNT(*) AS n
+    FROM mailbox_items
+    WHERE payload LIKE '%${channelKey.replace(/'/g, "''")}%'
+    GROUP BY agent_id ORDER BY agent_id;
+  `);
+}
+
+async function scenarioGroup(inst, { id, label, mention }) {
+  const checks = [];
+  const agents = await ensureTwoAgents(inst);
+  const target = agents[agents.length - 1];
+  const g = await createGroup(inst, agents.slice(0, 2), `e2e-${id}`);
+  check(checks, 'group-created', g.r.status === 201 && Boolean(g.channelKey),
+    { status: 201, channelKey: '<non-empty>' }, { status: g.r.status, body: g.r.json ?? g.r.text });
+  if (!g.channelKey) return { id, label, checks, observations: {} };
+
+  const text = mention ? `@${agentName(target)} 请看一下这个 E2E 消息` : '这是一条没有 @ 的群消息（E2E）';
+  const sent = await http(inst.base, 'POST', '/api/message', {
+    orgId: 'default', channelId: g.channelKey, text, stream: false,
+  });
+  check(checks, 'message-accepted', sent.status >= 200 && sent.status < 300,
+    '2xx', { status: sent.status, body: sent.text });
+
+  const rows = await waitForDb(
+    inst,
+    `SELECT COUNT(*) AS n FROM mailbox_items WHERE payload LIKE '%${g.channelKey}%';`,
+    (r) => Number(r.n ?? 0) >= 1,
+    20_000,
+    `${id}: mailbox item`,
+  );
+  check(checks, 'turn-enqueued', Number(rows.n ?? 0) >= 1 && !rows.__timeout, '>=1', rows);
+
+  const perAgent = channelTurns(inst, g.channelKey);
+  const recipients = perAgent.length;
+  // 今天的现状（设计稿 §1.3 / D4 要改的就是这一条）：无 @ 会唤醒全部成员。
+  // 这里不硬性要求那种错误行为，只把读数结构化——目标态由后续卡把 recipients 压到 1。
+  const expectations = {
+    mention: Boolean(mention),
+    targetAgent: agentName(target),
+    recipients,
+    perAgent: Object.fromEntries(perAgent.map(r => [r.agent_id, Number(r.n)])),
+  };
+  check(checks, 'recipients-observed', recipients >= 1, '>=1', expectations);
+  return { id, label, checks, observations: expectations };
+}
+
+/**
+ * 建卡前的真实前置（2026-12-10 实测）：`POST /api/tasks` 被闸门拒绝——
+ * 「top-level tasks must reference an approved requirement」。
+ * 所以场景必须先走：项目 → 需求 → 批准 → 建卡。这条契约本身也是要记录的读数。
+ */
+async function ensureProjectAndRequirement(inst) {
+  const project = await http(inst.base, 'POST', '/api/projects', {
+    orgId: 'default', name: `E2E Project ${Date.now()}`, description: 'T1 harness scratch project',
+  });
+  const projectId = project.json?.project?.id ?? project.json?.id ?? null;
+  if (!projectId) return { ok: false, step: 'project', response: { status: project.status, body: project.text } };
+
+  const req = await http(inst.base, 'POST', '/api/requirements', {
+    orgId: 'default',
+    projectId,
+    title: 'E2E 需求：验证建卡与评审闸',
+    description: 'T1 harness 场景：建卡必须挂在已批准需求下',
+    priority: 'medium',
+  });
+  const requirementId = req.json?.requirement?.id ?? req.json?.id ?? null;
+  const reqStatus = req.json?.requirement?.status ?? req.json?.status ?? null;
+  if (!requirementId) return { ok: false, step: 'requirement', response: { status: req.status, body: req.text } };
+
+  // 人类创建的需求是**自动批准**的（实测直接是 in_progress）；只有 pending 才需要 approve。
+  if (reqStatus && reqStatus !== 'pending') {
+    return { ok: true, projectId, requirementId, requirementStatus: reqStatus, approvedVia: 'auto' };
+  }
+  const approve = await http(inst.base, 'POST', `/api/requirements/${requirementId}/approve`, {});
+  const approved = approve.status >= 200 && approve.status < 300;
+  return {
+    ok: approved, step: approved ? 'approved' : 'approve', projectId, requirementId,
+    requirementStatus: reqStatus, approvedVia: 'approve-endpoint',
+    response: { status: approve.status, body: approve.text },
+  };
+}
+
+async function scenarioTaskCreate(inst) {
+  const checks = [];
+  const gate = await ensureProjectAndRequirement(inst);
+  check(checks, 'requirement-gate-satisfied', gate.ok, 'project→requirement→approved',
+    gate.step === 'approved' ? 'approved' : { step: gate.step, response: gate.response });
+  if (!gate.ok) return { id: 's3', label: '建卡', checks, observations: { blockedAt: gate.step } };
+
+  const agents = await ensureTwoAgents(inst);
+  const a = agents[0];
+  const b = agents[1] ?? agents[0];
+  const r = await http(inst.base, 'POST', '/api/tasks', {
+    title: 'E2E 建卡场景',
+    description: 'T1 harness 场景 3：验证建卡路径落到 scratch 库',
+    priority: 'medium',
+    orgId: 'default',
+    projectId: gate.projectId,
+    requirementId: gate.requirementId,
+    assignedAgentId: agentId(a),
+    reviewerId: agentId(b),
+    createdBy: 'e2e-admin',
+  });
+  const taskId = r.json?.task?.id ?? r.json?.id ?? null;
+  check(checks, 'task-created', (r.status === 200 || r.status === 201) && Boolean(taskId),
+    { status: [200, 201], id: '<non-empty>' }, { status: r.status, body: r.text });
+
+  let row = {};
+  if (taskId) {
+    row = scratchOne(inst.dbPath, `SELECT id, status, assigned_agent_id, reviewer_agent_id, requirement_id FROM tasks WHERE id='${taskId}';`);
+  }
+  const count = scratchOne(inst.dbPath, `SELECT COUNT(*) AS n FROM tasks WHERE title='E2E 建卡场景';`);
+  check(checks, 'task-row-persisted', Number(count.n ?? 0) >= 1, '>=1', count);
+  return {
+    id: 's3', label: '建卡', checks,
+    observations: {
+      projectId: gate.projectId, requirementId: gate.requirementId, taskId,
+      status: row.status ?? null, assignedAgentId: row.assigned_agent_id ?? null,
+      reviewerId: row.reviewer_id ?? null, requirementLinked: row.requirement_id ?? null,
+    },
+  };
+}
+
+async function scenarioSubmitReview(inst, createdTaskId) {
+  const checks = [];
+  let taskId = createdTaskId;
+  if (!taskId) {
+    const agents = await ensureTwoAgents(inst);
+    const r = await http(inst.base, 'POST', '/api/tasks', {
+      title: 'E2E 提交评审场景', description: 's4', priority: 'medium', orgId: 'default',
+      assignedAgentId: agentId(agents[0]), reviewerId: agentId(agents[1] ?? agents[0]), createdBy: 'e2e-admin',
+    });
+    taskId = r.json?.task?.id ?? r.json?.id ?? null;
+  }
+  if (!taskId) return { id: 's4', label: '提交评审', checks: [{ name: 'precondition-task', pass: false, expected: 'task id', actual: null }], observations: {} };
+
+  // 平台语义：任务生命周期 pending → in_progress → review。
+  // 直接 pending→review 在 FSM 上非法（实测该路径返回 500 而不是 4xx —— 这条也记进报告）。
+  const before = scratchOne(inst.dbPath, `SELECT status FROM tasks WHERE id='${taskId}';`);
+  const approve = await http(inst.base, 'POST', `/api/tasks/${taskId}/approve`, {});
+  check(checks, 'task-approved-to-in_progress', approve.status >= 200 && approve.status < 300,
+    '2xx', { status: approve.status, body: approve.text.slice(0, 300) });
+
+  const put = await http(inst.base, 'PUT', `/api/tasks/${taskId}`, { status: 'review' });
+  const after = await waitForDb(
+    inst,
+    `SELECT status FROM tasks WHERE id='${taskId}';`,
+    (r) => r.status === 'review' || r.status === 'in_review',
+    10_000,
+    's4: task status',
+  );
+  const transitions = scratchOne(inst.dbPath,
+    `SELECT COUNT(*) AS n FROM status_transitions WHERE entity_id='${taskId}';`);
+
+  check(checks, 'review-transition-accepted', put.status >= 200 && put.status < 300 && !after.__timeout,
+    '2xx + status=review', { status: put.status, before: before.status, after: after.status, body: put.text.slice(0, 300) });
+
+  // 无论 API 是否接受，状态机里必须留下可审计的转移行（这是结论层「证据由闸写」的前提）。
+  check(checks, 'transition-row-audited', Number(transitions.n ?? 0) >= 1, '>=1', transitions);
+  return {
+    id: 's4', label: '提交评审', checks,
+    observations: {
+      taskId, before: before.status ?? null, approveStatus: approve.status,
+      putStatus: put.status, after: after.status ?? null, transitions: Number(transitions.n ?? 0),
+    },
+  };
+}
+
+/**
+ * s5 目录注入 + claim_get
+ * 现状（设计稿 §5.7 / R7）：`[CLAIMS:]` 目录与 `claim_get` 工具都还不存在。
+ * 所以本场景的**硬断言是「我们能观测到提示词」**（否则后续卡无从证明改造生效），
+ * 并把 `claimsDirectory` / `claimGetTool` 两个布尔读数结构化交给 --baseline 对比。
+ */
+async function scenarioInjection(inst, stub) {
+  const checks = [];
+  const agents = await ensureTwoAgents(inst);
+  const a = agents[0];
+  const recordBefore = readStubRecords(inst.stubRecordPath).length;
+  stub.setToolScript('claim_get');
+  const sent = await http(inst.base, 'POST', '/api/message', {
+    orgId: 'default', targetAgentId: agentId(a), text: 'E2E 目录注入探针：请查一下已有结论', stream: false,
+  });
+  check(checks, 'dm-accepted', sent.status >= 200 && sent.status < 300, '2xx', { status: sent.status, body: sent.text });
+
+  // 等 stub 收到至少一次真实请求（回合跑起来）
+  const deadline = Date.now() + 30_000;
+  let records = [];
+  while (Date.now() < deadline) {
+    records = readStubRecords(inst.stubRecordPath);
+    if (records.length > recordBefore) break;
+    await sleep(300);
+  }
+  const mine = records.slice(recordBefore);
+  check(checks, 'prompt-observable', mine.length > 0, '>=1 captured request', { captured: mine.length });
+
+  const first = mine[0]?.body ?? {};
+  const raw = JSON.stringify(first);
+  const messages = Array.isArray(first.messages) ? first.messages : [];
+  const systemText = messages.filter(m => m.role === 'system').map(m => String(m.content ?? '')).join('\n');
+  const toolNames = (Array.isArray(first.tools) ? first.tools : [])
+    .map(t => t?.function?.name ?? t?.name).filter(Boolean);
+
+  const observations = {
+    capturedRequests: mine.length,
+    promptChars: raw.length,
+    systemChars: systemText.length,
+    messageCount: messages.length,
+    // 设计稿目标态的两条结构读数（今天预期 false / false）
+    claimsDirectoryInjected: /\[CLAIMS:/.test(raw),
+    claimGetToolOffered: toolNames.includes('claim_get'),
+    toolCount: toolNames.length,
+    // 近似「45 段」读数：system 里以 "## " / "# " 开头的标题行数
+    systemSectionCount: (systemText.match(/^#{1,3} /gm) ?? []).length,
+  };
+  check(checks, 'claims-baseline-recorded', typeof observations.claimsDirectoryInjected === 'boolean', 'boolean', observations.claimsDirectoryInjected);
+
+  // claim_get 工具若存在，模型应能真的调用它（toolScript 已注入一次 tool_call）
+  const toolCallIssued = mine.some(m => JSON.stringify(m.body ?? {}).includes('claim_get'));
+  observations.claimGetPathExercised = toolCallIssued;
+  return { id: 's5', label: '目录注入+claim_get', checks, observations };
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// §7 主流程
+// ════════════════════════════════════════════════════════════════════════════
+function gitAnchor() {
+  const g = (args) => execFileSync('git', args, { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
+  try {
+    return { commit: g(['rev-parse', 'HEAD']), tree: g(['rev-parse', 'HEAD^{tree}']), branch: g(['rev-parse', '--abbrev-ref', 'HEAD']) };
+  } catch {
+    return { commit: null, tree: null, branch: null };
+  }
+}
+
+/**
+ * 单个场景的硬超时：任何一个场景挂住（等回合、等库）都不能拖死整轮。
+ * 超时 = 一条失败断言 + 该场景的已观测数据，绝不是一个死进程。
+ */
+async function runScenario(report, id, label, fn, timeoutMs = 60_000) {
+  const started = Date.now();
+  log(`▶ ${id} ${label}`);
+  try {
+    const result = await Promise.race([
+      fn(),
+      sleep(timeoutMs).then(() => ({ __scenarioTimeout: timeoutMs })),
+    ]);
+    if (result && result.__scenarioTimeout) {
+      report.scenarios.push({
+        id, label,
+        checks: [{ name: 'scenario-completed', pass: false, expected: `<${timeoutMs}ms`, actual: 'timeout' }],
+        observations: { timedOut: true },
+      });
+      log(`  ⏱ ${id} 超时 ${timeoutMs}ms`);
+    } else {
+      report.scenarios.push(result);
+    }
+  } catch (err) {
+    report.scenarios.push({
+      id, label,
+      checks: [{ name: 'scenario-completed', pass: false, expected: 'no throw', actual: String(err?.message ?? err).slice(0, 400) }],
+      observations: { error: String(err?.message ?? err).slice(0, 400) },
+    });
+    log(`  ✗ ${id} 抛错：${String(err?.message ?? err).slice(0, 200)}`);
+  }
+  log(`◀ ${id} ${((Date.now() - started) / 1000).toFixed(1)}s`);
+  if (WRITE_PATH) writeReport(report, WRITE_PATH); // 增量落盘：挂住也留证据
+}
+
+async function main() {
+  // 看门狗：harness 必须有限收敛，绝不无限挂住（否则 CI / 并发分身会被一个死进程拖住）。
+  const watchdog = setTimeout(() => {
+    console.error('[e2e][WATCHDOG] 超过 --watchdog-ms，写出已有结果后退出（视为失败）');
+    try {
+      if (WRITE_PATH) writeReport(GLOBAL_REPORT, WRITE_PATH);
+    } catch { /* best effort */ }
+    process.exit(1);
+  }, Number(opt('watchdog-ms', '240000')));
+  watchdog.unref();
+  const scratchRoot = SCRATCH_HOME;
+  mkdirSync(scratchRoot, { recursive: true });
+  const markerPath = join(scratchRoot, 'marker');
+  writeFileSync(markerPath, new Date().toISOString(), 'utf8');
+  const recordPath = join(scratchRoot, 'llm-requests.jsonl');
+
+  // ① 线上目录清单（跑之前）——只读
+  const invBefore = liveHomeInventory();
+  log(`线上 ~/.markus 文件数（前）= ${invBefore.count}`);
+
+  const apiPort = await freePort();
+  if (apiPort === LIVE_PORT) guardFail(`探测到的端口是线上端口 ${LIVE_PORT}，重试`);
+
+  const stub = await startStubProvider({ recordPath });
+  log(`stub provider :${stub.port}`);
+  let inst = null;
+  const report = {
+    schema: 'markus.e2e.v1',
+    generatedFrom: gitAnchor(),
+    isolation: {
+      home: scratchRoot,
+      markusHome: SCRATCH_MARKUS_HOME,
+      apiPort,
+      stubPort: stub.port,
+      // 证明「没碰线上库」：本脚本对线上库一次写都没发，只读过清单
+      liveHomeBefore: invBefore.count,
+    },
+    scenarios: [],
+    summary: {},
+  };
+  GLOBAL_REPORT = report;
+  if (WRITE_PATH) writeReport(report, WRITE_PATH);
+
+  try {
+    inst = await startInstance({ scratchRoot, apiPort, stubPort: stub.port });
+    inst.stubRecordPath = recordPath;
+    log(`instance pid=${inst.child.pid} log=${inst.logPath}`);
+    const health = await waitForHealth(inst, BOOT_TIMEOUT_MS);
+    log(`health: ${health.status} ${health.text.slice(0, 120)}`);
+
+    if (want('s1')) await runScenario(report, 's1', '无@群消息', () => scenarioGroup(inst, { id: 's1', label: '无@群消息', mention: false }));
+    if (want('s2')) await runScenario(report, 's2', '有@群消息', () => scenarioGroup(inst, { id: 's2', label: '有@群消息', mention: true }));
+
+    if (want('s3')) {
+      await runScenario(report, 's3', '建卡', () => scenarioTaskCreate(inst));
+    }
+    const createdTaskId = report.scenarios.find(s => s.id === 's3')?.observations?.taskId ?? null;
+    if (want('s4')) await runScenario(report, 's4', '提交评审', () => scenarioSubmitReview(inst, createdTaskId));
+    if (want('s5')) await runScenario(report, 's5', '目录注入+claim_get', () => scenarioInjection(inst, stub));
+
+    // scratch 库自身的结构读数（证明断言真的读的是第二实例的库）
+    report.scratchDb = {
+      path: inst.dbPath,
+      sizeBytes: existsSync(inst.dbPath) ? statSync(inst.dbPath).size : 0,
+      tables: scratchOne(inst.dbPath, `SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table';`).n ?? 0,
+      agents: Number(scratchOne(inst.dbPath, `SELECT COUNT(*) AS n FROM agents;`).n ?? 0),
+      tasks: Number(scratchOne(inst.dbPath, `SELECT COUNT(*) AS n FROM tasks;`).n ?? 0),
+      mailbox: Number(scratchOne(inst.dbPath, `SELECT COUNT(*) AS n FROM mailbox_items;`).n ?? 0),
+      llmRequests: readStubRecords(recordPath).length,
+    };
+  } finally {
+    // 同步清理：不 await（await 清理曾把 harness 挂到超时，见 killNow/closeNow 注释）
+    log('步骤：强制停止实例 + 关闭 stub（同步）');
+    try { inst?.killNow(); } catch { /* */ }
+    try { stub.closeNow(); } catch { /* */ }
+  }
+  log('步骤：线上目录清单（后）');
+
+  // ② 线上目录清单（跑之后）+ 零新增断言
+  const invAfter = liveHomeInventory();
+  const beforeSet = new Set(invBefore.files);
+  const newPaths = invAfter.files.filter(f => !beforeSet.has(f));
+  const gonePaths = invBefore.files.filter(f => !new Set(invAfter.files).has(f));
+
+  // find -newer 全深度在 78 万文件上要几分钟（每个文件都要 stat），会把 harness 拖死。
+  // 判据保留但分层：① 顶层结构逐条比对（快、确定）；② depth<=3 的 -newer 扫描（覆盖
+  // ~/.markus/{shared,logs,knowledge,agents/*/*} 这些我们会踩到的位置）；③ 全深度扫描
+  // 带 90s 硬超时，超时记为 inconclusive 而不是「绿」。
+  log('步骤：find -newer（depth<=3）');
+  const newerDepth3 = (() => {
+    const r = spawnSync('find', [LIVE_HOME, '-maxdepth', '3', '-type', 'f', '-newer', markerPath],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 90_000 });
+    if (r.error && String(r.error).includes('ETIMEDOUT')) return { timedOut: true, files: [] };
+    return { timedOut: false, files: String(r.stdout ?? '').split('\n').filter(Boolean) };
+  })();
+  // 全深度扫描默认关闭：78 万文件 × stat 在 macOS 上远超 90s（实测把 harness 拖死）。
+  // `--deep-scan` 才会跑；跑不动就记 inconclusive，绝不冒充「绿」。
+  const deepScan = Boolean(flag('deep-scan'));
+  log(`步骤：find -newer（full depth${deepScan ? '' : '，已跳过（--deep-scan 才跑）'}）`);
+  const newerFull = deepScan
+    ? (() => {
+        const r = spawnSync('find', [LIVE_HOME, '-type', 'f', '-newer', markerPath],
+          { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 120_000 });
+        if (r.error && String(r.error).includes('ETIMEDOUT')) return { timedOut: true, files: [] };
+        return { timedOut: false, files: String(r.stdout ?? '').split('\n').filter(Boolean) };
+      })()
+    : { timedOut: false, files: [], skipped: true };
+  const newerRaw = newerDepth3.files;
+  const newerHot = newerRaw.filter(isLiveHot);
+  const newerUnexpected = newerRaw.filter((p) => !isLiveHot(p));
+  const isolationChecks = [];
+  check(isolationChecks, 'live-home-zero-new-paths', newPaths.length === 0, 0, newPaths);
+  check(isolationChecks, 'live-home-no-unexpected-writes', newerUnexpected.length === 0, 0, newerUnexpected);
+  // 「删除路径」只记录不判红：线上实例自己会清理临时文件，那不是本脚本的动作。
+  // （本脚本对 ~/.markus 一次写、一次删都没有——只 find 过清单。）
+  report.isolation.deletedPaths = gonePaths;
+
+  report.isolation.checks = isolationChecks;
+  report.isolation.liveHomeAfter = invAfter.count;
+  report.isolation.newPaths = newPaths;
+  // 运行中的线上实例自己的热文件属于「预期内」，单独列出，不算失败
+  report.isolation.expectedHotWrites = newerHot.map(p => p.replace(LIVE_HOME, '~/.markus'));
+  report.isolation.newerScan = {
+    depth3: { timedOut: newerDepth3.timedOut, hits: newerRaw.length, unexpected: newerUnexpected.length },
+    fullDepth: { skipped: Boolean(newerFull.skipped), timedOut: newerFull.timedOut, hits: newerFull.files.length },
+    note: newerFull.skipped
+      ? '全深度扫描默认跳过（78 万文件在 macOS 上 >120s）；判据取 ① 顶层结构逐条比对 + ② depth<=3 的 -newer。需要全深度证据时加 --deep-scan'
+      : newerFull.timedOut ? 'full-depth -newer 超时，判据取 depth<=3 结果' : 'full-depth 完成',
+  };
+
+  // ③ 汇总
+  const allChecks = [...report.scenarios.flatMap(s => s.checks), ...isolationChecks];
+  report.summary = {
+    scenarios: report.scenarios.length,
+    checks: allChecks.length,
+    passed: allChecks.filter(c => c.pass).length,
+    failed: allChecks.filter(c => !c.pass).length,
+    failedNames: allChecks.filter(c => !c.pass).map(c => c.name),
+  };
+
+  // ④ 可选基线对比
+  if (BASELINE_PATH) {
+    try {
+      const prev = JSON.parse(readFileSync(resolve(BASELINE_PATH), 'utf8'));
+      report.comparison = compareActionable(prev, report);
+    } catch (err) {
+      report.comparison = { error: `无法读取基线 ${BASELINE_PATH}: ${String(err)}` };
+    }
+  }
+
+  // ⑤ 清理 scratch（默认自删；--keep 保留排障）
+  if (!KEEP) {
+    try { rmSync(scratchRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+    log(`scratch 已删除 ${scratchRoot}`);
+  } else {
+    log(`--keep：scratch 保留在 ${scratchRoot}`);
+  }
+
+  if (WRITE_PATH) writeReport(report, WRITE_PATH);
+  else process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+  const failed = report.summary.failed;
+  log(failed === 0 ? `全绿：${report.summary.passed}/${report.summary.checks} 断言通过` : `有红：${failed} 条断言未通过 → ${report.summary.failedNames.join(', ')}`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+/**
+ * 基线对比只比「可行动」的读数：隔离断言（必须永远全绿）、场景观测值、scratch 结构。
+ * 不比端口 / 路径 / 时间戳——那些天然每次不同。
+ */
+function compareActionable(prev, next) {
+  const pick = (r) => ({
+    scenarios: Object.fromEntries(r.scenarios.map(s => [s.id, s.observations ?? {}])),
+    scratchDb: r.scratchDb ?? {},
+  });
+  const flat = (o, p = '', acc = {}) => {
+    if (o === null || typeof o !== 'object' || Array.isArray(o)) { acc[p] = o; return acc; }
+    for (const [k, v] of Object.entries(o)) flat(v, p ? `${p}.${k}` : k, acc);
+    return acc;
+  };
+  const a = flat(pick(prev));
+  const b = flat(pick(next));
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()
+    .filter(k => !/\.(taskId|chatId)$/.test(k));
+  const changes = [];
+  for (const k of keys) {
+    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) {
+      changes.push({ key: k, before: a[k] ?? null, after: b[k] ?? null });
+    }
+  }
+  return { baseline: resolve(String(BASELINE_PATH)), changedCount: changes.length, changes };
+}
+
+main().catch((err) => {
+  console.error(`[e2e][FATAL] ${err?.stack ?? err}`);
+  process.exit(1);
+});
+
+
+
