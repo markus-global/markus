@@ -2548,14 +2548,17 @@ export const api = {
     install: (opts: { name: string; source?: string; slug?: string; sourceUrl?: string; description?: string; category?: string; version?: string; githubRepo?: string; githubSkillPath?: string }) =>
       request<{ installed: boolean; name: string; path: string; method: string }>('/skills/install', { method: 'POST', body: JSON.stringify(opts) }),
     /**
-     * Real backend shape (packages/org-manager/src/routes/skills.ts, uninstallMatch):
-     * `200 {deleted, name, deletedFs, jobId, status, removedFromAgents}`.
-     * `jobId` is `string | null` and `status` is derived from it — NOT a fixed 'pending'.
-     * The directory is still on disk while the job runs, and `GET /api/skills` re-scans
-     * well-known dirs, so a caller must not drop the entry before the job is done.
+     * 202 `{deleted, name, jobId, removedFromAgents}` (packages/org-manager/src/routes/skills.ts).
+     *
+     * There is deliberately no `deletedFs` (it used to mean "already gone" and would now
+     * mean "enqueued" — a renamed lie) and no `status` (it used to be a hardcoded 'done',
+     * claiming work that had not happened yet). `jobId === null` means the file work
+     * already finished inline. The directory is still on disk while a job runs, and
+     * `GET /api/skills` re-scans well-known dirs, so a caller must not drop the entry
+     * before the job is done.
      */
     uninstall: (name: string) =>
-      request<{ deleted: boolean; name: string; deletedFs: boolean; jobId: string | null; status: 'pending' | 'done'; removedFromAgents: string[] }>(`/skills/installed/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+      request<{ deleted: boolean; name: string; jobId: string | null; removedFromAgents: string[] }>(`/skills/installed/${encodeURIComponent(name)}`, { method: 'DELETE' }),
     getFilesMap: (name: string) =>
       request<{ files: Record<string, string> }>(`/skills/${encodeURIComponent(name)}/files`),
   },
@@ -2593,13 +2596,14 @@ export const api = {
       install: (type: string, name: string) =>
         request<Record<string, unknown>>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}/install`, { method: 'POST' }),
       /**
-       * Real backend shape (routes/skills.ts uninstallMatch): `200 {uninstalled, type, name,
-       * removedAgents, removedTeamId}` — **no jobId**, even though the skill branch enqueues a
-       * background directory deletion and drops its return value. Callers must not assume the
-       * field: they resolve their tracked row via `deletionJobStore.refreshFromServer()`.
+       * 202 `{uninstalled, type, name, jobId, removedAgents, removedTeamId?}` (routes/skills.ts
+       * uninstallMatch). `jobId` is `string | null`: null means the file work finished inline
+       * (degraded backend with no job service), so there is nothing to poll. Callers bind the
+       * tracked row straight from this jobId — they must not drop the return value and re-query
+       * the job list (that compensation existed only because the old response omitted jobId).
        */
       uninstall: (type: string, name: string) =>
-        request<{ uninstalled: boolean; type: string; name: string; removedAgents: string[]; removedTeamId?: string }>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}/uninstall`, { method: 'POST' }),
+        request<{ uninstalled: boolean; type: string; name: string; jobId: string | null; removedAgents: string[]; removedTeamId?: string }>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}/uninstall`, { method: 'POST' }),
       delete: (type: string, name: string) =>
         request<{ deleted: boolean }>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}`, { method: 'DELETE' }),
       /** Auto-convert legacy Chinese / invalid folder names to a valid English kebab-case slug. */

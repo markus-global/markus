@@ -24,8 +24,6 @@ function makeJob(partial: Partial<DeletionJob> & { id: string }): DeletionJob {
     paths: [],
     labels: [],
     error: null,
-    attempts: 0,
-    leaseUntil: null,
     createdAt: '2026-12-08T10:00:00.000Z',
     updatedAt: '2026-12-08T10:00:00.000Z',
     startedAt: null,
@@ -45,7 +43,6 @@ function makeClient(): DeletionJobsClient {
         // so the filter assertion below is about the hook, not the fake.
         kind: id === 'job_s' ? 'skill' : 'team',
         status: 'running',
-        leaseUntil: '2999-01-01T00:00:00.000Z',
       }),
     })),
     retry: vi.fn(async (id: string) => ({ job: makeJob({ id, status: 'pending' }), status: 'pending' as const })),
