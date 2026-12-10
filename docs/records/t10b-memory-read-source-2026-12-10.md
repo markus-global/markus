@@ -107,8 +107,13 @@ claims 下再跑语义索引 = 同结果集混第二个源，正是本卡要杀�
 - 全量 `vitest run --project node` → **1 failed / 8031 passed / 11 skipped (8043)**（658 文件）。
 - 唯一红**已定位**：`packages/cli/test/commands-start-integration.test.ts` —— 单独重跑
   `npx vitest run --project node packages/cli/test/commands-start-integration.test.ts` =
-  **1 failed / 15 passed (16)，71.15s**（超时型）。成因是本机 8056 端口被**正在运行的 Markus 实例**
-  占用，属环境冲突；本卡改动面不含 `packages/cli`（`git diff --name-only f2b8ea97...HEAD` 零命中）。
+  **1 failed / 15 passed (16)，71.15s**（超时型）。成因是该用例 :103-112 **删掉 `ANTHROPIC_API_KEY`
+  + 塞入假 `OPENAI_API_KEY`**，`quickInit` 在这种环境里不收敛 ⇒ 60s 超时；不是端口冲突
+  （该文件无 `8056` 字面量，`beforeEach` 用 `getFreePort()` 真起 server，相邻用例同 `runStart()` 通过）。
+  【旧结论作废：本报告上一版把成因写成「本机 8056 端口被正在运行的 Markus 实例占用」，研发负责人
+  18:04 复核否证，此处按实测归因改写 —— 归因会进 T14 基线报告，不能让下一手照错因去查端口。】
+  **结论不变**：pre-existing、与本卡无关 —— 本卡改动面不含 `packages/cli`
+  （`git diff --name-only f2b8ea97...HEAD` 零命中），同一红在 base 上也存在。
   同一红在 base 上也存在（上轮读数 1 failed / 8029 passed，差值 = 本卡新增 2 条断言用例）。
 - 变更面：`git diff --numstat f2b8ea97...HEAD`（本文件所在提交仅追加 `docs/records/` 一个文件，
   代码零变更）。逐文件读数见 §8。

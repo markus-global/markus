@@ -192,10 +192,6 @@ function normalizeLimit(limit: number | undefined): number {
   return Math.min(Math.floor(limit), 200);
 }
 
-// 从 `@markus/shared` 引入会在这里形成 core 内部 → 共享包的正常依赖；
-// 用 re-export 常量而非重新实现，保证打分只有一处。
-import { tokenizeSearchQuery as tokenizeFn, scoreKeywordHaystack as scoreFn } from '@markus/shared';
-
 /** 遗留池条目 → 读结果。curated 段与归档条目由 `MemoryStore` 打来源后传入。 */
 export function toReadEntry(
   entry: MemoryEntry,
