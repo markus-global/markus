@@ -95,7 +95,7 @@ describe('④ 模型面 fact_query：键集合冻结（白名单六键 + 唯一�
   });
 });
 
-describe('⑤ queryActive 消费点 = 冻结集合（21 点：packages 11 + scripts 10）', () => {
+describe('⑤ queryActive 消费点 = 冻结集合（22 点：packages 11 + scripts 11）', () => {
   /** 写死期望集合，不按「跑出来是多少就期望多少」的方式同义反复。 */
   const EXPECTED: Record<string, number> = {
     // 任务块 1（目录的 T1/T2 已抽到 claims-directory.ts，不再在这里）
@@ -114,6 +114,10 @@ describe('⑤ queryActive 消费点 = 冻结集合（21 点：packages 11 + scri
     // L2 验收 harness：可造性腿 / 可见性腿必须直接读端口（测试/harness 也算读者，
     // 新增一个端口读者就得过一次数字复核 —— 这条严格性是有意保留的）
     'scripts/l2-claims-directory-2026-12-10.mjs': 7,
+    // T10b：记忆读源 L2 harness 直接读端口（Proxy trap 内的 `target.queryActive(query)` 1 处调用；
+    // `prop === 'queryActive'` 是比较不是调用，AST 不计）。新增端口读者必须过一次数字复核 ——
+    // 漏登记会让本守卫在引入 harness 的同一提交上就红（实测该红自 779e5980 起即存在）。
+    'scripts/l2-memory-read-source-2026-12-10.mjs': 1,
   };
   /** 声明本体与实现本体：AST 下天然不是调用，这两条是**反向**断言（防止有人把它们改成调用形式）。 */
   const NOT_CALL_SITES = ['packages/core/src/facts/fact-service.ts', 'packages/org-manager/src/fact-service.ts'];
@@ -168,14 +172,15 @@ describe('⑤ queryActive 消费点 = 冻结集合（21 点：packages 11 + scri
     expect(actual()).toEqual(EXPECTED);
   });
 
-  it('20 点 = packages 10 + scripts 10（分类不变量，防止整套调用点搬去 scripts 而总数不变）', () => {
+  it('22 点 = packages 11 + scripts 11（分类不变量，防止整套调用点搬去 scripts 而总数不变）', () => {
     const counts = actual();
     const inPackages = Object.entries(counts).filter(([f]) => f.startsWith('packages/')).reduce((s, [, n]) => s + n, 0);
     const inScripts = Object.entries(counts).filter(([f]) => f.startsWith('scripts/')).reduce((s, [, n]) => s + n, 0);
     // T10 抬四处：fact-tools.ts 1→3（claim_get 两次查询）、claims-directory.ts 0→2
     // （目录 T1/T2 抽成纯函数，agent-manager 3→1）、L2 harness 0→7（验收脚本直接调端口）。
-    // T10b：记忆读源新增 1 点（packages 10 → 11，总 20 → 21）。
-    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 11, inScripts: 10, total: 21 });
+    // T10b：记忆读源新增 1 点（packages 10 → 11，总 20 → 21）；
+    // 同时 T10b 的 L2 harness 是新的端口读者（scripts 10 → 11，总 21 → 22）。
+    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 11, inScripts: 11, total: 22 });
   });
 
   it('port 声明与唯一实现本体不在调用点集合里（AST 语义：声明/实现 ≠ 调用）', () => {
