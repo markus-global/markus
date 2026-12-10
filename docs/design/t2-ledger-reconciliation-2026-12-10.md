@@ -164,7 +164,7 @@ MARKUS_HOME=$ROOT/.markus HOME=$ROOT node scripts/e2e-agent-model.mjs --keep
      从**提示词正文**反推（R3：语义从文本反解）。正解是让产出点在消息里带一个结构化字段
      （如 `extra.heartbeatKind`），label 表读字段而不读正文 —— 那要动 core 的构造处，另立卡。
 
-5. **`'Loop Turn'` 残留核查（口径更正两次）**：全仓 **0 处 label 值残留**；非值引用**按位置列，不写总数**——
+5. **（已闭合，留作口径更正记录）`'Loop Turn'` 残留核查**：全仓 **0 处 label 值残留**；非值引用**按位置列，不写总数**——
    - `packages/core/src/session-workspace.ts:21` 的英文 docstring（`single permanent Loop turn`，描述 forever-loop 机制，自然语言）；
    - `packages/org-manager/src/metrics-service.test.ts:76` 的夹具注释（说明夹具串为何必须用真实产出串）；
    - 本报告 §2.2 的负向裁定说明（「不是 `'Internal Operation'`、也不是 `'Loop Turn'`」，应保留）。
@@ -273,9 +273,19 @@ export const SCENARIO_ACTIVITY_LABEL: Record<AgentScenario, (ctx: ActivityLabelC
   229 + 17，现在两个分量各自可见，不需要读脚本猜「246 是什么」。
 - **`baselineVersion = 2` + `metricSemantics`（逐键写清重定义前后）**：键名不变而语义从原列改派生，
   旧 JSON 与 v2 直接 `--compare` 会把口径差读成回归。脚本在版本不一致时打警告并列出被重定义的键。
-- **幂等性边界（实测，写进脚本 docstring）**：同一 `--as-of` 连跑两次，`win*` 等窗口类键逐字节相同；
-  **`all*` 类键的 population 是全表，线上库在长，实测 `allMailboxItems` 4,185 → 4,187（两次调用之间新到 2 条）**。
-  `all*` 键不能用来证明「无变化」，也不能作为幂等性证据。
+- **幂等性（打回后修正，前一段说法已作废）**：四个 `all*` 与 `facts.*` 一律按**本表创建时刻列**截断到 `asOf`。
+  来源表只有**三张**：`agent_decisions.created_at`（`allDecisionsPick`）、`mailbox_items.queued_at`
+  （`allMailboxItems`，**该表没有 `created_at`**）、`agent_activities.created_at`
+  （`allActivities` 与 `allActivitiesWithTokens` 同源，后者是它的派生计数）。
+  `agent_activity_logs.created_at` 是**派生侧的旁证锚**，**不用于** `all*` 截断。
+  另有 `facts.created_at` 用于 `facts.total` / `facts.byPredicateFamily` —— 这是超出四个 `all*` 的
+  一处额外截断，加它是为了满足「整份 JSON 逐字节相同」的验收。
+  **验收读数**：固定 `--as-of 2026-12-10T07:00:00Z --days 7` 连跑两次，**整份 JSON 逐字节相同**（含 `all*`），`diff` 无输出。
+  先前写的「`all*` 不能用来证明无变化」已作废 —— 那是没锚之前的结论，锚上之后就不成立了。
+- **读数归属（谁在哪个 tree 上跑的）**：本报告 L1 读数（`tsc -b`、`vitest`、org-manager 整包
+  117 文件 / 1896 用例、core 冻结测试 11 条）**均由数据与治理工程师在本卡 head 上跑得**，
+  不是复核方提供的。跨 head 沿用某条读数时，按 `packages` / `scripts` 子树哈希是否变化判定（§4.2 上一条），
+  并在引用处写明「在 tree:`<sha>` 上跑得」。
 
 键名保持不变，避免破坏既有 baseline JSON 的 `--compare` 维度；脚本内加了改因注释。
 
