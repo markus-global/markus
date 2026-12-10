@@ -7,7 +7,8 @@
  *    `active_only` 已由 T10 删除（与 `claim_get(id)` 同一提交落地）：模型面**恰好六键**，
  *    任何宽化轴、任何第二项都不允许出现。
  *
- * ⑤ `queryActive(` 的消费点是一个**冻结集合**（22 点 = packages 11 + scripts 11）。
+ * ⑤ `queryActive(` 的消费点是一个**冻结集合**，具体点数与分类拆分以用例标题与 `EXPECTED`
+ *    为唯一度量（本注释不再自称点数 —— 三处各写一个数就是 R2：一个不变量多个度量）。
  *    为什么用 AST 而不是 `git grep`：`scripts/architecture-guard.mjs` 的 check fixture
  *    里就有 `queryActive({...})` 的**字符串**，grep 会把它算成调用点（假红）；
  *    AST 只认 CallExpression，声明（interface 方法签名）与实现（方法声明）

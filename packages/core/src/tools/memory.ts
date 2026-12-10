@@ -165,8 +165,9 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
     {
       name: 'memory_search',
       description:
-        'Search your memory — ONE read source, and every hit carries `provenance` '
-        + '(`curated` = distilled knowledge, `observation` = raw note, `claims` = conclusion-table row). '
+        'Search your memory — ONE read source (`readSource()`: `curated` = distilled knowledge, '
+        + '`observation` = raw note, `claims` = conclusion-table row); every hit carries `provenance`. '
+        + 'Write landing is the observation store (observations.json) via `memory_save`, NOT knowledge.md. '
         + 'Matches by keywords (any token), not the whole query as one phrase. '
         + 'Call before non-trivial work that may repeat past mistakes or user corrections. '
         + 'Empty query lists the most recent entries. Returns matches ranked by keyword hit count.',
