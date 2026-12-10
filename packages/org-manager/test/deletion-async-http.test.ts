@@ -30,45 +30,49 @@ class MemRepo {
     const r = this.rows.get(id);
     return r ? { ...r } : undefined;
   }
-  markRunning(id: string): boolean {
-    const r = this.rows.get(id);
-    if (!r || r.status !== 'pending') return false;
-    r.status = 'running';
-    r.attempts += 1;
-    return true;
-  }
-  claimNext(leaseMs: number): DeletionJobRow | undefined {
+  claimNext(): DeletionJobRow | undefined {
     const r = [...this.rows.values()].find(x => x.status === 'pending');
     if (!r) return undefined;
     r.status = 'running';
-    r.attempts += 1;
-    r.leaseUntil = new Date(Date.now() + leaseMs).toISOString();
+    r.startedAt = r.startedAt ?? new Date().toISOString();
     return { ...r };
   }
-  renewLease(id: string, leaseMs: number): boolean {
+  markDone(id: string): boolean {
     const r = this.rows.get(id);
     if (!r || r.status !== 'running') return false;
-    r.leaseUntil = new Date(Date.now() + leaseMs).toISOString();
+    r.status = 'done';
+    delete r.error;
+    r.finishedAt = new Date().toISOString();
     return true;
   }
-  reclaimExpired(maxAttempts: number): number {
+  markFailed(id: string, error: string): boolean {
+    const r = this.rows.get(id);
+    if (!r || r.status !== 'running') return false;
+    r.status = 'failed';
+    r.error = error;
+    return true;
+  }
+  reclaimOrphaned(): number {
     let n = 0;
     for (const r of this.rows.values()) {
       if (r.status !== 'running') continue;
-      if (r.leaseUntil && Date.parse(r.leaseUntil) >= Date.now()) continue;
-      r.attempts += 1;
-      r.error = 'reclaimed: lease expired';
-      r.leaseUntil = undefined;
-      r.status = r.attempts >= maxAttempts ? 'failed' : 'pending';
+      r.status = 'pending';
+      r.error = 'reclaimed: previous process died mid-delete';
       n += 1;
     }
     return n;
+  }
+  pruneDone(olderThanIso: string, limit = 500): number {
+    const victims = [...this.rows.values()]
+      .filter(r => r.status === 'done' && r.updatedAt < olderThanIso)
+      .slice(0, limit);
+    for (const r of victims) this.rows.delete(r.id);
+    return victims.length;
   }
   requeue(id: string): boolean {
     const r = this.rows.get(id);
     if (!r || r.status !== 'failed') return false;
     r.status = 'pending';
-    r.attempts = 0;
     delete r.error;
     return true;
   }
@@ -76,14 +80,6 @@ class MemRepo {
     return [...this.rows.values()].find(
       r => r.orgId === orgId && r.teamId === teamId && (r.status === 'pending' || r.status === 'running'),
     );
-  }
-  markDone(id: string): void {
-    const r = this.rows.get(id);
-    if (r) { r.status = 'done'; r.leaseUntil = undefined; r.finishedAt = new Date().toISOString(); }
-  }
-  markFailed(id: string, error: string): void {
-    const r = this.rows.get(id);
-    if (r) { r.status = 'failed'; r.error = error; r.leaseUntil = undefined; }
   }
   list(orgId: string, statuses?: string[], limit = 50): DeletionJobRow[] {
     return [...this.rows.values()]
@@ -141,7 +137,7 @@ describe('DELETE 契约：202 + jobId + 任务查询', () => {
     ctx.server.setStorage({ ...ctx.storage, deletionJobRepo: repo } as never);
     repo.create({
       id: 'del_x', orgId: 'default', kind: 'team', status: 'done', teamId: 'team-1',
-      agentIds: [], humanUserIds: [], paths: [], labels: [], attempts: 1,
+      agentIds: [], humanUserIds: [], paths: [], labels: [],
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     });
 
@@ -235,4 +231,117 @@ describe('真实 deleteTeam：请求路径只记账，重活在后台', () => {
       code: 'TEAM_NOT_FOUND',
     });
   }, 60_000);
+});
+
+describe('删除响应契约：不得有恒定值或撒谎字段', () => {
+  const iso = () => new Date().toISOString();
+
+  it('GET /api/deletion-jobs/:id 与 retry 按 org 收口：跨组织 → 404（不泄露「这条 job 存在」）', async () => {
+    const ctx = createTestServer();
+    const repo = new MemRepo();
+    ctx.server.setStorage({ ...ctx.storage, deletionJobRepo: repo } as never);
+    repo.create({
+      id: 'del_owned', orgId: 'default', kind: 'team', status: 'failed', teamId: 't-1',
+      agentIds: [], humanUserIds: [], paths: ['/Users/someone/.markus/agents/agt_secret'],
+      labels: ['研发一组'], error: 'EBUSY', createdAt: iso(), updatedAt: iso(),
+    });
+
+    const auth = ctx.server as unknown as { requireAuth: unknown };
+    auth.requireAuth = async () => ({ userId: 'u-foreign', orgId: 'org-b', role: 'owner' });
+
+    // ★证伪点：去掉 org 校验后这两条会变 200 / 409（后者等于承认「这条 job 存在」）
+    expect((await request(ctx.server, 'GET', '/api/deletion-jobs/del_owned')).status).toBe(404);
+    expect((await request(ctx.server, 'POST', '/api/deletion-jobs/del_owned/retry', {})).status).toBe(404);
+
+    // 自己的组织照常可读
+    auth.requireAuth = async () => ({ userId: 'u-owner', orgId: 'default', role: 'owner' });
+    expect((await request(ctx.server, 'GET', '/api/deletion-jobs/del_owned')).status).toBe(200);
+  });
+
+  it('DELETE /api/teams/:id：有 jobId 才带 status；jobId=null 时该字段不存在（不谎报 pending）', async () => {
+    const ctx = createTestServer();
+    ctx.server.setStorage({ ...ctx.storage, deletionJobRepo: new MemRepo() } as never);
+    const svc = ctx.server.orgService as unknown as { deleteTeam: unknown };
+
+    svc.deleteTeam = vi.fn(async () => ({ jobId: 'del_t' }));
+    const withJob = await request(ctx.server, 'DELETE', '/api/teams/t1?deleteMembers=true&purgeFiles=true', {});
+    expect(withJob.status).toBe(202);
+    expect(withJob.json['jobId']).toBe('del_t');
+    expect(withJob.json['status']).toBe('pending');
+
+    // 降级路径：没有 job（例如 job 服务未装配）⇒ 不得出现 status
+    svc.deleteTeam = vi.fn(async () => ({}));
+    const noJob = await request(ctx.server, 'DELETE', '/api/teams/t2?deleteMembers=true&purgeFiles=true', {});
+    expect(noJob.status).toBe(202);
+    expect(noJob.json['jobId']).toBeNull();
+    expect(noJob.json).not.toHaveProperty('status');
+  });
+
+  it('DELETE /api/agents/:id?purgeFiles=true：同一口径（有 job 才 pending）', async () => {
+    const ctx = createTestServer();
+    ctx.server.setStorage({ ...ctx.storage, deletionJobRepo: new MemRepo() } as never);
+    const svc = ctx.server.orgService as unknown as { requestAgentDeletion: unknown; fireAgent: unknown };
+    svc.fireAgent = vi.fn(async () => {});
+
+    svc.requestAgentDeletion = vi.fn(async () => ({ jobId: 'del_a' }));
+    const withJob = await request(ctx.server, 'DELETE', '/api/agents/agent-a?purgeFiles=true', {});
+    expect(withJob.status).toBe(202);
+    expect(withJob.json['jobId']).toBe('del_a');
+    expect(withJob.json['status']).toBe('pending');
+
+    svc.requestAgentDeletion = vi.fn(async () => ({}));
+    const noJob = await request(ctx.server, 'DELETE', '/api/agents/agent-b?purgeFiles=true', {});
+    expect(noJob.status).toBe(202);
+    expect(noJob.json['jobId']).toBeNull();
+    expect(noJob.json).not.toHaveProperty('status');
+  });
+
+  it('DELETE /api/skills/installed/:name → 202 {deleted,name,jobId,removedFromAgents}；deletedFs/status 已删', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'markus-skill-home-'));
+    const prevHome = process.env['HOME'];
+    process.env['HOME'] = tmp;
+    try {
+      mkdirSync(join(tmp, '.markus', 'skills', 'demo-skill'), { recursive: true });
+      const ctx = createTestServer();
+      ctx.server.setStorage({ ...ctx.storage, deletionJobRepo: new MemRepo() } as never);
+      (ctx.server.orgService as unknown as { requestPathDeletion: unknown }).requestPathDeletion =
+        vi.fn(() => 'del_skill_1');
+
+      const res = await request(ctx.server, 'DELETE', '/api/skills/installed/demo-skill', {});
+      expect(res.status).toBe(202);
+      expect(res.json['deleted']).toBe(true);
+      expect(res.json['jobId']).toBe('del_skill_1');
+      // ★证伪点：把 deletedFs / status 加回来，这两条断言必红
+      expect(res.json).not.toHaveProperty('deletedFs');
+      expect(res.json).not.toHaveProperty('status');
+    } finally {
+      if (prevHome === undefined) delete process.env['HOME'];
+      else process.env['HOME'] = prevHome;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('POST /api/builder/artifacts/skills/:name/uninstall → 202 带 jobId（以前丢弃返回值、恒回 200）', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'markus-uninstall-home-'));
+    const prevHome = process.env['HOME'];
+    process.env['HOME'] = tmp;
+    try {
+      mkdirSync(join(tmp, '.markus', 'skills', 'demo'), { recursive: true });
+      const ctx = createTestServer();
+      ctx.server.setStorage({ ...ctx.storage, deletionJobRepo: new MemRepo() } as never);
+      (ctx.server.orgService as unknown as { requestPathDeletion: unknown }).requestPathDeletion =
+        vi.fn(() => 'del_un_1');
+
+      const res = await request(ctx.server, 'POST', '/api/builder/artifacts/skills/demo/uninstall', {});
+      expect(res.status).toBe(202);
+      expect(res.json['jobId']).toBe('del_un_1');
+      expect(res.json['uninstalled']).toBe(true);
+      expect(res.json['type']).toBe('skill');
+      expect(res.json).not.toHaveProperty('status');
+    } finally {
+      if (prevHome === undefined) delete process.env['HOME'];
+      else process.env['HOME'] = prevHome;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
