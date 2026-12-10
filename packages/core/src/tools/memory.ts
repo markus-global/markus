@@ -1,7 +1,7 @@
 import type { AgentToolHandler } from '../agent.js';
 import type { IMemoryStore, MemoryEntry } from '../memory/types.js';
 import type { SemanticMemorySearch } from '../memory/semantic-search.js';
-import { createLogger, MEMORY_HEALTH_WARN_PERCENT } from '@markus/shared';
+import { createLogger, MEMORY_HEALTH_WARN_PERCENT, MEMORY_OBSERVATIONS_MAX_CHARS, MEMORY_OBSERVATIONS_HARD_MAX_CHARS } from '@markus/shared';
 
 const log = createLogger('memory-tools');
 
@@ -21,6 +21,17 @@ export interface AgentMemoryContext {
 
 function storeName(memory: IMemoryStore): string {
   return typeof memory.getStoreFileName === 'function' ? memory.getStoreFileName() : 'knowledge.md';
+}
+
+/**
+ * The REAL landing file for observations. Since H24 `knowledge.md` holds curated sections only;
+ * observations are JSON records in `observations.json`. Reporting `knowledge.md` from
+ * `memory_save` was a lie the model could act on. Optional accessor so simple mocks still work.
+ */
+function observationStoreName(memory: IMemoryStore): string {
+  return typeof memory.getObservationStoreFileName === 'function'
+    ? memory.getObservationStoreFileName()
+    : 'observations.json';
 }
 
 function normalizeWriteMode(raw: unknown): 'replace' | 'patch' | 'delete' | 'forget' | string {
@@ -83,10 +94,10 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
     {
       name: 'memory_save',
       description:
-        'Save ONE observation to knowledge.md ## _observations (not auto-injected — retrieve later via memory_search). ' +
+        'Save ONE observation to the observation store (observations.json; not auto-injected — retrieve later via memory_search). ' +
         'Args: { content: string, type?: "fact"|"note"|"insight", tags?: string|string[] }. ' +
         'Call once per insight — NEVER pass an array of objects. ' +
-        'On success expect { status:"saved", store:"knowledge.md" }; on error fix args and retry — do not claim saved. ' +
+        'On success expect { status:"saved", store:"observations.json" }; on error fix args and retry — do not claim saved. ' +
         'Use after user corrections, tool gotchas, or one-line lessons. ' +
         'For multi-step procedures use memory_update instead. Recurring patterns (3+) may be promoted in dream cycles.',
       inputSchema: {
@@ -115,7 +126,7 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
       async execute(args: Record<string, unknown>): Promise<string> {
         const validated = validateMemorySaveArgs(args);
         if (!validated.ok) {
-          return JSON.stringify({ status: 'error', error: validated.error, store: storeName(ctx.memory) });
+          return JSON.stringify({ status: 'error', error: validated.error, store: observationStoreName(ctx.memory) });
         }
         const { content, type, tags: tagArray } = validated;
 
@@ -134,7 +145,7 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
           // verdict is the whole point: the AGENT decides how to make room (no silent eviction).
           return JSON.stringify({
             status: 'error', ok: false, id: entry.id,
-            error: wrote.reason ?? 'memory write refused', store: storeName(ctx.memory),
+            error: wrote.reason ?? 'memory write refused', store: observationStoreName(ctx.memory),
           });
         }
 
@@ -144,7 +155,7 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
           });
         }
 
-        const store = storeName(ctx.memory);
+        const store = observationStoreName(ctx.memory);
         log.info('Agent saved memory', { agentId: ctx.agentId, type, contentLen: content.length, store });
         return JSON.stringify({ status: 'saved', id: entry.id, type, store });
       },
@@ -153,7 +164,7 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
     {
       name: 'memory_search',
       description:
-        'Search observations + curated sections in knowledge.md (observations are NOT in the system prompt). ' +
+        'Search observations (observations.json) + curated sections in knowledge.md (observations are NOT in the system prompt). ' +
         'Matches by keywords (any token), not the whole query as one phrase. ' +
         'Call before non-trivial work that may repeat past mistakes or user corrections. ' +
         'Empty query lists recent observations. Returns matches ranked by keyword hit count.',
@@ -462,7 +473,7 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
         + 'the knowledge actually placed in THIS turn\'s prompt vs its injection ceiling — this is the '
         + 'one the in-prompt banner reports; (2) `curatedRegion` = how much curated knowledge exists on '
         + 'disk vs its soft budget (report-only: a region is routinely far bigger than one prompt). '
-        + 'Plus the separate `## _observations` buffer, which is NOT injected. '
+        + 'Plus the separate observation buffer (observations.json), which is NOT injected. '
         + 'Use periodically (or when memory feels bloated) to decide whether to run memory_organize. '
         + 'Returns JSON. No args.',
       inputSchema: { type: 'object', properties: {} },
@@ -500,9 +511,11 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
             usedPercent: health.curatedPercent,
           },
           // A separate, non-injected budget (searched on demand).
+          // `limit` is the ADVISORY warning line (report-only); only `hardLimit` refuses writes.
           observationBuffer: {
             chars: health.observationChars,
             limit: health.observationCap,
+            hardLimit: MEMORY_OBSERVATIONS_HARD_MAX_CHARS,
             usedPercent: health.observationPercent,
           },
           observations: { count: obs.length, chars: obsChars },
@@ -513,7 +526,7 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
             ? 'This turn injects close to the knowledge injection ceiling — sections beyond it never reach the prompt (they are named in the index line). Run memory_organize to merge observations into a section, or memory_curate with op="forget"/"replace" for a batch tidy across knowledge + notebook in ONE call (no need for one call per section).'
             : undefined,
           observationHint: health.observationPercent >= MEMORY_HEALTH_WARN_PERCENT
-            ? 'The observation buffer is near its own limit (it is NOT injected into the prompt). It is trimmed losslessly, oldest-first, when it overflows — memory_organize merges recurring patterns into curated sections before that happens.'
+            ? `The observation buffer is above its WARNING line (${MEMORY_OBSERVATIONS_MAX_CHARS} chars). That line is ADVISORY: reported only — writes are NOT refused, nothing is trimmed and nothing is archived, and this buffer is NOT injected into the prompt. The ONLY refusal point is the ${MEMORY_OBSERVATIONS_HARD_MAX_CHARS}-char HARD ceiling, which blocks NEW appends and leaves stored entries untouched. Make room when convenient with memory_organize (merge recurring observations into a curated section) or memory_update(mode:"delete").`
             : undefined,
         });
       },
@@ -522,11 +535,11 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
     {
       name: 'memory_organize',
       description:
-        'Merge matching observations from ## _observations into a curated section and archive them. ' +
+        'Merge matching observations from the observation buffer into a curated section and remove them from the buffer. ' +
         'Args: { target_section: string (required), query?: string, ids?: string[], limit?: number }. ' +
         'Selects observations whose content matches `query` keywords OR whose ids are listed, appends them as bullet lines ' +
-        'under target_section (budget-aware), then removes them from _observations. ' +
-        'Returns { status, moved, archived, section }. Use to consolidate scattered observations into durable knowledge ' +
+        'under target_section (budget-aware), then removes them from the observation buffer. ' +
+        'Returns { status, moved, removed, section }. Use to consolidate scattered observations into durable knowledge ' +
         '(the manual counterpart of dream-cycle consolidation).',
       inputSchema: {
         type: 'object',
@@ -585,7 +598,7 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
           return JSON.stringify({
             status: 'ok',
             moved: 0,
-            archived: 0,
+            removed: 0,
             section: target,
             message: 'No matching observations found.',
             store,
@@ -613,7 +626,7 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
           });
         }
 
-        const archived = ctx.memory.removeEntries(selected.map((e) => e.id));
+        const removed = ctx.memory.removeEntries(selected.map((e) => e.id));
         // DR3 — a manual organize records the ORGANIZE event, never the dream's window.
         // The single `markConsolidated()` slot it used to write was both events at once,
         // which is how a 09:00 tidy cancelled the day's dream (the guard asked "did the
@@ -628,14 +641,14 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
         }
 
         log.info('Agent organized memory', {
-          agentId: ctx.agentId, target, moved: selected.length, archived,
+          agentId: ctx.agentId, target, moved: selected.length, removed,
         });
         return JSON.stringify({
           status: 'organized',
           moved: selected.length,
-          archived,
+          removed,
           section: target,
-          message: `Merged ${selected.length} observation(s) into "${target}" and archived them.`,
+          message: `Merged ${selected.length} observation(s) into "${target}" and deleted them from the observation buffer.`,
           store,
         });
       },

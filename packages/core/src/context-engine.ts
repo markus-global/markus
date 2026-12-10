@@ -45,6 +45,8 @@ import {
   SYSTEM_WORKFLOWS_MAX_CONVERSE,
   SYSTEM_WORKFLOW_DESC_CHARS_CONVERSE,
   SYSTEM_DYNAMIC_CONTEXT_CHARS_CONVERSE,
+  MEMORY_OBSERVATIONS_MAX_CHARS,
+  MEMORY_OBSERVATIONS_HARD_MAX_CHARS,
 } from '@markus/shared';
 import type { IMemoryStore } from './memory/types.js';
 import type { SemanticMemorySearch } from './memory/semantic-search.js';
@@ -1181,9 +1183,9 @@ export class ContextEngine {
           // was a permanent false alarm: a healthy large buffer read >100%).
           if (h.observationPercent >= MEMORY_HEALTH_WARN_PERCENT) {
             volatile.push(
-              `> 🗒️ **观察缓冲 ${h.observationPercent}%**（${h.observationChars}/${h.observationCap} 字符 · ${h.observations} 条观察${h.archiveChars > 0 ? ` · 已归档 ${h.archiveChars} 字符` : ''}）。`
-              + '观察缓冲不进常规回合 prompt；heartbeat 回合另注入至多一条 `## Last Heartbeat`；其余观察只能 `memory_search` 按需检索。超上限时最旧的观察会被无损归档，仍可检索。'
-              + '平台会在下一轮 dream 周期自动合并重复项；也可现在就主动处理：`memory_organize`（把重复观察合并进 curated 段落）或 `memory_update`（`mode:"delete"` 删除过时项）。',
+              `> 🗒️ **观察缓冲 ${h.observationPercent}%**（${h.observationChars}/${MEMORY_OBSERVATIONS_MAX_CHARS} 字符 · ${h.observations} 条观察）。`
+              + `观察缓冲**不注入** prompt（仅 \`memory_search\` 按需检索）。${MEMORY_OBSERVATIONS_MAX_CHARS} 字符是**告警线**：只报告，不拒写、不裁剪、不归档；唯一的拒写点是 ${MEMORY_OBSERVATIONS_HARD_MAX_CHARS} 字符的**硬上限**，到那里才拒绝新的观察写入，且已存条目原地不动。`
+              + '空间可以现在就自己腾：`memory_organize`（把重复观察合并进 curated 段落）或 `memory_update`（`mode:"delete"` 删除过时项）；下一轮 dream 周期也会检查并整理重复项。',
             );
           }
         } catch { /* health signal is best-effort */ }

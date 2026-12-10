@@ -89,7 +89,7 @@ describe('memory tools extended', () => {
       tags: 'deploy, ops',
     }));
     expect(saved.status).toBe('saved');
-    expect(saved.store).toBe('knowledge.md');
+    expect(saved.store).toBe('observations.json');
     expect(memory.addEntry).toHaveBeenCalled();
     const firstEntry = vi.mocked(memory.addEntry).mock.calls[0]![0] as MemoryEntry;
     expect(firstEntry.type).toBe('insight');

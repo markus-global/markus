@@ -92,7 +92,7 @@ export interface MemoryHealth {
   percent: number;
 
   // ── 2. The curated region on disk (report-only; NOT the injection budget) ──
-  /** Curated region size in chars — everything BEFORE `## _observations`. */
+  /** Curated region size in chars — everything BEFORE the legacy `## _observations` marker (pre-H24 files only). */
   curatedChars: number;
   /** Region soft budget (`MEMORY_MD_CURATED_MAX_CHARS`) — a disk-size reference, not an injection cap. */
   curatedCap: number;
@@ -100,7 +100,7 @@ export interface MemoryHealth {
   curatedPercent: number;
 
   // ── 3. The observation buffer (not injected) ────────────────────────────
-  /** `## _observations` buffer size in chars (NOT injected). */
+  /** Observation log size in chars (observations.json; NOT injected). */
   observationChars: number;
   observationCap: number;
   observationPercent: number;
@@ -169,7 +169,7 @@ export interface CompactResult {
  * MemoryStore is the primary implementation.
  */
 export interface IMemoryStore {
-  // -- Semantic Memory: observation buffer (## _observations in knowledge.md) --
+  // -- Semantic Memory: observation log (observations.json; legacy ## _observations is migrated on load) --
   /**
    * Append one observation. §24 — returns a VERDICT instead of silently dropping data:
    * `{ ok:false, reason }` means the log is at its hard ceiling and the caller must tell the
@@ -187,6 +187,11 @@ export interface IMemoryStore {
   // -- Semantic Memory: curated knowledge (knowledge.md SSOT) --
   /** Basename of the on-disk semantic store (normally "knowledge.md"). */
   getStoreFileName(): string;
+  /**
+   * Basename of the observation log file (normally "observations.json"). Optional so simple
+   * mocks stay valid; `memory_save` must report the REAL landing file, not `knowledge.md`.
+   */
+  getObservationStoreFileName?(): string;
   /** Memory budget health (audit P-12) — powers the in-prompt health signal.
    *  Reports the injected payload, the curated region and the observation buffer
    *  as three separate objects; see `MemoryHealth`. */
