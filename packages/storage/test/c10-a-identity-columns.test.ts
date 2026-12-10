@@ -3,9 +3,11 @@
  * Design SSOT: docs/design/c10-a-identity-columns-2026-11-22.md
  *
  * All behavioral assertions: real SQLite files, real views, real return bodies.
- * The "legacy DB" fixture strips the C10-A objects off a fresh DB (DROP COLUMN
- * in a test fixture only — production migrations never drop), so unrelated
- * schema cannot drift from hand-copied DDL. Expected slug values are asserted
+ * The "legacy DB" fixture strips the C10-A objects off a fresh DB and re-adds
+ * the four T13-dead columns (DROP/ADD COLUMN in a test fixture only), so
+ * unrelated schema cannot drift from hand-copied DDL AND the fresh-vs-upgraded
+ * full-column parity below genuinely exercises the production DROP COLUMN
+ * migration (see stripToLegacy). Expected slug values are asserted
  * as literals (`local-<sha256[0:8]>` is the frozen placeholder rule, C10-D),
  * never computed with the implementation's own helper.
  */
@@ -36,7 +38,20 @@ afterEach(() => {
 
 const MARKUS = 'markus.global';
 
-/** Strip the C10-A objects off a fresh DB → a faithful pre-C10-A legacy DB. */
+/**
+ * Turn a fresh DB into a faithful *pre-C10-A, pre-T13* legacy DB.
+ *
+ * 1. Strip the C10-A objects (org_slug / agent_alias / the new view).
+ * 2. Re-add the four T13-dead columns (`agents.compute_config` / `channels` /
+ *    `active_task_ids`, `teams.lead_agent_id`). A real DB created before T13
+ *    genuinely carried these columns (they were in the original CREATE TABLE);
+ *    a fresh DB no longer has them because T13 dropped them from SCHEMA_SQL.
+ *    Re-introducing them here is what makes the fresh-vs-upgraded full-column
+ *    comparison below actually cover the `DROP COLUMN` migration: if that
+ *    migration is removed, the *upgraded* DB keeps these four columns while
+ *    *fresh* does not, and `expect(upgradedInfo).toEqual(freshInfo)` goes red.
+ *    (Removing the loop and re-running this file is the mutation proof.)
+ */
 function stripToLegacy(dbPath: string): void {
   const raw = new DatabaseSync(dbPath);
   raw.exec(`
@@ -44,6 +59,10 @@ function stripToLegacy(dbPath: string): void {
     ALTER TABLE organizations DROP COLUMN org_slug;
     DROP INDEX IF EXISTS uq_agents_org_alias;
     ALTER TABLE agents DROP COLUMN agent_alias;
+    ALTER TABLE agents ADD COLUMN compute_config TEXT DEFAULT '{}';
+    ALTER TABLE agents ADD COLUMN channels TEXT DEFAULT '[]';
+    ALTER TABLE agents ADD COLUMN active_task_ids TEXT DEFAULT '[]';
+    ALTER TABLE teams ADD COLUMN lead_agent_id TEXT;
     DROP VIEW IF EXISTS address_bindings;
     CREATE VIEW address_bindings AS
       SELECT id, org_id, address, 'agent:' || agent_id AS target_ref,

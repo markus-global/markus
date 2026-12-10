@@ -2,11 +2,13 @@
 
 ## 锚点（内容寻址；未 push、未开 PR —— 合入是 Owner 批的动作，T14 统一收口）
 
+> **锚点为何不在此处硬编码哈希**：本报告自身就位于它要描述的那个提交里——把该提交的哈希写进文件，任何一次 docs 追加都会让它变成旧值（第 1 轮被打回的直接原因：表里写 `packages:9ac0eff7`，而加了 org-service 注释后 tip 的 `packages` 已是 `43384036`）。故本表只给**不可变指针**，真实内容哈希写在卡片的 `completion_evidence` 事实里（`fact_query subject=task:tsk_0f6b89172bf6ae41d1dd6720 predicate=task.completion_evidence`），三者（报告 / evidence / tip）由该事实唯一对齐。
+
 | 项 | 值 |
 |---|---|
-| commit | `commit:350eee60` |
-| tree | `tree:9faeace3` |
-| packages 子树 | `packages:9ac0eff7` |
+| commit | `commit:<见本卡 completion_evidence 的 commit:>` |
+| tree | `tree:<见本卡 completion_evidence 的 tree:>` |
+| packages 子树 | `packages:<见本卡 completion_evidence 的 packages:>` |
 | base | `commit:e4bc34f9`（T12 交付树 / tree:663dbd15） |
 | 载体分支 | `task/tsk_0f6b89172bf6ae41d1dd6720`（易变，仅附注） |
 
@@ -41,8 +43,13 @@
   - `teams.lead_agent_id`：全仓唯一定义在 DDL，零 reader/writer。
 - **改动面**：DDL（CREATE TABLE 删列）+ `_map` 删读取 + `create()` INSERT 删 compute_config + `updateConfig` 删 compute_config 分支 + `restoreAgent` row 类型删 `activeTaskIds?: unknown`(:2446) + 删 :3267 log 字段。
   - **边界（按裁定，不动）**：`agent-manager.ts` 的 `state.activeTaskIds`（:552/:3552/:3591/:3981）是**内存 AgentState**，与 DB 行字段无关，未删。
-- **补 DROP COLUMN 迁移**（base 仓本无任何 DROP 迁移；只从 SCHEMA_SQL 删列不删老库列，会打红 c10-a:100 的 fresh-vs-upgraded 全列形状比对）：新增**按存在性守卫的 drop 迁移段**（`PRAGMA table_info` 查到列才 `ALTER TABLE ... DROP COLUMN`，新库无该列 ⇒ no-op，幂等）。覆盖 4 列。
-  - 证据：`sqlite-comprehensive.test.ts` 已加断言 `PRAGMA table_info(agents)` 不再含 compute_config/channels/active_task_ids。
+- **补 DROP COLUMN 迁移 + 三处可变异证伪的验收**（base 仓本无 DROP 迁移；只从 SCHEMA_SQL 删列不删老库列，老库残留列会与 fresh 形状不一致）：
+  - 迁移形态：**按存在性守卫的 drop 迁移段**（`PRAGMA table_info` 查到列才 `ALTER TABLE ... DROP COLUMN`，新库无该列 ⇒ no-op，幂等）。覆盖 4 列。
+  - **【第 2 轮返工核心】旧验收是静默绿，已重建为真能变红的用例**（评审判据见下「第 2 轮返工」节）：
+    - `packages/storage/test/t13-drop-dead-columns.test.ts`（**新增**）：建 fresh 库 → 关 → `ALTER TABLE ... ADD COLUMN` 把四死列加回（真实 pre-T13 库就有这些列）+ 种入行数据 → 重开 `openSqlite` 触发迁移 → 断言「升级前四列确实存在（fixture guard）+ 升级后消失 + 存活列数据不变 + 二次重开幂等 + 升级后形状 == fresh 形状」。
+    - `c10-a-identity-columns.test.ts` 的 `stripToLegacy` **补强**：把四个死列 ADD COLUMN 回 legacy 夹具，使其 `expect(upgradedInfo).toEqual(freshInfo)` 的全列形状比对**真正覆盖 DROP**（此前夹具从当前 SCHEMA_SQL 剥离、四列从不出现 ⇒ 删段也不红）。
+  - **变异证伪（实测，两处都跑）**：① 注释掉 `dropColumns` 的 `DROP COLUMN` 执行行 → `t13-drop-dead-columns.test.ts` **2 failed（列仍在）**；恢复 → **2 passed**。② 把守卫改 `if (false && …)`（等价删整段）→ `c10-a` **1 failed（line 152 upgradedInfo≠freshInfo）**，14 passed；恢复 → **15 passed**。源码 `git diff` 复原为空。
+  - `sqlite-comprehensive.test.ts:154-158` 的 `not.toContain` 断言**保留但如实标注**：它是 fresh 库形状检查、**不构成迁移证据**（fresh 库从不走迁移，删段也不红）；迁移证据由上述两文件承担。
 
 ### 4. `team.humanMemberIds`：纠正设计稿错误断言（不是「只在内存、重启丢失」）
 - 实证：org-service 启动 `loadFromDB` 时从 `users.team_id` **重建** team.humanMemberIds（L995-1023），写侧 `addMemberToTeam/removeMemberFromTeam` 经 `userRepo.updateTeamId` **落库** ⇒ 它是 `users.team_id` 的**派生视图**（单团队模型下无损），重启不丢。
