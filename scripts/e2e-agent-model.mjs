@@ -227,6 +227,11 @@ const LIVE_HOT_RE = [
   /\/agents\/[^/]+\/concurrent-handoffs\.jsonl$/,
   // 2026-12-10 探针 2 实测到的第三类：teams/<id>/NORMS.md、ANNOUNCEMENT.md 由运行中的
   // 团队成员 agent 自己维护（团队自进化写规范），同样不是 harness 写入。
+  // 2026-12-10 交付树实测：`agents/*/session-fragments.json` 与
+  // `session-fragments-archive.json` 同样是运行中的 agent 自己写的会话片段池
+  // （`fragmentWriteSet` 的落盘目标），不是 harness 写入。
+  /\/agents\/[^/]+\/session-fragments\.json$/,
+  /\/agents\/[^/]+\/session-fragments-archive\.json$/,
   /\/teams\/[^/]+\/NORMS\.md$/,
   /\/teams\/[^/]+\/ANNOUNCEMENT\.md$/,
 ];
@@ -757,21 +762,29 @@ async function scenarioLongSession(inst, stub) {
   const maxLlmRowid = () => Number(scratchOne(inst.dbPath,
     `SELECT COALESCE(MAX(rowid),0) AS m FROM execution_stream_logs WHERE type='llm_request' AND agent_id='${targetAgentId}';`).m ?? 0);
 
-  const llmRowCount = () => Number(scratchOne(inst.dbPath,
-    `SELECT COUNT(*) AS n FROM execution_stream_logs WHERE type='llm_request' AND agent_id='${targetAgentId}';`).n ?? 0);
+  // 只留 rowid 水位这一个量具。删掉 COUNT(*) 版本（2026-12-10 实测）：
+  // `waitQuiet` 本该用「水位 + 是否还在长」，上一版却把水位换成 MAX(rowid)、
+  // 判据仍比 COUNT(*) ⇒ 第 2 轮起 `COUNT(8..19) > rowid(24..)` 永假，
+  // 每轮等满 60s，场景 306s 红在 `six-rounds-observed`（但主读数是对的：
+  // 序列 [30976,36741,42560,44653,44894,45378]、slope-dropped 绿）。
+  // 判据：**同一个量具的「读数」与「阈值比较」必须同单位**；两套单位各留一个
+  // helper，就是把单位错配留成了可选项。
 
   /**
-   * 回合完成 = **本 agent 的 llm_request 行数不再增长**（静默 3s），而不是任何历史内容。
+   * 回合完成 = **本 agent 的 llm_request 最大 rowid 不再增长**（静默 4s），而不是任何历史内容。
    *
    * 为什么不按提示词里的轮次标记：2026-12-10 探针 2 实测，标记会在历史里**消失**
    * （idx=8/9 有 tool 消息但一个标记都没有，idx=13 已出现第 2 轮标记）——因为
    * `dedupeTransientPrompts` / 历史改写会重写早期 user 消息。用「标记存在」当回合
    * 完成条件就是循环依赖：**我们在测的机制本身会改写历史**，拿历史内容当尺子必然失败。
-   * 实测代价：6 轮全部等满 45s（roundDone=[false×6]、总 271s），且提前发下一轮导致
-   * 回合重叠 → `setToolScript` 被后续轮次重置 → 工具消息只累到 16/24。
    *
-   * 稳定性判据与历史内容无关，也不依赖异步调度的到达顺序：只要**没有新的 LLM 调用**，
-   * 这一轮就结束了。留 3s 窗口（stub 应答是毫秒级，真实工具结果注入远小于 3s）。
+   * 【单位必须与水位一致 —— 2026-12-10 交付树实测踩到】
+   * 这里曾经是 `llmRowCount()`（COUNT(*)）与 `MAX(rowid)` 水位相比。第 1 轮
+   * watermark=0 侥幸成立，第 2 轮起 COUNT(8..19) 恒小于 rowid(24..)，
+   * `n > watermark` 永不成立 ⇒ 每轮空等 60s，6 轮 306s，
+   * `six-rounds-observed` = [true,false,false,false,false,false]。
+   * 判据：**读数的分子和分母必须来自同一个函数**；跨单位比较只会靠第一轮的
+   * 特殊值（0）通过，那是巧合不是正确性。
    */
   const waitQuiet = async (watermark, maxMs) => {
     const deadline = Date.now() + maxMs;
@@ -779,14 +792,14 @@ async function scenarioLongSession(inst, stub) {
     let quietSince = 0;
     while (Date.now() < deadline) {
       if (inst.exited) throw new Error(`实例提前退出：${JSON.stringify(inst.exited)}`);
-      const n = llmRowCount();
-      if (n !== last) { last = n; quietSince = Date.now(); }
+      const m = maxLlmRowid();
+      if (m !== last) { last = m; quietSince = Date.now(); }
       // 必须满足两个条件：(a) 水位之后至少出现过 1 行（否则是本轮尚未开始，而不是已结束）；
       // (b) 之后 4s 无新行。只判静默会让「刚 POST 完还没开始」被当成「已完成」。
-      else if (n > watermark && Date.now() - quietSince >= 4_000) return { rows: n, quiet: true };
+      else if (m > watermark && Date.now() - quietSince >= 4_000) return { rowid: m, quiet: true };
       await sleep(400);
     }
-    return { rows: last, quiet: false };
+    return { rowid: last, quiet: false };
   };
 
   const roundSeries = [];    // 每轮：该轮最后一次调用的 promptTokens（卡面指定表读数）
