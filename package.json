@@ -14,6 +14,7 @@
     "lint": "eslint packages/*/src/",
     "api:docs": "node scripts/gen-api-reference.mjs",
     "test": "vitest run",
+    "test:l2": "node scripts/l2-claims-directory-2026-12-10.mjs && node scripts/l2-memory-read-source-2026-12-10.mjs",
     "test:node": "vitest run --project node",
     "test:web-ui": "vitest run --project web-ui",
     "test:watch": "vitest",

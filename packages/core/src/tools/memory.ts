@@ -1,5 +1,6 @@
 import type { AgentToolHandler } from '../agent.js';
 import type { IMemoryStore, MemoryEntry } from '../memory/types.js';
+import { toReadEntry, type MemoryProvenance, type MemoryReadEntry } from '../memory/read-source.js';
 import type { SemanticMemorySearch } from '../memory/semantic-search.js';
 import { createLogger, MEMORY_HEALTH_WARN_PERCENT, MEMORY_OBSERVATIONS_MAX_CHARS, MEMORY_OBSERVATIONS_HARD_MAX_CHARS } from '@markus/shared';
 
@@ -164,10 +165,11 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
     {
       name: 'memory_search',
       description:
-        'Search observations (observations.json) + curated sections in knowledge.md (observations are NOT in the system prompt). ' +
-        'Matches by keywords (any token), not the whole query as one phrase. ' +
-        'Call before non-trivial work that may repeat past mistakes or user corrections. ' +
-        'Empty query lists recent observations. Returns matches ranked by keyword hit count.',
+        'Search your memory — ONE read source, and every hit carries `provenance` '
+        + '(`curated` = distilled knowledge, `observation` = raw note, `claims` = conclusion-table row). '
+        + 'Matches by keywords (any token), not the whole query as one phrase. '
+        + 'Call before non-trivial work that may repeat past mistakes or user corrections. '
+        + 'Empty query lists the most recent entries. Returns matches ranked by keyword hit count.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -175,10 +177,10 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
             type: 'string',
             description: 'Keywords or natural language (space-separated terms OR-matched). Empty = list recent observations.',
           },
-          type: {
+          provenance: {
             type: 'string',
-            enum: ['fact', 'note', 'task_result', 'conversation', 'insight'],
-            description: 'Optional: filter by memory type.',
+            enum: ['curated', 'observation', 'claims'],
+            description: 'Optional: only this memory source (curated = knowledge, observation = raw note, claims = conclusion row).',
           },
           limit: {
             type: 'number',
@@ -188,38 +190,38 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
       },
       async execute(args: Record<string, unknown>): Promise<string> {
         const query = (args['query'] as string) ?? '';
-        const type = args['type'] as MemoryEntry['type'] | undefined;
+        const provenance = args['provenance'] as MemoryProvenance | undefined;
         const limit = (args['limit'] as number) ?? 10;
         const store = storeName(ctx.memory);
+        const readSource = ctx.memory.getReadSourceKind();
+        const shaped = (e: MemoryReadEntry, similarity?: number): Record<string, unknown> => ({
+          id: e.id,
+          provenance: e.provenance,
+          content: e.content,
+          timestamp: e.timestamp,
+          ...(e.predicate ? { predicate: e.predicate } : {}),
+          ...(e.tags ? { tags: e.tags } : {}),
+          ...(similarity === undefined ? {} : { similarity }),
+        });
 
-        // Empty query = list recent observations
-        if (!query.trim()) {
-          const entries = ctx.memory.getEntries(type ?? undefined, limit);
-          return JSON.stringify({
-            entries: entries.map(e => ({
-              id: e.id, type: e.type, content: e.content, timestamp: e.timestamp,
-              tags: (e.metadata as Record<string, unknown>)?.tags,
-            })),
-            count: entries.length,
-            store,
-          });
-        }
+        // ONE read source（T10b）：不再有「空 query = getEntries / 有 query = search /
+        // 再加语义索引」三套分支。每条结果自带 `provenance`。
+        const keywordResults: MemoryReadEntry[] = ctx.memory.readMemory({
+          text: query,
+          provenance: provenance ? [provenance] : undefined,
+          limit,
+        });
 
-        // Keyword path always runs (covers curated knowledge.md sections).
-        let keywordResults = ctx.memory.search(query);
-        if (type) keywordResults = keywordResults.filter(e => e.type === type);
-
-        if (ctx.semanticSearch?.isEnabled()) {
+        // 语义索引只索引遗留观察池 ⇒ 只在遗留读源下有意义。claims 读源下再跑它，
+        // 就是在同一个结果集里混第二个源（R2 复发），因此不跑。
+        if (readSource === 'legacy-observations' && ctx.semanticSearch?.isEnabled()) {
           try {
             const semResults = await ctx.semanticSearch.search(query, {
               agentId: ctx.agentId,
               topK: limit,
             });
-            let semEntries = semResults.map(r => r.entry);
-            if (type) semEntries = semEntries.filter(e => e.type === type);
-
-            if (semEntries.length > 0) {
-              // Merge: semantic hits first, then keyword/curated misses semantic skipped
+            if (semResults.length > 0) {
+              const semEntries = semResults.map(r => toReadEntry(r.entry, 'observation'));
               const seen = new Set(semEntries.map(e => e.id));
               const extras = keywordResults.filter(e => !seen.has(e.id));
               const merged = [...semEntries, ...extras].slice(0, limit);
@@ -227,16 +229,9 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
                 agentId: ctx.agentId, query, semantic: semEntries.length, keywordExtra: extras.length,
               });
               return JSON.stringify({
-                results: merged.map(e => ({
-                  id: e.id,
-                  type: e.type,
-                  content: e.content,
-                  timestamp: e.timestamp,
-                  similarity: semResults.find(r => r.entry.id === e.id)?.similarity,
-                  tags: (e.metadata as Record<string, unknown>)?.tags,
-                  source: (e.metadata as Record<string, unknown>)?.source,
-                })),
+                results: merged.map(e => shaped(e, semResults.find(r => r.entry.id === e.id)?.similarity)),
                 count: merged.length,
+                readSource,
                 searchMethod: extras.length > 0 ? 'semantic+keyword' : 'semantic',
                 store,
               });
@@ -249,18 +244,11 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
           }
         }
 
-        const results = keywordResults.slice(0, limit);
-        log.debug('Memory search (keyword)', { agentId: ctx.agentId, query, results: results.length });
+        log.debug('Memory search (keyword)', { agentId: ctx.agentId, query, results: keywordResults.length, readSource });
         return JSON.stringify({
-          results: results.map(e => ({
-            id: e.id,
-            type: e.type,
-            content: e.content,
-            timestamp: e.timestamp,
-            tags: (e.metadata as Record<string, unknown>)?.tags,
-            source: (e.metadata as Record<string, unknown>)?.source,
-          })),
-          count: results.length,
+          results: keywordResults.map(e => shaped(e)),
+          count: keywordResults.length,
+          readSource,
           searchMethod: 'keyword',
           store,
         });
@@ -392,19 +380,20 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
       inputSchema: {
         type: 'object',
         properties: {
-          type: { type: 'string', enum: ['fact', 'note', 'task_result', 'conversation', 'insight'], description: 'Filter by type.' },
+          provenance: { type: 'string', enum: ['curated', 'observation', 'claims'], description: 'Filter by memory source.' },
           limit: { type: 'number', description: 'Maximum entries (default: 15).' },
         },
       },
       async execute(args: Record<string, unknown>): Promise<string> {
-        const type = args['type'] as MemoryEntry['type'] | undefined;
+        const provenance = args['provenance'] as MemoryProvenance | undefined;
         const limit = (args['limit'] as number) ?? 15;
-        const entries = ctx.memory.getEntries(type ?? undefined, limit);
+        const entries = ctx.memory.readMemory({ provenance: provenance ? [provenance] : undefined, limit });
         return JSON.stringify({
           entries: entries.map(e => ({
-            id: e.id, type: e.type, content: e.content, timestamp: e.timestamp,
+            id: e.id, provenance: e.provenance, content: e.content, timestamp: e.timestamp,
           })),
           count: entries.length,
+          readSource: ctx.memory.getReadSourceKind(),
           store: storeName(ctx.memory),
         });
       },
@@ -484,7 +473,8 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
         // 现在是两个**独立**预算，分开报：curated（注入）与观察缓冲（不注入）。
         const health = ctx.memory.getMemoryHealth();
         const curated = ctx.memory.getLongTermMemory();
-        const obs = ctx.memory.getObservations();
+        // 观察池度量（写路径口径，不是检索）：见 IMemoryStore.observationPool 的契约。
+        const obs = ctx.memory.observationPool();
         const sectionNames = [...curated.matchAll(/^## (.+)$/gm)]
           .map((m) => m[1]!)
           .filter((n) => n !== '_observations');
@@ -581,7 +571,8 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
         const ids = Array.isArray(args['ids']) ? args['ids'].map(String) : [];
         const limit = Math.min(Math.max(Number(args['limit']) || 20, 1), 50);
 
-        const all = ctx.memory.getObservations();
+        // memory_organize 是**写路径**工具（把观察移进 curated 段）：读的是移动源，不是检索口。
+        const all = ctx.memory.observationPool();
         let matches = all;
         if (ids.length > 0) {
           const idSet = new Set(ids);

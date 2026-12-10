@@ -43,6 +43,12 @@ function createStatefulMemory(entries: MemoryEntry[], initialLtm = ''): IMemoryS
     search: vi.fn(() => []),
     getEntriesByTag: vi.fn(() => []),
     getObservations: vi.fn(() => [...data]),
+    // T10b 单读口：工具只调 readMemory / observationPool / getReadSourceKind。
+    getReadSourceKind: vi.fn(() => 'legacy-observations'),
+    observationPool: vi.fn(() => [...data]),
+    readMemory: vi.fn(() => [...data].map((e) => ({
+      id: e.id, provenance: 'observation', content: e.content, timestamp: e.timestamp,
+    }))),
     removeEntries: vi.fn((ids: string[]) => {
       const idSet = new Set(ids);
       const before = data.length;
