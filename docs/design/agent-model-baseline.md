@@ -24,7 +24,7 @@
 
 **两条脚本**（本次交付）：
 
-- `scripts/baseline-agent-model.mjs` —— 对线上库**只读**取 7 天窗口读数，输出可 diff JSON，同一 `--as-of` 连跑逐字节相同。
+- `scripts/baseline-agent-model.mjs` —— 对线上库**只读**取 7 天窗口读数，输出可 diff JSON。**幂等范围限定为窗口键**：同一 `--as-of` 连跑两次，窗口内读数逐字节相同；全量计数器随线上写入漂移（见 §2.5 与 §3.3 #5）。
 - `scripts/e2e-agent-model.mjs` —— 起第二实例（`MARKUS_HOME` + `HOME` 都指向 `/tmp/markus-e2e-*`、空闲端口、stub provider），跑五场景并断言 scratch 库。**后续所有卡的进程级验收都用它。**
 
 ---
@@ -197,7 +197,8 @@ HOME=$SCRATCH/home MARKUS_HOME=$SCRATCH/home/.markus \
 
 ### 2.5 幂等与收敛
 
-- `scripts/baseline-agent-model.mjs`：同一 `--as-of`（闭合窗口）连跑两次 **逐字节相同**（`diff` 为空）。体积等易变项打到 stderr，不进正文。
+- `scripts/baseline-agent-model.mjs`：**窗口键**幂等——同一 `--as-of`（闭合窗口）连跑两次，窗口内读数逐字节相同（`diff` 为空）。体积等易变项打到 stderr，不进正文。
+- ⚠️ **全量键不幂等**（2026-12-10 更正）：`allDecisionsPick` / `allMailboxItems` / `allActivities` / `allActivitiesWithTokens` 是**全表计数、未按 `asOf` 截断**，线上实例持续写入即漂。因此「同一 `--as-of` 连跑逐字节相同」**只对窗口键成立**；对全量键做 `--compare` 会永久报 diff（详见 §3.3 #5，含复现命令）。
 - `scripts/e2e-agent-model.mjs`：逐场景硬超时（默认 60s）+ 增量落盘（`--out`，每个场景跑完写一次）+ 看门狗（默认 240s）。**任何场景挂住只会让该场景记一条失败断言，不会拖死整轮**，报告照常产出。
 
 ---
@@ -239,6 +240,15 @@ grep -rn "8056" packages/cli/test/ | grep commands-start-integration
 2. **s5 目前只能证明「观测得到提示词」**。`[CLAIMS:]`/`claim_get` 尚不存在，所以该场景的硬断言是 `prompt-observable`（本次捕获 11 次请求、system 51 423 字符、68 个工具）；两个布尔值是**留给 T9/T10 翻转的读数**，不是今天的能力。
 3. **stub provider 不模拟真实上游异常**。今天覆盖的是「正常 200」路径；限流 / 402 / 403 / 超时这些「上游返回奇怪状态」还没进 harness（渠道类卡需要时补，属 T13/T14 之外的后续项）。
 4. **`s1/s2` 的 `recipients` 目前恒为 1**，因为种子实例只有 1 个可路由 agent（第二个 agent 已建但群成员路由没选中它）。这是**观测值**，不是「已验证 owner 义务」——D4 的目标态判据要在 T7/T8 用真实多 agent 群验证。
+5. **全量计数器不幂等**（2026-12-10 实测补记，尚未修）：`ledger.allDecisionsPick` / `allMailboxItems` / `allActivities` / `allActivitiesWithTokens` 是**全表计数、未按 `asOf` 截断**，线上 8056 每回合都在写 ⇒ 固定 `--as-of` 连跑两次仍会漂。
+   ```bash
+   node scripts/baseline-agent-model.mjs --as-of 2026-12-10T07:00:00Z --out /tmp/a.json
+   node scripts/baseline-agent-model.mjs --as-of 2026-12-10T07:00:00Z --out /tmp/b.json
+   diff /tmp/a.json /tmp/b.json      # 实测差异键：allMailboxItems 4187 → 4188（窗口键 0 差异）
+   ```
+   另一处同因读数：本文 §1.2 记 `allActivities = 254 153`，同一 `--as-of` 复测为 **254 209**——差 56 行全部来自全表计数随写入增长。
+   **后果**：`--compare` 对全量键会**永久报 diff**，把「线上在跑」误读成「改造引起的变化」。**判据纪律**：before/after 对比只用**窗口键**（`window.*` / `turns.*` / `ledger.win*`），全量键只作「当前体量」参考，不参与判定。
+   **修法归属**：`scripts/baseline-agent-model.mjs` 的写者（T2 线）给全量计数器补 `created_at < asOfIso` 截断（按表结构选列，注释写明）；验收 = 固定 `--as-of` 连跑两次、**含全量键**的 JSON 逐字节相同。本卡不改该脚本。
 
 ---
 
