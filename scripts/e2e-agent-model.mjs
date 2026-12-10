@@ -748,11 +748,15 @@ async function scenarioLongSession(inst, stub) {
   const targetAgentId = agentId(a);
 
   /**
-   * 本 agent 在 `execution_stream_logs` 里的 llm_request 行数水位。
+   * 本 agent 在 `execution_stream_logs` 里的**最大 rowid** 水位（无行时 0）。
    *
-   * 只算本 agent（agent_id 过滤）：ensureTwoAgents 建的第二个 agent 有自己的心跳
-   * LLM 调用，混进来会让读数随机偏。
+   * 必须是 rowid，不能是 COUNT(*)：切片条件是 `rowid > watermark`，单位不匹配时
+   * `COUNT` 会小于真实 rowid、把前面轮的尾行也拉进来。尾行碰巧是最后一条时序列仍对，
+   * 但 `roundRowCounts` 会虚高——**读数正确性不能靠巧合**。
    */
+  const maxLlmRowid = () => Number(scratchOne(inst.dbPath,
+    `SELECT COALESCE(MAX(rowid),0) AS m FROM execution_stream_logs WHERE type='llm_request' AND agent_id='${targetAgentId}';`).m ?? 0);
+
   const llmRowCount = () => Number(scratchOne(inst.dbPath,
     `SELECT COUNT(*) AS n FROM execution_stream_logs WHERE type='llm_request' AND agent_id='${targetAgentId}';`).n ?? 0);
 
@@ -791,7 +795,7 @@ async function scenarioLongSession(inst, stub) {
   for (let k = 0; k < prompts.length; k++) {
     // 每一轮重新装弹：本轮发 CALLS_PER_ROUND 个 tool_call，然后回文本结束该轮。
     stub.setToolScript(LONG_SESSION_TOOL, LONG_SESSION_TOOL_ARGS, LONG_SESSION_CALLS_PER_ROUND);
-    const watermark = llmRowCount();
+    const watermark = maxLlmRowid();
     const sent = await http(inst.base, 'POST', '/api/message', {
       orgId: 'default', targetAgentId, text: prompts[k], stream: false,
     });

@@ -17,10 +17,10 @@
 | L1 | `security-guard.mjs` | ok | ✅ |
 | L1 | 新增单测 `tool-result-elision-wiring.test.ts` | **11/11 通过** | ✅ |
 | L1 | `vitest run --project node`（全量） | **649 文件 / 7957 用例 / 1 failed / 7945 passed / 11 skipped** | ⚠ 唯一红是 T1 已记录的 pre-existing（见 §3.1） |
-| L2 | `scripts/e2e-agent-model.mjs --scenarios s6`（scratch 实例 + stub provider） | **8/8 断言通过**（6 s6 + 2 隔离） | ✅ |
+| L2 | `scripts/e2e-agent-model.mjs --scenarios s6`（scratch 实例 + stub provider） | **11/11 断言通过**；同一 commit 连跑 **3 次均绿且读数逐位相同** | ✅ |
 | L3 | Owner 真机一天 avg promptTokens | **未跑（Gate-1，Owner 执行）** | ⏳ |
 
-**一句话**：`elideStaleToolResults` 从「写了不调」变成两个真实调用点（请求包 / 持久化历史），并且会话历史有了**条数上限 + 先消枝后压缩**的超限策略；L2 在 scratch 实例里 6 轮固定夹具上看到斜率由 **+2 523 → −4 034**、请求里未消枝的工具结果收敛到 9 条（`keepRecent=8` + 1 条在途）。
+**一句话**：`elideStaleToolResults` 从「写了不调」变成两个真实调用点（请求包 / 持久化历史），并且会话历史有了**条数上限 + 先消枝后压缩**的超限策略；L2 在 scratch 实例里 6 轮固定夹具上看到斜率由 **+5 792 → +362**（每轮增量从千位数跌到百位数 = 收敛），请求里未消枝的工具结果停在 8 条（= `keepRecent`），`tool_call_id` 零孤儿。
 
 ---
 
@@ -33,10 +33,10 @@
 | `packages/core/src/context-engine.ts` | +57/−43 | `prepareMessages` 接入消枝（**唯一组装点**）：在 `sanitizeMessageSequence` / `dedupeTransientPrompts` **之后**、水位统计**之前**；删除重复的私有 turn 边界实现（3 处调用点合并为 1 次计算）。 |
 | `packages/core/src/memory/store.ts` | +72/−13 | `checkAndCompact` 改为**先 elide 再 compact**；新增 `SESSION_ELIDE_AT=40`、`SESSION_MESSAGE_CAP=1000`（派生自共享 `SESSION_STORAGE_COMPACT_TRIGGER`，不引入第二个独立数字）。 |
 | `packages/core/test/tool-result-elision-wiring.test.ts` | +244/−0 | 11 条断言：边界语义、`keepRecent`/`minChars` 生效、跨回合/单回合两种形状、`tool_call_id` 无孤儿、CE 真实组包、Store 40 条拐点与 1000 条上限。 |
-| `scripts/fixtures/long-session.mjs` | +113/−0（新文件） | **可复现长会话夹具**（供后续卡复用）：6 轮 × 每轮 4 次大输出调用 + 斜率/收敛/id 成对的纯函数读数。 |
-| `scripts/e2e-agent-model.mjs` | +147/−7 | 新增 s6 场景；stub 的 `prompt_tokens` 由常量 1000 改为**请求体字符数折算**（否则「提示词长了多少」被常量完全掩掉）；`LIVE_HOT` 补 `llm-logs/` 与 `agents/*/metrics.json`。 |
+| `scripts/fixtures/long-session.mjs` | +190/−0（新文件） | **可复现长会话夹具**（供后续卡复用）：6 轮 × 每轮 4 次大输出调用 + `roundOfRequest`/`lastRequestPerRound` 内容归因 + 斜率/收敛/id 成对的纯函数读数。 |
+| `scripts/e2e-agent-model.mjs` | +260/−60 | 新增 s6 场景；stub 的 `prompt_tokens` 由常量 1000 改为**请求体字符数折算**；s6 回合边界用「LLM 行数静默 + rowid 水位」；scratch 实例显式 `MARKUS_FALLBACK_CONTEXT_WINDOW=200000`；`LIVE_HOT` 补齐 agent/团队自写文件。 |
 
-合计：`7 files changed, +781 −63`。
+合计：`7 files changed`（行数明细见 §4.1）。
 
 ### 1.1 三个关键设计判断（复核请先看这三条）
 
@@ -51,48 +51,87 @@
 
 ## 2 L2 读数（scratch 实例，`scripts/e2e-agent-model.mjs --scenarios s6`）
 
-夹具：同一会话连跑 **6 轮**，每轮 stub 触发 **4 次** `shell_execute`（`seq 1 4000` ≈ 19KB 输出，稳过 `minChars=2000`）。
+夹具：同一会话连跑 **6 轮**，每轮 stub 触发 **4 次** `shell_execute`（`seq 1 1200` ≈ 4.6KB 输出，稳过 `minChars=2000`）。
 为什么每轮 4 次而不是 1 次：`keepRecent=8`，一轮 1 条的话 6 轮才 6 条 < 8，**消枝根本不该触发**——那样的夹具跑绿了只能证明「没生效」。
+
+> 夹具尺寸修正：原为 `seq 1 4000`（≈19KB/条）。实测该尺寸把上下文撑炸：stub 模型无 catalog 条目 ⇒ 走
+> `DEFAULT_CONTEXT_WINDOW_FALLBACK = 32768`，而 agent 固定前缀（system+tools）已占 ~28k token ⇒
+> 横幅实测 `[CONTEXT 114.7% used — window 33k]`，第一条结果即触发溢出续写、回合被切碎。
+> 现为 `seq 1 1200` + scratch 实例显式 `MARKUS_FALLBACK_CONTEXT_WINDOW=200000`（`router.ts:57` 的文档化开关）。
+> 两处必须同时改：仅缩夹具仍超 33k；仅抬窗口则夹具读不到收敛形状。
 
 | 断言 | 期望 | 实测 |
 |---|---|---|
 | `six-rounds-completed` | 全 2xx | `[200,200,200,200,200,200]` |
+| `six-rounds-observed` | 每轮跑到静默 | `[true ×6]` |
 | `prompt-series-observed` | ≥4 个轮读数 | **6** |
-| `slope-dropped` | `lateDeltaMean < earlyDeltaMean × 0.5` | **early `+2 523` → late `−4 034`** ✅ |
-| `elision-active` | >0 条被消枝 | **5** |
-| `tool-results-converged` | ≤ `keepRecent + 本轮在途` = 12 | **9** |
+| `slope-dropped` | `earlyDeltaMean > 0 && lateDeltaMean < earlyDeltaMean × 0.5` | **early `+5 792` → late `+362`** ✅ |
+| `reading-sources-agree` | DB 与请求体两路同判 | **一致** ✅ |
+| `elision-active` | >0 条被消枝 | **8** |
+| `tool-results-converged` | ≤ `keepRecent + 本轮在途` = 12 | **8** |
 | `no-orphan-tool-calls` | 0 | **0** |
 
-**每轮读数（该轮最后一次带工具结果的调用，字符代理值）**：
+**每轮读数（`execution_stream_logs.metadata.promptTokens`，每轮最后一次调用）**：
 
 | 轮 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|---|
-| promptTokens | 30 039 | 30 754 | 33 329 | 35 852 | **27 305** | **27 783** |
-| 环比 | — | +715 | +2 575 | +2 523 | **−8 547** | +478 |
+| promptTokens | 30 973 | 36 738 | 42 557 | 44 650 | 44 891 | 45 375 |
+| 环比 | — | +5 765 | +5 819 | +2 093 | **+241** | **+484** |
 
-第 1–4 轮**逐轮上涨**（每轮新增 4 条大结果），第 5 轮起**掉下来并转平**（`+478`）——与 `keepRecent=8` 的机械预期一致：第 4 轮末历史里已有 12 条旧结果，超出窗口的 4 条开始被替换成 stub。
-最后请求里工具消息共 14 条，其中 5 条已是 stub、9 条 verbatim ⇒ **收敛到窗口**。
+前 3 轮**逐轮大幅上涨**（每轮新增 4 条大结果），第 4 轮起增量掉到百位数并转平——与 `keepRecent=8` 的机械预期一致：
+第 3 轮末历史里已有 12 条旧结果，超出窗口的 4 条开始被替换成 stub。
+最后请求里工具消息共 16 条，其中 8 条已是 stub、8 条 verbatim ⇒ **正好收敛到 keepRecent**。
 
-### 2.1 读数来源必须如实分层（本卡唯一未达成的口径）
+### 2.1 读数源：卡面指定的 `execution_stream_logs`（已实测可用）
 
-卡面写的是「读 scratch 库 `execution_stream_logs` 的 promptTokens 序列」。实测这张表**支撑不了**：
+> **撤回上一轮的结论。** 上一版 §2.1 写「这张表支撑不了、只能用 chars/4 代理」，依据是「1 行 type='llm_request'」。
+> 2026-12-10 复核实测**推翻**该读数：同一 HEAD 连跑 3 次均为 19 行。原因是我当时在**错误时机**查了表——
+> `execution_stream_logs` 经 `StreamWriteBatcher` **批量落盘**，回合刚结束时行还没落，于是读到了半成品。
+> 这是一次「量具读数错误」，不是表的能力问题。
+
+全绿那次 scratch 实测（`/tmp/markus-e2e-t3-r5-25243/.markus/data.db`）：
 
 ```sql
--- scratch 实例跑完 6 轮后的行数（harness 内实测）
-agent_activity_logs  : 18 行有 promptTokens（实际 32 次 LLM 调用）
-execution_stream_logs:  1 行 type='llm_request'
+-- execution_stream_logs 总行数 / llm_request 行 / 带 promptTokens 的行
+--   67      |  19  |  19    ← 19 行全带 promptTokens，零缺失
+-- type 分布: llm_request 19 / status 15 / tool_start 14 / tool_end 14 / text 5
+-- agent_activity_logs 对照: llm_request 18 行，18 行全带 promptTokens
 ```
 
-原因在写者侧，不在读数侧：`Agent.emitAudit` 只有存在 `workspaceActivity.id` 时才落 `agent_activity_logs`，`execution_stream_logs` 的 `llm_request` 事件同样依附于执行流——**普通 chat 回合没有 activity 载体，多数调用不落库**。于是本卡的斜率断言用的是 stub 记录的 `chars/4` **确定性代理值**（`provenance: "stub-estimate(chars/4)"`），DB 序列作为旁证一并记录（`dbSeries`，18 点，前 16 点也是逐点上涨、末点因压缩骤降）。
+于是本卡的斜率断言**主读数**改为该表：`provenance: "execution_stream_logs.metadata.promptTokens"`。
+每轮读数由「**本 agent 作用域的 rowid 水位**」切分：该轮开始前记 `MAX(rowid)`，跑完后取水位之后的行、
+取最后一条（= 该轮最后一次调用）。水位单位必须是 `rowid` 不能是 `COUNT(*)`——两者混用会让前面轮的尾行
+混进来，序列尾值碰巧对、`roundRowCounts` 虚高（本轮自查发现并修正）。
 
-**这是未达成项，不是等价替代**：斜率判据只关心同一曲线在改造前后的形状，线性代理足以支撑；但「成交额级的绝对读数」仍必须用线上库。→ 已立为后续卡：让 `llm_request` 审计不必依赖 workspace activity 即可落库。
+stub 侧同一批请求的 `chars/4` 序列**降级为交叉校验**（`reading-sources-agree`），不再充当主读数。
+
+### 2.2 可复现性：同一 commit 连跑 3 次，逐位相同
+
+复审驳回的核心是「同一 commit 3 跑只 2 绿」。根因在**取样**：旧实现用「窗口中最后一个带 tool 的请求」
+切回合，而回合是异步的——`ensureTwoAgents` 的启动期请求一多，索引就整体偏移。
+
+改为「**LLM 行数静默 + 水位递增**」判据后（水位之后至少出现 1 行、且此后 4s 无新行 = 该轮结束），
+在 `commit:c189d26f` / root `tree:846b203d` 上连跑 3 次：
+
+| 次 | 断言 | promptTokens 每轮序列 | deltas | early → late | elided / verbose | orphans |
+|---|---|---|---|---|---|---|
+| RUN1 | 11/11 | 30 973 / 36 738 / 42 557 / 44 650 / 44 891 / 45 375 | +5 765 / +5 819 / +2 093 / +241 / +484 | +5 792 → **+362** | 8 / 8 | 0 |
+| RUN2 | 11/11 | （逐位相同） | （相同） | 同 | 同 | 0 |
+| RUN3 | 11/11 | （逐位相同） | （相同） | 同 | 同 | 0 |
+
+三次 artifact 的 `generatedFrom` 均为 `commit:c189d26f` / `tree:846b203d`，**同锚点**；
+读数**逐位相同**（非近似）。`earlyDeltaMean > 0` 保证基线确实在涨，避免「都不涨」被误判为斜率下降。
+
+机制解释：每轮 4 条结果 ×≈4.6KB；`keepRecent=8` ⇒ 第 3 轮起超出窗口的旧结果开始被替换成 stub，
+第 4 轮后每轮增量从 +5.8k 跌到百位数（+241/+484）= **收敛**。最后请求 16 条工具消息中 8 条已 stub、
+8 条 verbatim，`orphans=0`。
 
 ---
 
 ## 3 未达成 / 已知限制
 
 1. **L3 未跑**（Owner Gate-1）：真机跑一天核对 avg promptTokens（基线口径 `151 192.7`，设计稿记 `175 051`）。本卡只交 L1/L2。
-2. **`execution_stream_logs` 口径未达成**，见 §2.1。读数改用代理值并如实标注。
+2. ~~`execution_stream_logs` 口径未达成~~ **已达成（撤回）**：见 §2.1，该表实测 19 行全带 promptTokens，本卡主读数已改回该表。
 3. **单回合超长会话：请求侧不消枝，只有持久化侧兜住。** `elideForRequest` 保留「当前回合不动」的模块原契约；一个 250 次调用的 task 回合在请求侧**仍是零消枝**，靠 `MemoryStore` 的年龄窗口逐条收敛。要不要把请求侧也改成年龄窗口，是一个产品判断（「本轮第 20 次调用读到的文件，第 200 次还要不要 verbatim」），不在本卡擅自决定。
 4. **harness stub 的 `prompt_tokens` 由常量 1000 改为字符代理值**——T1 基线 JSON 里该字段是常量，跨版本对比该字段无意义；其余读数不受影响。已在脚本注释里写明。
 5. **共享常量 `SESSION_STORAGE_COMPACT_KEEP`（=1000）仍是死常量**（`store.ts` 一直用 `floor(trigger/2)` 派生）。它在 `packages/shared`，超出本卡「范围：core」，留给 T13 死重清理。
