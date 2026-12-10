@@ -135,7 +135,7 @@ describe('策略：写入由族决定，不由 payload 决定', () => {
     expect(svc.queryActive({ states: ['active'], injections: ['index'], limit: 10 }).some(c => c.id === asserted.fact.id)).toBe(true);
   });
 
-  it('task.* is audit_only and draft — card evidence never enters the prompt index', () => {
+  it('task.* is prereq and draft — card evidence is injected before review, never in the prompt index', () => {
     const res = svc.assert({
       subjectKind: 'task',
       subjectId: 'tsk_1',
@@ -147,9 +147,14 @@ describe('策略：写入由族决定，不由 payload 决定', () => {
     });
     expect(res.status).toBe('asserted');
     if (res.status !== 'asserted') return;
-    expect(res.fact.injection).toBe('audit_only');
+    // T9b ⑥：族默认 audit_only → prereq。守的仍然是那件事 —— 卡证据**不进目录**；
+    // 变化的是「评审前置按 prereq 读得到它」，所以这条断言被改成断 prereq 而不是删掉。
+    expect(res.fact.injection).toBe('prereq');
     expect(res.fact.state).toBe('draft');
-    expect(svc.queryActive({ injections: ['index'], limit: 10 })).toHaveLength(0);
+    // 反向不变量：目录（index）取不到它
+    expect(svc.queryActive({ injections: ['index'], limit: 10, states: ['active', 'draft'] })).toHaveLength(0);
+    // 正向：prereq 取得到（draft 也要，否则 reviewer 看不到未核验的卡证据）
+    expect(svc.queryActive({ injections: ['prereq'], limit: 10, states: ['active', 'draft'] })).toHaveLength(1);
   });
 });
 

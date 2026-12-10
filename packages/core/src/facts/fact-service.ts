@@ -182,10 +182,13 @@ export interface FactQuery {
   states?: FactState[];
   /**
    * 排序。缺省 `predicate_asc`（字典序，审计页与既有读口的稳定序）。
-   * 目录要用 `created_at_desc`：`LIMIT` 发生在 SQL 里，先按字母序截断再在内存排序
-   * 得到的是「字母序前 N」而不是「最近 N」。
+   *
+   * 目录「最近优先」用 `created_at_desc`，「**最老优先**」用 `created_at_asc`。
+   * 为什么必须是 SQL 侧序而不是本地排序：`LIMIT` 发生在 SQL 里，先按字母序截断再
+   * 在内存排序，拿到的是「字母序前 N」而不是「最近 / 最老 N」。三值以外一律抛错
+   * （白名单，不拼字符串）。
    */
-  orderBy?: 'predicate_asc' | 'created_at_desc';
+  orderBy?: 'predicate_asc' | 'created_at_desc' | 'created_at_asc';
   /** 只看这些注入模式（例如 ['index'] 给每回合目录；['prereq'] 给动作前）。 */
   injections?: FactInjection[];
   /**
@@ -195,6 +198,16 @@ export interface FactQuery {
   viewer?: { agentId: string; teamIds: string[]; orgId?: string };
   /** 默认 false：TTL 过期的 active 行**不进**结果（过期就该消失）。 */
   includeExpired?: boolean;
+  /**
+   * 排除一个主体（例如读「同族的其他结论」时不再复述自己的行）。
+   *
+   * 只留在 port 内，**不进模型入参** —— 它是收窄而不是宽化，但「宽化」与「收窄」
+   * 两件事都不该由模型指定。实现必须走同一条 WHERE
+   * （`NOT (subject_kind = ? AND subject_id = ?)`），而不是「多取一条再在内存里丢掉」：
+   * 正确性不得依赖窗口常数 L。kind 必须 ∈ SUBJECT_KINDS、id 必须非空，否则抛错
+   * （不静默退化成「不排除」）。
+   */
+  excludeSubject?: { kind: FactSubjectKind; id: string };
 }
 
 export interface FactService {

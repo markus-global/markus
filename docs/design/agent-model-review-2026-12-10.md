@@ -608,8 +608,8 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 |---|---|---|---|
 | **`index`（索引 push）** | **每回合**，无论什么场景 | 目录行 ≤20 条：`predicate · value 前 80 字 · 证据数 · 年龄 · ⚠stale` | `agent.conclusion.*` `team.*` `org.*` `agent.procedure.*`（标题行） |
 | **`pull`（正文拉取）** | 模型看到目录行后自己决定 | 全文（`claim_get(id)`），含证据链与取代历史 | 同上；尤其 prose 段（可达 3000 字，不进默认注入） |
-| **`prereq`（动作前提强制）** | 执行某类动作的那一刻 | 该动作**依赖**的那几条（不是全部） | 提交评审前 → `task.acceptance` / `completion_evidence` 格式；改共享基础设施前 → `team.canonical_ids` |
-| **`audit_only`** | 不进任何提示词 | 只给审计页与人看 | `task.completion_evidence` / `rejection_reason` |
+| **`prereq`（动作前提强制）** | 执行某类动作的那一刻 | 该动作**依赖**的那几条（不是全部） | 提交/打回前 → `task.acceptance` / `task.completion_evidence` / `task.rejection_reason`（T9b：task 族默认已是 prereq）；改共享基础设施前 → `team.canonical_ids` |
+| **`audit_only`** | 不进任何提示词 | 只给审计页与人看 | 未登记的遗留谓词（dream 产物，如 `memory.consolidation_suggestion`）—— 不再用在 task 族 |
 
 ### 5.7.2 “适当场景”是三个结构字段，不是猜
 

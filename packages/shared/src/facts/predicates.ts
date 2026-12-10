@@ -84,7 +84,7 @@ export interface FactFamilyPolicy {
  *   agent.procedure.*   本 agent / 证据建议 / 无 TTL / private / index（标题行）
  *   agent.conclusion.*  本 agent / 证据必填 / 无 TTL / private / index（目录）
  *   team.* / org.*      成员 / 证据必填 / **第二核验** / 无 TTL / team|org / index
- *   task.*              评审闸自动 / 证据必填 / **第二核验** / 无 TTL / team / audit_only
+ *   task.*              评审闸自动 / 证据必填 / **第二核验** / 无 TTL / team / **prereq**（评审前置，不进目录）
  *   requirement.*       卡主 + acceptor / 证据必填 / **第二核验** / 无 TTL / team / index
  */
 export const FACT_FAMILIES: readonly FactFamilyPolicy[] = [
@@ -145,8 +145,12 @@ export const FACT_FAMILIES: readonly FactFamilyPolicy[] = [
     requiresSecondVerification: true,
     ttlMs: null,
     visibility: 'team',
-    injection: 'audit_only',
-    summary: '卡证据（完成证据 / 驳回理由）；评审闸自动落行，不进提示词，只给审计页。',
+    // T9b ⑥：`audit_only` → `prereq`。族策略原来写「不进提示词」，而 reviewer 读卡
+    // 证据的路径（agent-manager 的评审前置注入）实际按 prereq 读 —— 同一行为两个
+    // 说法（R1）。目录（index）仍不读 task 族，所以卡证据依旧不进每回合上下文；
+    // 变化只在「提交/打回前的评审前置」这一处，draft 的证据也能被 reviewer 看到。
+    injection: 'prereq',
+    summary: '卡证据（完成证据 / 驳回理由）；评审闸自动落行，提交/打回前按 prereq 注入（reviewer 看得到未核验的 draft），不进每回合目录。',
   },
   {
     family: 'requirement',
@@ -341,8 +345,9 @@ export const FACT_PREDICATES: readonly FactPredicateSpec[] = [
     validate: validateRejectionReason,
   },
   // T10 的 prereq 注入读这两条：提交评审前必须先看到「验收形态」，
-  // 改共享基础设施前必须先看到「规范 id」。声明为 prereq 是逐条的，不是族的默认 ——
-  // 同样在 task 族的其他谓词（卡证据）仍保持 audit_only。
+  // 改共享基础设施前必须先看到「规范 id」。T9b 起 task 族默认值也是 `prereq`
+  // （卡证据在评审前置可见），这里显式声明只是让这条谓词在表里自解释，
+  // 与族默认一致而不是一个例外。目录（index）仍不读 task 族。
   {
     predicate: 'task.acceptance',
     family: 'task',

@@ -103,6 +103,136 @@ function parseJson<T>(raw: string | null, fallback: T): T {
   }
 }
 
+// ─── 读口归一化（T9b ③）：过滤型参数只有一个入口，非法值一律抛错 ────────────
+//
+// 为什么是「抛错」而不是「夹到合法范围」：`limit: 0` 过去被 `Math.max(1, …)` 静默
+// 改成 1 行（比截断更危险 —— 调用方以为拿到了全量），`states: []` 过去被
+// `if (states.length > 0)` 静默跳过（= 不限状态，把一个「什么都没选」读成「全都要」）。
+// 两者都是 fail-open：越不写越宽。归一化在这里一处完成，调用方不可能各写一份。
+
+/** 读口参数非法。`code` 稳定，供工具层原样回给模型。 */
+export class InvalidFactQueryError extends Error {
+  readonly code = 'invalid_query' as const;
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidFactQueryError';
+  }
+}
+
+const FACT_QUERY_ORDER_BY = ['predicate_asc', 'created_at_desc', 'created_at_asc'] as const;
+export type FactQueryOrderBy = (typeof FACT_QUERY_ORDER_BY)[number];
+
+const FACT_QUERY_STATES: readonly FactState[] = ['draft', 'active', 'superseded', 'expired'];
+const FACT_QUERY_INJECTIONS: readonly FactInjection[] = ['index', 'pull', 'prereq', 'audit_only'];
+
+/**
+ * 排序值 → SQL。`Record<…>` 而不是 `if/else + 兜底`：漏一个成员就是 `tsc` 报错，
+ * 而不是静默落进字典序（那会让「最近/最老 N」变成「字母序前 N」）。
+ */
+const FACT_QUERY_ORDER_SQL: Record<FactQueryOrderBy, string> = {
+  predicate_asc: 'predicate ASC, created_at ASC',
+  created_at_desc: 'created_at DESC, predicate ASC',
+  created_at_asc: 'created_at ASC, predicate ASC',
+};
+
+/** 归一化后的读口参数 —— queryActive 只认这个形状，不再看原始 query。 */
+interface NormalizedFactQuery {
+  states: FactState[];
+  injections?: FactInjection[];
+  orderBy: FactQueryOrderBy;
+  limit: number;
+  excludeSubject?: { kind: FactSubjectKind; id: string };
+  viewer?: { agentId: string; teamIds: string[] };
+}
+
+function nonEmptyList<T>(name: string, value: unknown, allowed: readonly T[]): T[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new InvalidFactQueryError(
+      `${name} must be a non-empty array of ${allowed.join('|')} — omit it to keep the default. ` +
+        'An empty array is not "no filter": it is an unanswerable question, and reading it as "all" would widen what you can see.',
+    );
+  }
+  for (const v of value) {
+    if (!allowed.includes(v as T)) {
+      throw new InvalidFactQueryError(
+        `${name} may only contain ${allowed.join('|')} (got ${JSON.stringify(v)}).`,
+      );
+    }
+  }
+  return value as T[];
+}
+
+function normalizeFactQuery(query: FactQuery): NormalizedFactQuery {
+  if (query.limit !== undefined) {
+    const n = query.limit as unknown;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 1000) {
+      throw new InvalidFactQueryError(
+        `limit must be an integer between 1 and 1000 (got ${JSON.stringify(n)}). ` +
+          'Omit it for the default 200; there is no "0 = everything" value — narrow the predicate instead.',
+      );
+    }
+  }
+  const states = nonEmptyList('states', query.states, FACT_QUERY_STATES) ?? ['active'];
+  const injections = nonEmptyList('injections', query.injections, FACT_QUERY_INJECTIONS);
+
+  const orderBy = query.orderBy ?? 'predicate_asc';
+  if (!FACT_QUERY_ORDER_BY.includes(orderBy)) {
+    throw new InvalidFactQueryError(
+      `orderBy must be one of ${FACT_QUERY_ORDER_BY.join('|')} (got ${JSON.stringify(orderBy)}).`,
+    );
+  }
+
+  let viewer: NormalizedFactQuery['viewer'];
+  if (query.viewer !== undefined) {
+    const agentId = trimmed(query.viewer.agentId);
+    if (agentId.length === 0) {
+      throw new InvalidFactQueryError(
+        'viewer.agentId must be non-empty — an empty viewer silently stops filtering private rows ' +
+          '(it reads as "show me everyone\'s"), which is the opposite of a visibility filter.',
+      );
+    }
+    const teamIds = query.viewer.teamIds;
+    if (!Array.isArray(teamIds)) {
+      throw new InvalidFactQueryError('viewer.teamIds must be an array (pass [] when the viewer is in no team).');
+    }
+    for (const t of teamIds) {
+      if (trimmed(t).length === 0) {
+        throw new InvalidFactQueryError(
+          'viewer.teamIds must not contain empty strings — an empty team id matches every team-scoped row.',
+        );
+      }
+    }
+    viewer = { agentId, teamIds: teamIds.map(t => t.trim()) };
+  }
+
+  let excludeSubject: NormalizedFactQuery['excludeSubject'];
+  if (query.excludeSubject !== undefined) {
+    const kind = query.excludeSubject.kind;
+    const id = trimmed(query.excludeSubject.id);
+    if (!SUBJECT_KINDS.includes(kind)) {
+      throw new InvalidFactQueryError(
+        `excludeSubject.kind must be one of ${SUBJECT_KINDS.join('|')} (got ${JSON.stringify(kind)}).`,
+      );
+    }
+    if (id.length === 0) {
+      throw new InvalidFactQueryError(
+        'excludeSubject.id must be non-empty — an empty id excludes nothing and would read as "no filter".',
+      );
+    }
+    excludeSubject = { kind, id };
+  }
+
+  return {
+    states,
+    ...(injections !== undefined ? { injections } : {}),
+    orderBy,
+    limit: query.limit ?? 200,
+    ...(excludeSubject !== undefined ? { excludeSubject } : {}),
+    ...(viewer !== undefined ? { viewer } : {}),
+  };
+}
+
 export class SqliteFactService implements FactService {
   private readonly now: () => string;
 
@@ -347,6 +477,9 @@ export class SqliteFactService implements FactService {
   // ─── read ─────────────────────────────────────────────────────────────────
 
   queryActive(query: FactQuery): FactRecord[] {
+    // 归一化只有一个入口：非法过滤参数在这里抛 `InvalidFactQueryError`，
+    // 下面的 SQL 构造只认归一化结果（不存在「某个调用方自己夹一下」的分支）。
+    const norm = normalizeFactQuery(query);
     const where: string[] = [];
     const params: unknown[] = [];
     if (query.factId !== undefined) {
@@ -376,19 +509,24 @@ export class SqliteFactService implements FactService {
     // 反向（缺省不限状态）会让任何漏传 states 的调用方把 draft（没被判断过的观察）
     // 与 superseded/expired（历史）灌进上下文 —— 迁移落了 2481 条 draft 观察 +
     // 82 行 draft 遗留谓词，漏一次就是一次泄漏。要历史/草稿就显式索取。
-    const states: FactState[] = query.states ?? ['active'];
-    if (states.length > 0) {
-      where.push(`state IN (${states.map(() => '?').join(',')})`);
-      params.push(...states);
+    // T9b ③：states / injections 的空数组在归一化处已经抛错 —— 这里不再有
+    // `length > 0` 的守门（那条守门正是把「什么都没选」读成「全都要」的地方）。
+    where.push(`state IN (${norm.states.map(() => '?').join(',')})`);
+    params.push(...norm.states);
+    if (norm.injections) {
+      where.push(`injection IN (${norm.injections.map(() => '?').join(',')})`);
+      params.push(...norm.injections);
     }
-    if (query.injections && query.injections.length > 0) {
-      where.push(`injection IN (${query.injections.map(() => '?').join(',')})`);
-      params.push(...query.injections);
+    if (norm.excludeSubject) {
+      // T9b ②：排除走同一条 WHERE，不靠「多取一条再内存丢弃」——
+      // 正确性因此不依赖窗口常数 L。
+      where.push('NOT (subject_kind = ? AND subject_id = ?)');
+      params.push(norm.excludeSubject.kind, norm.excludeSubject.id);
     }
-    if (query.viewer) {
+    if (norm.viewer) {
       // private 只对 scope 内的 agent 可见；team 对同团队可见（历史行 scope_id=''
       // 表示「未记录归属」—— 它只可能是迁移前的历史，不冒充新结论）；org 全员可见。
-      const teamIds = query.viewer.teamIds;
+      const teamIds = norm.viewer.teamIds;
       const teamClause =
         teamIds.length > 0 ? ` OR (scope_kind = 'team' AND scope_id IN (${teamIds.map(() => '?').join(',')}))` : '';
       where.push(
@@ -397,7 +535,7 @@ export class SqliteFactService implements FactService {
           ` OR (visibility = 'team' AND (scope_id = ''${teamClause}))` +
           ')',
       );
-      params.push(query.viewer.agentId, ...teamIds);
+      params.push(norm.viewer.agentId, ...teamIds);
     }
     if (query.includeExpired !== true) {
       // TTL 派生存：active 但已过期 ⇒ 不进结果。没有扫描器，也不丢一个「已过期」标记。
@@ -415,13 +553,11 @@ export class SqliteFactService implements FactService {
       where.push('created_at <= ?');
       params.push(query.createdBefore);
     }
-    const limit = Math.max(1, Math.min(query.limit ?? 200, 1000));
-    // 排序白名单（不拼字符串）：LIMIT 发生在 SQL 里，先按字母序截断再在内存排序
-    // 拿到的是「字母序前 N」而不是「最近 N」—— 目录选序必须让 DB 先按时间排。
-    const orderSql =
-      query.orderBy === 'created_at_desc'
-        ? 'created_at DESC, predicate ASC'
-        : 'predicate ASC, created_at ASC';
+    const limit = norm.limit;
+    // 排序白名单（穷举 Record，不拼字符串、不设 default 桶）：LIMIT 发生在 SQL 里，
+    // 先按字母序截断再在内存排序拿到的是「字母序前 N」而不是「最近 / 最老 N」
+    // —— 目录选序必须让 DB 先按时间排。
+    const orderSql = FACT_QUERY_ORDER_SQL[norm.orderBy];
     const sql =
       `SELECT * FROM facts` +
       (where.length > 0 ? ` WHERE ${where.join(' AND ')}` : '') +

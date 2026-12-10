@@ -96,8 +96,8 @@ describe('旧库升级', () => {
 
     const task = rowOf(db, 'f_task');
     expect(task['state']).toBe('active');
-    // 策略来自 facts 族表（task 族 = audit_only），不是在迁移里抄的一份清单
-    expect(task['injection']).toBe('audit_only');
+    // 策略来自 facts 族表（task 族 = prereq，T9b ⑥），不是在迁移里抄的一份清单
+    expect(task['injection']).toBe('prereq');
     expect(task['visibility']).toBe('team');
     expect(task['scope_kind']).toBe('team');
     expect(task['scope_id']).toBe('');

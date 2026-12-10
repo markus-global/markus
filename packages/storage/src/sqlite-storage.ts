@@ -1217,8 +1217,8 @@ export function openSqlite(dbPath: string): DatabaseSync {
     //   state —— **登记在闭集里**的谓词（含开放族形状）→ active；未登记的遗留谓词
     //     （实测 memory.consolidation_suggestion 82 行，是 dream 产物）→ draft。
     //     这是设计稿 D1「梦的整理建议不占结论表」的落实：数据不删，但不进目录。
-    //   injection —— 登记谓词取**族策略的默认值**（task.* → audit_only，不重复定义）；
-    //     未登记谓词 → audit_only（draft 行只给审计页看）。
+    //   injection —— 登记谓词取**族策略的默认值**（task.* → prereq，T9b ⑥；
+    //     不在这里重复定义）；未登记谓词 → audit_only（draft 行只给审计页看）。
     //   ttl_ms —— 旧行保持 NULL（不过期）：给历史行补一个开始计时的时刻就是伪造时间。
     if (addedColumns.includes('facts.state')) {
       _db
@@ -1249,6 +1249,77 @@ export function openSqlite(dbPath: string): DatabaseSync {
       log.info(
         `Migration: facts claim columns backfilled (${backfilled} rows; ${leftAsDraft} unregistered legacy predicates left draft + audit_only)`,
       );
+    }
+
+    // ─── T9b ⑧：`facts.injection` 策略对账（一次性、marker 守卫） ──────────────
+    //
+    // 风险形态：`facts.state`/`injection` 的一次性回填只在「补列那一次」跑，取值取的是
+    // **当时代码里的族策略**。如果旧版先部署并重启过，`task.*` 会被写成当时的
+    // `audit_only`；而族策略改成 `prereq` 之后，评审前置按 prereq 读 ⇒ reviewer
+    // 静默看不到升级前的卡证据（台账不报错，只是少了几行）。回填不可重跑（列已存在），
+    // 所以纠正必须是另一次按**当前策略**重算的幂等迁移。
+    //
+    // 只有一个执行点（就是这里）：策略只在 TS（`resolveFactPredicate`），SQL 不写族名
+    // 前缀。marker 写在 `data_migrations`（按 id 命名空间隔离 —— runner 只读写它自己
+    // 注册的 id，不共享行）。marker 存在 = 已对账，**不再重算**：此后 `injection` 只有
+    // 唯一写者（FactService 的 insert / backfill / reconcile），迁移后不可能自己漂移；
+    // 每次启动重扫只是把「跑过迁移没有」换个说法，还要付一次全表扫描。
+    // 失败路径：对账后仍不一致 ⇒ 抛错（启动失败要显式，不要带着半对账的库继续跑），
+    // 修复方式 = 修好策略/数据后重跑迁移。
+    {
+      const markerId = 'facts-injection-policy-reconcile-2026-12-10';
+      const marker = _db
+        .prepare('SELECT status, processed, total FROM data_migrations WHERE id = ?')
+        .get(markerId) as { status?: string; processed?: number; total?: number } | undefined;
+
+      if (!marker) {
+        const rows = _db.prepare('SELECT id, predicate, injection FROM facts').all() as Array<{
+          id: string;
+          predicate: string;
+          injection: string | null;
+        }>;
+        const setInjection = _db.prepare('UPDATE facts SET injection = ? WHERE id = ?');
+        const expectedOf = (predicate: string): string => {
+          const resolved = resolveFactPredicate(predicate);
+          // 未登记遗留谓词（dream 产物）的兜底不变：draft + audit_only，只给审计页。
+          return resolved ? resolved.injection : 'audit_only';
+        };
+        let mismatched = 0;
+        for (const row of rows) {
+          const expected = expectedOf(row.predicate);
+          if (row.injection !== expected) {
+            setInjection.run(expected, row.id);
+            mismatched += 1;
+          }
+        }
+        // 断言：对账后不一致数必须为 0。非 0 = 迁移没成功（不是「下次再说」），抛错。
+        const drift = (_db.prepare('SELECT id, predicate, injection FROM facts').all() as Array<{
+          id: string;
+          predicate: string;
+          injection: string | null;
+        }>).filter(r => r.injection !== expectedOf(r.predicate));
+        if (drift.length > 0) {
+          throw new Error(
+            `facts injection policy reconcile failed: ${drift.length} row(s) still disagree with the predicate policy ` +
+              `(first: ${drift[0]!.id} ${drift[0]!.predicate} = ${String(drift[0]!.injection)}). Fix the policy/data and re-run the migration.`,
+          );
+        }
+        _db
+          .prepare(
+            "INSERT INTO data_migrations (id, status, cursor, processed, total, updated_at) " +
+              "VALUES (?, 'done', 0, ?, ?, datetime('now'))",
+          )
+          .run(markerId, mismatched, rows.length);
+        log.info(
+          `Migration: facts injection policy reconciled (${mismatched} of ${rows.length} row(s) corrected)`,
+        );
+      } else if (marker.status !== 'done') {
+        // 启动侧只读 marker，**不重算**：重算就是第二个写者（还要付全表扫描）。
+        log.warn(
+          `Migration: facts injection reconcile marker is '${String(marker.status)}' (expected 'done'); ` +
+            'this startup does NOT recalculate facts.injection — re-run the migration to repair it.',
+        );
+      }
     }
 
     // 补列后的回填：`status_changed_at` 没有历史来源，updated_at 是最接近的诚实代理
