@@ -64,6 +64,17 @@
   "detecting": "正在检测...",
   "importing": "正在导入...",
   "deleting": "正在删除...",
+  "deletionJobs": {
+    "cleaning": "清理中…",
+    "recovering": "恢复清理中…",
+    "partialFailed": "清理未完成",
+    "retry": "重试",
+    "dismiss": "忽略",
+    "moreItems": "+{{count}}",
+    "queuedToast": "已开始删除，文件正在后台清理",
+    "doneToast": "清理完成",
+    "requestFailed": "删除请求失败：{{error}}"
+  },
   "approve": "批准",
   "reject": "拒绝",
   "verified": "已验证",
