@@ -46,6 +46,7 @@ import {
   aggregateCacheHitRate,
   computeReplayRatio,
   defaultMaxWorkers,
+  type ConversationSession,
 } from '@markus/core';
 import type { ChannelMsg } from '@markus/storage';
 import type { OrganizationService } from './org-service.js';
@@ -332,6 +333,45 @@ let storageScanCache: { key: string; at: number; value: StorageScanResult } | nu
  * Returns `undefined` — never `[]` — when there is nothing to persist, so callers
  * keep their existing `meta = segments ? { segments } : undefined` behaviour.
  */
+/**
+ * GET /api/agents/:id/memory 的会话行形状。
+ *
+ * 键名 `createdAt` / `updatedAt` 是**既有 wire 契约**（消费方 tsk_5df96509b8de5fbded50490e
+ * 已依赖），本函数只改取值来源、不改字段名。
+ */
+export interface SessionResponseRow {
+  id: string;
+  agentId: string;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * `ConversationSession` → `/memory` 响应行。
+ *
+ * 唯一真实来源是会话自己的时间：`createdAt = startedAt`、`updatedAt = lastActivityAt`。
+ * 旧实现用 `((s as Record).createdAt as string) ?? new Date().toISOString()`：属性在类型上
+ * 不存在 ⇒ `??` 每次请求都命中 ⇒ 响应时间是**请求时刻**，同一状态连读两次数值不同，
+ * 而且 `createdAt === updatedAt`（两个不同的字段被同一伪造值覆盖）。
+ *
+ * `startedAt` / `lastActivityAt` 在 `ConversationSession` 是 required（创建点 store.ts
+ * 均已赋值）⇒ 不需要任何兜底；这里也**不许**换成 `?? ''` / `?? null` / `String(Date.now())`。
+ *
+ * `export` 仅用于测试 import；**不进** `packages/org-manager/src/index.ts` 的契约面。
+ */
+export function toSessionsResponse(
+  sessions: readonly ConversationSession[],
+): SessionResponseRow[] {
+  return sessions.map((s) => ({
+    id: s.id,
+    agentId: s.agentId,
+    messageCount: s.messages.length,
+    createdAt: s.startedAt,
+    updatedAt: s.lastActivityAt,
+  }));
+}
+
 export interface NonStreamingToolEvent {
   tool: string;
   /** Same status vocabulary the streaming path persists. */
@@ -7470,20 +7510,16 @@ export class APIServer {
             // 旧的 type 字段已随三个同池读口一起删除。
             provenance: e.provenance,
             content: e.content,
+            // 行状态（claims 行 = active|draft；非 claims 行 = null）。消费方不再需要
+            // 靠前端猜 draft/active。
+            state: e.state,
+            // null = 该来源没有单一时间（curated 段）。诚实缺席，不是空串。
             timestamp: e.timestamp,
-            importance: (e as unknown as Record<string, unknown>).importance,
+            // 原 `importance` 键已删除：`MemoryEntry` 从来没有该列，后端的唯一“生产者”
+            // 是这里的一行 cast，值永远是 undefined。恢复它需要先在 `MemoryEntry` 上
+            // 落真实来源（另卡），而不是把 cast 加回来。
           })),
-          sessions: sessions.map(s => ({
-            id: s.id,
-            agentId: s.agentId,
-            messageCount: s.messages.length,
-            createdAt:
-              ((s as unknown as Record<string, unknown>).createdAt as string) ??
-              new Date().toISOString(),
-            updatedAt:
-              ((s as unknown as Record<string, unknown>).updatedAt as string) ??
-              new Date().toISOString(),
-          })),
+          sessions: toSessionsResponse(sessions),
           dailyLog: dailyLog ?? null,
           recentDailyLogs: recentDailyLogs ?? null,
           longTermMemory: longTermMemory ?? null,
@@ -7933,7 +7969,9 @@ EXPLANATION_END`;
           if (results.length > 0) {
             const latest = results[results.length - 1];
             lastSummary = latest?.content;
-            lastSummaryAt = latest?.timestamp;
+            // `MemoryReadEntry.timestamp` 现在是 `string | null`：null（无单一时间）
+            // 不能出现在 `/heartbeat` 响应里（wire 契约不变 ⇒ 缺键 = undefined）。
+            lastSummaryAt = latest?.timestamp ?? undefined;
           }
         } catch { /* ok */ }
 
