@@ -495,6 +495,8 @@ describe('需求闸 · 打回不落终态（第三个闸门的目标状态必须
     return requirements.proposeRequirement({
       orgId: ORG, title: 'Proposal', description: 'Do the thing', createdBy: AGENT_A,
       projectId: 'proj-1',
+      // D2：判据必填，夹具按生产建模。
+      completionCriteria: 'the proposed work is observable in the linked cards',
     } as never);
   }
 

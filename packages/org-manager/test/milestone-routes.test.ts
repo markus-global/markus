@@ -85,6 +85,7 @@ describe('DELETE /api/milestones/:id', () => {
       rs.createRequirement({
         orgId: 'default', title: t, description: 'd', projectId: 'proj_a',
         milestoneId: milestone.id, source: 'user', createdBy: 'usr_owner',
+        completionCriteria: 'the deliverable is attached and every linked card is completed',
       });
     }
     const res = await request(server, 'DELETE', `/api/milestones/${milestone.id}`);
@@ -100,6 +101,7 @@ describe('requirement ↔ milestone over HTTP', () => {
     const req = rs.createRequirement({
       orgId: 'default', title: 'R', description: 'd', projectId: 'proj_a',
       milestoneId: milestone.id, source: 'user', createdBy: 'usr_owner',
+      completionCriteria: 'the deliverable is attached and every linked card is completed',
     });
 
     const res = await request(server, 'PUT', `/api/requirements/${req.id}`, { projectId: 'proj_b' });

@@ -120,6 +120,7 @@ export interface AgentTaskContext {
     priority?: string;
     projectId?: string;
     tags?: string[];
+    completionCriteria?: string;
   }) => Promise<{ id: string; title: string; status: string }>;
   /** List requirements visible to this agent */
   listRequirements?: (filter?: {
@@ -259,7 +260,12 @@ const TASK_UPDATE_FIELDS = [
 ] as const;
 
 /** Statuses an agent may set on a requirement (keep in sync with the tool schema). */
-const REQUIREMENT_AGENT_STATUSES: readonly string[] = ['cancelled', 'rejected', 'completed'];
+const REQUIREMENT_AGENT_STATUSES: readonly string[] = [
+  'cancelled',
+  'rejected',
+  'proposed_completion',
+  'completed',
+];
 
 export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] {
   return [
@@ -1338,19 +1344,26 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
                   items: { type: 'string' },
                   description: 'Optional: tags to categorize this requirement',
                 },
+                completion_criteria: {
+                  type: 'string',
+                  description:
+                    'REQUIRED. One observable completion criterion (完成判据) — the single checkable statement that says this requirement is done. It is what the acceptor adjudicates; without a criterion there is nothing to accept or reject.',
+                },
               },
-              required: ['title', 'description', 'project_id'],
+              required: ['title', 'description', 'project_id', 'completion_criteria'],
             },
             async execute(args: Record<string, unknown>): Promise<string> {
               try {
                 const tagsCheck = checkTagsInput(args['tags']);
                 if (!tagsCheck.ok) return JSON.stringify({ status: 'error', error: tagsCheck.error });
+                const completionCriteria = args['completion_criteria'] as string | undefined;
                 const req = await ctx.proposeRequirement!({
                   title: args['title'] as string,
                   description: args['description'] as string,
                   priority: args['priority'] as string | undefined,
                   projectId: args['project_id'] as string | undefined,
                   tags: tagsCheck.tags,
+                  completionCriteria,
                 });
                 log.info(`Requirement proposed by agent ${ctx.agentId}`, {
                   requirementId: req.id,
@@ -1509,7 +1522,8 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
           {
             name: 'requirement_update_status',
             description: [
-              'Update the status of a requirement (需求). Supports: cancelled, rejected, completed.',
+              'Update the status of a requirement (需求). Supports: cancelled, rejected, proposed_completion, completed.',
+              'Completion is adjudicated by the acceptor (受理人). The creator of a requirement cannot mark it completed — it can only use status="proposed_completion" to send the requirement into review for the acceptor to rule on.',
               'WARNING: Only use this when absolutely necessary or when explicitly instructed by a human administrator.',
               'Do NOT change the status of existing requirements without a very strong reason.',
               'Valid reasons include: the requirement is no longer relevant, it duplicates another requirement,',
@@ -1526,8 +1540,9 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
                 },
                 status: {
                   type: 'string',
-                  enum: ['cancelled', 'rejected', 'completed'],
-                  description: 'New status. "completed" when all linked work is done, "cancelled" to abandon the requirement, or "rejected" to reject a proposed requirement.',
+                  enum: ['cancelled', 'rejected', 'proposed_completion', 'completed'],
+                  description:
+                    'New status. "proposed_completion" hands the requirement to its acceptor as ready for a completion verdict — this is the only status a creator may use to close out work. "completed" when all linked work is done, "cancelled" to abandon the requirement, or "rejected" to reject a proposed requirement. Completion is decided by the acceptor (受理人); the creator can only propose it for review.',
                 },
                 reason: {
                   type: 'string',

@@ -22,6 +22,8 @@ function baseRequest(overrides: Record<string, unknown> = {}) {
     projectId: 'proj-1',
     source: 'user' as const,
     createdBy: 'user-1',
+    // D2：判据必填（生产契约）。夹具按生产建模——没有判据的需求在创建点就被拒。
+    completionCriteria: 'the feature is observable in the linked cards and the report is attached',
     ...overrides,
   };
 }
@@ -432,6 +434,7 @@ describe('RequirementService project reference guard (2026-10-18)', () => {
     const req = svc.createRequirement({
       title: 'R', description: 'D', priority: 'high', projectId: 'proj_real',
       createdBy: 'agt_a', creatorRole: 'worker',
+      completionCriteria: 'the project link is verifiable on the requirement',
     } as never);
     return { svc, req };
   };

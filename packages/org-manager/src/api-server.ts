@@ -14914,6 +14914,9 @@ EXPLANATION_END`;
           source: 'user',
           createdBy: authUser.userId,
           tags: tagsCheck.tags,
+          // D2：判据必填；受理人可选（缺省解析为组织 manager，且不得等于创建者）。
+          completionCriteria: body['completionCriteria'] as string | undefined,
+          acceptor: body['acceptor'] as string | undefined,
         });
         this.json(res, 201, { requirement });
       } catch (e) {

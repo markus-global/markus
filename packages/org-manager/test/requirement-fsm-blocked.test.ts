@@ -24,7 +24,8 @@ function freshService() {
 }
 
 function req(overrides: Record<string, unknown> = {}) {
-  return { orgId: 'org-1', title: 'Feature', description: 'Do it', projectId: 'proj-1', source: 'agent' as const, createdBy: 'agent-1', ...overrides };
+  // completionCriteria 现在是创建点的必填项（D2），夹具必须按生产建模。
+  return { orgId: 'org-1', title: 'Feature', description: 'Do it', projectId: 'proj-1', source: 'agent' as const, createdBy: 'agent-1', completionCriteria: 'the feature is observable on the target branch', ...overrides };
 }
 
 describe('requirement FSM enforcement + blocked reason (cut 4)', () => {

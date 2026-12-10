@@ -33,6 +33,10 @@ export interface CreateRequirementRequest {
   source: RequirementSource;
   createdBy: string;
   tags?: string[];
+  /** D2: 完成判据（**创建时必填**）。 */
+  completionCriteria?: string;
+  /** D2: 受理人（人/agent，须 ≠ createdBy）。缺省由组织 manager 兜底。 */
+  acceptor?: string;
 }
 
 /**
@@ -405,6 +409,22 @@ export class RequirementService implements ApprovalTargetPort {
     // Validate the (project, milestone) PAIR before anything is minted: an orphan milestone
     // reference is exactly the failure mode this guard exists to prevent.
     this.assertMilestoneBelongsToProject(request.milestoneId, request.projectId);
+    // D2：判据必填 + 受理人 ≠ 创建者。两条都在**唯一创建点**校验，不靠调用方纪律。
+    const completionCriteria = request.completionCriteria?.trim();
+    if (!completionCriteria) {
+      throw new Error(
+        'Requirement creation failed: completion_criteria is required. "Done" is the acceptor\'s judgment over ' +
+          'criteria — a requirement without criteria has nothing to be judged against. Pass completion_criteria ' +
+          '(one sentence: what observable state means finished).',
+      );
+    }
+    const acceptor = request.acceptor?.trim() || this.resolveDefaultAcceptor(request.orgId);
+    if (acceptor && acceptor === request.createdBy) {
+      throw new Error(
+        `Requirement creation failed: acceptor must differ from the creator (${request.createdBy}). ` +
+          'The executor cannot judge its own completion — same rule as task reviewer ≠ worker.',
+      );
+    }
     const isAutoApproved = request.source === 'user' || request.source === 'workflow';
     const now = new Date().toISOString();
 
@@ -419,6 +439,8 @@ export class RequirementService implements ApprovalTargetPort {
       priority: request.priority ?? 'medium',
       source: request.source,
       createdBy: request.createdBy,
+      completionCriteria,
+      acceptor,
       approvedBy: isAutoApproved ? request.createdBy : undefined,
       approvedAt: isAutoApproved ? now : undefined,
       taskIds: [],
@@ -445,6 +467,8 @@ export class RequirementService implements ApprovalTargetPort {
           approvedBy: req.approvedBy ?? undefined,
           approvedAt: req.approvedAt ? new Date(req.approvedAt) : undefined,
           tags: req.tags,
+          completionCriteria: req.completionCriteria,
+          acceptor: req.acceptor,
         })
         .catch((e: unknown) =>
           log.error('Failed to persist requirement', { id: req.id, error: String(e) })
@@ -727,6 +751,10 @@ export class RequirementService implements ApprovalTargetPort {
     if (!isValidRequirementTransition(req.status, newStatus)) {
       throw new Error(`Illegal requirement state transition ${req.status} -> ${newStatus}`);
     }
+    // D2 的唯一执行点：谁能把需求判成 completed。在任何变更之前拦。
+    if (newStatus === 'completed') {
+      this.assertCanCompleteRequirement(req, userId, actorType ?? (userId ? 'human' : 'system'));
+    }
 
     const now = new Date().toISOString();
     const oldStatus = req.status;
@@ -987,6 +1015,108 @@ export class RequirementService implements ApprovalTargetPort {
     log.info('Requirement cancelled', { id });
 
     return req;
+  }
+
+  /**
+   * D2：受理人兜底 —— 组织 manager。
+   *
+   * 只从显式 `agentRole === 'manager'` 的成员里选，并按 id 排序取第一个：同一个问题
+   * 必须有**同一个答案**，否则「谁灭了单」会变成 Map 迭代顺序的结果（不可复核）。
+   * 找不到 = undefined：完成路径 fail-closed 要求显式受理人，而不是退回「创建者自己关单」。
+   */
+  private resolveDefaultAcceptor(orgId: string): string | undefined {
+    const agents = this.agentManager?.listAgents?.() ?? [];
+    return agents
+      .filter(a => a.agentRole === 'manager')
+      .map(a => a.id)
+      .sort()[0];
+  }
+
+  /**
+   * D2 的唯一执行点：谁能把需求判成 `completed`。
+   *
+   * 判据一句话：**裁决者 ≠ 执行者**（与卡层 reviewer ≠ worker 同一条）。
+   * - 人（actorType='human'）：允许（平台最高审批档；与看板 UI 现状一致）；
+   * - system（无 actorId）：允许（工作流/维护路径，不冒充裁决）；
+   * - agent：不得等于 createdBy；且必须是该需求的 acceptor（或能解析出的组织 manager）。
+   */
+  private assertCanCompleteRequirement(
+    req: Requirement,
+    actorId: string | undefined,
+    actorType: 'human' | 'agent' | 'system',
+  ): void {
+    if (actorType === 'human' || !actorId) return;
+    if (actorId === req.createdBy) {
+      throw new Error(
+        `Requirement ${req.id}: the creator cannot complete its own requirement — "done" is the acceptor's ` +
+          `judgment over completion_criteria, not the executor's. Call propose_completion ` +
+          `(in_progress → review) and let the acceptor (${req.acceptor ?? this.resolveDefaultAcceptor(req.orgId) ?? 'organization manager'}) decide.`,
+      );
+    }
+    const acceptor = req.acceptor ?? this.resolveDefaultAcceptor(req.orgId);
+    if (!acceptor) {
+      throw new Error(
+        `Requirement ${req.id}: no acceptor resolves (no explicit acceptor, no organization manager), so no one can ` +
+          `judge completion. Assign an acceptor to the requirement first.`,
+      );
+    }
+    if (actorId !== acceptor) {
+      throw new Error(
+        `Requirement ${req.id}: only the acceptor (${acceptor}) or a human may complete this requirement; ` +
+          `actor ${actorId} is neither.`,
+      );
+    }
+  }
+
+  /**
+   * D2：creator 只能 `propose_completion`。
+   *
+   * 「我干完了」是一个**待裁决的提案**（in_progress/blocked → review），不是一次自我关单。
+   * 提案落成后由 acceptor（或缺省组织 manager）判定 completed —— 两个动作、两个写者。
+   */
+  proposeCompletion(id: string, actorId: string, reason?: string): Requirement {
+    const req = this.requirements.get(id);
+    if (!req) throw new Error(`Requirement ${id} not found`);
+    if (req.status !== 'in_progress' && req.status !== 'blocked') {
+      throw new Error(
+        `Requirement ${id} is in status '${req.status}' — completion can only be proposed from 'in_progress' or 'blocked'.`,
+      );
+    }
+    const updated = this.updateRequirementStatus(id, 'review', actorId, 'agent', null);
+
+    // 提案必须有具名收件人：没人收到提案 = 这条需求永远不会被裁。
+    const acceptorId = req.acceptor ?? this.resolveDefaultAcceptor(req.orgId);
+    if (acceptorId && acceptorId !== actorId && this.agentManager) {
+      try {
+        const agent = this.agentManager.getAgent(acceptorId);
+        if (agent) {
+          agent.enqueueToMailbox(
+            'requirement_update',
+            {
+              summary: `Completion proposed for requirement "${req.title}" — your judgment is needed`,
+              content: [
+                `[REQUIREMENT COMPLETION PROPOSED] "${req.title}" (ID: ${id}) is now in review.`,
+                '',
+                'Criteria:',
+                req.completionCriteria ?? '(none recorded)',
+                '',
+                `Proposed by: ${actorId}${reason ? ` — ${reason}` : ''}`,
+                `Accept: requirement_update_status(requirement_id="${id}", status="completed", reason="...")`,
+                `Reject: requirement_update_status(requirement_id="${id}", status="in_progress", reason="...")`,
+              ].join('\n'),
+              requirementId: id,
+            },
+            {
+              priority: 2,
+              workUnitRef: agent.turnWorkUnitRef?.() ?? WORK_UNIT_REF.requirement(id),
+              intent: 'action_required',
+              metadata: { senderName: 'System', senderRole: 'manager' },
+            },
+          );
+        }
+      } catch { /* acceptor 不是 agent（人）——审批在 UI 里做，不硬造一条信箱投递 */ }
+    }
+    return updated;
   }
 
   getRequirement(id: string): Requirement | undefined {
