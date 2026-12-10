@@ -7544,21 +7544,25 @@ export class APIServer {
       return;
     }
 
-    // Agent memory: update long-term memory
+    // Agent memory: update long-term memory — **SEALED**（T9 6a）
+    //
+    // knowledge.md 是导出物（设计稿 §5.6.3）：它是 claims 的投影，不是存储。这条 admin
+    // REST 是它的第二个写者（绕过 FactService 直接写 md），所以入口关掉 —— 不是让它
+    // 「先补一刀」。人的修改走声明入口（memory_save / fact_assert / memory_update），
+    // 写者仍然只有 SqliteFactService 一个。
+    //
+    // 410 而不是 404：404 让人以为路径写错、去猜另一个端点；410 明确告诉调用方
+    // 「这条路永久关闭 + 正确替代是什么」。
     if (path.match(/^\/api\/agents\/[^/]+\/memory\/longterm$/) && req.method === 'PUT') {
       const authUser = await this.requireAuth(req, res);
       if (!authUser) return;
       const agentId = path.split('/')[3]!;
-      try {
-        const agent = this.orgService.getAgentManager().getAgent(agentId);
-        const body = await this.readBody(req);
-        const key = (body['key'] as string) ?? '';
-        const content = (body['content'] as string) ?? '';
-        const writeResult = await agent.updateLongTermMemory(key, content);
-        this.json(res, 200, { ok: writeResult.ok, reason: writeResult.reason });
-      } catch {
-        this.json(res, 404, { error: `Agent not found: ${agentId}` });
-      }
+      this.json(res, 410, {
+        error:
+          'knowledge.md is a derived export of claims (T9 6a): this endpoint no longer writes it. ' +
+          'Assert the conclusion instead (fact_assert / memory_save: agent.focus.* / agent.procedure.* / agent.conclusion.*).',
+        agentId,
+      });
       return;
     }
 

@@ -15,7 +15,12 @@
  * file — the implementation. A doc line that quotes the statement would make a
  * mechanical rule report two.)
  */
-import type { FactSubjectKind } from '@markus/shared';
+import type {
+  FactInjection,
+  FactState,
+  FactSubjectKind,
+  FactVisibility,
+} from '@markus/shared';
 
 /** Verification is a fact about a fact; the assertor may not be its own verifier. */
 export interface FactVerification {
@@ -49,6 +54,21 @@ export interface FactRecord {
   /** Non-null ⇒ this row is history; `supersededAt` records when it stopped being current. */
   supersededBy?: string;
   supersededAt?: string;
+  // ─── T9 6a：结论表策略列（从族策略落下） ────────────────────────────────
+  /** 谁拥有它：agent / team / org。agent 主体的结论 scope=agent:subject_id。 */
+  scopeKind?: 'agent' | 'team' | 'org';
+  scopeId?: string;
+  /** 可见范围。private 只有 scope 内可见；team 只给同 team；org 全组织。 */
+  visibility?: FactVisibility;
+  /**
+   * 行状态。写入时由族策略决定（需第二核验的族即 draft）；读取时 TTL 过期的
+   * active 行会**派生成 expired**（不落列 —— 一个表不需要一个扫描器也能诚实）。
+   */
+  state?: FactState;
+  ttlMs?: number | null;
+  injection?: FactInjection;
+  /** 派生读数：ttl 到期。仅当 state 原本为 active 时才为真。 */
+  expired?: boolean;
 }
 
 export interface FactAssertInput {
@@ -66,6 +86,13 @@ export interface FactAssertInput {
   sourceRefs: string[];
   verification?: FactVerification;
   confidence?: number;
+  /**
+   * 可选作用域。不传时由主体推导：agent 主体 ⇒ agent:subject_id；其余 ⇒ team:''
+   * （历史行没有记录归属团队 —— 如实说不知道）。visibility / injection / ttl 不在这里：
+   * 那是**族策略**，不能由调用方的 payload 指定（否则策略就不是数据了）。
+   */
+  scopeKind?: 'agent' | 'team' | 'org';
+  scopeId?: string;
 }
 
 export interface FactSupersedeInput extends FactAssertInput {
@@ -143,6 +170,18 @@ export interface FactQuery {
   /** Inclusive upper bound on `created_at` (ISO). */
   createdBefore?: string;
   limit?: number;
+  // ─── T9 6a：结论目录（index）的读过滤器 —— 过滤只在这一个方法里定义 ────────
+  /** 只看这些状态（默认仍是不限状态、只看未取代）。 */
+  states?: FactState[];
+  /** 只看这些注入模式（例如 ['index'] 给每回合目录；['prereq'] 给动作前）。 */
+  injections?: FactInjection[];
+  /**
+   * 读者的可见范围过滤器。不传 = 不做可见性过滤（审计页 / 内部派生用）。
+   * teamIds 由调用方解析（core 知道成员关系，storage 不知道）。
+   */
+  viewer?: { agentId: string; teamIds: string[]; orgId?: string };
+  /** 默认 false：TTL 过期的 active 行**不进**结果（过期就该消失）。 */
+  includeExpired?: boolean;
 }
 
 export interface FactService {

@@ -14,6 +14,7 @@ import {
   pickOrgSecretary, toStringArray,
   assertWorkUnitTransition,
   checkOrgSlug, MARKUS_MAIL_DOMAIN,
+  resolveFactPredicate,
   type AddressBindOutcome, type AddressResolution, type AddressRevokeOutcome,
   type MailAddressRef,
   type MailboxItemType, type MailboxPayload, type UserInputQuestion, type UserInputAnswer,
@@ -723,7 +724,17 @@ CREATE TABLE IF NOT EXISTS facts (
   confidence       REAL NOT NULL DEFAULT 1.0,
   created_at       TEXT NOT NULL,
   superseded_by    TEXT REFERENCES facts(id),
-  superseded_at    TEXT
+  superseded_at    TEXT,
+  -- T9 6a：结论表的五组策略列（scope_kind/scope_id 算一组）。
+  -- 可空是**迁移形状**，不是写入形状：旧库靠 ALTER 补列，不可能在新 DDL 里用
+  -- NOT NULL + DEFAULT 伪造语义（DEFAULT 'team' 会让忘填的写者静默变成 team）。
+  -- 旧行由一次性回填写满；新行由插入守卫 facts_require_claim_columns 拒绝空值。
+  scope_kind       TEXT CHECK (scope_kind IS NULL OR scope_kind IN ('agent','team','org')),
+  scope_id         TEXT,
+  visibility       TEXT CHECK (visibility IS NULL OR visibility IN ('private','team','org')),
+  state            TEXT CHECK (state IS NULL OR state IN ('draft','active','superseded','expired')),
+  ttl_ms           INTEGER CHECK (ttl_ms IS NULL OR ttl_ms >= 0),
+  injection        TEXT CHECK (injection IS NULL OR injection IN ('index','pull','prereq','audit_only'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_facts_active
   ON facts(subject_kind, subject_id, predicate) WHERE superseded_by IS NULL;
@@ -925,9 +936,53 @@ BEFORE INSERT ON facts
 WHEN NEW.work_unit_ref IS NULL OR TRIM(NEW.work_unit_ref) = ''
   OR NEW.asserted_by IS NULL OR TRIM(NEW.asserted_by) = ''
   OR NEW.source_refs_json IS NULL OR TRIM(NEW.source_refs_json) = ''
+  -- T9 6a：证据的**形状**由库守（必须是 JSON 数组），证据的**最低条数**由
+  -- 谓词族策略守（agent.focus / agent.procedure 允许空数组）。族名不写进触发器 ——
+  -- 否则库里就多了一份策略副本，改族时要同时改两处。
+  OR SUBSTR(TRIM(NEW.source_refs_json), 1, 1) <> '['
 BEGIN
-  SELECT RAISE(ABORT, 'facts require provenance: work_unit_ref, asserted_by, source_refs_json');
+  SELECT RAISE(ABORT, 'facts require provenance: work_unit_ref, asserted_by, source_refs_json (JSON array)');
 END;
+`;
+
+/**
+ * T9 6a：结论表策略列与状态机。
+ *
+ * 为什么单独一段、且必须在**列迁移之后**执行：旧库在 SCHEMA_SQL 阶段还没有
+ * scope_kind/state 等列，此时 CREATE TRIGGER 里出现 NEW.scope_kind，SQLite 会
+ * 在**创建触发器时**就报 no such column（不是运行时才报），openSqlite 于是整体
+ * 失败。实测过：触发器对列名的解析是建的时候就做的，所以引用“迁移后才存在的
+ * 列”的触发器，只能排在 ALTER 之后。
+ */
+const FACTS_CLAIMS_GUARDS_SQL = `
+CREATE TRIGGER IF NOT EXISTS facts_require_claim_columns
+BEFORE INSERT ON facts
+WHEN NEW.scope_kind IS NULL OR NEW.scope_id IS NULL
+  OR NEW.visibility IS NULL OR NEW.state IS NULL
+  OR NEW.injection IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'facts require claim columns: scope_kind, scope_id, visibility, state, injection (ttl_ms may be NULL)');
+END;
+
+-- 状态只能沿一个方向走：draft -> active -> superseded/expired，或 draft -> superseded。
+-- 旧行回填是一次 OLD.state IS NULL 的一次性例外。非法转移在库里被拒，不靠代码纪律。
+CREATE TRIGGER IF NOT EXISTS facts_state_transition
+BEFORE UPDATE OF state ON facts
+WHEN NOT (
+  OLD.state IS NEW.state  -- 写其它列时不带状态变化（如 verify 的 fail），不是转移
+  OR (OLD.state IS NULL AND NEW.state IS NOT NULL)
+  OR (OLD.state = 'draft'  AND NEW.state IN ('active','superseded','expired'))
+  OR (OLD.state = 'active' AND NEW.state IN ('superseded','expired'))
+)
+BEGIN
+  SELECT RAISE(ABORT, 'illegal facts.state transition (draft -> active -> superseded|expired)');
+END;
+`;
+
+/** 迁移之后的索引：依赖 scope/state 列，旧库上必须等 ALTER 补完。 */
+const FACTS_CLAIM_INDEX_SQL = `
+CREATE INDEX IF NOT EXISTS idx_facts_claim_scope
+  ON facts(visibility, state, injection) WHERE superseded_by IS NULL;
 `;
 
 // ─── Open / close ────────────────────────────────────────────────────────────
@@ -1133,6 +1188,15 @@ export function openSqlite(dbPath: string): DatabaseSync {
     { table: 'agent_activity_logs', column: 'work_unit_ref', sql: 'ALTER TABLE agent_activity_logs ADD COLUMN work_unit_ref TEXT' },
     { table: 'execution_stream_logs', column: 'work_unit_ref', sql: 'ALTER TABLE execution_stream_logs ADD COLUMN work_unit_ref TEXT' },
     { table: 'task_logs', column: 'work_unit_ref', sql: 'ALTER TABLE task_logs ADD COLUMN work_unit_ref TEXT' },
+    // T9 6a：结论表五组策略列。列可空（迁移形状），旧行由下面的一次性回填写满；
+    // 新行由插入守卫 facts_require_claim_columns 拒绝空值 —— 不用 DEFAULT 伪造语义。
+    // CHECK 枚举就是拒绝非法值的唯一执行点（不依赖代码 Discipline）。
+    { table: 'facts', column: 'scope_kind', sql: "ALTER TABLE facts ADD COLUMN scope_kind TEXT CHECK (scope_kind IS NULL OR scope_kind IN ('agent','team','org'))" },
+    { table: 'facts', column: 'scope_id', sql: 'ALTER TABLE facts ADD COLUMN scope_id TEXT' },
+    { table: 'facts', column: 'visibility', sql: "ALTER TABLE facts ADD COLUMN visibility TEXT CHECK (visibility IS NULL OR visibility IN ('private','team','org'))" },
+    { table: 'facts', column: 'state', sql: "ALTER TABLE facts ADD COLUMN state TEXT CHECK (state IS NULL OR state IN ('draft','active','superseded','expired'))" },
+    { table: 'facts', column: 'ttl_ms', sql: 'ALTER TABLE facts ADD COLUMN ttl_ms INTEGER CHECK (ttl_ms IS NULL OR ttl_ms >= 0)' },
+    { table: 'facts', column: 'injection', sql: "ALTER TABLE facts ADD COLUMN injection TEXT CHECK (injection IS NULL OR injection IN ('index','pull','prereq','audit_only'))" },
   ];
     const addedColumns: string[] = [];
     for (const m of migrations) {
@@ -1141,6 +1205,50 @@ export function openSqlite(dbPath: string): DatabaseSync {
         _db.exec(m.sql);
         addedColumns.push(`${m.table}.${m.column}`);
         log.info(`Migration: added column ${m.column} to ${m.table}`);      }
+    }
+
+    // T9 6a：结论表五列的一次性回填（只在「这一次升级刚好补上 facts.state」时执行）。
+    //
+    // 回填写在手边的判据：
+    //   scope_kind/scope_id —— agent 主体的结论属于该 agent（scope=agent:subject_id）；
+    //     其余主体（task/requirement/work_unit/deliverable）没有记录归属团队，
+    //     旧行 scope=team, scope_id=''（如实说「不知道属于哪个 team」，不编一个）。
+    //   visibility —— 旧行全部 team（卡面口径），新行按谓词族取 private/org。
+    //   state —— **登记在闭集里**的谓词（含开放族形状）→ active；未登记的遗留谓词
+    //     （实测 memory.consolidation_suggestion 82 行，是 dream 产物）→ draft。
+    //     这是设计稿 D1「梦的整理建议不占结论表」的落实：数据不删，但不进目录。
+    //   injection —— 登记谓词取**族策略的默认值**（task.* → audit_only，不重复定义）；
+    //     未登记谓词 → audit_only（draft 行只给审计页看）。
+    //   ttl_ms —— 旧行保持 NULL（不过期）：给历史行补一个开始计时的时刻就是伪造时间。
+    if (addedColumns.includes('facts.state')) {
+      _db
+        .prepare(
+          `UPDATE facts SET
+             scope_kind = CASE WHEN subject_kind = 'agent' THEN 'agent' ELSE 'team' END,
+             scope_id   = CASE WHEN subject_kind = 'agent' THEN subject_id ELSE '' END,
+             visibility = 'team'
+           WHERE state IS NULL`,
+        )
+        .run();
+      const legacyPredicates = _db
+        .prepare('SELECT DISTINCT predicate FROM facts WHERE state IS NULL')
+        .all() as Array<{ predicate: string }>;
+      const setClaim = _db.prepare(
+        'UPDATE facts SET state = ?, injection = ? WHERE state IS NULL AND predicate = ?',
+      );
+      let backfilled = 0;
+      let leftAsDraft = 0;
+      for (const { predicate } of legacyPredicates) {
+        const resolved = resolveFactPredicate(predicate);
+        const state = resolved ? 'active' : 'draft';
+        const injection = resolved ? resolved.injection : 'audit_only';
+        const r = setClaim.run(state, injection, predicate);
+        backfilled += Number(r.changes ?? 0);
+        if (!resolved) leftAsDraft += Number(r.changes ?? 0);
+      }
+      log.info(
+        `Migration: facts claim columns backfilled (${backfilled} rows; ${leftAsDraft} unregistered legacy predicates left draft + audit_only)`,
+      );
     }
 
     // 补列后的回填：`status_changed_at` 没有历史来源，updated_at 是最接近的诚实代理
@@ -1193,6 +1301,11 @@ export function openSqlite(dbPath: string): DatabaseSync {
         log.info(`Migration: labelled legacy dropped rows without a reason (${labelled.changes} rows)`);
       }
     }
+
+    // T9 6a：结论表的守卫与索引 —— 两者都引用 scope_kind/state 列，必须等上面的
+    // ALTER 补完；放在 SCHEMA_SQL 阶段会让旧库直接 no such column。
+    _db.exec(FACTS_CLAIMS_GUARDS_SQL);
+    _db.exec(FACTS_CLAIM_INDEX_SQL);
 
     // Indexes that depend on migrated columns (must run AFTER column migrations)
     _db.exec('CREATE INDEX IF NOT EXISTS idx_agent_activities_mailbox ON agent_activities(mailbox_item_id)');

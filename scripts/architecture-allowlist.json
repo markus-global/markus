@@ -8,6 +8,9 @@
     "packages/org-manager/src/routes/skills.ts": "catch 内真实错误上报（fs 删除失败），不是调试残留。"
   },
   "no-empty-catch": {},
+  "facts-single-writer": {
+    "packages/storage/src/sqlite-storage.ts": "T9 6a：facts 五列（scope/visibility/state/injection）的**一次性回填**写在 openSqlite 的迁移块内，且只在 `facts.state` 刚被 ALTER 补上时执行一次（幂等：第二次打开库无列可补则不跑）。它是 schema 升级的一部分，不是运行时写者 —— 运行时写 facts 仍然只有 SqliteFactService。把回填搬进 org-manager 是不可行的：storage 位于依赖链下层，不能反向 import org-manager。"
+  },
   "session-identity": {
     "packages/org-manager/src/agent-delivery.ts": "A2A 唯一投递点：会话身份由 payload.extra.channelKey 唯一确定（dm:a2a:… / group:…），与 a2a.ts / a2a-structured.ts / api-server.ts 同属 system(role:channel) 契约；投递在目标侧按 channelKey 归一为频道会话。",
     "packages/org-manager/src/task-service.ts": "任务系统消息：会话身份由 core 按 sourceType 归一为 system 契约（task_* 会话），按设计不需要 DB 绑定。",

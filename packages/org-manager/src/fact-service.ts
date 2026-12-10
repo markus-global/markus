@@ -20,11 +20,15 @@
  */
 import {
   FACT_PREDICATES,
-  findFactPredicate,
+  describeFamily,
   generateId,
   nearestFactPredicates,
-  validateFactValue,
+  resolveFactPredicate,
+  type FactInjection,
+  type FactState,
   type FactSubjectKind,
+  type FactVisibility,
+  type ResolvedFactPredicate,
 } from '@markus/shared';
 import type {
   FactAssertInput,
@@ -66,6 +70,12 @@ interface FactRow {
   created_at: string;
   superseded_by: string | null;
   superseded_at: string | null;
+  scope_kind: string | null;
+  scope_id: string | null;
+  visibility: string | null;
+  state: string | null;
+  ttl_ms: number | string | null;
+  injection: string | null;
 }
 
 const SUBJECT_KINDS: readonly FactSubjectKind[] = [
@@ -74,6 +84,8 @@ const SUBJECT_KINDS: readonly FactSubjectKind[] = [
   'agent',
   'deliverable',
   'work_unit',
+  'team',
+  'org',
 ];
 
 function trimmed(v: unknown): string {
@@ -120,6 +132,33 @@ export class SqliteFactService implements FactService {
     }
 
     const fact = this.insert(input);
+    return { status: 'asserted', fact };
+  }
+
+  /**
+   * 写一条 **draft** 结论（未判断的观察）—— 导入/观察专用。
+   *
+   * 为什么需要一个单独的方法而不是给 assert() 加一个 draft 标志：状态是**策略**的
+   * 产物，不是 payload 的一部分。允许调用方传 state，当天就会有人传 active 绕过第二核验。
+   * 这个方法只能写 draft，写不了别的；它写在同一个文件里，所以写者仍然只有一个。
+   *
+   * draft 不进目录（只有断言者自己看得到），要进结论表必须经 verify（第二核验）。
+   */
+  assertDraft(input: FactAssertInput & { createdAt?: string }): FactWriteResult {
+    const checked = this.validate(input);
+    if (checked) return checked;
+    const active = this.findActive(input.subjectKind, input.subjectId, input.predicate);
+    if (active) {
+      return {
+        status: 'rejected',
+        code: 'must_supersede',
+        message:
+          `An active or draft fact already states this predicate for this subject (${active.id}). ` +
+          'Replacing a conclusion is its own decision: call fact_supersede with the new value and a reason.',
+        existingFactId: active.id,
+      };
+    }
+    const fact = this.insert(input, undefined, input.createdAt, 'draft');
     return { status: 'asserted', fact };
   }
 
@@ -173,8 +212,10 @@ export class SqliteFactService implements FactService {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.exec('PRAGMA defer_foreign_keys = ON');
+      // 取代 = 标记旧行（superseded_by + state）与插入新行在同一个事务里。
+      // state 只沿 draft→superseded / active→superseded 走（库里 facts_state_transition 守）。
       this.db
-        .prepare('UPDATE facts SET superseded_by = ?, superseded_at = ? WHERE id = ?')
+        .prepare("UPDATE facts SET superseded_by = ?, superseded_at = ?, state = 'superseded' WHERE id = ?")
         .run(newId, at, old.id);
       const fact = this.insert(input, newId, at);
       this.db.exec('COMMIT');
@@ -287,9 +328,16 @@ export class SqliteFactService implements FactService {
       work_unit_ref: trimmed(input.workUnitRef),
     };
 
+    // 一条 UPDATE 写两件事：verdict 与「draft → active」的状态推进。
+    // 第二核验的语义就落地在这一行上：pass 之后行才进目录；fail 保持 draft，
+    // 要改变结论只能 supersede（写入者仍然是同一个 FactService）。
     this.db
-      .prepare('UPDATE facts SET verification_json = ? WHERE id = ?')
-      .run(JSON.stringify(verification), fact.id);
+      .prepare(
+        "UPDATE facts SET verification_json = ?, " +
+          "state = CASE WHEN state = 'draft' AND ? = 'pass' THEN 'active' ELSE state END " +
+          'WHERE id = ?',
+      )
+      .run(JSON.stringify(verification), input.result, fact.id);
 
     const updated = this.getById(fact.id);
     if (!updated) throw new Error(`fact ${fact.id} vanished right after verify`);
@@ -322,6 +370,37 @@ export class SqliteFactService implements FactService {
       params.push(`${query.predicatePrefix}%`);
     }
     if (query.activeOnly !== false) where.push('superseded_by IS NULL');
+    // ─── T9 6a：目录（index）的读过滤器 —— 只在 SQL 构造这一处定义 ──────────
+    if (query.states && query.states.length > 0) {
+      where.push(`state IN (${query.states.map(() => '?').join(',')})`);
+      params.push(...query.states);
+    }
+    if (query.injections && query.injections.length > 0) {
+      where.push(`injection IN (${query.injections.map(() => '?').join(',')})`);
+      params.push(...query.injections);
+    }
+    if (query.viewer) {
+      // private 只对 scope 内的 agent 可见；team 对同团队可见（历史行 scope_id=''
+      // 表示「未记录归属」—— 它只可能是迁移前的历史，不冒充新结论）；org 全员可见。
+      const teamIds = query.viewer.teamIds;
+      const teamClause =
+        teamIds.length > 0 ? ` OR (scope_kind = 'team' AND scope_id IN (${teamIds.map(() => '?').join(',')}))` : '';
+      where.push(
+        `(visibility = 'org'` +
+          ` OR (visibility = 'private' AND scope_kind = 'agent' AND scope_id = ?)` +
+          ` OR (visibility = 'team' AND (scope_id = ''${teamClause}))` +
+          ')',
+      );
+      params.push(query.viewer.agentId, ...teamIds);
+    }
+    if (query.includeExpired !== true) {
+      // TTL 派生存：active 但已过期 ⇒ 不进结果。没有扫描器，也不丢一个「已过期」标记。
+      where.push(
+        `NOT (state = 'active' AND ttl_ms IS NOT NULL
+           AND (JULIANDAY(created_at) + (ttl_ms / 86400000.0)) <= JULIANDAY(?))`,
+      );
+      params.push(this.now());
+    }
     if (query.createdAfter !== undefined) {
       where.push('created_at >= ?');
       params.push(query.createdAfter);
@@ -341,8 +420,16 @@ export class SqliteFactService implements FactService {
 
   // ─── internals ────────────────────────────────────────────────────────────
 
-  /** All meaning-level checks, in the order that gives the most actionable error. */
-  private validate(input: FactAssertInput): FactWriteResult | undefined {
+  /**
+   * All meaning-level checks, in the order that gives the most actionable error.
+   *
+   * T9 6a：准入不再是「一个 if 闭集」而是**族策略表**（`@markus/shared`）：
+   * 谓词是否登记、主体是否合法、值形状、证据是否必填、是否只能写自己。
+   * 策略从数据来，所以新增一个场景 = 加一行族策略，不是在这里加分支。
+   */
+  private validate(
+    input: FactAssertInput,
+  ): (FactWriteResult & { code: string }) | undefined {
     if (!SUBJECT_KINDS.includes(input.subjectKind)) {
       return {
         status: 'rejected',
@@ -358,49 +445,77 @@ export class SqliteFactService implements FactService {
       };
     }
 
-    const spec = findFactPredicate(input.predicate);
-    if (!spec) {
+    const resolved = resolveFactPredicate(input.predicate);
+    if (!resolved) {
       return {
         status: 'rejected',
         code: 'unknown_predicate',
         message:
-          `Unknown predicate "${input.predicate}". Predicates are a closed set — ` +
-          `nearest legal: ${nearestFactPredicates(input.predicate).join(', ')}.`,
+          `Unknown predicate "${input.predicate}". Predicates are a closed set of FAMILIES — ` +
+          `nearest legal: ${nearestFactPredicates(input.predicate).join(', ')}. ` +
+          'Names ending in .* are open families: pick the family and a slug (e.g. agent.procedure.<section>).',
         allowed: nearestFactPredicates(input.predicate),
       };
     }
-    if (!spec.subjectKinds.includes(input.subjectKind)) {
+    if (!resolved.subjectKinds.includes(input.subjectKind)) {
       return {
         status: 'rejected',
         code: 'invalid_subject',
-        message: `${spec.predicate} applies to ${spec.subjectKinds.join('|')}, not ${input.subjectKind}.`,
+        message: `${resolved.predicate} applies to ${resolved.subjectKinds.join('|')}, not ${input.subjectKind}.`,
       };
     }
 
-    const valueCheck = validateFactValue(input.predicate, input.value);
+    const valueCheck = resolved.validator(input.value);
     if (!valueCheck.ok) {
       return {
         status: 'rejected',
         code: 'schema_violation',
         path: valueCheck.issue.path,
-        message: `${spec.predicate}${valueCheck.issue.path || ''}: ${valueCheck.issue.message}`,
-        allowed: spec.predicate ? undefined : undefined,
+        message: `${resolved.predicate}${valueCheck.issue.path || ''}: ${valueCheck.issue.message} (${describeFamily(resolved.family)})`,
       };
     }
 
+    // 证据：族策略说必填就必须有指针；说建议则允许空数组，但不允许「不是数组」。
+    const evidenceRefs = (Array.isArray(input.sourceRefs) ? input.sourceRefs : [])
+      .filter(r => trimmed(r).length > 0);
+    if (!Array.isArray(input.sourceRefs)) {
+      return {
+        status: 'rejected',
+        code: 'missing_provenance',
+        message: 'source_refs must be an array (possibly empty for evidence-optional families).',
+      };
+    }
     if (
       trimmed(input.workUnitRef).length === 0 ||
       trimmed(input.assertedBy).length === 0 ||
-      !Array.isArray(input.sourceRefs) ||
-      input.sourceRefs.filter(r => trimmed(r).length > 0).length === 0
+      (resolved.policy.evidenceRequired && evidenceRefs.length === 0)
     ) {
       return {
         status: 'rejected',
         code: 'missing_provenance',
         message:
+          (resolved.policy.evidenceRequired
+            ? `${resolved.family} requires evidence: at least one source_ref (${describeFamily(resolved.family)}). `
+            : '') +
           'A fact needs identity: work_unit_ref (this turn is not bound to a WorkUnit), ' +
-          'asserted_by, and at least one source_ref. Empty is an error, not a default.',
+          'asserted_by' +
+          (resolved.policy.evidenceRequired ? ', and at least one source_ref' : '') +
+          '. Empty is an error, not a default.',
       };
+    }
+
+    // 「谁可写」里唯一结构可校验的一条：owner-agent 族只能写关于自己的结论。
+    // team-member / review-gate 需要在调用层靠 membership/角色，存储层不伪造一份成员表。
+    if (resolved.policy.assertor === 'owner-agent') {
+      if (input.subjectKind !== 'agent' || trimmed(input.assertedBy) !== trimmed(input.subjectId)) {
+        return {
+          status: 'rejected',
+          code: 'invalid_subject',
+          message:
+            `${resolved.family} is owner-only: asserted_by must equal the agent subject_id ` +
+            `(got asserted_by=${trimmed(input.assertedBy)}, subject=${input.subjectKind}:${trimmed(input.subjectId)}).`,
+        };
+      }
     }
 
     const verification = input.verification;
@@ -417,16 +532,37 @@ export class SqliteFactService implements FactService {
     return undefined;
   }
 
-  private insert(input: FactAssertInput, forcedId?: string, forcedAt?: string): FactRecord {
+  private insert(
+    input: FactAssertInput,
+    forcedId?: string,
+    forcedAt?: string,
+    forcedState?: FactState,
+  ): FactRecord {
+    const resolved = resolveFactPredicate(input.predicate);
+    if (!resolved) throw new Error(`fact insert without a registered predicate: ${input.predicate}`);
     const id = forcedId ?? generateId('fact');
     const createdAt = forcedAt ?? this.now();
     const verification: FactVerification | undefined = input.verification;
+
+    // 作用域/状态/可见性/注入/TTL 全部从**族策略**落下，不让 payload 指定。
+    const scopeKind = input.scopeKind ?? (input.subjectKind === 'agent' ? 'agent' : 'team');
+    const scopeId = input.scopeId ?? (input.subjectKind === 'agent' ? trimmed(input.subjectId) : '');
+    // 需第二核验的族：写入即 draft，独立 fact_verify pass 后才 active。
+    // 已经带上 verification 的行（极少：评审闸自证）直接 active —— 它已经有第二人。
+    const state: FactState =
+      forcedState ??
+      (resolved.policy.requiresSecondVerification && !verification ? 'draft' : 'active');
+    const sourceRefs = (Array.isArray(input.sourceRefs) ? input.sourceRefs : [])
+      .map(r => trimmed(r))
+      .filter(r => r.length > 0);
+
     this.db
       .prepare(
         `INSERT INTO facts
            (id, subject_kind, subject_id, predicate, value_json, work_unit_ref,
-            asserted_by, source_refs_json, verification_json, confidence, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            asserted_by, source_refs_json, verification_json, confidence, created_at,
+            scope_kind, scope_id, visibility, state, ttl_ms, injection)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -436,10 +572,16 @@ export class SqliteFactService implements FactService {
         JSON.stringify(input.value),
         trimmed(input.workUnitRef),
         trimmed(input.assertedBy),
-        JSON.stringify(input.sourceRefs),
+        JSON.stringify(sourceRefs),
         verification ? JSON.stringify(verification) : null,
         typeof input.confidence === 'number' ? input.confidence : 1.0,
         createdAt,
+        scopeKind,
+        scopeId,
+        resolved.visibility,
+        state,
+        resolved.ttlMs,
+        resolved.injection,
       );
     const row = this.getById(id);
     if (!row) throw new Error(`fact ${id} vanished right after insert`);
@@ -481,7 +623,22 @@ export class SqliteFactService implements FactService {
       createdAt: row.created_at,
       supersededBy: row.superseded_by ?? undefined,
       supersededAt: row.superseded_at ?? undefined,
+      scopeKind: (row.scope_kind as 'agent' | 'team' | 'org' | null) ?? undefined,
+      scopeId: row.scope_id ?? undefined,
+      visibility: (row.visibility as FactVisibility | null) ?? undefined,
+      state: (row.state as FactState | null) ?? undefined,
+      ttlMs: row.ttl_ms === null || row.ttl_ms === undefined ? null : Number(row.ttl_ms),
+      injection: (row.injection as FactInjection | null) ?? undefined,
+      expired: this.isExpired(row),
     };
+  }
+
+  /** 派生：active + TTL 已到 = 过期。只读，不写列（不引入第二个 state 写者）。 */
+  private isExpired(row: FactRow): boolean {
+    if (row.state !== 'active' || row.ttl_ms === null || row.ttl_ms === undefined) return false;
+    const created = Date.parse(row.created_at);
+    if (Number.isNaN(created)) return false;
+    return created + Number(row.ttl_ms) <= Date.parse(this.now());
   }
 }
 

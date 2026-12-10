@@ -2073,9 +2073,9 @@ describe('APIServer route handlers', () => {
         expect(res.status).toBe(200);
       });
 
-      it('PUT /api/agents/:id/memory/longterm', async () => {
+      it('PUT /api/agents/:id/memory/longterm is SEALED (T9 6a: knowledge.md is a derived export)', async () => {
         const res = await request(ctx.server, 'PUT', `/api/agents/${AGENT_A}/memory/longterm`, { key: 'fact', content: 'x' });
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(410);
       });
 
       it('DELETE /api/agents/:id/skills/:skill', async () => {
