@@ -178,8 +178,7 @@
         "fallback": "Fallback",
         "maxTokensRequest": "Max Tokens/Request",
         "maxTokensDay": "Max Tokens/Day",
-        "type": "Tipo",
-        "importance": "Importancia"
+        "provenance": "Procedencia"
       },
       "systemDefault": "Sistema predeterminado",
       "custom": "Personalizado",
@@ -369,6 +368,12 @@
       "missingSkillsHint": "Esta habilidad no está instalada, por lo que sus herramientas no están disponibles. Instálala o elimínala de este agente."
     },
     "memoryTab": {
+      "provenance": {
+        "curated": "Curado",
+        "observation": "Observación",
+        "claims": "Conclusiones"
+      },
+      "stateDraft": "Sin evaluar",
       "organizeCta": "Pedir al agente que ordene la memoria",
       "organizePrefill": "Tu knowledge.md supera el presupuesto ({{used}}/{{limit}} caracteres, {{pct}}%). Por favor ordénala: fusiona secciones duplicadas, elimina entradas sustituidas por conclusiones nuevas y conserva solo conclusiones reutilizables; no dejes procesos ni registros en el área curada. Muéstrame primero la lista de lo que piensas borrar/fusionar.",
       "organizePrefillHint": "Salta al chat y rellena la petición: tú decides si enviarla",

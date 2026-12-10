@@ -1361,7 +1361,23 @@ export interface AgentConfigInfo {
 }
 
 export interface AgentMemorySummary {
-  entries: Array<{ type: string; content: string; timestamp: string; importance?: number }>;
+  /**
+   * `GET /agents/:id/memory` 的 entries —— 四键闭集（`MemoryReadEntry`，后端 T10b 契约）。
+   *  - `provenance`：这条记忆从哪来（curated 策展段 / observation 观察 / claims 结论表）。
+   *  - `state`：行状态三值。`draft` = 未被判断过的观察；`active` = 当前结论；
+   *    `null` = **这个概念不适用**（curated 段 / 归档 / 无状态列的行），不是「未知」。
+   *  - `timestamp`：`null` = 该来源没有单一时间（curated 段），不是空串。
+   *  - 旧的四键（含被 provenance 取代的类型键、以及后端从未生产、已删掉的 P 徽标字段）都不在 wire 上。
+   *
+   * `state` 写字面量联合、**不 import `FactState`**：web-ui 不反向依赖 producer 的 facts
+   * 类型，且 `superseded`/`expired` 不进这条 wire（路由 `states:['active','draft']`）。
+   */
+  entries: Array<{
+    provenance: 'curated' | 'observation' | 'claims';
+    state: 'active' | 'draft' | null;
+    timestamp: string | null;
+    content: string;
+  }>;
   sessions: Array<{ id: string; agentId: string; messageCount: number; createdAt: string; updatedAt: string }>;
   dailyLog: string | null;
   recentDailyLogs: string | null;
