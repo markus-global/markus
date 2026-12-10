@@ -136,8 +136,8 @@ export interface ResidueRepairReport {
 }
 
 // NOTE (H12, updated by H25): there is deliberately NO "per-entry overhead" constant here.
-// The observation buffer has exactly ONE size definition, shared by the writer, the trimmer
-// and the health report. Since H24 the buffer is a JSON record file, and since H25 that
+// The observation buffer has exactly ONE size definition, shared by the writer, the hard-ceiling
+// check and the health report. Since H24 the buffer is a JSON record file, and since H25 that
 // definition is the **payload** (sum of entry bodies) — NOT the container's serialized
 // length. Measuring the container made capacity depend on the format: moving markdown →
 // pretty-printed JSON inflated the same knowledge by ~37% (indentation + repeated keys) and
@@ -702,13 +702,13 @@ export class MemoryStore implements IMemoryStore {
     }
 
     // H12: observations are reported via the SAME canonical measure the writer and
-    // the trimmer enforce (`observationPayloadChars`, H25: payload — NOT container size), not the raw on-disk slice —
+    // the hard-ceiling check enforce (`observationPayloadChars`, H25: payload — NOT container size), not the raw on-disk slice —
     // otherwise a file with content after `## _observations` makes the banner
     // disagree with the very cap it is supposed to represent.
     const { curated } = splitKnowledgeSections(content);
     const curatedChars = curated.length;
     // H24 — observations live in a JSON record file; report the canonical serialized size so the
-    // banner, the trigger and the trimmer all speak about ONE quantity.
+    // banner, the trigger and the hard-ceiling check all speak about ONE quantity.
     const observationChars = this.observationPayloadChars();
 
     // DR5 — ONE predicate, ONE question: the injected payload vs the injection ceiling.
@@ -2165,7 +2165,7 @@ export class MemoryStore implements IMemoryStore {
 
     // ── Budget 2: observation buffer (NOT injected, searched on demand) ────
     // Measured by the CANONICAL payload size (see `observationPayloadChars`) so
-    // the trigger, the trimmer and the health banner all speak about ONE quantity.
+    // the trigger, the hard-ceiling check and the health banner all speak about ONE quantity.
     // The old trigger read the on-disk slice while the trimmer used a hand-rolled
     // per-entry estimate; the two straddled the cap and the trim became a no-op (H12).
     // §24 (R2+R4) — REPORT ONLY. The platform no longer evicts or archives on the agent's

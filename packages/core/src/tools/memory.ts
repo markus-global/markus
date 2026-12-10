@@ -1,7 +1,7 @@
 import type { AgentToolHandler } from '../agent.js';
 import type { IMemoryStore, MemoryEntry } from '../memory/types.js';
 import type { SemanticMemorySearch } from '../memory/semantic-search.js';
-import { createLogger, MEMORY_HEALTH_WARN_PERCENT } from '@markus/shared';
+import { createLogger, MEMORY_HEALTH_WARN_PERCENT, MEMORY_OBSERVATIONS_MAX_CHARS, MEMORY_OBSERVATIONS_HARD_MAX_CHARS } from '@markus/shared';
 
 const log = createLogger('memory-tools');
 
@@ -511,9 +511,11 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
             usedPercent: health.curatedPercent,
           },
           // A separate, non-injected budget (searched on demand).
+          // `limit` is the ADVISORY warning line (report-only); only `hardLimit` refuses writes.
           observationBuffer: {
             chars: health.observationChars,
             limit: health.observationCap,
+            hardLimit: MEMORY_OBSERVATIONS_HARD_MAX_CHARS,
             usedPercent: health.observationPercent,
           },
           observations: { count: obs.length, chars: obsChars },
@@ -524,7 +526,7 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
             ? 'This turn injects close to the knowledge injection ceiling — sections beyond it never reach the prompt (they are named in the index line). Run memory_organize to merge observations into a section, or memory_curate with op="forget"/"replace" for a batch tidy across knowledge + notebook in ONE call (no need for one call per section).'
             : undefined,
           observationHint: health.observationPercent >= MEMORY_HEALTH_WARN_PERCENT
-            ? 'The observation buffer is near its own limit (it is NOT injected into the prompt). When it overflows, NEW writes are REFUSED — the platform neither trims nor archives it. Make room yourself with memory_organize (merge recurring observations into a curated section) or memory_update(mode:"delete").'
+            ? `The observation buffer is above its WARNING line (${MEMORY_OBSERVATIONS_MAX_CHARS} chars). That line is ADVISORY: reported only — writes are NOT refused, nothing is trimmed and nothing is archived, and this buffer is NOT injected into the prompt. The ONLY refusal point is the ${MEMORY_OBSERVATIONS_HARD_MAX_CHARS}-char HARD ceiling, which blocks NEW appends and leaves stored entries untouched. Make room when convenient with memory_organize (merge recurring observations into a curated section) or memory_update(mode:"delete").`
             : undefined,
         });
       },
