@@ -26,6 +26,7 @@ import {
   type RemoteStatusV2,
 } from './lib/remoteAccess.ts';
 import type { ExternalIngressPolicy, ExternalSourcesResponse } from './lib/externalSources.ts';
+import type { DeletionJobsListResponse, DeletionJobResponse } from './lib/deletionJobs.ts';
 
 export type { RemoteStatusV2 } from './lib/remoteAccess.ts';
 
@@ -1675,8 +1676,12 @@ export const api = {
         focusMarked: boolean;
         parentSessionId: string;
       }>(`/agents/${id}/evolve-from-message`, { method: 'POST', body: JSON.stringify(body) }),
+    /**
+     * `purgeFiles: true` → 202 + deletion job (directory cleanup is the heavy part).
+     * Without it the call only drops memory/DB rows, so it stays 200 and has no jobId.
+     */
     remove: (id: string, opts?: { purgeFiles?: boolean }) =>
-      request(`/agents/${id}${opts?.purgeFiles ? '?purgeFiles=true' : ''}`, { method: 'DELETE' }),
+      request<{ deleted: boolean; purgedFiles: boolean; jobId?: string | null; status?: 'pending' }>(`/agents/${id}${opts?.purgeFiles ? '?purgeFiles=true' : ''}`, { method: 'DELETE' }),
     updateConfig: (id: string, patch: Record<string, unknown>) =>
       request<{ ok: boolean; config: AgentConfigInfo }>(`/agents/${id}/config`, { method: 'PATCH', body: JSON.stringify(patch) }),
     getMemory: (id: string) => request<AgentMemorySummary>(`/agents/${id}/memory`),
@@ -1951,8 +1956,13 @@ export const api = {
       request<{ team: TeamInfo }>('/teams', { method: 'POST', body: JSON.stringify({ name, description }) }),
     update: (id: string, data: { name?: string; description?: string; managerId?: string; managerType?: 'human' | 'agent' }) =>
       request<{ team: TeamInfo }>(`/teams/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    /**
+     * Always 202: the DB row is gone in the same transaction and the file cleanup runs
+     * as a background deletion job. `jobId === null` means the work already finished
+     * synchronously — there is nothing to poll in either case.
+     */
     delete: (id: string, deleteMembers?: boolean, opts?: { purgeFiles?: boolean }) =>
-      request(`/teams/${id}?deleteMembers=${deleteMembers ? 'true' : 'false'}${opts?.purgeFiles ? '&purgeFiles=true' : ''}`, { method: 'DELETE' }),
+      request<{ deleted: boolean; purgedFiles: boolean; jobId: string | null; status?: 'pending' }>(`/teams/${id}?deleteMembers=${deleteMembers ? 'true' : 'false'}${opts?.purgeFiles ? '&purgeFiles=true' : ''}`, { method: 'DELETE' }),
     addMember: (teamId: string, memberId: string, memberType: 'human' | 'agent') =>
       request(`/teams/${teamId}/members`, { method: 'POST', body: JSON.stringify({ memberId, memberType }) }),
     removeMember: (teamId: string, memberId: string) =>
@@ -2537,10 +2547,37 @@ export const api = {
       request('/skills/import', { method: 'POST', body: JSON.stringify({ name, sourceUrl, description, category }) }),
     install: (opts: { name: string; source?: string; slug?: string; sourceUrl?: string; description?: string; category?: string; version?: string; githubRepo?: string; githubSkillPath?: string }) =>
       request<{ installed: boolean; name: string; path: string; method: string }>('/skills/install', { method: 'POST', body: JSON.stringify(opts) }),
+    /**
+     * Real backend shape (packages/org-manager/src/routes/skills.ts, uninstallMatch):
+     * `200 {deleted, name, deletedFs, jobId, status, removedFromAgents}`.
+     * `jobId` is `string | null` and `status` is derived from it — NOT a fixed 'pending'.
+     * The directory is still on disk while the job runs, and `GET /api/skills` re-scans
+     * well-known dirs, so a caller must not drop the entry before the job is done.
+     */
     uninstall: (name: string) =>
-      request<{ deleted: boolean; name: string; path: string }>(`/skills/installed/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+      request<{ deleted: boolean; name: string; deletedFs: boolean; jobId: string | null; status: 'pending' | 'done'; removedFromAgents: string[] }>(`/skills/installed/${encodeURIComponent(name)}`, { method: 'DELETE' }),
     getFilesMap: (name: string) =>
       request<{ files: Record<string, string> }>(`/skills/${encodeURIComponent(name)}/files`),
+  },
+  /**
+   * Background deletion jobs (async team/agent/skill cleanup).
+   *
+   * There is no WebSocket event for these — polling is the contract. The client
+   * never sends orgId: the endpoint is org-scoped from the session.
+   */
+  deletionJobs: {
+    get: (id: string) =>
+      request<DeletionJobResponse>(`/deletion-jobs/${encodeURIComponent(id)}`),
+    list: (opts?: { statuses?: string[]; limit?: number }) => {
+      const params = new URLSearchParams();
+      if (opts?.statuses?.length) params.set('status', opts.statuses.join(','));
+      if (opts?.limit) params.set('limit', String(opts.limit));
+      const qs = params.toString();
+      return request<DeletionJobsListResponse>(`/deletion-jobs${qs ? `?${qs}` : ''}`);
+    },
+    /** 202 { job, status: 'pending' }; 409 DELETION_JOB_NOT_FAILED when the job is not failed. */
+    retry: (id: string) =>
+      request<DeletionJobResponse & { status: 'pending' }>(`/deletion-jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
   },
   // marketplace object removed — publishing now goes through Markus Hub
   builder: {
@@ -2555,8 +2592,14 @@ export const api = {
         request<{ type: string; name: string; path: string }>('/builder/artifacts/import', { method: 'POST', body: JSON.stringify({ type, name, files, source, version }) }),
       install: (type: string, name: string) =>
         request<Record<string, unknown>>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}/install`, { method: 'POST' }),
+      /**
+       * Real backend shape (routes/skills.ts uninstallMatch): `200 {uninstalled, type, name,
+       * removedAgents, removedTeamId}` — **no jobId**, even though the skill branch enqueues a
+       * background directory deletion and drops its return value. Callers must not assume the
+       * field: they resolve their tracked row via `deletionJobStore.refreshFromServer()`.
+       */
       uninstall: (type: string, name: string) =>
-        request<{ uninstalled: boolean; removedAgents?: string[]; removedTeamId?: string }>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}/uninstall`, { method: 'POST' }),
+        request<{ uninstalled: boolean; type: string; name: string; removedAgents: string[]; removedTeamId?: string }>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}/uninstall`, { method: 'POST' }),
       delete: (type: string, name: string) =>
         request<{ deleted: boolean }>(`/builder/artifacts/${type}s/${encodeURIComponent(name)}`, { method: 'DELETE' }),
       /** Auto-convert legacy Chinese / invalid folder names to a valid English kebab-case slug. */
