@@ -135,8 +135,41 @@ describe('⑤ queryActive 消费点 = 冻结集合（22 点：packages 11 + scri
     return out;
   }
 
-  function actual(): Record<string, number> {
-    const files = [
+  /**
+   * 预筛 + 只算一次（CI 冷启动超时修复，2026-12-10）：原实现每条 it 各全量扫一遍，
+   * 且对扫描域内**每一个**文件都 `ts.createSourceFile`，而域远大于命中域（具体数看
+   * 「预筛等价性」用例打印的解析数/跳过数，本文不写死数字，避免随仓长大变谎）。
+   * 在 2~4 核 CI runner + 冷页缓存 + 全量并发下，单条 it 撞满 `testTimeout: 10000`
+   * （同 sha attempt1 红 / attempt2 绿 = 成本 flake，不是产品缺陷）。
+   * **只改成本，不改判据**：EXPECTED、扫描域、AST 判定口径、testTimeout 全部不动。
+   *
+   * 预筛的**前提**（由下方「预筛降级自证」那条反向断言守着）：
+   *   预筛条件 = 文件文本含 `queryActive` 字面量。真调用必然写成 `X.queryActive(...)`，
+   *   该标识符字面量必然出现在文本里 ⇒ 预筛不会漏掉任何可能被计数的文件（无假阴）。
+   *   只在字符串/注释里出现的文件仍会被解析、并由 AST 判 0（例如 `scripts/architecture-guard.mjs`
+   *   里的 check fixture）—— 「AST 语义不是 grep」这条不变。
+   *   **若将来出现 `import { queryActive as q }` 这类别名调用**：`queryActive` 字面量仍在 import
+   *   语句里 ⇒ 预筛照样会解析该文件；真正会漏判的是下面的计数口径本身（只看 `PropertyAccess`
+   *   且 name === 'queryActive'），别名/解构调用在改动前就算不到。届时须扩计数口径为别名集合，
+   *   不许放宽预筛（放宽 = 退回全量解析 = 重新超时）。
+   */
+  const LITERAL = 'queryActive';
+
+  interface ScanResult {
+    /** 调用点计数（三条用例的唯一度量来源） */
+    counts: Record<string, number>;
+    /** 扫描域（口径与改动前逐字一致：packages/*/src/**.ts + scripts/**.mjs|ts） */
+    domain: string[];
+    /** 真的进了 `ts.createSourceFile` 的文件 */
+    parsed: string[];
+    /** 被预筛跳过的文件 */
+    skipped: string[];
+  }
+
+  let cached: ScanResult | undefined;
+
+  function scan(): ScanResult {
+    const domain = [
       ...readdirSync(join(REPO_ROOT, 'packages'))
         .map(p => join(REPO_ROOT, 'packages', p, 'src'))
         .filter(d => {
@@ -150,7 +183,15 @@ describe('⑤ queryActive 消费点 = 冻结集合（22 点：packages 11 + scri
       ...listFiles(join(REPO_ROOT, 'scripts'), ['.mjs', '.ts']),
     ];
     const counts: Record<string, number> = {};
-    for (const file of files) {
+    const parsed: string[] = [];
+    const skipped: string[] = [];
+    for (const file of domain) {
+      const rel = relative(REPO_ROOT, file).split('\\').join('/');
+      if (!readFileSync(file, 'utf8').includes(LITERAL)) {
+        skipped.push(rel);
+        continue;
+      }
+      parsed.push(rel);
       const kind = file.endsWith('.mjs') ? ts.ScriptKind.JS : ts.ScriptKind.TS;
       const sf = parse(file, kind);
       let n = 0;
@@ -158,14 +199,26 @@ describe('⑤ queryActive 消费点 = 冻结集合（22 点：packages 11 + scri
         if (
           ts.isCallExpression(node) &&
           ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === 'queryActive'
+          node.expression.name.text === LITERAL
         ) {
           n += 1;
         }
       });
       if (n > 0) counts[relative(REPO_ROOT, file).split('\\').join('/')] = n;
     }
-    return counts;
+    // 解析数/跳过数打进 CI 日志：少了 0 也要看得见（数字不写死在注释里，避免随仓长大变谎）。
+    console.log(`[⑤ scan] 域 ${domain.length} 文件 · 进 AST ${parsed.length} · 预筛跳过 ${skipped.length}`);
+    return { counts, domain, parsed, skipped };
+  }
+
+  /** 只算一次：三条用例共用同一份扫描结果（原实现 3 次全量重扫）。 */
+  function scanOnce(): ScanResult {
+    if (!cached) cached = scan();
+    return cached;
+  }
+
+  function actual(): Record<string, number> {
+    return scanOnce().counts;
   }
 
   it('调用点集合逐文件对上（不是只断总数）', () => {
@@ -182,6 +235,30 @@ describe('⑤ queryActive 消费点 = 冻结集合（22 点：packages 11 + scri
     // scripts 侧 L2 harness `l2-memory-read-source-2026-12-10.mjs` 直接调端口 +1（10 → 11）。
     // 合计 20 → 22。逐文件 EXPECTED 表已含这两点（见上一条用例），此处只同步派生总计。
     expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 11, inScripts: 11, total: 22 });
+  });
+
+  it('预筛等价性：解析集合 ⊇ 含字面量集合，且 EXPECTED 文件都被解析过（降级自证）', () => {
+    const { domain, parsed, skipped } = scanOnce();
+    const withLiteral = domain
+      .filter(f => readFileSync(f, 'utf8').includes(LITERAL))
+      .map(f => relative(REPO_ROOT, f).split('\\').join('/'));
+    const parsedSet = new Set(parsed);
+    // 解析数 / 跳过数 / 命中文件数 打出来（数字不写死在这条注释里，避免随仓长大变谎）。
+    console.log(
+      `[⑤ 预筛] 扫描域 ${domain.length} · 含字面量 ${withLiteral.length} · 进 AST ${parsed.length} · 跳过 ${skipped.length}`,
+    );
+    // ① 守「预筛把全量 AST 降级为字面量过滤后的 AST」这一层：含字面量的文件必须都进过 AST。
+    //    若有人把预筛收窄成正则 / 后缀白名单 / 别名白名单，这条立刻红。
+    expect(withLiteral.filter(f => !parsedSet.has(f)), '含 queryActive 字面量的文件必须被解析（预筛不许漏放）').toEqual([]);
+    // ② 解析数 + 跳过数 == 扫描域：防「两边同时少算」让 ① 恒真。
+    expect({ parsed: parsed.length, skipped: skipped.length, sum: parsed.length + skipped.length }).toEqual({
+      parsed: withLiteral.length,
+      skipped: domain.length - withLiteral.length,
+      sum: domain.length,
+    });
+    // ③ 上一条在「预筛被收窄到什么都不匹配」时会两边同时变空而恒真 ⇒ 再加一条不依赖预筛的：
+    //    凡 EXPECTED 登记的、确有调用点的文件，必须真的被解析过。
+    expect(Object.keys(EXPECTED).filter(f => !parsedSet.has(f)), 'EXPECTED 里登记的文件必须有被解析').toEqual([]);
   });
 
   it('port 声明与唯一实现本体不在调用点集合里（AST 语义：声明/实现 ≠ 调用）', () => {
