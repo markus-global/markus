@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { Icon } from '../components/Icon.tsx';
 import { useTranslation } from 'react-i18next';
+import { ListLoading, EmptyState, InlineError } from '../components/AsyncState.tsx';
 import { api, hubApi, ownsHubItem, type HubItem } from '../api.ts';
 import { AssetCard } from '../components/AssetCard.tsx';
 import { Masonry } from '../components/Masonry.tsx';
@@ -55,6 +56,18 @@ interface BuiltinSkill {
 
 function localizedBuiltinName(skill: BuiltinSkill, lang: string): string {
   return skill.i18n?.[lang]?.displayName || skill.name;
+}
+
+/** Per-source read failures must stay distinguishable: swallowing one into an
+ *  empty array paints the "nothing here" empty state — a false claim. */
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+function omitSource(prev: Record<string, string>, source: string): Record<string, string> {
+  if (!prev[source]) return prev;
+  const next = { ...prev };
+  delete next[source];
+  return next;
 }
 
 function localizedBuiltinDesc(skill: BuiltinSkill, lang: string): string {
@@ -287,20 +300,36 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
   const [skillhubCategory, setSkillhubCategory] = useState('');
   const [skillhubSort, setSkillhubSort] = useState('score');
   const [skillhubSearch, setSkillhubSearch] = useState('');
-  const [loadingSkillhub, setLoadingSkillhub] = useState(false);
+  const [loadingSkillhub, setLoadingSkillhub] = useState(true);
 
   const [builtinSkills, setBuiltinSkills] = useState<BuiltinSkill[]>([]);
-  const [loadingBuiltin, setLoadingBuiltin] = useState(false);
+  const [loadingBuiltin, setLoadingBuiltin] = useState(true);
 
   const [skillsshList, setSkillsshList] = useState<SkillsShSkill[]>([]);
   const [skillsshSearch, setSkillsshSearch] = useState('');
-  const [loadingSkillssh, setLoadingSkillssh] = useState(false);
+  const [loadingSkillssh, setLoadingSkillssh] = useState(true);
 
   const [hubSkills, setHubSkills] = useState<HubItem[]>([]);
   const [connectorItems, setConnectorItems] = useState<HubItem[]>([]);
   const [hubPurchasedIds, setHubPurchasedIds] = useState<Set<string>>(new Set());
-  const [loadingHub, setLoadingHub] = useState(false);
+  const [loadingHub, setLoadingHub] = useState(true);
   const [hubSearch, setHubSearch] = useState('');
+  /**
+   * Per-source read failures, keyed by source. Swallowing a failed read into an
+   * empty array paints the "nothing here" empty state — a different (and false)
+   * claim. AsyncState rule 3: loading is not an error; neither is empty.
+   */
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  /** Localized nouns: a failure banner must never leak a raw source key into the UI. */
+  const sourceLabels: Record<string, string> = {
+    builtin: t('skillStore.tabs.builtin'),
+    hub: t('skillStore.tabs.markusHub'),
+    hubConnectors: t('skillStore.src_hubConnectors'),
+    installed: t('skillStore.tabs.installed'),
+    skillhub: t('skillStore.tabs.skillhub'),
+    skillssh: t('skillStore.tabs.skillssh'),
+  };
 
   const TABS: Array<{ id: TabId; labelKey: string }> = [
     { id: 'skills', labelKey: 'skillStore.tabs.all' },
@@ -317,7 +346,10 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
     try {
       const d = await api.skills.list();
       setInstalled(d.skills as InstalledSkill[]);
-    } catch { /* */ }
+      setErrors((prev) => omitSource(prev, 'installed'));
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, installed: errText(e) }));
+    }
   }, []);
 
   const loadBuiltin = useCallback(async () => {
@@ -325,7 +357,10 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
     try {
       const d = await api.skills.builtin();
       setBuiltinSkills(d.skills);
-    } catch { /* */ }
+      setErrors((prev) => omitSource(prev, 'builtin'));
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, builtin: errText(e) }));
+    }
     setLoadingBuiltin(false);
   }, []);
 
@@ -342,7 +377,10 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
       setSkillhubSkills(d.skills);
       setSkillhubTotal(d.total);
       if (d.categories?.length) setSkillhubCategories(d.categories);
-    } catch { /* */ }
+      setErrors((prev) => omitSource(prev, 'skillhub'));
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, skillhub: errText(e) }));
+    }
     setLoadingSkillhub(false);
   }, [skillhubSort]);
 
@@ -351,7 +389,10 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
     try {
       const d = await api.skills.registrySkillssh(q);
       setSkillsshList(d.skills);
-    } catch { /* */ }
+      setErrors((prev) => omitSource(prev, 'skillssh'));
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, skillssh: errText(e) }));
+    }
     setLoadingSkillssh(false);
   }, []);
 
@@ -361,7 +402,10 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
       const p = !q
         ? (consume<{ items: HubItem[] }>(PREFETCH_KEYS.hubSkills) ?? hubApi.search({ type: 'skill', limit: 50 }))
         : hubApi.search({ type: 'skill', q, limit: 50 });
-      const cp = hubApi.search({ subtype: 'connector', q: q || undefined, limit: 50 }).catch(() => ({ items: [] as HubItem[] }));
+      const cp = hubApi.search({ subtype: 'connector', q: q || undefined, limit: 50 }).catch((e: unknown) => {
+        setErrors((prev) => ({ ...prev, hubConnectors: errText(e) }));
+        return { items: [] as HubItem[] };
+      });
       const [d, c] = await Promise.all([
         p,
         cp,
@@ -400,7 +444,10 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
       }
       setHubSkills(skills);
       setConnectorItems(connectors);
-    } catch { /* */ }
+      setErrors((prev) => omitSource(omitSource(prev, 'hub'), 'hubConnectors'));
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, hub: errText(e) }));
+    }
     setLoadingHub(false);
   }, [highlightItemId, onHighlightDone]);
 
@@ -608,8 +655,10 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
         const filteredBuiltin = q
           ? builtinSkills.filter(s => localizedBuiltinName(s, lang).toLowerCase().includes(q) || localizedBuiltinDesc(s, lang).toLowerCase().includes(q))
           : builtinSkills;
-        const bothLoading = loadingBuiltin && loadingHub;
+        const anyLoading = loadingBuiltin || loadingHub;
         const bothEmpty = filteredBuiltin.length === 0 && hubSkills.length === 0 && connectorItems.length === 0;
+        /** This tab aggregates four sources; any one of them failing makes the empty state a lie. */
+        const tabHasError = !!(errors.builtin || errors.hub || errors.hubConnectors || errors.installed);
         return (
           <div className={`flex-1 overflow-y-auto ${isMobile ? 'p-4' : 'p-6'} space-y-8`}>
             <div className="flex items-center gap-2">
@@ -621,16 +670,34 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
               />
             </div>
 
-            {bothLoading && bothEmpty ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {Array.from({ length: 6 }).map((_, i) => <div key={i} className="h-56 rounded-2xl skeleton" />)}
-              </div>
+            {/* Per-source failures stay visible: a swallowed read would paint the
+                "nothing here" empty state — a different (and false) claim. */}
+            {(['builtin', 'hub', 'hubConnectors', 'installed'] as const).map((source) => errors[source] ? (
+              <InlineError
+                key={source}
+                text={t('common:readErrorNotice', {
+                  subject: sourceLabels[source] ?? source,
+                  error: errors[source],
+                  notEquals: t('skillStore.noBuiltin'),
+                })}
+                onRetry={() => void (
+                  source === 'builtin' ? loadBuiltin()
+                    : source === 'installed' ? loadInstalled()
+                      : loadHubSkills(hubSearch)
+                )}
+                className="mb-2"
+              />
+            ) : null)}
+            {anyLoading && bothEmpty ? (
+              <ListLoading rows={6} />
             ) : bothEmpty ? (
-              <div className="text-center text-fg-tertiary py-20">
-                <div className="text-4xl mb-3 opacity-30">◇</div>
-                <div>{t('skillStore.noBuiltin')}</div>
-                <div className="text-xs mt-1">{t('skillStore.noBuiltinHint')}</div>
-              </div>
+              tabHasError ? null : (
+                <EmptyState
+                  icon={<span className="text-4xl opacity-40">◇</span>}
+                  title={t('skillStore.noBuiltin')}
+                  hint={t('skillStore.noBuiltinHint')}
+                />
+              )
             ) : (
               <>
                 {filteredBuiltin.length > 0 && (
@@ -734,13 +801,22 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
             </button>
           </div>
 
+          {errors.skillhub && (
+            <InlineError
+              text={t('common:readErrorNotice', { subject: sourceLabels.skillhub, error: errors.skillhub, notEquals: t('skillStore.noSkillhub') })}
+              onRetry={() => void loadSkillhub()}
+              className="mb-2"
+            />
+          )}
           {loadingSkillhub ? (
-            <div className="text-center text-fg-tertiary py-20"><div className="animate-pulse">{t('skillStore.loadingSkillhub')}</div></div>
+            <ListLoading rows={6} label={t('skillStore.loadingSkillhub')} />
           ) : skillhubSkills.length === 0 ? (
-            <div className="text-center text-fg-tertiary py-20">
-              <div className="text-4xl mb-3 opacity-30">◎</div>
-              <div>{t('skillStore.noSkillhub')}</div>
-            </div>
+            errors.skillhub ? null : (
+              <EmptyState
+                icon={<span className="text-4xl opacity-40">◎</span>}
+                title={t('skillStore.noSkillhub')}
+              />
+            )
           ) : (
             <>
               <div className="text-xs text-fg-tertiary mb-3">{t('skillStore.skillhubTotal', { count: skillhubTotal.toLocaleString() })}</div>
@@ -824,14 +900,23 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
             </span>}
           </div>
 
+          {errors.skillssh && (
+            <InlineError
+              text={t('common:readErrorNotice', { subject: sourceLabels.skillssh, error: errors.skillssh, notEquals: t('skillStore.browseSkillssh') })}
+              onRetry={() => void loadSkillssh(skillsshSearch || undefined)}
+              className="mb-2"
+            />
+          )}
           {loadingSkillssh ? (
-            <div className="text-center text-fg-tertiary py-20"><div className="animate-pulse">{t('skillStore.loadingSkillssh')}</div></div>
+            <ListLoading rows={6} label={t('skillStore.loadingSkillssh')} />
           ) : filteredSkillssh.length === 0 ? (
-            <div className="text-center text-fg-tertiary py-20">
-              <div className="text-4xl mb-3 opacity-30"><Icon name="hexagon" size={36} /></div>
-              <div>{t('skillStore.browseSkillssh')}</div>
-              <div className="text-xs mt-1">{t('skillStore.browseSkillsshHint')}</div>
-            </div>
+            errors.skillssh ? null : (
+              <EmptyState
+                icon={<Icon name="hexagon" size={36} />}
+                title={t('skillStore.browseSkillssh')}
+                hint={t('skillStore.browseSkillsshHint')}
+              />
+            )
           ) : (
             <Masonry columns={3}>
               {filteredSkillssh.map(skill => {

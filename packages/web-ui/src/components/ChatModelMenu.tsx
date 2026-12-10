@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import { fetchLlmSettings, invalidateLlmSettings } from '../lib/llmSettingsCache';
@@ -16,6 +16,12 @@ interface ProviderModels {
   displayName: string;
   models: Array<{ id: string; name?: string; mode?: string; capabilities?: string[] }>;
 }
+
+/**
+ * W15(RI-9)：每个 provider 一次最多显示 80 个模型（markus 目录可达 739 个）。
+ * 截断发生在过滤之后；被隐藏的条数在列表尾部如实提示，不再静默。
+ */
+const MODEL_DISPLAY_LIMIT = 80;
 
 /**
  * Media-only endpoints must never reach this picker: binding one (e.g. the local
@@ -66,11 +72,14 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [providers, setProviders] = useState<ProviderModels[]>([]);
+  // W15(RI-9)：加载失败是独立事实，不再折叠进桌面「没有模型」的空态。
+  const [error, setError] = useState(false);
   const [globalDefault, setGlobalDefault] = useState<ChatModelSelection | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const loadModels = useCallback(async () => {
     setLoading(true);
+    setError(false);
     try {
       // Shared TTL cache + in-flight dedupe: this menu loads on mount AND on
       // every open, and the Settings page / boot check read the same document.
@@ -143,6 +152,7 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
       setGlobalDefault(nextGlobal);
     } catch {
       setProviders([]);
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -169,19 +179,26 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
 
+  // W15(RI-9)：截断发生在「过滤之后」——先按查询收窄，再对结果截断（原先 slice 在
+  // 每渲染都执行一次，query 命中 >80 条时同样被截，搜索救不回来）。隐藏条数一并算出，
+  // 列表尾部如实提示「还有 N 个，搜索以缩小」。
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return providers
-      .map(p => ({
-        ...p,
-        models: q
+      .map(p => {
+        const matched = q
           ? p.models.filter(m =>
               m.id.toLowerCase().includes(q)
               || (m.name?.toLowerCase().includes(q) ?? false)
               || p.displayName.toLowerCase().includes(q)
               || p.provider.toLowerCase().includes(q))
-          : p.models,
-      }))
+          : p.models;
+        return {
+          ...p,
+          models: matched.slice(0, MODEL_DISPLAY_LIMIT),
+          hiddenCount: Math.max(0, matched.length - MODEL_DISPLAY_LIMIT),
+        };
+      })
       .filter(p => p.models.length > 0);
   }, [providers, query]);
 
@@ -196,12 +213,27 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
     : '';
   const label = shortModel || t('chatModel.title', { defaultValue: 'Model' });
 
+  // W13/RI-10: arrow keys walk the model list (role=listbox options) — before this
+  // the list was Tab/click only, i.e. effectively unreachable for keyboard users.
+  const onMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const opts = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? []);
+    if (!opts.length) return;
+    e.preventDefault();
+    const i = opts.indexOf(document.activeElement as HTMLElement);
+    if (i === -1) { opts[e.key === 'ArrowDown' ? 0 : opts.length - 1]!.focus(); return; }
+    const next = e.key === 'ArrowDown' ? Math.min(opts.length - 1, i + 1) : Math.max(0, i - 1);
+    opts[next]!.focus();
+  };
+
   return (
     <div ref={rootRef} className="relative shrink-0">
       <button
         type="button"
         disabled={disabled}
         onClick={() => setOpen(v => !v)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
         className="max-w-[110px] md:max-w-[180px] px-1.5 py-1 text-[12px] text-fg-secondary hover:text-fg-primary disabled:opacity-40 rounded-md hover:bg-surface-elevated transition-colors flex items-center gap-1"
         title={effective ? `${effective.provider}: ${effective.model}` : t('chatModel.title', { defaultValue: 'Model' })}
       >
@@ -212,7 +244,7 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
       </button>
 
       {open && (
-        <div className="absolute bottom-full right-0 mb-2 w-[300px] max-h-[360px] flex flex-col rounded-xl border border-border-default bg-surface-elevated shadow-xl z-50 overflow-hidden">
+        <div onKeyDown={onMenuKeyDown} className="absolute bottom-full right-0 mb-2 w-[300px] max-h-[360px] flex flex-col rounded-xl border border-border-default bg-surface-elevated shadow-xl z-50 overflow-hidden">
           <div className="p-2 border-b border-border-default/60 space-y-2">
             <input
               autoFocus
@@ -248,11 +280,23 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
             )}
           </div>
 
-          <div className="flex-1 overflow-y-auto py-1">
+          <div role="listbox" aria-label={label} className="flex-1 overflow-y-auto py-1">
             {loading && (
               <div className="px-3 py-4 text-xs text-fg-tertiary">{t('common:loading', { defaultValue: 'Loading…' })}</div>
             )}
-            {!loading && filtered.length === 0 && (
+            {!loading && error && (
+              <div className="px-3 py-4 text-xs text-fg-tertiary flex items-center gap-2">
+                <span>{t('chatModel.loadFailed', { defaultValue: 'Failed to load models' })}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadModels()}
+                  className="px-1.5 py-0.5 rounded border border-border-default hover:bg-surface-primary transition-colors"
+                >
+                  {t('common:retry', { defaultValue: 'Retry' })}
+                </button>
+              </div>
+            )}
+            {!loading && !error && filtered.length === 0 && (
               <div className="px-3 py-4 text-xs text-fg-tertiary">
                 {t('chatModel.empty', { defaultValue: 'No enabled providers / models' })}
               </div>
@@ -267,12 +311,14 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
                 <div className="px-3 py-1 text-[10px] uppercase tracking-wide text-fg-tertiary">
                   {p.displayName}
                 </div>
-                {p.models.slice(0, 80).map(m => {
+                {p.models.map(m => {
                   const selected = effective?.provider === p.provider && effective?.model === m.id;
                   return (
                     <button
                       key={`${p.provider}:${m.id}`}
                       type="button"
+                      role="option"
+                      aria-selected={selected}
                       onClick={() => {
                         onSelect({ provider: p.provider, model: m.id }, scope);
                         if (scope === 'global') {
@@ -291,6 +337,11 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
                     </button>
                   );
                 })}
+                {p.hiddenCount > 0 && (
+                  <div className="px-3 py-1 text-[10px] text-fg-tertiary">
+                    {t('chatModel.truncated', { count: p.hiddenCount, defaultValue: '…+{{count}} more — search to narrow' })}
+                  </div>
+                )}
               </div>
             ))}
           </div>

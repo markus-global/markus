@@ -55,9 +55,13 @@ contextBridge.exposeInMainWorld('markusDesktop', {
   /** Restart into the already-downloaded update. */
   installUpdate: () => ipcRenderer.invoke('app:install-update') as Promise<{ ok: boolean; error?: string }>,
 
-  /** Menu accelerators (Cmd/Ctrl+W / T) → right-panel tab actions. */
-  onAppShortcut: (callback: (event: { type: 'close-tab' | 'new-tab' }) => void) => {
-    const handler = (_: unknown, event: { type: 'close-tab' | 'new-tab' }) => callback(event);
+  /** Menu accelerators + guest chords (Cmd/Ctrl+W/T/R, and +L/J panels) → right-panel actions. */
+  onAppShortcut: (callback: (event: {
+    type: 'close-tab' | 'new-tab' | 'toggle-browser-panel' | 'toggle-terminal-panel';
+  }) => void) => {
+    const handler = (_: unknown, event: {
+      type: 'close-tab' | 'new-tab' | 'toggle-browser-panel' | 'toggle-terminal-panel';
+    }) => callback(event);
     ipcRenderer.on('app:shortcut', handler);
     return () => { ipcRenderer.removeListener('app:shortcut', handler); };
   },
@@ -94,6 +98,7 @@ contextBridge.exposeInMainWorld('markusDesktop', {
     destroy: (id: string) => ipcRenderer.invoke('browser:destroy', id),
     setBounds: (id: string, bounds: { x: number; y: number; width: number; height: number }, visible?: boolean) =>
       ipcRenderer.invoke('browser:set-bounds', id, bounds, visible),
+    focus: (id: string) => ipcRenderer.invoke('browser:focus', id),
     hideAll: () => ipcRenderer.invoke('browser:hide-all'),
     navigate: (id: string, url: string) => ipcRenderer.invoke('browser:navigate', id, url),
     action: (id: string, action: 'back' | 'forward' | 'reload' | 'stop') =>

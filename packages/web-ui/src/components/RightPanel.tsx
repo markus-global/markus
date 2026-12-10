@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient, getHubToken, hubApi } from '../api.ts';
 import { navBus } from '../navBus.ts';
+import { useEscapeDismiss } from '../hooks/useEscapeStack.ts';
 import { PAGE } from '../routes.ts';
 import { openExternal } from '../hooks/useElectron.ts';
 import { ContentRenderer, resolveFormat, type HtmlSelectionData } from './ContentRenderer.tsx';
@@ -30,6 +31,13 @@ import {
 } from '../lib/browserHistory.ts';
 import { reopenHistoryEntry } from '../lib/historyReopen.ts';
 import { shouldProbeFileRefresh, hasFileChanged, FILE_AUTO_REFRESH_MS } from '../lib/fileAutoRefresh.ts';
+import {
+  captureScrollTop,
+  decidePreviewLoad,
+  restoreScrollTop,
+  shouldEnterLoadingState,
+  shouldKeepContentOnError,
+} from '../lib/previewRefresh.ts';
 import { useLayout, type RightPanelMode, type RightPanelPayload, type RightPanelTab } from '../contexts/LayoutContext.tsx';
 
 type TabOwner = { agentId: string; agentName: string };
@@ -138,6 +146,7 @@ export function RightPanel({
   onClose,
   width,
   autoFlex = false,
+  autoFlexMinWidth,
   onResizeStart,
   onAddToChat,
   tabs,
@@ -165,7 +174,13 @@ export function RightPanel({
    * rendered ~50% while the arithmetic believed 60%).
    */
   autoFlex?: boolean;
-  onResizeStart: (e: React.MouseEvent) => void;
+  /**
+   * Min-width for the auto branch — the SAME formula as the drag clamp
+   * (`panelMinWidthFor` in lib/rightPanelLayout). LN-19: the old
+   * `min-w-[320px]` class was a second, drifting copy of the floor.
+   */
+  autoFlexMinWidth?: number;
+  onResizeStart: (e: React.PointerEvent) => void;
   onAddToChat?: (chip: ChatContextChip) => void;
   tabs?: RightPanelTab[];
   activeTabId?: string | null;
@@ -198,11 +213,19 @@ export function RightPanel({
   const [historyItems, setHistoryItems] = useState<BrowserHistoryEntry[]>(() => loadBrowserHistory());
   const layout = useLayout();
   const contentRef = useRef<HTMLDivElement>(null);
+  /** W11/LN-17：上一轮的 contentKey —— 区分「换对象」（允许骨架）与「同对象重读」（就地刷新）。 */
+  const prevContentKeyRef = useRef<string | null>(null);
+  /** W11/LN-17：就地刷新跨越内容替换时要还原的 scrollTop（null = 无需还原）。 */
+  const scrollRestoreRef = useRef<number | null>(null);
   const tabStripRef = useRef<HTMLDivElement>(null);
   /** 新建标签按钮的贴边区：溢出时它盖住滚动视口右缘，算滚动量时要扣它的宽度。 */
   const newTabAnchorRef = useRef<HTMLDivElement>(null);
   const historyWrapRef = useRef<HTMLDivElement>(null);
   const activeTabBtnRef = useRef<HTMLButtonElement>(null);
+  // LN-18: one confirm per gesture — pointerdown handles the pointer path and this
+  // flag makes the follow-up click a no-op; keyboard activation (click with no
+  // preceding pointerdown) still runs the full path.
+  const tabPointerHandledRef = useRef(false);
   const terminalApiRef = useRef<EmbeddedTerminalApi | null>(null);
   const editorDirtyRef = useRef(false);
   editorDirtyRef.current = editorDirty;
@@ -367,20 +390,35 @@ export function RightPanel({
     return () => cancelAnimationFrame(id);
   }, [activeTabId, tabs?.length]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (!confirmLeaveEditor()) return;
-        if (fullscreen && onToggleFullscreen) onToggleFullscreen();
-        else onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, fullscreen, onToggleFullscreen, confirmLeaveEditor]);
+  // W13/LN-18: Escape goes through the shared stack so a modal/sheet opened ON TOP
+  // of the panel dismisses first. The role=dialog guard is belt-and-braces for any
+  // overlay not yet migrated to the stack — while a dialog is open above, Escape
+  // must not ALSO collapse the panel (the old global window listener did exactly
+  // that, closing two layers with one keypress).
+  // W50（Owner 2026-12-08）：Esc 不再关闭右侧栏。
+  //
+  // 面板是**稳定的工作区状态**，不是「进行中的一步操作」。Esc 的语义是取消当前这步
+  // （关下拉 / 退出行内编辑 / 退出输入态），不是把用户正在看的东西整个收走。
+  //
+  // 旧实现 active 恒为 true，于是只要面板开着，任何一次 Esc 都会走 onClose()。
+  // 更糟的是这个 hook 跑在 capture 阶段并 stopPropagation —— 它会把 Esc 从
+  // 输入框自己的 Escape→blur（W49 的「退出输入模式」）手里抢走，导致那条
+  // 快捷键在右侧栏打开时静默失效。
+  //
+  // 现在只在**全屏**时接管：全屏是一种模式，Esc 退出模式是合理的。
+  useEscapeDismiss(!!fullscreen, () => {
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+    if (!confirmLeaveEditor()) return;
+    if (fullscreen && onToggleFullscreen) onToggleFullscreen();
+  });
 
   useEffect(() => {
     let cancelled = false;
+    // W11/LN-17：「刷新」≠「重新打开」。同一 contentKey 下只有 reloadNonce 在变
+    // （自动探测到 mtime/size 变化），那是 refresh-in-place：旧内容留在屏幕上，
+    // 新内容到达后原子替换；只有切换 tab/文件（identity 变化）才允许进骨架。
+    const loadIntent = decidePreviewLoad(prevContentKeyRef.current, contentKey);
+    prevContentKeyRef.current = contentKey;
     setSelectionToolbar(null);
     setEditorDirty(false);
     setShareRecord(null);
@@ -404,7 +442,8 @@ export function RightPanel({
       return () => { cancelled = true; };
     }
 
-    setPreview({ mode: 'loading' });
+    if (shouldEnterLoadingState(loadIntent)) setPreview({ mode: 'loading' });
+    else scrollRestoreRef.current = captureScrollTop(contentRef.current);
 
     // 媒体 / 文档类预览走 streamUrl：URL 不变时浏览器会直接用缓存，
     // 于是「文件内容变了但右栏还是旧的」。reloadNonce 是打断缓存的那个变量。
@@ -483,6 +522,8 @@ export function RightPanel({
       setPreview({ mode: 'content', content: resp.content, format });
     }).catch(() => {
       if (cancelled) return;
+      // 刷新失败 ≠ 不可预览：就地刷新时保留旧内容，不要把用户正在读的东西清掉。
+      if (shouldKeepContentOnError(loadIntent)) return;
       setPreview({ mode: 'unpreviewable', reference: activePath, isDirectory: false });
     });
 
@@ -491,6 +532,13 @@ export function RightPanel({
   // object identity (which can be sticky across tab clicks in some open paths).
   // `reloadNonce` 是唯一的「内容变了」信号：只由自动刷新探测（mtime/size 变化）递增。
   }, [contentKey, payload, activePath, reference, title, reloadNonce]);
+
+  // W11/LN-17：就地刷新的新内容落地后还原滚动位置（layout 阶段，不闪一帧到顶部）。
+  useLayoutEffect(() => {
+    if (restoreScrollTop(contentRef.current, scrollRestoreRef.current)) {
+      scrollRestoreRef.current = null;
+    }
+  }, [preview]);
 
   // ─── 本地文件自动刷新：探测 mtime/size，变了才重读 ────────────────────────────
   useEffect(() => {
@@ -867,8 +915,8 @@ export function RightPanel({
       {!fullscreen && (
         <div
           data-panel-divider
-          className="w-1.5 cursor-col-resize shrink-0 group relative z-10 flex items-stretch justify-center"
-          onMouseDown={onResizeStart}
+          className="w-1.5 cursor-col-resize touch-none shrink-0 group relative z-10 flex items-stretch justify-center"
+          onPointerDown={onResizeStart}
         >
           <div className="w-px h-full bg-border-default group-hover:bg-fg-tertiary group-active:bg-brand-500 transition-colors" />
         </div>
@@ -876,9 +924,9 @@ export function RightPanel({
 
       <div
         className={`bg-surface-primary flex flex-col overflow-hidden ${
-          fullscreen ? 'flex-1 min-w-0' : autoFlex ? 'basis-0 grow-[6] shrink min-w-[320px]' : 'shrink-0'
+          fullscreen ? 'flex-1 min-w-0' : autoFlex ? 'basis-0 grow-[6] shrink' : 'shrink-0'
         }`}
-        style={fullscreen || autoFlex ? undefined : { width }}
+        style={fullscreen ? undefined : autoFlex ? { minWidth: autoFlexMinWidth } : { width }}
         data-right-panel
       >
         {/* Single chrome row: tabs (or title) + panel actions — saves a header band.
@@ -980,9 +1028,12 @@ export function RightPanel({
                           // pointerdown beats click cancellation when native views steal focus.
                           if (e.button !== 0) return;
                           if (tab.id !== activeTabId && !confirmLeaveEditor()) return;
+                          tabPointerHandledRef.current = true;
                           onSelectTab?.(tab.id);
                         }}
                         onClick={() => {
+                          // LN-18: the click that follows pointerdown is the SAME gesture.
+                          if (tabPointerHandledRef.current) { tabPointerHandledRef.current = false; return; }
                           if (tab.id !== activeTabId && !confirmLeaveEditor()) return;
                           onSelectTab?.(tab.id);
                         }}
@@ -1062,9 +1113,10 @@ export function RightPanel({
             </span>
           )}
 
-          {/* Panel actions. Local files / deliverables no longer expose a manual
-              refresh or an auto-refresh toggle — the preview re-reads whenever the
-              payload / tab changes, and nothing polls /api/files/stat on a timer. */}
+          {/* Panel actions. Local files / deliverables expose neither a manual refresh
+              nor an auto-refresh toggle. The preview re-reads on payload / tab change,
+              and the probe loop below polls /api/files/stat every FILE_AUTO_REFRESH_MS,
+              replacing content in place (no loading skeleton, scroll preserved). */}
           <div data-no-drag data-panel-actions className="shrink-0 flex items-center gap-0.5 pl-1 border-l border-border-default/60">
             {/* 最近访问：文件 / 产出物预览没有地址栏，历史入口在面板操作区。
                 url 模式不重复提供 —— 那里的地址栏本身就是入口。 */}

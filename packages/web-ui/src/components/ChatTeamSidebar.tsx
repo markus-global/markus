@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useCallback, memo } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
@@ -21,24 +22,54 @@ import {
 } from './TeamModals.tsx';
 import { Avatar } from './Avatar.tsx';
 import { useLayout } from '../contexts/LayoutContext.tsx';
+import { useEscapeDismiss } from '../hooks/useEscapeStack.ts';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { teamChannelKey } from '../lib/mobileTeamNav.ts';
+import {
+  deriveL1Roster,
+  loadSidebarUiPrefs,
+  orderDmChannels,
+  resolveRosterCursor,
+  rosterTeamAgents,
+  rosterTeams,
+  saveSidebarUiPrefs,
+  splitGroupChats,
+  type L1RosterItem,
+} from '../lib/l1Roster.ts';
 // (useChatStore 已删除：存活性权威见 ../lib/sessionStreamState.ts)
 import { resolveAgentStatus } from '../lib/agentOverview.ts';
 import { stripThinkingBlocks } from '../pages/ChatHelpers.ts';
+import { formatL1Stamp, stripMarkdownForPreview } from '../lib/previewText.ts';
+import { teamTintStyle } from '../lib/teamTint.ts';
+import { useTeamTintOverrides } from '../lib/teamTintPrefs.ts';
+import { teamIdForAgent } from '../lib/teamMembership.ts';
 
 // Module-level cache so last-message previews survive unmount/remount cycles on mobile
-let _lastMsgCache: Map<string, string> = new Map();
+/** L1 预览缓存：正文 + 该条消息的时间（W19：第一行右侧要时间戳，不必为时间二次拉会话） */
+interface AgentLastMsg { text: string; at: string }
+/** 团队群聊最新一条（W29）：key = 群聊 channelKey，与 agent 预览同一形状。
+ *  Owner 明确：团队行第二行要的是**群聊**的最新消息，不是成员的消息。 */
+let _teamLastMsgCache: Map<string, AgentLastMsg> = new Map();
+let _lastMsgCache: Map<string, AgentLastMsg> = new Map();
+/** W41（Owner 2026-12-07）：每个 agent **最早会话的 createdAt**。
+ *  团队行/群聊行在有最新消息之前要显示「团队创建时间」，而这个时间只能来自
+ *  会话创建时间。绝不能借用 `_lastMsgCache.at`——对有消息的 agent 那个字段是
+ *  **最新消息时间**，拿它当创建时间就是错的时间源（Owner 指出的 bug）。 */
+let _agentCreatedCache: Map<string, string> = new Map();
+/** 移动端 L1 滚动位置（W19 第 3 点）：组件在聊天层仍挂载、只是 display:none，
+ *  隐藏期间 scrollTop 会被重置为 0，所以位置存在模块级变量里。 */
+let _l1ScrollTop = 0;
+/** W33（2026-12-07 实测）：移动端 L1 的内层 div **不滚动**（clientHeight === scrollHeight），
+ *  真正滚的是 document（docScrollH 2056 > viewport 844）。只记 el.scrollTop 等于没记，
+ *  所以移动端必须同时记/还原 document.scrollingElement.scrollTop。 */
+let _l1DocScrollTop = 0;
+// LN-28: the cache is keyed by agentId and survives unmount/remount. Remember which
+// user it belongs to so a re-login never repaints the previous account's previews.
+let _lastMsgCacheUser: string | undefined;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type ChatMode = 'channel' | 'direct' | 'dm';
-
-type L1NavItem =
-  | { kind: 'dm'; id: string; userId: string }
-  | { kind: 'channel'; id: string; channelKey: string }
-  | { kind: 'agent'; id: string; agentId: string }
-  | { kind: 'team'; id: string; teamId: string };
 
 interface ChatTeamSidebarProps {
   authUser?: AuthUser;
@@ -68,8 +99,13 @@ interface ChatTeamSidebarProps {
   /** Per-channel unread message count (channelKey → count) */
   unreadByChannel?: Record<string, number>;
   width?: number;
-  onResizeStart?: (e: React.MouseEvent) => void;
+  onResizeStart?: (e: React.PointerEvent) => void;
   hidden?: boolean;
+  /**
+   * 导航落地信号（单调递增）。变化时把「当前会话」那一行滚进视口。
+   * 用序号而不是布尔：连续两次落到同一行也要能再露一次。
+   */
+  revealActiveSeq?: number;
   /** Callback to collapse both L1 and L2 sidebars */
   onCollapse?: () => void;
   /** True while the initial data load is in progress; sidebar shows skeleton placeholders */
@@ -78,8 +114,8 @@ interface ChatTeamSidebarProps {
   previewMode?: boolean;
   /** Keyboard focus is on this L1 pane (H/L navigation). */
   focused?: boolean;
-  /** When true, L from L1 enters Team L2 instead of jumping to chat content. */
-  l2Available?: boolean;
+  /** 右侧主区域 header 的齿轮唤起**同一份**管理弹窗（用 nonce 触发一次，不另写一套动作）。 */
+  openMenuRequest?: { kind: 'agent' | 'team'; id: string; teamId?: string; x: number; y: number; nonce: number } | null;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -221,11 +257,11 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
   onManageGroupMembers,
   unreadByAgent,
   unreadByChannel,
-  width, onResizeStart, hidden, onCollapse,
+  width, onResizeStart, hidden, revealActiveSeq, onCollapse,
   initialLoading,
   previewMode,
   focused,
-  l2Available,
+  openMenuRequest,
 }: ChatTeamSidebarProps) {
   const { t } = useTranslation(['team', 'common']);
   const isMobile = useIsMobile();
@@ -238,12 +274,47 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
   // store —— 与侧栏点、顶部徽章同源。此前读的 chatStore（客户端近似）已整体删除。
   useSessionStreamRevision();
   const streamingAgents = sessionStreamState.streamingAgentIds();
+  // W22：团队主题色可被人工覆盖（团队设置里选色），未覆盖则回 teamId 哈希默认值。
+  const tintOverrides = useTeamTintOverrides();
+
+  // W24（Owner 2026-12-07）：**高亮必须先出**。点 L1 时主区域的会话切换是重活，
+  // 会跟高亮挤在同一次提交里，用户看到的就是“点了半天才变色”。这里先把“乐观选中”
+  // 用 flushSync 单独落一帧（只重渲染侧栏，几毫秒），重活随后再跑。
+  const [optimisticSelection, setOptimisticSelection] = useState<string | null>(null);
+  /**
+   * 高亮落屏之后才跑重活。
+   * flushSync 只保证 DOM 已改，**不保证浏览器已经画出来**：如果紧接着同步跑会话切换，
+   * 主线程被占，paint 仍会被拖到重活之后（Owner 实测“还是卡”就是这个）。
+   * 所以先 rAF 再 setTimeout：rAF 回调在 paint 前执行，setTimeout 排到下一轮任务，
+   * 保证中间至少有一次真正的绘制。
+   */
+  const afterPaint = useCallback((fn: () => void) => {
+    if (typeof requestAnimationFrame !== 'function') { setTimeout(fn, 0); return; }
+    requestAnimationFrame(() => setTimeout(fn, 0));
+  }, []);
+  const markOptimisticSelection = useCallback((key: string) => {
+    // W36：移动端不渲染选中态（见 l1SelectedClass），乐观高亮只是白跑一次 flushSync。
+    if (isMobile) return;
+    flushSync(() => setOptimisticSelection(key));
+  }, [isMobile]);
+  // 父组件的真实选中态追上后清掉乐观值，不让它变成第二个事实源
+  useEffect(() => {
+    if (!optimisticSelection) return;
+    const [kind, id] = optimisticSelection.split(':');
+    const matched = kind === 'agent'
+      ? chatMode === 'direct' && selectedAgent === id
+      : chatMode === 'channel' && (selectedTeamId === id || activeChannel === `group:${id}`);
+    if (matched) setOptimisticSelection(null);
+  }, [optimisticSelection, chatMode, selectedAgent, selectedTeamId, activeChannel]);
 
   // Ungrouped members (from teams API)
   const [ungrouped, setUngrouped] = useState<TeamMemberInfo[]>([]);
 
-  // Team section collapse
-  const [collapsedTeams, setCollapsedTeams] = useState<Set<string>>(new Set());
+  // Team section expansion — LN-23: an expanded team's member rows render
+  // nested under the team row and join the L1 roster (j/k) in visual order.
+  const [expandedTeams, setExpandedTeams] = useState<Set<string>>(() => new Set(loadSidebarUiPrefs().expandedTeams));
+  // W51：gg 双击序列的时间窗（Vimium 的 gg = 跳到顶部）。
+  const lastGPressRef = useRef(0);
 
   // Modals
   const [showNewTeam, setShowNewTeam] = useState(false);
@@ -264,6 +335,13 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
 
   // Action bar dropdown
   const [actionMenu, setActionMenu] = useState(false);
+  // W13/LN-26: Escape closes the topmost context menu. j/k must stop driving the
+  // roster while any menu/confirm is open (the cursor used to run off into rows
+  // the user could not see). anyMenuOpenRef is read by the keydown handler.
+  useEscapeDismiss(!!(agentMenu || teamMenu || humanMenu || actionMenu || gcMenu), () => {
+    setAgentMenu(null); setTeamMenu(null); setHumanMenu(null); setActionMenu(false); setGcMenu(null);
+  });
+  const anyMenuOpenRef = useRef(false);
   const actionMenuRef = useRef<HTMLDivElement>(null);
 
   // Highlight newly created team
@@ -271,6 +349,37 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
 
   // Preview mode: scroll sidebar to teams section
   const sidebarScrollRef = useRef<HTMLDivElement>(null);
+
+  // W19 第 3 点：移动端从 L1 进聊天、再退回 L1 时停在原来的滚动位置。
+  // 只在用户还没自己滚动（scrollTop 仍为 0）时还原，不抢手势。
+  // W33：移动端真正的滚动容器是 document（内层 div 客户端高度 == 内容高度），
+  // 所以两个都要记、都要还原。
+  useEffect(() => {
+    const el = sidebarScrollRef.current;
+    if (!el || hidden) return;
+    const doc = document.scrollingElement as HTMLElement | null;
+    const onScroll = () => {
+      _l1ScrollTop = el.scrollTop;
+      if (isMobile && doc) _l1DocScrollTop = doc.scrollTop;
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    if (isMobile) window.addEventListener('scroll', onScroll, { passive: true });
+    const restore = () => {
+      if (_l1ScrollTop > 0 && el.scrollTop === 0) el.scrollTop = _l1ScrollTop;
+      if (isMobile && doc && _l1DocScrollTop > 0 && doc.scrollTop === 0) doc.scrollTop = _l1DocScrollTop;
+    };
+    restore();
+    const raf = requestAnimationFrame(restore);
+    const timer = setTimeout(restore, 80); // 列表数据到齐后高度变大，再补一次
+    const timer2 = setTimeout(restore, 260); // 移动端头像/预览异步填充，再补一次
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+      clearTimeout(timer2);
+      el.removeEventListener('scroll', onScroll);
+      if (isMobile) window.removeEventListener('scroll', onScroll);
+    };
+  }, [hidden, isMobile]);
   const teamsSectionRef = useRef<HTMLDivElement>(null);
 
   // Toast
@@ -302,6 +411,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     checkboxes?: { id: string; label: string; defaultChecked?: boolean }[];
     onConfirm: (checked?: Record<string, boolean>) => void;
   } | null>(null);
+  anyMenuOpenRef.current = !!(agentMenu || teamMenu || humanMenu || actionMenu || gcMenu || pendingConfirm);
   const askConfirm = (
     title: string, message: string, onConfirm: (checked?: Record<string, boolean>) => void,
     confirmLabel?: string, checkboxes?: { id: string; label: string; defaultChecked?: boolean }[]
@@ -309,25 +419,61 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     setPendingConfirm({ title, message, onConfirm, confirmLabel, checkboxes });
   };
 
-  // Drag-and-drop state
-  const [dragAgent, setDragAgent] = useState<{ agentId: string; fromTeamId?: string } | null>(null);
-  const [dragOverTeam, setDragOverTeam] = useState<string | null>(null);
+  // Drag-and-drop state — one explicit machine (LN-29): idle → pending (200ms press)
+  // → dragging (hovering a team) → idle on drop/cancel. Previously five parallel
+  // booleans described this same machine and click suppression read a stale
+  // isDragging snapshot; this reducer is the single transition table.
+  type DragState =
+    | { phase: 'idle' }
+    | { phase: 'pending'; agentId: string; fromTeamId?: string; x: number; y: number }
+    | { phase: 'dragging'; agentId: string; fromTeamId?: string; overTeam: string | null };
+  type DragAction =
+    | { type: 'press'; agentId: string; fromTeamId?: string; x: number; y: number }
+    | { type: 'start' }
+    | { type: 'cancel' }
+    | { type: 'over'; teamId: string | null }
+    | { type: 'drop' };
+  const dragReducer = (state: DragState, action: DragAction): DragState => {
+    switch (action.type) {
+      case 'press':
+        return { phase: 'pending', agentId: action.agentId, fromTeamId: action.fromTeamId, x: action.x, y: action.y };
+      case 'start':
+        return state.phase === 'pending'
+          ? { phase: 'dragging', agentId: state.agentId, fromTeamId: state.fromTeamId, overTeam: null }
+          : state;
+      case 'over':
+        return state.phase === 'dragging' ? { ...state, overTeam: action.teamId } : state;
+      case 'drop':
+      case 'cancel':
+        return { phase: 'idle' };
+      default:
+        return state;
+    }
+  };
+  const [dragState, setDragState] = useState<DragState>({ phase: 'idle' });
+  const dispatchDrag = (action: DragAction) => setDragState(prev => dragReducer(prev, action));
   const dragTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dragStartPos = useRef<{ x: number; y: number } | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  // Set when a real drop happened so the row's click-select cannot fire afterwards
+  // (no reliance on the browser's "no click after drag" assumption).
+  const suppressClickRef = useRef(false);
+  const dragAgent = dragState.phase === 'dragging'
+    ? { agentId: dragState.agentId, fromTeamId: dragState.fromTeamId }
+    : null;
+  const dragOverTeam = dragState.phase === 'dragging' ? dragState.overTeam : null;
+  const isDragging = dragState.phase === 'dragging';
 
   // Editing team name
   const [editingTeam, setEditingTeam] = useState<string | null>(null);
   const [editTeamName, setEditTeamName] = useState('');
 
-  const clampMenuPos = useCallback((e: React.MouseEvent, menuW = 176, menuH = 220) => {
+  const clampMenuPos = useCallback((pos: { clientX: number; clientY: number }, menuW = 176, menuH = 220) => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const pad = 8;
     // Anchor to the pointer for context menus. Using a huge assumed height with
     // the row rect previously flipped the menu to y≈8 (top of the viewport).
-    let x = e.clientX;
-    let y = e.clientY;
+    let x = pos.clientX;
+    let y = pos.clientY;
     if (x + menuW > vw - pad) x = Math.max(pad, vw - menuW - pad);
     if (y + menuH > vh - pad) y = Math.max(pad, vh - menuH - pad);
     x = Math.max(pad, Math.min(x, vw - menuW - pad));
@@ -335,9 +481,112 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     return { x, y };
   }, []);
 
+  // ── 长按唤起管理弹窗（移动端，W18）──────────────────────────────────────
+  // 桌面端齿轮按钮 hover 才出现；触屏没有 hover，改为长按同一行。两者写的是
+  // 同一份菜单状态（agentMenu / teamMenu），不存在第二种入口语义。
+  const LONG_PRESS_MS = 500;
+  const LONG_PRESS_MOVE_TOLERANCE = 8;
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  }, []);
+
+  const startLongPress = useCallback((e: React.PointerEvent, open: (x: number, y: number) => void) => {
+    if (!isMobile || e.pointerType === 'mouse') return;
+    cancelLongPress();
+    longPressStartRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
+      // 长按不是点击：吃掉紧随其后的 click，不要顺便切换会话。
+      suppressClickRef.current = true;
+      const at = longPressStartRef.current ?? { x: e.clientX, y: e.clientY };
+      open(at.x, at.y);
+    }, LONG_PRESS_MS);
+  }, [isMobile, cancelLongPress]);
+
+  const trackLongPressMove = useCallback((e: React.PointerEvent) => {
+    const start = longPressStartRef.current;
+    if (!start) return;
+    if (Math.abs(e.clientX - start.x) > LONG_PRESS_MOVE_TOLERANCE
+      || Math.abs(e.clientY - start.y) > LONG_PRESS_MOVE_TOLERANCE) {
+      cancelLongPress(); // 滚动优先：一移动就取消长按
+    }
+  }, [cancelLongPress]);
+
+  const openAgentMenuAt = useCallback((agentId: string, teamId: string | undefined, x: number, y: number) => {
+    setMoveToOpen(false);
+    setMoveToQuery('');
+    setAgentMenu({ agentId, teamId, ...clampMenuPos({ clientX: x, clientY: y }) });
+  }, [clampMenuPos]);
+
+  const openTeamMenuAt = useCallback((teamId: string, x: number, y: number) => {
+    setTeamMenu({ teamId, ...clampMenuPos({ clientX: x, clientY: y }) });
+  }, [clampMenuPos]);
+
+  useEffect(() => () => cancelLongPress(), [cancelLongPress]);
+
+  // W21：主区域 header 的齿轮唤起**同一份**菜单（单一实现，不复制第二套管理动作）。
+  useEffect(() => {
+    const req = openMenuRequest;
+    if (!req) return;
+    const pos = clampMenuPos({ clientX: req.x, clientY: req.y });
+    if (req.kind === 'agent') {
+      setMoveToOpen(false);
+      setMoveToQuery('');
+      setAgentMenu({ agentId: req.id, teamId: req.teamId, ...pos });
+    } else {
+      setTeamMenu({ teamId: req.id, ...pos });
+    }
+  }, [openMenuRequest, clampMenuPos]);
+
   // ── Last messages per agent ──────────────────────────────────────────────
-  const [agentLastMsg, setAgentLastMsg] = useState<Map<string, string>>(_lastMsgCache);
+  const [agentLastMsg, setAgentLastMsg] = useState<Map<string, AgentLastMsg>>(_lastMsgCache);
+  const [teamLastMsg, setTeamLastMsg] = useState<Map<string, AgentLastMsg>>(_teamLastMsgCache);
+  const [agentCreatedAt, setAgentCreatedAt] = useState<Map<string, string>>(_agentCreatedCache);
   const agentIdsKey = useMemo(() => agents.map(a => a.id).sort().join(','), [agents]);
+
+  // W29：团队行第二行要的是**群聊**的最新消息（Owner 2026-12-07），不是成员的消息。
+  // 一次拉取后写模块缓存，重挂载/切页不再重复请求；失败或空频道则留空，回落创建时间。
+  useEffect(() => {
+    if (!teams.length || !isActive) return;
+    let cancelled = false;
+    const entries: Array<[string, AgentLastMsg]> = [];
+    const need = teams.map(t => teamChannelKey(t.id)).filter(k => !_teamLastMsgCache.has(k));
+    if (!need.length) return;
+    void Promise.allSettled(need.map(async (chKey) => {
+      try {
+        const { messages } = await api.channels.getMessages(chKey, 1);
+        const m = messages[messages.length - 1];
+        if (m?.text) entries.push([chKey, { text: stripMarkdownForPreview(m.text), at: m.createdAt }]);
+      } catch { /* 无权限/空频道：不写好过写错 */ }
+    })).then(() => {
+      if (cancelled || !entries.length) return;
+      setTeamLastMsg(prev => {
+        const next = new Map(prev);
+        for (const [k, v] of entries) next.set(k, v);
+        _teamLastMsgCache = next;
+        return next;
+      });
+    });
+    return () => { cancelled = true; };
+  }, [teams, isActive]);
+
+  // LN-28: scope the module-level cache to the signed-in user. A different user
+  // (re-login in the same tab) must never inherit the previous account's previews.
+  useEffect(() => {
+    if (_lastMsgCacheUser === authUser?.id) return;
+    _lastMsgCacheUser = authUser?.id;
+    _lastMsgCache = new Map();
+    _agentCreatedCache = new Map();
+    setAgentLastMsg(new Map());
+    setAgentCreatedAt(new Map());
+  }, [authUser?.id]);
 
   useEffect(() => {
     if (!agents.length || !isActive) return;
@@ -345,13 +594,21 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
 
     // One-shot initial load: batch all agents, no periodic polling
     const fetchInitial = async () => {
-      const entries: [string, string][] = [];
+      const entries: Array<[string, AgentLastMsg]> = [];
+      const createdEntries: Array<[string, string]> = [];
       await Promise.allSettled(
         agents.map(async (a) => {
-          if (_lastMsgCache.has(a.id)) return; // already have from WS
+          // W41：早退条件必须两个缓存都命中，否则拿不到创建时间。
+          if (_lastMsgCache.has(a.id) && _agentCreatedCache.has(a.id)) return;
           try {
-            const { sessions: ss } = await api.sessions.listByAgent(a.id, 1);
+            // W41（Owner 2026-12-07）：一次取 50 个会话 —— ss[0] 是最新会话（消息预览用），
+            // 其中最早的 createdAt = 该 agent 的创建时间近似，是「团队创建时间」的唯一来源。
+            // 旧实现只在「没有消息」时才拉 50 个会话，导致有消息的成员拿不到创建时间，
+            // 团队时间戳只能借用成员的最新消息时间（Owner 指的错）。
+            const { sessions: ss } = await api.sessions.listByAgent(a.id, 50);
             if (!ss.length) return;
+            const earliestCreated = ss.reduce((min, s) => (s.createdAt < min ? s.createdAt : min), ss[0]!.createdAt);
+            createdEntries.push([a.id, earliestCreated]);
             const { messages } = await api.sessions.getMessages(ss[0].id, 1);
             if (messages.length) {
               const msg = messages[0];
@@ -365,7 +622,10 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
                 .replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
                 .replace(/<(invoke|function_calls|antml:\w+)\b[\s\S]*?(<\/\1>|$)/g, '')
                 .replace(/\n+/g, ' ').trim().slice(0, 80);
-              if (txt) entries.push([a.id, txt]);
+              if (txt) entries.push([a.id, { text: txt, at: ss[0].lastMessageAt }]);
+            }
+            if (!entries.some(([id]) => id === a.id)) {
+              // 没有消息 → 行内预览留空，时间戳兜底走 createdEntries（W41）。
             }
           } catch { /* ignore */ }
         }),
@@ -373,8 +633,16 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
       if (!cancelled && entries.length) {
         setAgentLastMsg(prev => {
           const next = new Map(prev);
-          for (const [id, txt] of entries) next.set(id, txt);
+          for (const [id, entry] of entries) next.set(id, entry);
           _lastMsgCache = next;
+          return next;
+        });
+      }
+      if (!cancelled && createdEntries.length) {
+        setAgentCreatedAt(prev => {
+          const next = new Map(prev);
+          for (const [id, at] of createdEntries) next.set(id, at);
+          _agentCreatedCache = next;
           return next;
         });
       }
@@ -383,16 +651,25 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
 
     // WS-driven updates: listen for real-time message events
     const agentIdSet = new Set(agents.map(a => a.id));
-    const stripMarkup = (raw: string) => stripThinkingBlocks(raw)
-      .replace(/<(invoke|function_calls|antml:\w+)\b[\s\S]*?(<\/\1>|$)/g, '')
-      .replace(/\n+/g, ' ').trim().slice(0, 80);
+    // LN-28: prune rows for agents no longer on the roster (the Map used to grow
+    // without bound — a deleted agent's preview lingered forever).
+    setAgentLastMsg(prev => {
+      let changed = false;
+      const next = new Map<string, AgentLastMsg>();
+      for (const [id, entry] of prev) { if (agentIdSet.has(id)) next.set(id, entry); else changed = true; }
+      if (!changed) return prev;
+      _lastMsgCache = next;
+      return next;
+    });
+    const stripMarkup = (raw: string) => stripMarkdownForPreview(stripThinkingBlocks(raw)
+      .replace(/<(invoke|function_calls|antml:\w+)\b[\s\S]*?(<\/\1>|$)/g, '')).slice(0, 120);
     const updateLastMsg = (agentId: string, message: string) => {
       if (!agentId || !message || !agentIdSet.has(agentId)) return;
       const txt = stripMarkup(message);
       if (!txt) return;
       setAgentLastMsg(prev => {
         const next = new Map(prev);
-        next.set(agentId, txt);
+        next.set(agentId, { text: txt, at: new Date().toISOString() });
         _lastMsgCache = next;
         return next;
       });
@@ -597,25 +874,26 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
   // ── Drag-and-drop handlers ────────────────────────────────────────────────
 
   const handlePointerDown = (e: React.PointerEvent, agentId: string, fromTeamId?: string) => {
+    // 移动端不做「按住拖动换团队」：列表本身要纵向滚动，200ms 就会被误判成拖拽，
+    // 200ms→500ms 又变成点击死区。移动端把这个手势让给长按管理弹窗（W18）。
+    if (isMobile) return;
     const agent = agents.find(ag => ag.id === agentId);
     if (agent && isOrgSecretary(agent)) return; // system Secretary cannot be moved
-    dragStartPos.current = { x: e.clientX, y: e.clientY };
+    dispatchDrag({ type: 'press', agentId, fromTeamId, x: e.clientX, y: e.clientY });
     dragTimerRef.current = setTimeout(() => {
-      setDragAgent({ agentId, fromTeamId });
-      setIsDragging(true);
+      dispatchDrag({ type: 'start' });
     }, 200);
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!dragStartPos.current || !dragTimerRef.current) return;
-    const dx = Math.abs(e.clientX - dragStartPos.current.x);
-    const dy = Math.abs(e.clientY - dragStartPos.current.y);
+    if (dragState.phase !== 'pending' || !dragTimerRef.current) return;
+    const dx = Math.abs(e.clientX - dragState.x);
+    const dy = Math.abs(e.clientY - dragState.y);
     if (dx > 5 || dy > 5) {
-      // Moved before timer — it's a normal click/scroll, cancel drag
-      if (!isDragging) {
-        clearTimeout(dragTimerRef.current);
-        dragTimerRef.current = null;
-      }
+      // Moved before the press timer fired — it's a normal click/scroll, cancel drag.
+      clearTimeout(dragTimerRef.current);
+      dragTimerRef.current = null;
+      dispatchDrag({ type: 'cancel' });
     }
   };
 
@@ -624,33 +902,35 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
       clearTimeout(dragTimerRef.current);
       dragTimerRef.current = null;
     }
-    dragStartPos.current = null;
-
-    if (isDragging && dragAgent && dragOverTeam) {
-      const targetTeamId = dragOverTeam === '_ungrouped' ? undefined : dragOverTeam;
-      try {
-        if (dragAgent.fromTeamId && dragAgent.fromTeamId !== targetTeamId) {
-          await api.teams.removeMember(dragAgent.fromTeamId, dragAgent.agentId);
-        }
-        if (targetTeamId && targetTeamId !== dragAgent.fromTeamId) {
-          const a = agents.find(ag => ag.id === dragAgent.agentId);
-          await api.teams.addMember(targetTeamId, dragAgent.agentId, 'agent');
-        }
-        onRefreshTeams();
-        onRefreshAgents();
-        refreshUngrouped();
-      } catch (err) {
-        showToast(t('batchAction.moveFailed', { error: err instanceof Error ? err.message : String(err) }), 'error');
-      }
+    if (dragState.phase !== 'dragging') {
+      if (dragState.phase !== 'idle') dispatchDrag({ type: 'cancel' });
+      return;
     }
-    setDragAgent(null);
-    setDragOverTeam(null);
-    setIsDragging(false);
+    const { agentId, fromTeamId, overTeam } = dragState;
+    suppressClickRef.current = true;
+    dispatchDrag({ type: 'drop' });
+    if (!overTeam) return;
+    const targetTeamId = overTeam === '_ungrouped' ? undefined : overTeam;
+    try {
+      if (fromTeamId && fromTeamId !== targetTeamId) {
+        await api.teams.removeMember(fromTeamId, agentId);
+      }
+      if (targetTeamId && targetTeamId !== fromTeamId) {
+        const a = agents.find(ag => ag.id === agentId);
+        await api.teams.addMember(targetTeamId, agentId, 'agent');
+      }
+      onRefreshTeams();
+      onRefreshAgents();
+      refreshUngrouped();
+    } catch (err) {
+      showToast(t('batchAction.moveFailed', { error: err instanceof Error ? err.message : String(err) }), 'error');
+    }
   };
 
   // ── Computed ──────────────────────────────────────────────────────────────
 
   const teamMap = useMemo(() => new Map(teams.map(t => [t.id, t])), [teams]);
+  const agentById = useMemo(() => new Map(agents.map(a => [a.id, a])), [agents]);
   const agentsByTeam = useMemo(() => {
     const map = new Map<string, AgentInfo[]>();
     const ug: AgentInfo[] = [];
@@ -666,16 +946,36 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     return { byTeam: map, ungrouped: ug };
   }, [agents, teamMap]);
 
-  const toggleTeam = (tid: string) => setCollapsedTeams(prev => {
+  const toggleTeam = useCallback((tid: string) => setExpandedTeams(prev => {
     const next = new Set(prev);
     if (next.has(tid)) next.delete(tid); else next.add(tid);
     return next;
-  });
+  }), []);
+
+  // 跳转落点一致性（Owner 2026-12-08）：任何入口选中一个 agent，都把它所属团队
+  // 展开。否则 L1 虽然展开了，光标却停在一个收起的团队行上，用户看不出这个 agent
+  // 属于哪个团队 —— Cmd+P 搜索跳转最典型（搜到的是 agent 名，落点却是个闭合的组）。
+  //
+  // 「每个选中项只自动展开一次」：用户随后手动收起该团队必须被尊重，不能因为
+  // agents 轮询刷新导致 agentsByTeam 重建就把它弹回来。
+  const autoExpandedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    const key = chatMode === 'direct' && selectedAgent ? `direct:${selectedAgent}` : null;
+    if (!key) {
+      autoExpandedForRef.current = null;
+      return;
+    }
+    if (autoExpandedForRef.current === key) return;
+    autoExpandedForRef.current = key;
+    const teamId = teamIdForAgent(agentsByTeam.byTeam, selectedAgent);
+    if (!teamId) return;
+    setExpandedTeams(prev => (prev.has(teamId) ? prev : new Set(prev).add(teamId)));
+  }, [chatMode, selectedAgent, agentsByTeam]);
 
   // ── Agent sidebar item renderer ──────────────────────────────────────────
 
   const renderAgentItem = (a: AgentInfo, teamId?: string) => {
-    const selected = chatMode === 'direct' && selectedAgent === a.id;
+    const selected = (chatMode === 'direct' && selectedAgent === a.id) || optimisticSelection === `agent:${a.id}`;
     const isExt = externalMarkusIds.has(a.id);
     const isStopped = a.status === 'offline';
     // Busy = backend says working, OR this client has an in-flight streaming
@@ -691,27 +991,43 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
 
     const team = teamId ? teamMap.get(teamId) : undefined;
     const isManager = team?.managerId === a.id;
-    const roleNorm = a.role?.toLowerCase().replace(/[-_]/g, ' ').trim();
-    const nameNorm = a.name.toLowerCase().trim();
-    const showRole = roleNorm && roleNorm !== nameNorm;
 
-    const subtitle = agentLastMsg.get(a.id)
-      || (a.currentActivity?.label?.slice(0, 60) || '');
+    // W19：第二行 = 最新消息（已去 markdown）；没消息时用角色描述（原来挤在第一行括号里）。
+    const lastMsg = agentLastMsg.get(a.id);
+    // W19：显示层统一去 markdown —— 无论预览来自首屏拉取还是 WS 推送，
+    // 列表里都不允许出现 `**`/`#`/链接地址（两个写入路径就无需各管一遍）。
+    const subtitle = lastMsg?.text ? stripMarkdownForPreview(lastMsg.text) : (a.role || '');
+    // 第一行右侧时间戳：有消息用消息时间；没消息用 agent 创建时间（后端未下发则留空，不编造）。
+    const stamp = formatL1Stamp(lastMsg?.at ?? agentCreatedAt.get(a.id));
+    // W45：右侧通道同一时刻**只显示一个语义** —— 未读 > 积压 > 时间戳，互斥替代。
+    // 三者并排就得为空列预留宽度，那正是“右侧一块空白”的来源；
+    // 互斥之后时间戳直接贴右边缘，所有行天然对齐。
+    const unreadCount = unreadByAgent?.get(a.id) ?? 0;
 
     const statusTitle = isBusy ? t('common:status.working') : a.status === 'error' ? t('common:status.error') : isStopped ? t('common:status.offline') : t('common:status.online');
 
     return (
       <div
         key={a.id}
-        className={`relative mb-0.5 ${isDragging && dragAgent?.agentId === a.id ? 'opacity-40' : ''}`}
-        onPointerDown={e => handlePointerDown(e, a.id, teamId)}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
+        className={`relative mb-1 last:mb-0 ${isDragging && dragAgent?.agentId === a.id ? 'opacity-40' : ''}`}
+        onPointerDown={e => { handlePointerDown(e, a.id, teamId); if (isAdmin) startLongPress(e, (x, y) => openAgentMenuAt(a.id, teamId, x, y)); }}
+        onPointerMove={e => { handlePointerMove(e); trackLongPressMove(e); }}
+        onPointerUp={() => { cancelLongPress(); void handlePointerUp(); }}
+        onPointerCancel={cancelLongPress}
+        onPointerLeave={cancelLongPress}
       >
+        {/* 行容器拥有选中底色（含右侧管理按钮），按钮本体透明 —— W17 第 2/3 点 */}
+        {/* W26：**不做颜色过渡**（Owner 2026-12-07 “旧项高亮应该立刻消失”）。
+            选中态里的 ring 是 box-shadow，transition-colors 根本不管它，
+            结果就是“边框先没、底色后没”的残影；干脆整个行容器不过渡。 */}
+        <div className={`group/agentrow relative flex items-center rounded-lg ${l1SelectedClass(selected)}`}>
         <button
           data-l1-nav-id={`agent:${a.id}`}
           onClick={() => {
-            if (!isDragging) onSelectAgent(a.id);
+            // LN-29: a real drop must not also select the agent; the flag is consumed
+            // exactly once so ordinary clicks still select.
+            if (suppressClickRef.current) suppressClickRef.current = false;
+            else { markOptimisticSelection(`agent:${a.id}`); afterPaint(() => onSelectAgent(a.id)); }
           }}
           onContextMenu={e => {
             if (!isAdmin) return;
@@ -721,66 +1037,68 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
             setMoveToQuery('');
             setAgentMenu({ agentId: a.id, teamId, ...pos });
           }}
-          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs transition-colors select-none ${
+          className={`flex-1 min-w-0 flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs select-none text-fg-primary ${
             isMobile ? '' : 'touch-none'
-          } ${
-            isStopped ? 'opacity-50 text-fg-tertiary' : 'text-fg-primary'
-          } ${
-            l1SelectedClass(selected)
           }`}
         >
-          <Avatar
-            name={a.name}
-            avatarUrl={a.avatarUrl}
-            size={28}
-            bgClass={isStopped ? 'bg-surface-overlay/60 text-fg-tertiary' : 'bg-surface-overlay text-fg-primary'}
-          />
+          {/* W20：状态只由头像右下角那个点表达——不再用文字变灰 / “离线”字样。
+              鼠标悬停头像时点放大；点头像 = 看概览（不是进聊天）。 */}
+          <span className="group/avatar relative shrink-0">
+            <Avatar
+              name={a.name}
+              avatarUrl={a.avatarUrl}
+              size={28}
+              bgClass="bg-surface-overlay text-fg-primary"
+            />
+            <span
+              role="button"
+              tabIndex={-1}
+              title={statusTitle}
+              onClick={e => { e.stopPropagation(); onViewProfile(a.id); }}
+              className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-surface-primary transition-transform duration-150 group-hover/avatar:scale-150 ${statusColor}`}
+            />
+          </span>
           <div className="flex-1 min-w-0 text-left">
             <div className="flex items-center gap-1">
               <span className="truncate font-medium text-[12px] leading-tight">{a.name}</span>
-              {showRole && <span className="text-[9px] text-fg-secondary shrink-0 truncate max-w-[80px]">({a.role})</span>}
               {isManager && <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" className="text-amber-500 shrink-0"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>}
               {isExt && <span className="text-[8px] px-1 py-0 rounded bg-brand-500/20 text-brand-400 font-medium shrink-0 leading-relaxed">EXT</span>}
-              {isStopped && <span className="text-[8px] px-1 py-0 rounded bg-gray-500/20 text-gray-400 font-medium shrink-0 leading-relaxed">{t('common:status.offline')}</span>}
+              {/* W45：单通道互斥（未读 > 积压 > 时间戳）。hover 时齿轮绝对定位
+                  覆盖同一位置，所以这一列不需要为任何东西预留宽度。 */}
+              <span className="ml-auto pl-1.5 shrink-0 flex items-center transition-opacity group-hover/agentrow:opacity-0">
+                {unreadCount > 0 ? (
+                  <span className="min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-semibold text-white bg-red-500 rounded-full px-1 leading-none">{unreadCount}</span>
+                ) : stamp ? (
+                  <span className="text-[9px] tabular-nums text-fg-tertiary">{stamp}</span>
+                ) : null}
+              </span>
             </div>
-            <div className="truncate text-[10px] leading-tight mt-0.5 text-fg-secondary">
+            <div className="truncate text-[10px] leading-tight mt-1 text-fg-secondary">
               {subtitle || '\u00A0'}
             </div>
           </div>
-          <span className="flex items-center gap-1.5 shrink-0">
-            {(unreadByAgent?.get(a.id) ?? 0) > 0 && (
-              <span className="min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-semibold text-white bg-red-500 rounded-full px-1 leading-none">{unreadByAgent!.get(a.id)}</span>
-            )}
-            {a.mailboxDepth != null && a.mailboxDepth > 0 && (
-              <span className="text-[8px] text-fg-tertiary bg-surface-overlay rounded-full px-1 leading-relaxed">{a.mailboxDepth}</span>
-            )}
-            <span
-              title={statusTitle}
-              onClick={e => { e.stopPropagation(); onViewProfile(a.id); }}
-              className={`w-2 h-2 rounded-full cursor-pointer transition-transform duration-150 hover:scale-[2] ${statusColor}`}
-            />
-            {isMobile && isAdmin && (
-              <span
-                role="button"
-                tabIndex={0}
-                onClick={e => {
-                  e.stopPropagation();
-                  if (agentMenu?.agentId === a.id) { setAgentMenu(null); }
-                  else {
-                    const pos = clampMenuPos(e as unknown as React.MouseEvent);
-                    setMoveToOpen(false);
-                    setMoveToQuery('');
-                    setAgentMenu({ agentId: a.id, teamId, ...pos });
-                  }
-                }}
-                className="w-5 h-5 flex items-center justify-center text-fg-tertiary hover:text-fg-secondary rounded transition-colors"
-                title={t('chat.moreOptions')}
-              >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="1" /><circle cx="12" cy="5" r="1" /><circle cx="12" cy="19" r="1" /></svg>
-              </span>
-            )}
-          </span>
         </button>
+        {isAdmin && !isMobile && (
+          <button
+            onClick={e => {
+              e.stopPropagation();
+              if (agentMenu?.agentId === a.id) { setAgentMenu(null); }
+              else {
+                const pos = clampMenuPos(e);
+                setMoveToOpen(false);
+                setMoveToQuery('');
+                setAgentMenu({ agentId: a.id, teamId, ...pos });
+              }
+            }}
+            className={`absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-fg-muted hover:text-fg-primary rounded-md bg-surface-primary/80 backdrop-blur-sm hover:bg-white/[0.08] transition-opacity ${agentMenu?.agentId === a.id
+              ? 'opacity-100'
+              : 'opacity-0 pointer-events-none group-hover/agentrow:opacity-100 group-hover/agentrow:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto'}`}
+            title={t('chat.rowActions')}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+          </button>
+        )}
+        </div>
       </div>
     );
   };
@@ -790,7 +1108,6 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
   const renderTeamRow = (tid: string, team: TeamInfo | null, memberCount: number, label: string) => {
     const isDropTarget = isDragging && dragOverTeam === tid && dragAgent?.fromTeamId !== tid;
     const isHighlighted = highlightTeamId === tid;
-    const isSelected = selectedTeamId === tid;
     const agentUnread = unreadByAgent ? (agentsByTeam.byTeam.get(tid) ?? []).reduce((sum, a) => sum + (unreadByAgent.get(a.id) ?? 0), 0) : 0;
     const teamGc = groupChats.find(gc => gc.type === 'team' && gc.teamId === tid);
     // Count under the SAME key this row opens. Team channels are synthetic
@@ -801,6 +1118,11 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     const teamChKey = teamGc?.channelKey ?? teamChannelKey(tid);
     const channelUnread = unreadByChannel ? (unreadByChannel[teamChKey] ?? 0) : 0;
     const teamUnread = agentUnread + channelUnread;
+    // W17 高亮只属于「主区域正在显示的那个对话」：团队行亮 = 它的群聊开着；
+    // 成员行亮 = 该成员的单聊开着。上下文团队（成员被选中）靠展开组的底色表达，
+    // 不再让团队行与成员行同时亮（Owner 2026-12-07 第 3 点）。
+    const isTeamChatActive = (chatMode === 'channel' && activeChannel === teamChKey)
+      || optimisticSelection === `team:${tid}`;
 
     const teamAgentList = agentsByTeam.byTeam.get(tid) ?? [];
     const stoppedCount = teamAgentList.filter(a => a.status === 'offline').length;
@@ -808,20 +1130,55 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     const allStopped = totalAgents > 0 && stoppedCount === totalAgents;
     const someStopped = stoppedCount > 0 && !allStopped;
     const teamStatusDot = allStopped ? 'bg-gray-500' : someStopped ? 'bg-amber-500' : 'bg-green-500';
+    // LN-23: expanded teams render their member rows nested (roster-consumed).
+    const isExpanded = expandedTeams.has(tid);
+    // W29：团队行的时间戳/预览 = 该团队**群聊**的最新一条；没有则留空（不拿成员消息凑）。
+    const teamLatest = teamLastMsg.get(teamChKey);
+    const teamLatestText = teamLatest?.text ?? '';
+    // W41（Owner 2026-12-07）：群聊没消息时要显示**团队创建时间**。
+    // TeamInfo 没有 createdAt，用成员「最早会话的 createdAt」近似 —— 注意不能取
+    // agentLastMsg.at：对有消息的成员那是「最新消息时间」，拿它当创建时间是错的。
+    const teamCreatedApprox = teamAgentList
+      .map(a => agentCreatedAt.get(a.id))
+      .filter((at): at is string => !!at)
+      .sort()[0];
+    const teamStamp = formatL1Stamp(teamLatest?.at ?? teamCreatedApprox);
 
     return (
       <div
         key={tid}
         data-team-id={tid}
-        className={`mb-0.5 rounded-lg transition-all duration-500 ${isDropTarget ? 'ring-1 ring-brand-500/50 bg-brand-500/5' : ''} ${isHighlighted ? 'ring-2 ring-brand-500 bg-brand-500/10' : ''}`}
-        onPointerEnter={() => { if (isDragging) setDragOverTeam(tid); }}
-        onPointerLeave={() => { if (isDragging && dragOverTeam === tid) setDragOverTeam(null); }}
+        // W48（Owner）：组间间距 = L1 左右内距（mb-3 = px-3 = 12px）。
+        // 原来 mb-1(4px) 与组内 agent 行距相同，加上组色不再有描边（W47），
+        // 两个相邻团队的色块几乎连成一片，分组语义被压平。
+        // 正确层级：组内行距(4px) < 组间(12px) = 内容与边界(12px)。
+        className={`mb-3 rounded-xl ${isExpanded ? 'p-0.5' : ''} ${isDropTarget ? 'ring-1 ring-brand-500/50 bg-brand-500/5' : ''} ${isHighlighted ? 'ring-2 ring-brand-500 bg-brand-500/10' : ''}`}
+        style={isExpanded ? teamTintStyle(tid, tintOverrides[tid]) : undefined}
+        onPointerDown={e => { if (isAdmin && team) startLongPress(e, (x, y) => openTeamMenuAt(tid, x, y)); }}
+        onPointerMove={trackLongPressMove}
+        onPointerUp={cancelLongPress}
+        onPointerCancel={cancelLongPress}
+        onPointerEnter={() => { if (isDragging) dispatchDrag({ type: 'over', teamId: tid }); }}
+        onPointerLeave={() => { cancelLongPress(); if (isDragging && dragOverTeam === tid) dispatchDrag({ type: 'over', teamId: null }); }}
       >
-        <div className="group/teamhdr flex items-center gap-0.5">
+        <div className={`group/teamhdr relative flex items-center rounded-lg ${l1SelectedClass(isTeamChatActive)}`}>
           <button
             data-l1-nav-id={`team:${tid}`}
             onClick={() => {
-              if (onSelectTeam && tid !== '_ungrouped') onSelectTeam(tid);
+              if (tid === '_ungrouped') return;
+              // W37（Owner 2026-12-07）：移动端团队 item 只展开/收起成员列表，
+              // 绝不进群聊——否则「想展开」就会误进群聊页。
+              // 进群聊的唯一入口是展开后组内的「团队群聊」行（见下方 data-team-chat）。
+              if (isMobile) {
+                if (totalAgents > 0) toggleTeam(tid);
+                return;
+              }
+              // Owner 2026-12-07（第 2 版）：只有当主区域**已经**在显示这个团队的群聊时，
+              // 点击才收起成员；否则（例如当前选中的是团队成员）先切到群聊、成员保持展开，
+              // 再点一次才收起。展开状态不因「切到团队」而丢。
+              if (totalAgents > 0 && (isTeamChatActive || !isExpanded)) toggleTeam(tid);
+              markOptimisticSelection(`team:${tid}`);
+              afterPaint(() => onSelectTeam?.(tid));
             }}
             onContextMenu={e => {
               if (!isAdmin || !team) return;
@@ -829,11 +1186,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
               const pos = clampMenuPos(e);
               setTeamMenu({ teamId: tid, ...pos });
             }}
-            className={`flex-1 flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs transition-colors min-w-0 ${
-              allStopped ? 'opacity-50 text-fg-tertiary' : 'text-fg-primary'
-            } ${
-              l1SelectedClass(isSelected)
-            }`}
+            className={`flex-1 flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs min-w-0 text-fg-primary`}
           >
             <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 relative ${allStopped ? 'bg-surface-overlay/60 text-fg-tertiary' : 'bg-surface-overlay text-fg-primary'}`}>
               {team?.avatarUrl ? (
@@ -862,32 +1215,76 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
                   autoFocus
                 />
               ) : (
-                <span className="truncate font-medium text-[12px] leading-tight block">{label}</span>
+                <div className="flex items-center gap-1 min-w-0">
+                  <span className="truncate font-medium text-[12px] leading-tight min-w-0">{label}</span>
+                  {/* W29：展开/收起箭头常显（名字可截断，箭头永不被挤掉）。
+                      W35：移动端改用右侧**独立可点**的箭头按钮（见下方 data-team-toggle
+                      那个 button），行内这个只做视觉提示，避免屏上出现两个看起来一样的箭头。 */}
+                  {!isMobile && (
+                    <svg
+                      className="shrink-0 w-3 h-3 text-fg-tertiary"
+                      viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+                      strokeLinecap="round" strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      {isExpanded ? <polyline points="6 9 12 15 18 9" /> : <polyline points="9 6 15 12 9 18" />}
+                    </svg>
+                  )}
+                  {/* W45：团队行同样是单通道互斥 —— 未读替代时间戳，不再并排。 */}
+                  <span className="ml-auto pl-1.5 shrink-0 flex items-center transition-opacity group-hover/teamhdr:opacity-0">
+                    {teamUnread > 0 ? (
+                      <span className="min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-semibold text-white bg-red-500 rounded-full px-1 leading-none">{teamUnread}</span>
+                    ) : teamStamp ? (
+                      <span className="text-[9px] tabular-nums text-fg-tertiary">{teamStamp}</span>
+                    ) : null}
+                  </span>
+                </div>
               )}
-              <div className="text-[10px] text-fg-secondary leading-tight mt-0.5 flex items-center gap-1.5">
-                {t('chat.members_other', { count: memberCount })}
-                {allStopped && <span className="text-[8px] px-1 py-0 rounded bg-gray-500/20 text-gray-400 font-medium leading-relaxed">{t('common:status.offline')}</span>}
+              <div className="text-[10px] text-fg-secondary leading-tight mt-1 flex items-center gap-1.5">
+                {teamLatestText ? (
+                  <>
+                    <span className="truncate min-w-0">{teamLatestText}</span>
+                    <span className="ml-auto shrink-0">{t('chat.members_other', { count: memberCount })}</span>
+                  </>
+                ) : (
+                  <span className="shrink-0">{t('chat.members_other', { count: memberCount })}</span>
+                )}
                 {someStopped && <span className="text-[8px] px-1 py-0 rounded bg-amber-500/20 text-amber-500 font-medium leading-relaxed">{stoppedCount}/{totalAgents}</span>}
               </div>
             </div>
-            {teamUnread > 0 && (
-              <span className="min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-semibold text-white bg-red-500 rounded-full px-1 leading-none shrink-0">{teamUnread}</span>
-            )}
-            <svg
-              className="w-3.5 h-3.5 text-fg-muted shrink-0"
-              fill="currentColor" viewBox="0 0 20 20"
-            >
-              <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-            </svg>
           </button>
 
-          {isAdmin && team && (
+          {/* W35（Owner 2026-12-07）：移动端团队行右侧箭头**独立可点**——
+              只展开/收起成员列表，绝不因为「想展开」而误进团队群聊。
+              热区由 .touch-hot 撑到 44px，可见图标仍是 14px，不改行高。 */}
+          {isMobile && totalAgents > 0 && (
+            <button
+              type="button"
+              data-team-toggle={tid}
+              aria-expanded={isExpanded}
+              aria-label={isExpanded ? t('chat.collapseTeam') : t('chat.expandTeam')}
+              onClick={e => {
+                e.preventDefault();
+                e.stopPropagation();
+                toggleTeam(tid);
+              }}
+              className="touch-hot shrink-0 w-8 h-8 flex items-center justify-center rounded-md text-fg-tertiary active:bg-surface-overlay transition-colors"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {isExpanded ? <polyline points="6 9 12 15 18 9" /> : <polyline points="9 6 15 12 9 18" />}
+              </svg>
+            </button>
+          )}
+
+          {isAdmin && team && !isMobile && (
             <button
               onClick={e => { e.stopPropagation(); if (teamMenu?.teamId === tid) { setTeamMenu(null); } else { const pos = clampMenuPos(e); setTeamMenu({ teamId: tid, ...pos }); } }}
-              className="w-7 h-7 flex items-center justify-center text-fg-muted hover:text-fg-primary rounded-md hover:bg-white/[0.08] transition-colors shrink-0"
-              title={t('chat.moreOptions')}
+              className={`absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-fg-muted hover:text-fg-primary rounded-md bg-surface-primary/80 backdrop-blur-sm hover:bg-white/[0.08] transition-opacity ${teamMenu?.teamId === tid
+                ? 'opacity-100'
+                : 'opacity-0 pointer-events-none group-hover/teamhdr:opacity-100 group-hover/teamhdr:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto'}`}
+              title={t('chat.rowActions')}
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="1" /><circle cx="12" cy="5" r="1" /><circle cx="12" cy="19" r="1" /></svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
             </button>
           )}
         </div>
@@ -895,106 +1292,44 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
         {isDropTarget && isDragging && (
           <div className="text-[9px] text-brand-500 px-4 py-0.5 animate-pulse">{t('chat.dropHere')}</div>
         )}
-      </div>
-    );
-  };
-
-  // ── Team section renderer (mobile: original flat layout with nested agents) ──
-
-  const renderTeamSection = (tid: string, team: TeamInfo | null, agentList: AgentInfo[], label: string) => {
-    const isCollapsed = collapsedTeams.has(tid);
-    const isDropTarget = isDragging && dragOverTeam === tid && dragAgent?.fromTeamId !== tid;
-    const teamGc = tid !== '_ungrouped' ? (groupChatsByTeam.byTeam.get(tid) ?? [])[0] : undefined;
-    const isGcActive = teamGc && chatMode === 'channel' && activeChannel === teamGc.channelKey;
-    const isHighlighted = highlightTeamId === tid;
-    // Include the team channel, matching renderTeamRow and the nav badge — which
-    // counts `group:<teamId>` channels. Agent-only totals here would hide the
-    // channel's share of the badge.
-    const teamChKey = tid !== '_ungrouped' ? (teamGc?.channelKey ?? teamChannelKey(tid)) : undefined;
-    const sectionUnread = (unreadByAgent ? agentList.reduce((sum, a) => sum + (unreadByAgent.get(a.id) ?? 0), 0) : 0)
-      + (teamChKey && unreadByChannel ? (unreadByChannel[teamChKey] ?? 0) : 0);
-
-    return (
-      <div
-        key={tid}
-        data-team-id={tid}
-        className={`mb-1 rounded-lg transition-all duration-500 ${isDropTarget ? 'ring-1 ring-brand-500/50 bg-brand-500/5' : ''} ${isHighlighted ? 'ring-2 ring-brand-500 bg-brand-500/10' : ''}`}
-        onPointerEnter={() => { if (isDragging) setDragOverTeam(tid); }}
-        onPointerLeave={() => { if (isDragging && dragOverTeam === tid) setDragOverTeam(null); }}
-      >
-        <div className="group/teamhdr flex items-center gap-0.5">
-          <button
-            onClick={() => {
-              // Prefer channel entry; synthetic `group:{teamId}` works before groupChats refresh.
-              if (tid !== '_ungrouped') onSelectChannel(teamGc?.channelKey ?? `group:${tid}`);
-              else toggleTeam(tid);
-            }}
-            onContextMenu={e => {
-              if (!isAdmin || !team) return;
-              e.preventDefault();
-              const pos = clampMenuPos(e);
-              setTeamMenu({ teamId: tid, ...pos });
-            }}
-            className={`flex-1 flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs transition-colors min-w-0 text-fg-primary ${
-              isGcActive
-                ? 'bg-surface-overlay'
-                : 'hover:bg-surface-overlay/60'
-            }`}
-          >
-            <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 bg-surface-overlay text-fg-primary">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-            </div>
-            <div className="flex-1 min-w-0 text-left">
-              {editingTeam === tid ? (
-                <input
-                  className="bg-transparent border-b border-brand-500 text-fg-primary text-[12px] font-medium outline-none w-full"
-                  value={editTeamName}
-                  onChange={e => setEditTeamName(e.target.value)}
-                  onBlur={() => handleRenameTeam(tid)}
-                  onKeyDown={e => { if (e.key === 'Enter') handleRenameTeam(tid); if (e.key === 'Escape') setEditingTeam(null); }}
-                  onClick={e => e.stopPropagation()}
-                  autoFocus
-                />
-              ) : (
-                <span className="truncate font-medium text-[12px] leading-tight block">{label}</span>
-              )}
-              <div className="text-[10px] text-fg-secondary leading-tight mt-0.5">{t('chat.members_other', { count: agentList.length })}</div>
-            </div>
-            {sectionUnread > 0 && (
-              <span className="min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-semibold text-white bg-red-500 rounded-full px-1 leading-none shrink-0">{sectionUnread}</span>
+        {isExpanded && (
+          <div className="ml-0.5 mt-0.5 pb-0.5">
+            {/* W37（Owner 2026-12-07）：移动端进团队群聊的**唯一入口**。
+                团队 item 本身只负责展开/收起，所以把「进群聊」做成组内第一行。
+                W38：按 agent 行同一套视觉规则 —— 图标 + 两行（名字/时间 + 最新消息/未读）。 */}
+            {isMobile && tid !== '_ungrouped' && (
+              <button
+                data-team-chat={tid}
+                onClick={() => onSelectChannel?.(teamChKey)}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[11px] text-fg-primary active:bg-surface-overlay transition-colors"
+              >
+                <div className="w-7 h-7 rounded-full bg-brand-500/15 flex items-center justify-center shrink-0">
+                  <svg className="w-3.5 h-3.5 text-brand-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                </div>
+                <div className="flex-1 min-w-0 text-left">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate font-medium text-[12px] leading-tight min-w-0">{teamGc?.name ?? label}</span>
+                    {/* W45：与 agent 行同一套单通道互斥 —— 未读替代时间戳，不再并排。 */}
+                    <span className="ml-auto pl-1.5 shrink-0 flex items-center">
+                      {channelUnread > 0 ? (
+                        <span className="min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-semibold text-white bg-red-500 rounded-full px-1 leading-none">{channelUnread}</span>
+                      ) : teamStamp ? (
+                        <span className="text-[9px] tabular-nums text-fg-tertiary">{teamStamp}</span>
+                      ) : null}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-fg-secondary leading-tight mt-1 flex items-center gap-1.5">
+                    <span className="truncate min-w-0">{teamLatestText || t('chat.groupChat')}</span>
+                  </div>
+                </div>
+                {/* W45：群聊行与 agent 行同一套「单通道互斥」（未读 > 时间戳），
+                    所以不再需要 W39b 那个为对齐而存在的空徽标列占位。 */}
+              </button>
             )}
-          </button>
-
-          <button
-            onClick={() => toggleTeam(tid)}
-            className="w-7 h-7 flex items-center justify-center text-fg-muted hover:text-fg-primary rounded-md hover:bg-white/[0.08] transition-colors shrink-0"
-            title={isCollapsed ? t('common:showMore') : t('common:close')}
-          >
-            <svg
-              className={`w-3.5 h-3.5 transition-transform duration-150 ${isCollapsed ? '' : 'rotate-90'}`}
-              fill="currentColor" viewBox="0 0 20 20"
-            >
-              <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-            </svg>
-          </button>
-
-          {isAdmin && team && (
-            <button
-              onClick={e => { e.stopPropagation(); if (teamMenu?.teamId === tid) { setTeamMenu(null); } else { const pos = clampMenuPos(e); setTeamMenu({ teamId: tid, ...pos }); } }}
-              className="w-7 h-7 flex items-center justify-center text-fg-muted hover:text-fg-primary rounded-md hover:bg-white/[0.08] transition-colors shrink-0"
-              title={t('chat.moreOptions')}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="1" /><circle cx="12" cy="5" r="1" /><circle cx="12" cy="19" r="1" /></svg>
-            </button>
-          )}
-        </div>
-
-        {isDropTarget && isDragging && (
-          <div className="text-[9px] text-brand-500 px-4 py-0.5 animate-pulse">{t('chat.dropHere')}</div>
-        )}
-        {!isCollapsed && (
-          <div className="ml-1">
-            {agentList.map(a => renderAgentItem(a, tid === '_ungrouped' ? undefined : tid))}
+            {rosterTeamAgents(roster, tid).map(it => {
+              const a = agentById.get(it.agentId);
+              return a ? renderAgentItem(a, tid) : null;
+            })}
           </div>
         )}
       </div>
@@ -1003,68 +1338,27 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  // Group chats by team
-  const groupChatsByTeam = useMemo(() => {
-    const map = new Map<string, typeof groupChats>();
-    const unmatched: typeof groupChats = [];
-    const custom: typeof groupChats = [];
-    const dmChannels: typeof groupChats = [];
-    for (const gc of groupChats) {
-      if (gc.channelKey.startsWith('dm:a2a:')) {
-        dmChannels.push(gc);
-      } else if (gc.type === 'custom') {
-        custom.push(gc);
-      } else if (gc.teamId) {
-        const list = map.get(gc.teamId) ?? [];
-        list.push(gc);
-        map.set(gc.teamId, list);
-      } else {
-        const team = teams.find(t => gc.name.toLowerCase().includes(t.name.toLowerCase()) || t.name.toLowerCase().includes(gc.name.toLowerCase()));
-        if (team) {
-          const list = map.get(team.id) ?? [];
-          list.push(gc);
-          map.set(team.id, list);
-        } else {
-          unmatched.push(gc);
-        }
-      }
-    }
-    return { byTeam: map, unmatched, custom, dmChannels };
-  }, [groupChats, teams]);
+  // Group chats split — ONE source shared with the roster (W7 / LN-23): the
+  // render sections and deriveL1Roster consume the same buckets.
+  const groupChatsByTeam = useMemo(() => splitGroupChats(groupChats, teams), [groupChats, teams]);
 
   // ── Agent 私聊频道：确定性排序（对应「L1 底部私聊顺序错乱」）──────────────────
-  // 排序键 = 会话两位参与者在 L1 智能体列表中的位置（先取靠前者，再取靠后者）。
-  //
-  // 为什么不按「发起者」排：A↔B 与 B↔A 是同一会话（channelKey 已按 id 排序归一化），
-  // 只有按「两个端点中在 L1 里靠前的那个」定位，才能让「秘书与其他 agent 的私聊」稳定
-  // 排在列表最前，且同一会话不会因发起方向不同而漂移。位置未知的参与者排在最后。
-  const dmChannelsOrdered = useMemo(() => {
-    // 与 L1 渲染顺序保持一致：未分组智能体在前，随后按 team 分组。
-    const order = new Map<string, number>();
-    let idx = 0;
-    for (const a of agentsByTeam.ungrouped) order.set(a.id, idx++);
-    for (const tm of teams) {
-      for (const a of agentsByTeam.byTeam.get(tm.id) ?? []) order.set(a.id, idx++);
-    }
-    const UNKNOWN = Number.MAX_SAFE_INTEGER;
-    // channelKey 形如 'dm:a2a:<idA>:<idB>'
-    const laneIndices = (channelKey: string): number[] => {
-      const parts = channelKey.split(':');
-      if (parts.length < 4) return [];
-      return [parts[2], parts[3]].map(p => order.get(p) ?? UNKNOWN).sort((a, b) => a - b);
-    };
-    return [...groupChatsByTeam.dmChannels].sort((x, y) => {
-      const ix = laneIndices(x.channelKey);
-      const iy = laneIndices(y.channelKey);
-      const x0 = ix[0] ?? UNKNOWN, x1 = ix[1] ?? UNKNOWN;
-      const y0 = iy[0] ?? UNKNOWN, y1 = iy[1] ?? UNKNOWN;
-      if (x0 !== y0) return x0 - y0;
-      if (x1 !== y1) return x1 - y1;
-      return x.channelKey.localeCompare(y.channelKey); // 稳定兜底，避免顺序抖动
-    });
-  }, [groupChatsByTeam.dmChannels, agentsByTeam, teams]);
+  // W7 / LN-23: the inline order map was a THIRD copy of the L1 agent order —
+  // ordering now comes from lib/l1Roster's canonicalAgentOrder (shared with
+  // the roster), so the DM order can never drift from the roster again.
+  const dmChannelsOrdered = useMemo(
+    () => orderDmChannels(groupChatsByTeam.dmChannels, agents, teams),
+    [groupChatsByTeam.dmChannels, agents, teams],
+  );
 
-  const [dmSectionExpanded, setDmSectionExpanded] = useState(false);
+  const [dmSectionExpanded, setDmSectionExpanded] = useState(() => loadSidebarUiPrefs().dmSectionExpanded);
+
+  // LN-24: ONE persisted prefs object (markus_team_sidebar_ui), ONE writer —
+  // both prefs save together on any change. Best-effort (load/save are guarded).
+  useEffect(() => {
+    saveSidebarUiPrefs({ expandedTeams: [...expandedTeams], dmSectionExpanded });
+  }, [expandedTeams, dmSectionExpanded]);
+
   const dmHasActiveChannel = chatMode === 'channel' && groupChatsByTeam.dmChannels.some(gc => gc.channelKey === activeChannel);
   // Auto-expand once when a DM channel becomes active so the selected chat is
   // visible, but keep the toggle fully user-controlled afterwards (a derived
@@ -1073,41 +1367,76 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     if (dmHasActiveChannel) setDmSectionExpanded(true);
   }, [dmHasActiveChannel]);
 
-  // Flat L1 roster in visual order for j/k navigation.
-  const l1NavItems = useMemo((): L1NavItem[] => {
-    const items: L1NavItem[] = [];
-    if (authUser) items.push({ kind: 'dm', id: `dm:${authUser.id}`, userId: authUser.id });
-    for (const h of humans) {
-      if (h.id === authUser?.id) continue;
-      items.push({ kind: 'dm', id: `dm:${h.id}`, userId: h.id });
-    }
-    for (const gc of groupChatsByTeam.custom) {
-      items.push({ kind: 'channel', id: `channel:${gc.channelKey}`, channelKey: gc.channelKey });
-    }
-    for (const gc of groupChatsByTeam.unmatched) {
-      items.push({ kind: 'channel', id: `channel:${gc.channelKey}`, channelKey: gc.channelKey });
-    }
-    const agentSource = agentsByTeam.ungrouped.length > 0
-      ? agentsByTeam.ungrouped
-      : (teams.length === 0 ? agents : []);
-    for (const a of agentSource) {
-      items.push({ kind: 'agent', id: `agent:${a.id}`, agentId: a.id });
-    }
-    for (const tm of teams) {
-      items.push({ kind: 'team', id: `team:${tm.id}`, teamId: tm.id });
-    }
-    if (dmSectionExpanded) {
-      for (const gc of dmChannelsOrdered) {
-        items.push({ kind: 'channel', id: `channel:${gc.channelKey}`, channelKey: gc.channelKey });
+  // Flat L1 roster in VISUAL order — the single derivation (W7 / LN-23) that
+  // the teams render section, j/k navigation, scrollIntoView and the DM
+  // ordering all consume. An expanded team contributes its member rows inline
+  // (right after its team row), so the keyboard cursor never loses a visible row.
+  const roster = useMemo((): L1RosterItem[] => deriveL1Roster({
+    authUserId: authUser?.id,
+    humans,
+    agents,
+    teams,
+    groupChats,
+    expandedTeams,
+    dmSectionExpanded,
+  }), [authUser?.id, humans, agents, teams, groupChats, expandedTeams, dmSectionExpanded]);
+
+  const rosterRef = useRef(roster);
+  rosterRef.current = roster;
+
+  // 单一游标解析：j/k 与 L/Enter 共用同一份选择状态，不复制第二份派生。
+  const resolveCursor = useCallback(() => resolveRosterCursor(rosterRef.current, {
+    chatMode,
+    selectedAgent,
+    activeChannel,
+    activeDmUserId,
+    selectedTeamId: selectedTeamId ?? null,
+    authUserId: authUser?.id,
+  }), [chatMode, selectedAgent, activeChannel, activeDmUserId, selectedTeamId, authUser?.id]);
+
+  /**
+   * 导航落地时把「当前会话」那一行滚进视口。
+   *
+   * 为什么不复用上面的滚动记忆：记忆回答的是「上次停在哪」，导航要的是
+   * 「目标在哪」。两者不是同一个位置时，目标行就落在视口外 —— 用户被送到
+   * 一个会话，却在名单里找不到它。
+   *
+   * 只在 revealActiveSeq 变化（导航落地）时抢滚动；用户自己点行 / 滚列表
+   * 一律不干预。落地即作废滚动记忆，否则下面 80ms / 260ms 的补偿还原会把
+   * 视口拽回旧位置。
+   */
+  useEffect(() => {
+    if (!revealActiveSeq || hidden || isMobile) return;
+    _l1ScrollTop = 0;
+    _l1DocScrollTop = 0;
+    let raf = 0;
+    let tries = 0;
+    const reveal = () => {
+      const idx = resolveCursor();
+      const item = idx >= 0 ? rosterRef.current[idx] : null;
+      if (!item) return;
+      // 目标行可能不在 DOM 里：团队群聊渲染在**可折叠的团队行**下面，团队收起时
+      // 它没有节点（真机实测：channel:group:team_xxx 查不到，team:team_xxx 在）。
+      // 退到它的团队行 —— 至少把用户带到正确的位置；不去自动展开团队，
+      // 那是会落盘的侧栏偏好，不该被一次导航改掉。
+      const candidates = [item.id];
+      const ck = (item as { channelKey?: string }).channelKey;
+      if (ck && ck.startsWith('group:team_')) {
+        candidates.push(`team:${ck.slice('group:team_'.length)}`);
       }
-    }
-    return items;
-  }, [authUser, humans, groupChatsByTeam, agentsByTeam, teams, agents, dmSectionExpanded]);
+      for (const id of candidates) {
+        const el = document.querySelector<HTMLElement>(`[data-l1-nav-id="${id}"]`);
+        if (el) { el.scrollIntoView({ block: 'nearest' }); return; }
+      }
+      // 列表还在渲染（首次数据未到）→ 再等一帧。
+      if (tries++ < 12) raf = requestAnimationFrame(reveal);
+    };
+    reveal();
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealActiveSeq, hidden, isMobile]);
 
-  const l1NavItemsRef = useRef(l1NavItems);
-  l1NavItemsRef.current = l1NavItems;
-
-  const activateL1Item = useCallback((item: L1NavItem) => {
+  const activateL1Item = useCallback((item: L1RosterItem) => {
     if (item.kind === 'dm') onSelectDm(item.userId);
     else if (item.kind === 'channel') onSelectChannel(item.channelKey);
     else if (item.kind === 'agent') onSelectAgent(item.agentId);
@@ -1117,34 +1446,88 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     });
   }, [onSelectDm, onSelectChannel, onSelectAgent, onSelectTeam]);
 
-  // L1 keyboard: j/k move roster, H → L0, L → L2 (if open) or content
+  // L1 keyboard: j/k move roster, H → L0, L / → / Enter 在团队行上展开或收起成员
   useEffect(() => {
     if (previewMode || isMobile || !isActive || hidden) return;
     const onKey = (e: KeyboardEvent) => {
       const pane = layout?.keyboardPane ?? 'content';
-      if (pane === 'l0' || pane === 'l2') return;
+      if (pane === 'l0') return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
 
+      if (anyMenuOpenRef.current) return; // LN-26: an open menu owns the keyboard
       const bare = e.key.length === 1 ? e.key.toLowerCase() : e.key;
 
       if (bare === 'h' || bare === 'ArrowLeft') {
         if (pane !== 'l1') return; // Team.tsx / L2 handle other panes
         e.preventDefault();
         e.stopPropagation();
+        // W51（Owner 2026-12-08）：Vim 树语义 —— h = 收起，且逐层向外。
+        // 选中项是已展开的团队 → 先收起它；能收的都收完了，才回 L0。
+        const itemsH = rosterRef.current;
+        const idxH = resolveCursor();
+        const itemH = idxH >= 0 ? itemsH[idxH] : undefined;
+        if (itemH?.kind === 'team' && expandedTeams.has(itemH.teamId)) {
+          toggleTeam(itemH.teamId);
+          return;
+        }
         layout?.setL0FocusPageId(PAGE.TEAM);
         layout?.setLeftCollapsed(false);
         layout?.setKeyboardPane('l0');
         return;
       }
-      if (bare === 'l' || bare === 'ArrowRight') {
+      if (bare === 'l' || bare === 'ArrowRight' || bare === 'Enter') {
         if (pane !== 'l1') return;
         e.preventDefault();
         e.stopPropagation();
-        // Only enter L2 when it exists. Never dump into chat content —
-        // deepest pane keeps JK focus (L would leave the user without JK).
-        if (l2Available) layout?.setKeyboardPane('l2');
+        // W51 + W53（Owner 2026-12-08）：l = 深入一层。
+        //   团队未展开 → 展开（进入该团队）
+        //   已展开 / 非团队行 → 焦点进入内容区（再深入一层）
+        // 与 h 的「退出一层」对称，h/l 在自己层级永远是进/出，不需要记两套语义。
+        const items = rosterRef.current;
+        const idx = resolveCursor();
+        const item = idx >= 0 ? items[idx] : undefined;
+        if (item?.kind === 'team' && !expandedTeams.has(item.teamId)) {
+          toggleTeam(item.teamId);
+        } else {
+          layout?.setKeyboardPane('content');
+        }
         return;
+      }
+
+      // ── W51（Owner 2026-12-08）：Vimium 式纵向跳转 + 团队展开/收起 ──────────
+      // 注意：G / K / J 必须在 bare（会 toLowerCase）**之前**判，否则 g/G 不可分。
+      // j/k 仍是上下移动：如果把 j/k 也绑成收起/展开，每次导航都会翻转团队
+      // 展开态、列表长度变化 → 光标乱跳，导航本身坏掉。所以方向直觉放到大写。
+      if (pane === 'l1') {
+        const items = rosterRef.current;
+        const idx = resolveCursor();
+        const item = idx >= 0 ? items[idx] : undefined;
+
+        // G（Shift+g）：跳到最后一项
+        if (e.key === 'G') {
+          e.preventDefault();
+          e.stopPropagation();
+          layout?.setKeyboardPane('l1');
+          if (items.length > 0) activateL1Item(items[items.length - 1]!);
+          return;
+        }
+
+        // gg：500ms 内连按两次 g → 跳到第一项（Vimium 语义）
+        if (bare === 'g') {
+          const now = Date.now();
+          if (now - lastGPressRef.current < 500) {
+            lastGPressRef.current = 0;
+            e.preventDefault();
+            e.stopPropagation();
+            layout?.setKeyboardPane('l1');
+            if (items.length > 0) activateL1Item(items[0]!);
+            return;
+          }
+          lastGPressRef.current = now;
+          return; // 第一次 g 先记账，等第二次
+        }
+
       }
 
       if (pane !== 'l1' && !(focused && (bare === 'j' || bare === 'k' || bare === 'ArrowDown' || bare === 'ArrowUp'))) {
@@ -1158,41 +1541,49 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
       e.stopPropagation();
       layout?.setKeyboardPane('l1');
 
-      const items = l1NavItemsRef.current;
+      const items = rosterRef.current;
       if (items.length === 0) return;
 
-      let cur = -1;
-      if (chatMode === 'dm') {
-        const uid = activeDmUserId || authUser?.id;
-        if (uid) cur = items.findIndex(it => it.kind === 'dm' && it.userId === uid);
-      } else if (chatMode === 'direct') {
-        cur = items.findIndex(it => it.kind === 'agent' && it.agentId === selectedAgent);
-      } else if (chatMode === 'channel') {
-        cur = items.findIndex(it => it.kind === 'channel' && it.channelKey === activeChannel);
-        if (cur < 0 && selectedTeamId) {
-          cur = items.findIndex(it => it.kind === 'team' && it.teamId === selectedTeamId);
-        }
-      }
-      if (cur < 0) cur = move > 0 ? -1 : 0;
+      // W7 / LN-23: cursor resolution is a pure lib function now — an agent
+      // that is not listed (member of a collapsed team) anchors on its team
+      // row instead of jumping the cursor to the top of the list.
+      const resolved = resolveCursor();
+      const cur = resolved < 0 ? (move > 0 ? -1 : 0) : resolved;
       const nextIdx = Math.max(0, Math.min(items.length - 1, cur + move));
       activateL1Item(items[nextIdx]!);
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
   }, [
-    previewMode, isMobile, isActive, hidden, layout, focused, l2Available,
-    chatMode, activeDmUserId, authUser?.id, selectedAgent, activeChannel, selectedTeamId,
-    activateL1Item,
+    previewMode, isMobile, isActive, hidden, layout, focused,
+    resolveCursor, activateL1Item, toggleTeam, expandedTeams,
   ]);
 
-  const l1SelectedClass = (isSelected: boolean) =>
-    isSelected
-      ? (focused ? 'bg-brand-500/25 ring-1 ring-inset ring-brand-500/40' : 'bg-surface-overlay')
+  // W15(LN-25) / W17：选中色是语义 token，不是散落的 className。三层视觉：
+  //   ① 展开团队的组底色（bg-surface-overlay/25，包住团队行 + 成员行）
+  //   ② 当前对话行（bg-surface-overlay，比组底色更亮；人类 DM 用绿色语义令牌）
+  //   ③ 键盘焦点行（brand 底色 + inset ring）
+  // 选中底色挂在**行容器**而不是行内按钮上，右侧管理按钮也一起吃这层底色。
+  // W36（Owner 2026-12-07）：移动端 L1 与内容区是**不同页面**（列表独占全屏），
+  // 列表上看不到主体，选中底色失去指代意义，只剩「刚才点过」的误读；
+  // 高亮只属于桌面端（列表与主体同屏，用来标识主体内容属于哪个 item）。
+  // 注：展开团队的组底色不是选中态，它表「组归属」，移动端照旧。
+  const l1SelectedClass = (isSelected: boolean, kind: 'default' | 'human' = 'default') => {
+    if (isMobile) return '';
+    return isSelected
+      ? (focused
+          ? 'bg-brand-500/25 ring-1 ring-inset ring-brand-500/40'
+          : kind === 'human' ? 'bg-green-500/15' : 'bg-brand-500/15 ring-1 ring-inset ring-brand-500/25')
       : 'hover:bg-surface-overlay/60';
+  };
 
   return (
     <>
-      <div data-keyboard-pane="l1" className={`bg-surface-primary flex flex-col ${width != null ? 'shrink-0' : 'flex-1 min-w-0'} ${focused ? 'ring-1 ring-inset ring-brand-500/30' : ''}`} style={hidden ? { display: 'none' } : width != null ? { width } : undefined}>
+      {/* W46（Owner）：L1 不做 pane 级边框 —— 键盘焦点不再画整圈 ring。
+          列表本身已有「当前选中行」高亮作为反馈，外圈只是把 L1 框起来，
+          视觉上等于「整块 L1 有边框」。与主体之间的唯一分隔 = 拖拽手柄里那根
+          w-px bg-border-default（与右栏分割线同一表达）。 */}
+      <div data-keyboard-pane="l1" className={`bg-surface-primary flex flex-col ${width != null ? 'shrink-0' : 'flex-1 min-w-0'}`} style={hidden ? { display: 'none' } : width != null ? { width } : undefined}>
         {/* Header with title + manage button */}
         <div data-electron-drag className="px-4 h-14 flex items-center shrink-0 gap-2">
           {isMobile && <MobileMenuButton />}
@@ -1310,9 +1701,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
                   setHumanMenu({ userId: h.id, ...pos });
                 }}
                 className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs mb-0.5 transition-colors text-fg-primary ${
-                  chatMode === 'dm' && activeDmUserId === h.id
-                    ? (focused ? 'bg-brand-500/25 ring-1 ring-inset ring-brand-500/40' : 'bg-green-500/15')
-                    : 'hover:bg-surface-overlay/60'
+                  l1SelectedClass(chatMode === 'dm' && activeDmUserId === h.id, 'human')
                 }`}
               >
                 <Avatar
@@ -1421,11 +1810,16 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
               {agentsByTeam.ungrouped.map(a => renderAgentItem(a))}
             </div>
           )}
-          {/* Teams as clickable rows (drill into L2 on mobile, expand on desktop) */}
+          {/* Teams as clickable rows — iterated in ROSTER order (W7 / LN-23:
+              the keyboard list and the render list used to be two separate
+              derivations and they drifted). Click drills into L2; an expanded
+              team renders its member rows nested (roster-consumed). */}
           {teams.length > 0 && (
             <div className="mb-2" ref={teamsSectionRef}>
               <p className="text-[10px] font-semibold text-fg-muted uppercase tracking-wider mb-1.5 px-2.5">{t('chat.teams')}</p>
-              {teams.map(tm => {
+              {rosterTeams(roster).map(teamItem => {
+                const tm = teamMap.get(teamItem.teamId);
+                if (!tm) return null;
                 const agentList = agentsByTeam.byTeam.get(tm.id) ?? [];
                 const memberCount = tm.members?.length || agentList.length;
                 return renderTeamRow(tm.id, tm, memberCount, tm.name);
@@ -1502,10 +1896,12 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
       {/* Resize handle */}
       {onResizeStart && (
         <div
-          className="w-1.5 cursor-col-resize shrink-0 group relative flex items-center justify-center"
-          onMouseDown={onResizeStart}
+          className="w-1.5 cursor-col-resize touch-none shrink-0 group relative z-10 flex items-stretch justify-center"
+          onPointerDown={onResizeStart}
         >
-          <div className="w-px h-2/3 border-l border-dashed border-transparent group-hover:border-border-default group-active:border-fg-tertiary transition-colors" />
+          {/* W28：与右栏分割线同一表达（常显实线 border-default → hover 更亮 → 拖动 brand），
+              原来这里是 1px 虚线且默认透明，暗色下基本看不见。 */}
+          <div className="w-px h-full bg-border-default group-hover:bg-fg-tertiary group-active:bg-brand-500 transition-colors" />
         </div>
       )}
 
@@ -1516,7 +1912,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
         const hasActive = teamAgents.some(a => a.status !== 'offline');
         return (
           <div
-            className="fixed bg-surface-elevated border border-border-default rounded-lg shadow-xl py-1 z-50 w-44 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-y-auto"
+            className="fixed bg-surface-elevated border border-border-default rounded-lg shadow-xl py-1 z-50 w-44 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] overflow-y-auto"
             style={{ left: teamMenu.x, top: teamMenu.y }}
             onClick={e => e.stopPropagation()}
           >
@@ -1715,7 +2111,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
         if (!h || !isAdmin) return null;
         return (
           <div
-            className="fixed bg-surface-elevated border border-border-default rounded-lg shadow-xl py-1 z-50 w-44 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-y-auto"
+            className="fixed bg-surface-elevated border border-border-default rounded-lg shadow-xl py-1 z-50 w-44 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] overflow-y-auto"
             style={{ left: humanMenu.x, top: humanMenu.y }}
             onClick={e => e.stopPropagation()}
           >
@@ -1792,7 +2188,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
         if (!gc) return null;
         return (
           <div
-            className="fixed bg-surface-elevated border border-border-default rounded-lg shadow-xl py-1 z-50 w-44 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-y-auto"
+            className="fixed bg-surface-elevated border border-border-default rounded-lg shadow-xl py-1 z-50 w-44 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] overflow-y-auto"
             style={{ left: gcMenu.x, top: gcMenu.y }}
             onClick={e => e.stopPropagation()}
           >

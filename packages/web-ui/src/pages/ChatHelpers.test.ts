@@ -29,9 +29,7 @@ import {
   cycleSessionTabId,
   COMPOSER_MAX_LINES,
   composerMaxHeightPx,
-  composerStacked,
-  composerToolbarAlign,
-  resolveMobileTeamLayerState,
+  composerLayout,
   type ChatMsg,
 } from './ChatHelpers.ts';
 import type { ChatMessageInfo } from '../api.ts';
@@ -691,96 +689,24 @@ describe('composerMaxHeightPx', () => {
   });
 });
 
-describe('composerStacked', () => {
-  it('mobile narrow screens always stack controls under the input (模型选择器让位)', () => {
-    expect(composerStacked(true, false)).toBe(true);
-    expect(composerStacked(true, true)).toBe(true);
+describe('composerLayout (input above, model selector + send below)', () => {
+  const slots = composerLayout();
+
+  it('is a COLUMN: the control row can never share the textarea\'s row', () => {
+    // Regression (Owner, 2026-12-10): with the model picker beside the textarea,
+    // the textarea was squeezed and its scrollbar rendered in the middle of the
+    // card. A column root makes "picker to the right of input" unrepresentable.
+    expect(slots.root).toContain('flex-col');
+    expect(slots.root).not.toContain('flex-wrap');
+    expect(slots.mainRow).not.toContain('contents');
   });
 
-  it('desktop keeps a single row while the composer is empty', () => {
-    expect(composerStacked(false, false)).toBe(false);
-  });
-
-  it('desktop stacks once the user starts composing (attach/text expands)', () => {
-    expect(composerStacked(false, true)).toBe(true);
-  });
-});
-
-describe('composerToolbarAlign (model selector + send row)', () => {
-  it('right-aligns the control row whenever it is a full-width stacked row', () => {
-    expect(composerToolbarAlign(true)).toBe('justify-end');
-  });
-
-  it('adds no alignment when the row is content-sized inside a single flex row', () => {
-    // Un-stacked, the control row is the last child of a shared flex row, so it
-    // already rests at the right edge; adding justify-end there would be a no-op
-    // anyway, but keeping it empty documents that the layout does not depend on it.
-    expect(composerToolbarAlign(false)).toBe('');
-  });
-
-  it('right-aligns an EMPTY mobile composer (regression: buttons drifted bottom-left)', () => {
-    // The bug: alignment was keyed on `composerExpanded` (has content), but on
-    // mobile the composer is ALWAYS stacked. So an empty input produced a
-    // full-width row with no justify-end, and the model picker + send button
-    // hugged the left edge instead of the bottom-right corner.
-    const isMobile = true;
-    const isEmpty = false; // composerExpanded === false when the input is empty
-    expect(composerToolbarAlign(composerStacked(isMobile, isEmpty))).toBe('justify-end');
-  });
-
-  it('right-aligns on desktop too once the user starts typing', () => {
-    expect(composerToolbarAlign(composerStacked(false, true))).toBe('justify-end');
-  });
-});
-
-describe('resolveMobileTeamLayerState (mobile L2 blank-page guard)', () => {
-  const teams = ['team_a', 'team_b'];
-
-  it('renders the detail when the team resolves', () => {
-    expect(resolveMobileTeamLayerState('team_a', teams, true)).toBe('detail');
-  });
-
-  it('reports loading - NOT missing - while the team list has not loaded', () => {
-    // The distinction is the whole point: `teams` starts as [] on a cold mount,
-    // so absent-while-unloaded must NOT be read as "this team is gone".
-    expect(resolveMobileTeamLayerState('team_a', [], false)).toBe('loading');
-  });
-
-  it('renders the detail whenever the team is present, even if the flag is unset', () => {
-    // Presence wins over the loaded flag: a team we can actually find is
-    // resolvable, so there is nothing to recover from.
-    expect(resolveMobileTeamLayerState('team_a', teams, false)).toBe('detail');
-  });
-
-  it('reports missing only after a successful load proves the id is unknown', () => {
-    expect(resolveMobileTeamLayerState('team_gone', teams, true)).toBe('missing');
-    // An empty but successful response is still a definitive answer.
-    expect(resolveMobileTeamLayerState('team_a', [], true)).toBe('missing');
-  });
-
-  it('treats a null/undefined id as missing rather than crashing the layer', () => {
-    expect(resolveMobileTeamLayerState(null, teams, true)).toBe('missing');
-    expect(resolveMobileTeamLayerState(undefined, teams, true)).toBe('missing');
-    expect(resolveMobileTeamLayerState('', teams, true)).toBe('missing');
-  });
-
-  it('never returns a state that leaves the page with nothing to render', () => {
-    // Regression: the L2 block used to `return null` when the team was absent.
-    // Because that layer also hides the roster and skips the chat area, the page
-    // body went completely blank AND the back button went with it - the user saw
-    // an empty Team page and could not get out. Every input must now map to a
-    // state the UI can draw.
-    const inputs: Array<[string | null | undefined, string[], boolean]> = [
-      ['team_a', teams, true],
-      ['team_x', teams, true],
-      ['team_x', [], false],
-      [null, [], false],
-      [undefined, teams, false],
-    ];
-    for (const [id, ids, loaded] of inputs) {
-      const state = resolveMobileTeamLayerState(id, ids, loaded);
-      expect(['detail', 'loading', 'missing']).toContain(state);
-    }
+  it('keeps only the input row children on the main row (attach + textarea)', () => {
+    // `mainRow` is its own flex row with no `contents`, so the toolbar sibling
+    // cannot dissolve into it - that was the old un-stacked layout.
+    expect(slots.mainRow).toContain('flex');
+    expect(slots.toolbar).toContain('justify-end');
+    expect(slots.toolbar).toContain('shrink-0');
   });
 });
 

@@ -33,6 +33,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ListLoading, EmptyState, InlineError } from '../components/AsyncState.tsx';
 import { api, factsAudit } from '../api.js';
 import { navBus } from '../navBus.js';
 import { PAGE } from '../routes.js';
@@ -205,7 +206,7 @@ export default function AuditFacts({ role, authUser }: AuditFactsProps) {
   const [rows, setRows] = useState<FactRowView[]>([]);
   const [disabled, setDisabled] = useState(false);
   const [truncated, setTruncated] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -465,32 +466,24 @@ export default function AuditFacts({ role, authUser }: AuditFactsProps) {
           </p>
         )}
         {error && (
-          <p
-            className="mt-3 rounded-lg border border-status-danger/30 bg-status-danger/10 px-3 py-2 text-[12px] text-fg-primary"
-            data-testid="audit-facts-error"
-          >
-            {error}
-          </p>
+          <div className="mt-3" data-testid="audit-facts-error">
+            <InlineError text={error} onRetry={() => void load()} />
+          </div>
         )}
 
         {loading && (
-          <div className="mt-3 overflow-hidden rounded-xl border border-border-default" data-testid="audit-facts-loading">
-            {[0, 1, 2].map(i => (
-              <div key={i} className="border-b border-border-subtle px-4 py-3 last:border-b-0">
-                <div className="h-3 w-40 animate-pulse rounded bg-surface-overlay" />
-                <div className="mt-2 h-2.5 w-64 animate-pulse rounded bg-surface-overlay/70" />
-              </div>
-            ))}
+          <div className="mt-3" data-testid="audit-facts-loading">
+            <ListLoading rows={3} />
           </div>
         )}
 
         {!disabled && !loading && rows.length === 0 && !error && (
-          <div
-            className="mt-3 rounded-xl border border-dashed border-border-default px-4 py-12 text-center"
-            data-testid="audit-facts-empty"
-          >
-            <p className="text-[13px] text-fg-secondary">{t('factsAudit.empty')}</p>
-            <p className="mt-1 text-[11px] text-fg-tertiary">{t('factsAudit.emptyHint')}</p>
+          <div data-testid="audit-facts-empty" className="mt-3">
+            <EmptyState
+              title={t('factsAudit.empty')}
+              hint={t('factsAudit.emptyHint')}
+              className="rounded-xl border border-dashed border-border-default"
+            />
           </div>
         )}
 

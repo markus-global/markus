@@ -26,6 +26,7 @@ import {
   type BrowserHistoryEntry,
 } from '../lib/browserHistory.ts';
 import { reopenHistoryEntry } from '../lib/historyReopen.ts';
+import { shouldFocusGuestOnOpen } from '../lib/embeddedBrowserFocus.ts';
 import { useLayout } from '../contexts/LayoutContext.tsx';
 import { BrowserHistoryMenu } from './BrowserHistoryMenu.tsx';
 
@@ -178,6 +179,17 @@ export function EmbeddedBrowser({
           if (cancelled) return;
           addressRef.current?.focus({ preventScroll: true });
           addressRef.current?.select();
+        });
+      } else if (shouldFocusGuestOnOpen(url)) {
+        // The panel is the surface the user just opened, so the keyboard moves
+        // into it. Without this the focus stays in the chat composer and every
+        // shortcut is swallowed as typing (the composer is editable). Focus is
+        // the ONLY channel into the guest: it is a separate renderer process.
+        // A frame first, so the native view has bounds to receive the focus.
+        window.dispatchEvent(new Event('markus:embedded-browser-resync'));
+        requestAnimationFrame(() => {
+          if (cancelled) return;
+          void api.focus?.(browserId);
         });
       }
     })();

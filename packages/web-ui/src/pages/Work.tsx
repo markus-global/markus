@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient, ApiError, invalidateApiCache, type ProjectInfo, type TaskInfo, type AgentInfo, type TaskLogEntry, type TaskComment, type RequirementComment, type RequirementInfo, type HumanUserInfo, type RoundSummary, type AuthUser, type ActivityRecord, type StatusTransitionInfo, type WorkflowInfo, type WorkflowRunInfo, type WorkflowTemplateInfo, type MilestoneInfo } from '../api.ts';
+import { L1_PANEL } from '../lib/l1Panel.ts';
 import { isTerminal as isTerminalStatus, TERMINAL_REQUIREMENT_STATUSES } from '../lib/taskStatus.ts';
 import { BLOCKED_TONE, taskStatusLabel, taskStatusChip } from '../lib/stateVocabulary.ts';
 import { deriveReviewSessions, activeReviewSession, hasLiveReview, type ReviewSession } from '../lib/taskReview.ts';
@@ -2387,7 +2388,7 @@ function TaskDetailPanel({
       <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-3 border-b border-border-default shrink-0">
         <div className="flex items-center gap-2 flex-1 min-w-0">
           {isMobile && (
-            <button onClick={() => history.back()} className="text-fg-secondary hover:text-fg-primary transition-colors p-1 -ml-1 shrink-0">
+            <button onClick={() => history.back()} className="touch-hot text-fg-secondary hover:text-fg-primary transition-colors p-1 -ml-1 shrink-0">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
             </button>
           )}
@@ -5140,24 +5141,14 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     return () => ro.disconnect();
   }, []);
 
-  // L1 project sidebar — mirrors Team Chat collapse via Cmd+B (layout.leftCollapsed).
-  // Always starts EXPANDED: no persisted preference (Owner 2026-11-27).
-  const [l1Collapsed, setL1Collapsed] = useState(false);
-  const prevLayoutLeftCollapsed = useRef(layoutLeftCollapsed);
-  useEffect(() => {
-    if (previewMode || isMobile) return;
-    if (prevLayoutLeftCollapsed.current === layoutLeftCollapsed) return;
-    prevLayoutLeftCollapsed.current = layoutLeftCollapsed;
-    setL1Collapsed(layoutLeftCollapsed);
-  }, [layoutLeftCollapsed, previewMode, isMobile]);
+  // L1 project sidebar — W1: collapse has ONE owner (LayoutContext rails
+  // two-layer, consumed as layoutLeftCollapsed above). No local mirror, no
+  // sync effect — the old pair let Work's toggle and the panel-transition
+  // effect fight over two copies (LN-4/LN-12). Preview/mobile force-expand
+  // stays a page-local concern.
+  const l1Collapsed = previewMode || isMobile ? false : layoutLeftCollapsed;
 
-  const projectSidebar = useResizablePanel({
-    side: 'left',
-    defaultWidth: 240,
-    minWidth: 180,
-    maxWidth: 360,
-    storageKey: 'markus_work_l1',
-  });
+  const projectSidebar = useResizablePanel(L1_PANEL);
 
   const RESIZE_HANDLE_W = 6;
   const l1RailWidth = (!isMobile && !l1Collapsed) ? projectSidebar.width + RESIZE_HANDLE_W : 0;
@@ -6556,10 +6547,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     if (keyboardPane !== 'l1') return;
     setNavFocus('projects');
     if (prev === 'l1') return; // already on L1 — allow Cmd+B collapse to stick
-    if (l1CollapsedRef.current) {
-      setL1Collapsed(false);
-      layout?.setLeftCollapsed(false);
-    }
+    if (l1CollapsedRef.current) layout?.setLeftCollapsed(false);
   }, [keyboardPane, previewMode, isMobile, isActive, layout]);
 
   // Tasks-page keyboard: Cmd+J/L, Ctrl+Tab, H/L focus panes (content↔L1↔L0), j/k navigation
@@ -6608,7 +6596,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       if (bare === 'h' || bare === 'ArrowLeft') {
         if (l1CollapsedRef.current) {
           e.preventDefault();
-          setL1Collapsed(false);
           layout?.setLeftCollapsed(false);
           setNavFocus('projects');
           layout?.setKeyboardPane('l1');
@@ -6718,7 +6705,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   // `mode !== 'closed'`, which also mounted the RIGHT container while the project panel was open
   // on the LEFT, leaving an empty column (Owner report 2026-11-28).
   const hasSelectedItem = !!(selectedTask || selectedReq);
-  const { showProjectSlot, showDetailSlot } = resolveDetailSlots({
+  const { showDetailSlot } = resolveDetailSlots({
     isMobile,
     mode: rightDetailMode,
     hasSelectedItem,
@@ -6726,7 +6713,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     mobileShowDetail,
   });
   /** Any detail surface visible — used by the DAG view to reserve room. */
-  const hasDetail = showProjectSlot || showDetailSlot;
+  const hasDetail = showDetailSlot;
   const dualDetail = !isMobile && !!(selectedTask && selectedReq) && rightDetailMode === 'item';
   const showRightPanel = !isMobile ? hasDetail : mobileShowDetail;
 
@@ -6803,11 +6790,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             setNavFocus('projects');
           }}
           onCreateProject={() => setShowCreateProject(true)}
-          onCollapse={() => {
-            const next = !l1Collapsed;
-            setL1Collapsed(next);
-            layout?.setLeftCollapsed(next);
-          }}
+          onCollapse={() => layout?.setLeftCollapsed(!l1Collapsed)}
           width={projectSidebar.width}
           onResizeStart={projectSidebar.onResizeStart}
           hidden={l1Collapsed}
@@ -6816,19 +6799,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         />
       )}
 
-      {/* ── Project detail panel — LEFT of the board (desktop). Shares the item detail
-           panel's width and never coexists with it (see projectDetailPanel). ── */}
-      {!isMobile && showProjectSlot && projectDetailPanel && (
-        <>
-          <div className="shrink-0 overflow-hidden min-w-0 flex border-r border-border-default/60"
-            style={{ width: effectiveDetailWidth }}>
-            {projectDetailPanel}
-          </div>
-          <div className="w-1.5 shrink-0 cursor-col-resize group relative flex items-center justify-center" onMouseDown={(e) => onDetailResizeStart(e, 'left')}>
-            <div className="w-px h-2/3 border-l border-dashed border-transparent group-hover:border-border-default group-active:border-fg-tertiary transition-colors" />
-          </div>
-        </>
-      )}
+      {/* W54（Owner 2026-12-08）：项目详情不再在主体左侧单独占一列 ——
+          统一走右下那个详情槽，与需求/任务详情同一个落点。 */}
 
       {/* ── Task Board + Project Context (main) ── */}
       <div
@@ -6917,9 +6889,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             data-no-drag
             type="button"
             onClick={() => {
-              const next = !l1Collapsed;
-              setL1Collapsed(next);
-              layout?.setLeftCollapsed(next);
+              layout?.setLeftCollapsed(!l1Collapsed);
               setNavFocus('projects');
             }}
             className={`w-7 h-7 flex items-center justify-center rounded-md transition-colors shrink-0 ${
@@ -7360,7 +7330,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       {showDetailSlot && (
         <div className={`${isMobile ? 'flex-1' : dualDetail ? 'flex-1' : 'shrink-0'} overflow-hidden min-w-0 flex border-l border-border-default/60`}
           style={isMobile || dualDetail ? undefined : { width: effectiveDetailWidth }}>
-          {isMobile && rightDetailMode === 'project' && projectDetailPanel ? (
+          {rightDetailMode === 'project' && projectDetailPanel ? (
             projectDetailPanel
           ) : rightDetailMode === 'empty' ? (
             <div className="flex-1 flex items-center justify-center p-8">
@@ -8136,7 +8106,7 @@ function RequirementDetailPanel({
       <div className="flex items-start justify-between gap-4 p-5 pb-0 border-b border-border-default">
         <div className="flex items-center gap-2 flex-1 min-w-0">
           {isMobile && (
-            <button onClick={() => history.back()} className="text-fg-secondary hover:text-fg-primary transition-colors p-1 -ml-1 shrink-0">
+            <button onClick={() => history.back()} className="touch-hot text-fg-secondary hover:text-fg-primary transition-colors p-1 -ml-1 shrink-0">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
             </button>
           )}

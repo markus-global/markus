@@ -9,7 +9,7 @@
  */
 
 import { Icon } from './Icon.tsx';
-import { useState, useRef, useEffect, useCallback, useMemo, memo, type MouseEvent as ReactMouseEvent } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, memo, isValidElement, cloneElement, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
@@ -537,11 +537,13 @@ export interface MarkdownComponentsOptions {
   hostAvailable?: boolean;
   /** Open right panel callback */
   openRightPanel?: (payload: RightPanelPayload) => void;
+  /** 流式稳定窗口（W8）：把 streaming 注入图组件（Mermaid/PlantUML） */
+  streaming?: boolean;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function useMarkdownComponents(options: MarkdownComponentsOptions = {}): Record<string, any> {
-  const { onMentionClick, basePath, onImagePreview, contentRef, hostAvailable, openRightPanel } = options;
+  const { onMentionClick, basePath, onImagePreview, contentRef, hostAvailable, openRightPanel, streaming } = options;
 
   const handleRoutedLinkClick = useCallback((e: ReactMouseEvent, href: string) => {
     const classified = classifyMarkdownHref(href, basePath);
@@ -579,6 +581,16 @@ export function useMarkdownComponents(options: MarkdownComponentsOptions = {}): 
 
   return useMemo(() => ({
     ...mdComponents,
+    // 流式图注入（W8/RI-15）：静态 code 层不知道流式状态 —— hook 覆写把
+    // DiagramToggleBlock 的图 child cloneElement 注入 streaming。图判定规则
+    // 仍归静态层单写者，覆写只搬 flag；非流式时与静态层完全同行为。
+    code: (props: { children?: React.ReactNode; className?: string }) => {
+      const rendered = mdComponents.code(props);
+      if (!streaming || !isValidElement(rendered) || rendered.type !== DiagramToggleBlock) return rendered;
+      const child = (rendered.props as { children?: React.ReactElement<{ streaming?: boolean }> }).children;
+      if (!child) return rendered;
+      return cloneElement(rendered, undefined, cloneElement(child, { streaming: true }));
+    },
     img: ({ src, alt }: { src?: string; alt?: string }) => (
       <MarkdownImage key={src ?? ''} src={src ?? ''} alt={alt} onPreview={onImagePreview} basePath={basePath} />
     ),
@@ -669,5 +681,5 @@ export function useMarkdownComponents(options: MarkdownComponentsOptions = {}): 
         </a>
       );
     },
-  }), [onMentionClick, basePath, onImagePreview, handleRoutedLinkClick]);
+  }), [onMentionClick, basePath, onImagePreview, handleRoutedLinkClick, streaming]);
 }

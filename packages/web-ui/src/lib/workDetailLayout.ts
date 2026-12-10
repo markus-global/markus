@@ -8,17 +8,17 @@
  * column that also squeezed the item list.
  *
  * The three-state confusion came from re-deriving "is something open?" from a mode enum in two
- * places. It is answered once, here:
- *   - desktop: the PROJECT panel is its own left slot; the right slot is only ever an item/empty
- *     panel. The two can never be open at the same time (max three columns).
- *   - mobile: there is no L1 column, so the single detail slot shows whichever panel `mode` names.
+ * places. It is answered once, here.
+ *
+ * W54（Owner 2026-12-08）：**项目详情也走右侧**。此前桌面端把 project 面板放在主体**左侧**
+ * 一个独立槽位（showProjectSlot），与需求/任务详情分居两侧 —— 同一种「看详情」的操作
+ * 却会有两种落点，鼠标要往不同方向找。现在只有一个右侧详情槽，project / item / empty
+ * 共用它（移动端本来就是这样），最多三列不变。
  */
 export type RightDetailMode = 'closed' | 'project' | 'item' | 'empty';
 
 export interface DetailSlots {
-  /** Desktop-only left slot (the project detail panel). Always false on mobile. */
-  showProjectSlot: boolean;
-  /** The item / empty / (mobile) project slot. */
+  /** 右侧详情槽（project / item / empty 共用）。 */
   showDetailSlot: boolean;
 }
 
@@ -30,12 +30,13 @@ export function resolveDetailSlots(opts: {
   mobileShowDetail: boolean;
 }): DetailSlots {
   if (opts.isMobile) {
-    return { showProjectSlot: false, showDetailSlot: opts.mobileShowDetail };
+    return { showDetailSlot: opts.mobileShowDetail };
   }
   return {
-    showProjectSlot: opts.mode === 'project' && opts.hasProject,
-    // `mode === 'item'` without a selection cannot render anything — treat it as closed rather
-    // than mounting an empty container (that is exactly the bug this function exists to prevent).
-    showDetailSlot: opts.mode === 'empty' || (opts.mode === 'item' && opts.hasSelectedItem),
+    showDetailSlot:
+      opts.mode === 'empty'
+      // `project` 无选中项目时不能渲染任何东西 —— 当作关闭，不挂空容器。
+      || (opts.mode === 'project' && opts.hasProject)
+      || (opts.mode === 'item' && opts.hasSelectedItem),
   };
 }

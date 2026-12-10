@@ -571,3 +571,64 @@ describe('AgentMessageBody — 顶部一行的展开 / 收起', () => {
     expect(container.textContent).toContain('先说说思路');
   });
 });
+
+// ─── W8 / RI-11② — 块 key = entry 身份 ───────────────────────────────────────
+//
+// 旧契约：块 key 用 entries 数组**下标**派生（`text_${index}` / `proc_${runStart}`）。
+// tool_end 中段插入（工具 running→done）或 healSentenceSplits 合并正文时下标平移 →
+// ProcessRun 随 key 变化重挂载 → 展开 useState 丢失，用户点开过的过程行在流式中收起。
+//
+// 新契约：key 从 entry 自身身份派生 —— entry id 锚定「段位置 + 角色」
+// （`cseg_${segIdx}${t|k|s|e}`；segments 数组流式期 append-only），跨重建稳定。
+// 下面两条守卫各钉一半：① key 派生格式；② 中段插入下身份不变。
+
+describe('groupProcessRuns — 块 key = entry 身份（W8/RI-11）', () => {
+  const ts = (n: number) => `2026-12-06T00:00:${String(n).padStart(2, '0')}.000Z`;
+
+  it('text 块 key = text_<entry.id>；process 块 key = proc_<段内首条 entry id>', async () => {
+    const { segmentsToStreamEntries, groupProcessRuns } = await import('./ChatComponents.tsx');
+    const entries = segmentsToStreamEntries(
+      [
+        { type: 'text' as const, content: '先看一下。', createdAt: ts(0) },
+        { type: 'tool' as const, key: 't1', tool: 'shell_execute', status: 'done' as const, args: {}, result: 'ok', createdAt: ts(1) },
+        { type: 'text' as const, content: '看完了。', createdAt: ts(2) },
+      ],
+      'agt_1',
+      ts(0),
+    );
+    const blocks = groupProcessRuns(entries);
+    // done 工具发射 tool_start + tool_end **两条** entry：第二段正文是 entries[3]。
+    expect(blocks).toHaveLength(3);
+    expect(blocks[0]!.key).toBe(`text_${entries[0]!.id}`);
+    expect(blocks[1]!.key).toBe(`proc_${entries[1]!.id}`);
+    expect(blocks[2]!.key).toBe(`text_${entries[3]!.id}`);
+  });
+
+  it('身份守卫：tool_end 中段插入（running→done）→ 后续全部块身份不变', async () => {
+    const { segmentsToStreamEntries, groupProcessRuns } = await import('./ChatComponents.tsx');
+    const during = groupProcessRuns(segmentsToStreamEntries(
+      [
+        { type: 'text' as const, content: '先看一下。', createdAt: ts(0) },
+        { type: 'tool' as const, key: 't1', tool: 'shell_execute', status: 'running' as const, args: {}, createdAt: ts(1) },
+        { type: 'text' as const, content: '它跑着，我先说明思路。', createdAt: ts(2) },
+        { type: 'tool' as const, key: 't2', tool: 'ls', status: 'running' as const, args: {}, createdAt: ts(3) },
+      ],
+      'agt_1',
+      ts(0),
+    ));
+    const after = groupProcessRuns(segmentsToStreamEntries(
+      [
+        { type: 'text' as const, content: '先看一下。', createdAt: ts(0) },
+        { type: 'tool' as const, key: 't1', tool: 'shell_execute', status: 'done' as const, args: {}, result: 'ok', createdAt: ts(1) },
+        { type: 'text' as const, content: '它跑着，我先说明思路。', createdAt: ts(2) },
+        { type: 'tool' as const, key: 't2', tool: 'ls', status: 'running' as const, args: {}, createdAt: ts(3) },
+      ],
+      'agt_1',
+      ts(0),
+    ));
+    // 同一段块序列：tool1 完成只是给第一段插入 tool_end，后续 text/process 块的身份
+    // 不得随之下标平移 —— 平移就是 ProcessRun 重挂载丢展开态的那一刻。
+    expect(during).toHaveLength(4);
+    expect(after.map(b => b.key)).toEqual(during.map(b => b.key));
+  });
+});

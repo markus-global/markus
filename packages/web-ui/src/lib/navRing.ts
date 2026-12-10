@@ -148,6 +148,16 @@ export function onRingSubRequest(cb: (page: PageId, sub: RingSub) => void): () =
 // ── Gesture entry point ─────────────────────────────────────────────────────
 
 /**
+ * iOS 系统返回手势带宽度（W14/MB-7）。屏幕左右边缘归系统，不归导航环；
+ * 在边缘带里抢同一次滑动，用户想返回却切了页面。
+ */
+export const RING_EDGE_GUARD_PX = 24;
+
+export function isEdgeGesture(clientX: number, viewportWidth: number): boolean {
+  return clientX <= RING_EDGE_GUARD_PX || clientX >= viewportWidth - RING_EDGE_GUARD_PX;
+}
+
+/**
  * True when this gesture belongs to something else: a container that declares
  * itself the owner of horizontal gestures, or any open dialog/sheet (a modal is
  * a different context — stepping the page behind it would be surprising).
@@ -200,7 +210,9 @@ function handleTouchStart(e: TouchEvent): void {
   startTarget = (e.target as Element) ?? null;
   if (ringShouldIgnore(e.target)) { start = null; return; }
   const t = e.touches[0];
-  start = t ? { x: t.clientX, y: t.clientY } : null;
+  // W14/MB-7：边缘带内的手势让给系统（iOS edge swipe），不参与导航环。
+  if (!t || isEdgeGesture(t.clientX, window.innerWidth)) { start = null; return; }
+  start = { x: t.clientX, y: t.clientY };
 }
 
 function handleTouchEnd(e: TouchEvent): void {

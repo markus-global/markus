@@ -83,7 +83,7 @@ export function StreamingText({ content, className }: { content: string; classNa
 
   return (
     <div className="bg-surface-elevated/50 rounded-lg px-3 py-2.5 my-1 min-w-0 overflow-hidden">
-      <MarkdownMessage content={displayContent} className={className ?? 'text-sm text-fg-secondary break-words'} />
+      <MarkdownMessage content={displayContent} streaming className={className ?? 'text-sm text-fg-secondary break-words'} />
       <span className="inline-block w-0.5 h-4 bg-brand-400 animate-pulse ml-0.5 align-middle" />
     </div>
   );
@@ -1155,7 +1155,7 @@ export function CompactExecutionCard({ entries, streamingText, isActive, onExpan
 
         {streamingText ? (
           <div className={`mt-1.5 ml-5.5 text-xs text-fg-secondary whitespace-pre-wrap break-words leading-relaxed ${embedded ? '' : 'max-h-32 overflow-y-auto'}`}>
-            <MarkdownMessage content={streamingText} className="text-xs" />
+            <MarkdownMessage content={streamingText} streaming className="text-xs" />
           </div>
         ) : statusDetail ? (
           <div className="mt-1 ml-5.5 text-[11px] font-mono text-fg-tertiary truncate">{statusDetail}</div>

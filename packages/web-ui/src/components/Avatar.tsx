@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, hubApi } from '../api.ts';
 import { ConfirmModal } from './ConfirmModal.tsx';
+import { planAvatarUpload, prepareAvatarUpload } from '../lib/avatarImage.ts';
 
 /** Prefer local Markus avatar; resolve Hub-relative paths against Hub origin. */
 export function resolveUserAvatarSrc(localUrl?: string | null, hubUrl?: string | null): string | null {
@@ -132,27 +133,25 @@ export function AvatarUpload({ currentUrl, name, size = 64, targetType = 'user',
   const showImage = !!displayUrl && !imgFailed;
 
   const handleFile = useCallback(async (file: File) => {
-    if (!file.type.startsWith('image/')) return;
-    if (file.size > 2 * 1024 * 1024) {
-      setNotice(t('imageTooLarge'));
+    // 体积策略在 lib/avatarImage.ts：小图原样、大图降采样、只有荒谬的大文件才拒。
+    const plan = planAvatarUpload(file);
+    if (plan.action === 'reject') {
+      setNotice(t(plan.reason === 'not-image' ? 'imageNotSupported' : 'imageTooLarge'));
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = reader.result as string;
+    setUploading(true);
+    try {
+      const dataUrl = await prepareAvatarUpload(file);
+      if (!dataUrl) { setNotice(t('imageProcessFailed')); return; }
       setPreviewUrl(dataUrl);
       setImgFailed(false);
-      setUploading(true);
-      try {
-        const { avatarUrl } = await api.auth.uploadAvatar(dataUrl, targetType, targetId);
-        onUploaded?.(avatarUrl);
-      } catch {
-        setPreviewUrl(null);
-      } finally {
-        setUploading(false);
-      }
-    };
-    reader.readAsDataURL(file);
+      const { avatarUrl } = await api.auth.uploadAvatar(dataUrl, targetType, targetId);
+      onUploaded?.(avatarUrl);
+    } catch {
+      setPreviewUrl(null);
+    } finally {
+      setUploading(false);
+    }
   }, [targetType, targetId, onUploaded, t]);
 
   return (
@@ -208,7 +207,7 @@ export function AvatarUpload({ currentUrl, name, size = 64, targetType = 'user',
         <ConfirmModal
           alertOnly
           variant="danger"
-          title={t('error', { defaultValue: 'Error' })}
+          title={t('errorTitle')}
           message={notice}
           onConfirm={() => setNotice(null)}
           onCancel={() => setNotice(null)}

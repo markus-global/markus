@@ -104,20 +104,22 @@ describe('ConversationBufferManager', () => {
       expect(mgr.getMessages('agent1')).toBeUndefined();
     });
 
-    it('null sessionId writes to the viewed buffer (optimistic send)', () => {
-      const r = mgr.updateMessages('agent1', () => [msg({ id: 'u1' })], null);
+    it('an explicit { view: true } write targets the viewed buffer (optimistic send)', () => {
+      const r = mgr.updateMessages('agent1', () => [msg({ id: 'u1' })], { view: true });
       expect(r.displayChanged).toBe(true);
       expect(mgr.getMessages('agent1')).toHaveLength(1);
     });
 
-    it('undefined sessionId writes to the viewed buffer (optimistic send)', () => {
-      const r = mgr.updateMessages('agent1', () => [msg({ id: 'u1' })]);
-      expect(r.displayChanged).toBe(true);
-      expect(mgr.getMessages('agent1')).toHaveLength(1);
+    it('a conv-keyed target on a SESSION-scoped key is refused, never guessed (W42-5)', () => {
+      const r = mgr.updateMessages('agent1', () => [msg({ id: 'u1' })], { conv: true });
+      expect(r.rejected).toBe(true);
+      expect(r.displayChanged).toBe(false);
+      expect(mgr.buffers.get('agent1')).toBeUndefined();
+      expect(mgr.getMessages('agent1')).toBeUndefined();
     });
 
     it('non-current convKey writes to buffer but displayChanged: false', () => {
-      const r = mgr.updateMessages('agent2', () => [msg({ id: 'u1' })]);
+      const r = mgr.updateMessages('agent2', () => [msg({ id: 'u1' })], { view: true });
       expect(r.displayChanged).toBe(false);
       expect(r.newMessages).toBeUndefined();
       expect(mgr.getMessages('agent2')).toHaveLength(1);
@@ -125,7 +127,7 @@ describe('ConversationBufferManager', () => {
 
     it('truncates at MAX_MESSAGES', () => {
       const bigList = Array.from({ length: 600 }, (_, i) => msg({ id: `m${i}` }));
-      const r = mgr.updateMessages('agent1', () => bigList);
+      const r = mgr.updateMessages('agent1', () => bigList, { view: true });
       expect(r.newMessages!.length).toBe(ConversationBufferManager.MAX_MESSAGES);
       expect(r.newMessages![0].id).toBe('m100');
     });
@@ -238,7 +240,7 @@ describe('ConversationBufferManager', () => {
       const userMsg = msg({ id: 'u1', text: 'hello' });
       const agentBubble = msg({ id: 'a1', sender: 'agent', text: '', segments: [] });
       mgr.beginStream('agent1');
-      mgr.updateMessages('agent1', prev => [...prev, userMsg, agentBubble]);
+      mgr.updateMessages('agent1', prev => [...prev, userMsg, agentBubble], { view: true });
       expect(mgr.getPhase('agent1')).toBe('streaming');
 
       const oldMsgs = [
@@ -299,6 +301,8 @@ describe('ConversationBufferManager', () => {
   describe('appendActivity', () => {
     it('session-keyed activity storage', () => {
       const step = activity('search');
+      // 显示判据 = “写的 buffer 就是正在看的那个” —— 必须先钉指针。
+      mgr.setActiveSession('agent1', 'sess1', { steal: true });
       const r = mgr.appendActivity('agent1', step, 'sess1');
       expect(r.displayChanged).toBe(true);
       expect(mgr.actBuffers.get('sess1')).toHaveLength(1);
@@ -312,17 +316,23 @@ describe('ConversationBufferManager', () => {
       expect(mgr.actBuffers.get('sessB')).toHaveLength(1);
     });
 
-    it('without sessionId keys by convKey', () => {
+    it('without an explicit target the activity write goes to the viewed buffer', () => {
       const step = activity('search');
-      const r = mgr.appendActivity('agent1', step);
+      const r = mgr.appendActivity('agent1', step, { view: true });
       expect(r.displayChanged).toBe(true);
-      expect(mgr.actBuffers.get('agent1')).toHaveLength(1);
+      expect(mgr.actBuffers.get(ConversationBufferManager.NEW_CHAT_ID)).toHaveLength(1);
     });
 
-    it('without viewed session shows all activities', () => {
+    it('an unpinned pointer never guesses a session for activity display', () => {
       const step = activity('search');
       const r = mgr.appendActivity('agent1', step, 'sess1');
-      expect(r.displayChanged).toBe(true);
+      // 旧行为：指针未设置时就直接显示（相当于猜 sess1 是当前会话）。
+      expect(r.displayChanged).toBe(false);
+      expect(mgr.actBuffers.get('sess1')).toHaveLength(1);
+
+      // 钉上指针之后就显示（同一事实的另一半）。
+      mgr.setActiveSession('agent1', 'sess1', { steal: true });
+      expect(mgr.appendActivity('agent1', activity('search'), 'sess1').displayChanged).toBe(true);
     });
   });
 
@@ -393,19 +403,21 @@ describe('ConversationBufferManager', () => {
     it('evicts oldest buffers when exceeding MAX_BUFFERS', () => {
       const n = ConversationBufferManager.MAX_BUFFERS + 10;
       for (let i = 0; i < n; i++) {
-        mgr.updateMessages(`key${i}`, () => [msg({ id: `m${i}` })]);
+        mgr.updateMessages(`key${i}`, () => [msg({ id: `m${i}` })], `key${i}`);
       }
       expect(mgr.buffers.size).toBeLessThanOrEqual(ConversationBufferManager.MAX_BUFFERS);
     });
 
     it('never evicts the viewed buffer', () => {
       mgr.currentConvKey = 'keep_me';
-      mgr.updateMessages('keep_me', () => [msg({ id: 'keep' })]);
+      // Pin the pointer explicitly: the viewed buffer is a SESSION buffer.
+      mgr.setActiveSession('keep_me', 'keep_sess', { steal: true });
+      mgr.updateMessages('keep_me', () => [msg({ id: 'keep' })], 'keep_sess');
       const n = ConversationBufferManager.MAX_BUFFERS + 10;
       for (let i = 0; i < n; i++) {
-        mgr.updateMessages(`key${i}`, () => [msg({ id: `m${i}` })]);
+        mgr.updateMessages(`key${i}`, () => [msg({ id: `m${i}` })], `key${i}`);
       }
-      expect(mgr.buffers.has('keep_me')).toBe(true);
+      expect(mgr.buffers.has('keep_sess')).toBe(true);
     });
   });
 

@@ -82,12 +82,18 @@ describe('SessionStreamState — 存活性单一权威', () => {
   });
 
   it('已结束的旧条目会被回收，且回收不影响仍在流的会话（有界增长）', () => {
+    // W42-4：TTL 只在**本机时钟域**内比（now vs writtenAtLocal）——服务端时间戳
+    // 不能拿来与本机 now 做差（本机落后时条目永不回收、领先时立刻被清）。
+    const localNow = 1_700_000_000_000;
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(localNow);
     const s = new SessionStreamState();
     s.applyServerState('a1', 'old', false, 1_000);
     s.applyServerState('a1', 'live', true, 1_000);
-    s.prune(1_000 + 11 * 60_000, 10 * 60_000);        // 10 分钟前的已结束条目
+    s.prune(localNow + 11 * 60_000, 10 * 60_000);     // 本机写入 11 分钟前的已结束条目
+    spy.mockRestore();
     expect(s.isStreaming('old')).toBe(false);
-    expect(s.hasEntry('old')).toBe(false);            // 已回收
+    // W42-3：hasEntry() 是死符号已删；同一判据用只读投影 entriesSnapshot。
+    expect(s.entriesSnapshot().some(e => e.sessionId === 'old')).toBe(false);   // 已回收
     expect(s.isStreaming('live')).toBe(true);         // 仍在流 → 保留
   });
 

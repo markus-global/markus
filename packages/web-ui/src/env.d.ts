@@ -36,7 +36,9 @@ interface MarkusDesktopAPI {
   setLoginItemSettings(openAtLogin: boolean): Promise<{ openAtLogin: boolean; error?: string }>;
   onUpdateAvailable(callback: (info: { version: string }) => void): void;
   onUpdateDownloaded(callback: (info: { version: string }) => void): void;
-  onAppShortcut?(callback: (event: { type: 'close-tab' | 'new-tab' }) => void): () => void;
+  onAppShortcut?(callback: (event: {
+    type: 'close-tab' | 'new-tab' | 'toggle-browser-panel' | 'toggle-terminal-panel';
+  }) => void): () => void;
   onNotification(callback: (data: { title: string; body: string; type: string }) => void): void;
   onNotificationClick(callback: (nav: { page?: string; params?: Record<string, string>; openNotifications?: boolean }) => void): void;
   onDeepLinkAuth(callback: (data: { session: string }) => void): void;
@@ -48,6 +50,8 @@ interface MarkusDesktopAPI {
     create(id: string, url?: string): Promise<{ ok: boolean; pageId?: number; error?: string }>;
     destroy(id: string): Promise<{ ok: boolean }>;
     setBounds(id: string, bounds: { x: number; y: number; width: number; height: number }, visible?: boolean): Promise<{ ok: boolean; error?: string }>;
+    /** Move the keyboard into the guest page (right panel owns the surface). */
+    focus?(id: string): Promise<{ ok: boolean; error?: string }>;
     hideAll(): Promise<{ ok: boolean }>;
     navigate(id: string, url: string): Promise<{ ok: boolean; error?: string }>;
     action(id: string, action: 'back' | 'forward' | 'reload' | 'stop'): Promise<{ ok: boolean; error?: string }>;

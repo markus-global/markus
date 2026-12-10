@@ -104,34 +104,18 @@ export function normalizeServerStreamStatus(raw: string | undefined | null): Ser
   }
 }
 
-/**
- * 本视图（某个 agent 会话 key + **确切** session id）此刻是否有活流。
- *
- * ## 为什么必须在这里、而且必须"只认确切 id"
- *
- * 客户端把所有在途流记在一个按 **convKey** 索引的 membership 集合里，元素是
- * session id。切换 session tab 时要回答"目标 tab 是不是正在输出"，只能问
- * 「这个集合里有没有**这个** id」。
- *
- * 曾经写成 `集合.has(s.id) || 集合.has(NEW_CHAT_PLACEHOLDER_ID)` —— 后半个子句把
- * `NEW_CHAT_PLACEHOLDER_ID` 当作"任意会话"的通配符。但它只是一个**普通 id**：
- * 一条从「新会话」发出的流会让该 agent 的**每一个** tab 都被判成在途流，于是
- * 切 tab 时那条 tab 的最后一条消息被画上"输出中"动态边框，几百毫秒后又被权威
- * 状态纠正而消失（用户看到的是无端闪烁）。placeholder 不是一个选择器。
- *
- * placeholder 视图自己依然匹配：`has(sid)` 在 `sid === placeholder` 时照样成立。
- */
-export function sessionHasLiveStream(
-  sessions: ReadonlySet<string> | undefined,
-  sessionId: string | null | undefined,
-): boolean {
-  return !!sessions && !!sessionId && sessions.has(sessionId);
-}
-
 export interface StreamingBubbleInput {
   /** 消息载荷上携带的 `isStreaming`。注意它**可能**是服务端持久化的中途快照。 */
   msgIsStreaming: boolean;
-  /** 权威：`sessionHasLiveStream(活流集合, 本视图的 session id)`。 */
+  /**
+   * 权威：本视图（convKey + **确切** session id）此刻是否真有活流。
+   *
+   * W42-3：旧的那个 session 存活性函数是个全仓无生产调用者的死符号（Team.tsx 自己
+   * 按 convKey 的 membership 集合算），已删除。语义仍作为**本字段的契约**保留：只认
+   * 集合里有没有**这个** session id —— 绝不把 `NEW_CHAT_PLACEHOLDER_ID` 当"任意会话"
+   * 通配符（那会让一个新会话的流点亮该 agent 的每个 tab）。placeholder 视图自己依然
+   * 匹配，因为它在集合里就是一个普通 id。
+   */
   liveStreamForView: boolean;
   /**
    * 服务端**指名**的那条活跃 assistant 消息 id（`sessionStreamState.liveBubbleId`）。

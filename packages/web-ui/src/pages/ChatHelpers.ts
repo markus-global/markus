@@ -1,12 +1,41 @@
 import type { ChatMessageInfo, ChannelMessageInfo, ChannelMsgMetadata, StoredSegment, SubagentProgressEvent } from '../api.ts';
 import type { ActivityStep } from '../components/ActivityIndicator.tsx';
 import { normalizeSentChips, type SentChip } from '../lib/chatChips.ts';
+import { insertMsgOrdered } from '../lib/messageOrder.ts';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type MsgSegment =
   | { type: 'text'; content: string; thinking?: string; createdAt?: string }
   | { type: 'tool'; key: string; tool: string; status: 'running' | 'done' | 'error' | 'stopped'; args?: unknown; result?: string; error?: string; durationMs?: number; liveOutput?: string; subagentLogs?: SubagentProgressEvent[]; createdAt?: string };
+
+/**
+ * 过程时间线重算的「段内容签名」——纯函数，单一事实源。
+ *
+ * 旧的 memo 依赖只看「段数 + 末段长度」（`segments.length + ':' + segLen(last)`）：
+ * 中段工具收到 tool_end、中段 liveOutput / 思考增长、快照替换后中段内容变化，
+ * 都不改变这个 key → memo 不重算 → 卡片永远停在「正在执行…」，回合结束后仍在转
+ * （审计 W42-B）。
+ *
+ * 这里把**每一段**对渲染有影响的字段都编进签名：
+ *   - text 段：content 长度 + thinking 长度（thinking_delta 只改 thinking，不改 content）；
+ *   - tool 段：status（running→done 是卡片落定的关键翻转）、result / error / liveOutput
+ *     长度、durationMs、subagentLogs 条数。
+ * 任一段任一字段变化都会改变签名 → 触发重算；段不变时签名稳定 → memo 仍生效。
+ * 不读 Date.now() / 随机数，保证同输入同输出（可被单测锁定）。
+ */
+export function segmentsSignature(segments: MsgSegment[] | undefined): string {
+  if (!segments || segments.length === 0) return '';
+  let sig = String(segments.length);
+  for (const s of segments) {
+    if (s.type === 'text') {
+      sig += `|t:${s.content.length}:${s.thinking?.length ?? 0}`;
+    } else {
+      sig += `|x:${s.status}:${s.result?.length ?? 0}:${s.error?.length ?? 0}:${s.liveOutput?.length ?? 0}:${s.durationMs ?? 0}:${s.subagentLogs?.length ?? 0}`;
+    }
+  }
+  return sig;
+}
 
 export interface ChatMsg {
   id: string;
@@ -15,6 +44,15 @@ export interface ChatMsg {
   committedSegments?: MsgSegment[];
   time: string;
   rawCreatedAt?: string;
+  /**
+   * **本机时钟铸造**的时间戳标记（乐观气泡：刚发出的用户消息 / 刚铸造的 agent
+   * 占位气泡）。`rawCreatedAt` 从此属于**本机时钟域**，绝不可与服务端行的
+   * `rawCreatedAt` 放进同一个全序比较 —— 排序一律走 `lib/messageOrder.ts`
+   * （服务端段内部按时间、乐观行进本地尾段按到达顺序）。
+   *
+   * 显式字段而不是「缺字段推断」：判据必须能被 grep 到，不能靠猜。
+   */
+  optimistic?: boolean;
   agentName?: string;
   agentId?: string;
   /** Owning chat session — needed to lazy-load the full trace of one message. */
@@ -92,6 +130,8 @@ export function buildOptimisticUserMessage(input: {
     text: input.text,
     time: input.time,
     rawCreatedAt: input.rawCreatedAt,
+    // 本机时钟铸造 → 本地时钟域（排序见 lib/messageOrder.ts）。
+    optimistic: true,
   };
   if (input.chips && input.chips.length > 0) msg.chips = input.chips;
   if (input.images && input.images.length > 0) msg.images = input.images;
@@ -514,21 +554,10 @@ export function finalizeLastStreamingBubble(msgs: ChatMsg[], outcome: StreamOutc
 }
 
 export function insertChatMsgByCreatedAt(msgs: ChatMsg[], msg: ChatMsg): ChatMsg[] {
-  if (msgs.some((m) => m.id === msg.id)) return msgs;
-  const t = msg.rawCreatedAt ? Date.parse(msg.rawCreatedAt) : NaN;
-  if (!Number.isFinite(t) || msgs.length === 0) return [...msgs, msg];
-  let i = msgs.length;
-  while (i > 0) {
-    const prev = msgs[i - 1]!;
-    const pt = prev.rawCreatedAt ? Date.parse(prev.rawCreatedAt) : NaN;
-    // Missing timestamps stay at the end (append-like); only shift past newer known times.
-    if (!Number.isFinite(pt) || pt <= t) break;
-    i--;
-  }
-  if (i === msgs.length) return [...msgs, msg];
-  const next = msgs.slice();
-  next.splice(i, 0, msg);
-  return next;
+  // W42-4：插入规则收口到 lib/messageOrder.ts（服务端段按时间 / 乐观行进本地
+  // 尾段），这里不得再写一份 —— 两份规则一旦分叉，本机时钟与服务器一有偏差
+  // 就会把乐观行插到服务端行之间。
+  return insertMsgOrdered(msgs, msg);
 }
 
 /**
@@ -1044,62 +1073,23 @@ export function composerMaxHeightPx(compact: boolean): number {
 }
 
 /**
- * Whether the composer should stack input and controls on separate rows.
- * Mobile always stacks so the model selector never steals textarea width
- * (需求 7: 窄屏下模型选择器不再挤压输入框); desktop stacks once typing/attaching.
+ * Structural classes for the composer's three slots.
+ *
+ * Invariant (Owner, 2026-12-10): the model selector always sits on the row
+ * BELOW the input, never beside it. Putting the picker to the right of the
+ * textarea stole width from the textarea, so its scrollbar rendered in the
+ * middle of the card and the right half of the input area was dead space.
+ *
+ * Hence `root` is a column unconditionally and `toolbar` is a full-width row
+ * pinned to the right edge (`justify-end` — a full-width flex row defaults to
+ * the START edge). The textarea spans the whole card width, so its scrollbar
+ * hugs the right border.
  */
-export function composerStacked(isMobile: boolean, composing: boolean): boolean {
-  return isMobile || composing;
+export function composerLayout(): { root: string; mainRow: string; toolbar: string } {
+  return {
+    root: 'flex flex-col gap-2 min-w-0',
+    mainRow: 'flex gap-2 items-end min-w-0',
+    toolbar: 'flex items-center gap-1.5 shrink-0 justify-end',
+  };
 }
 
-/**
- * Alignment class for the composer's control row (model selector + send/stop).
- *
- * Only needed once stacked. Un-stacked, the two rows are merged into a single
- * flex row via `display: contents`, so the control row is content-sized and
- * already rests at the right edge on its own. Stacked, it becomes a full-width
- * block - and a full-width flex container defaults to the START edge, so
- * without `justify-end` the buttons hug the LEFT.
- *
- * Keying this on `composerExpanded` ("has content") was the bug: on mobile the
- * composer is always stacked, so an *empty* input - precisely the case with no
- * content - produced a full-width row with left-aligned model + send buttons
- * instead of the expected bottom-right corner.
- */
-export function composerToolbarAlign(stacked: boolean): string {
-  return stacked ? 'justify-end' : '';
-}
-
-/** Which thing the mobile L2 (team detail) layer should render. */
-export type MobileTeamLayerState = 'detail' | 'loading' | 'missing';
-
-/**
- * Resolve what the mobile L2 team-detail layer can actually show.
- *
- * Why this needs to exist: on mobile the Team page is a hash-driven 3-layer
- * machine (`#team` roster / `#team/t/<id>` team detail / `#team/d` chat). The
- * two other layers are mutually exclusive with L2 - the roster is `hidden` and
- * the chat area is not rendered at all whenever `mobileLayer === 'team'`. So if
- * L2 gives up and renders nothing, the ENTIRE page body is blank and the back
- * button (which lived inside the same block) disappears with it. That is the
- * "messages page is empty and then it is stuck" report: no content, no way back.
- *
- * The distinction that makes recovery safe is `teamsLoaded`. Until the team list
- * request has actually SUCCEEDED we cannot tell "not fetched yet" from "does not
- * exist any more", and healing the URL on a transient network failure would kick
- * the user out of a perfectly valid deep link. So:
- *   - team present                     -> 'detail'
- *   - absent, list not loaded yet      -> 'loading'  (show spinner + retry/back)
- *   - absent, list loaded successfully -> 'missing'  (definitively gone)
- *
- * `teamsLoaded` must be set only on a successful fetch, never in a `finally`.
- */
-export function resolveMobileTeamLayerState(
-  teamId: string | null | undefined,
-  teamIds: readonly string[],
-  teamsLoaded: boolean,
-): MobileTeamLayerState {
-  if (!teamId) return 'missing';
-  if (teamIds.includes(teamId)) return 'detail';
-  return teamsLoaded ? 'missing' : 'loading';
-}

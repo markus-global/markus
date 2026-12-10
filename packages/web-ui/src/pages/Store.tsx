@@ -10,6 +10,7 @@ import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
 import { useLayout } from '../contexts/LayoutContext.tsx';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
+import { ListLoading, InlineError } from '../components/AsyncState.tsx';
 import { PAGE } from '../routes.ts';
 import { hubApi, type AuthUser, type HubItem } from '../api.ts';
 import type { AssetType } from '../lib/assetIdentity.ts';
@@ -123,10 +124,10 @@ function DeepLinkBanner({
           {t('deepLink.fromHub')}
         </div>
         {status === 'loading' && (
-          <p className="text-sm text-fg-secondary">{t('deepLink.loading')}</p>
+          <ListLoading variant="text" label={t('deepLink.loading')} className="px-0 py-1" />
         )}
         {status === 'missing' && (
-          <p className="text-sm text-rose-300">{t('deepLink.missing')}</p>
+          <InlineError text={t('deepLink.missing')} />
         )}
         {status === 'ready' && item && (
           <>

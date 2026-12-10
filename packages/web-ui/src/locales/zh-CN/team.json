@@ -1,5 +1,6 @@
 {
   "chatChip": {
+    "defaultLabel": "上下文",
     "kind": {
       "task": "任务",
       "requirement": "需求",
@@ -48,6 +49,7 @@
     "expandTeam": "展开",
     "collapseTeam": "收起",
     "moreOptions": "更多选项",
+    "rowActions": "管理操作",
     "extBadge": "外部",
     "resumeAllTooltip": "恢复所有智能体",
     "failedToCreateTeam": "创建团队失败：{{message}}",
@@ -61,11 +63,13 @@
     "clickToEditName": "点击编辑名称",
     "clickToEditTitle": "点击编辑标题"
   },
-  "teamProfile": {
-    "overview": "概览",
+  "teamProfile": {    "overview": "概览",
     "announcements": "公告",
     "norms": "规范",
     "settings": "设置",
+    "themeColor": "主题色",
+    "themeColorDefault": "默认（按团队 ID 生成）",
+    "themeColorReset": "还原默认",
     "annPlaceholder": "在此编写团队公告（支持 Markdown）...",
     "normsPlaceholder": "定义团队规范和工作协议（支持 Markdown）...",
     "noAnnouncements": "暂无公告，点击添加。",
@@ -510,7 +514,9 @@
     "applyAgent": "应用到当前智能体",
     "noAgent": "请选择智能体以应用智能体级模型",
     "empty": "没有已启用的 Provider / 模型",
-    "chatOnlyHint": "仅列出支持对话的模型"
+    "chatOnlyHint": "仅列出支持对话的模型",
+    "loadFailed": "模型加载失败",
+    "truncated": "…还有 {{count}} 个，搜索以缩小范围"
   },
   "history": {
     "unreadUnknown": "未读数未知（读取失败）",

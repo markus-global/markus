@@ -9,10 +9,13 @@
   "confirm": "Confirmación",
   "ok": "OK",
   "error": "Error: {{message}}",
+  "errorTitle": "Error",
   "pageErrorTitle": "Esta página no se pudo mostrar",
   "pageErrorHint": "El resto de la aplicación sigue funcionando. Inténtalo de nuevo; si vuelve a pasar, comparte el mensaje de abajo.",
   "pageErrorRetry": "Reintentar",
-  "imageTooLarge": "Imagen debe ser inferior a 2 MB",
+  "imageTooLarge": "La imagen es demasiado grande para subirla (máx. 25 MB)",
+  "imageNotSupported": "Elige un archivo de imagen",
+  "imageProcessFailed": "No se pudo procesar esta imagen; prueba con otra",
   "clickToSetAvatar": "Haz clic para definir el avatar",
   "delete": "Eliminar",
   "remove": "Retirar",
@@ -535,6 +538,7 @@
   },
   "commentInput": {
     "mentionHeading": "Mención a un agente",
+    "mentionType": { "agent": "Agente", "human": "Persona" },
     "placeholder": "Añadir un comentario... (tipo @ para mencionar un agente)",
     "sendFailed": "Fallado para enviar comentario",
     "retry": "Reintentar",
@@ -543,7 +547,12 @@
     "attachImage": "Adjuntar imagen",
     "removeImage": "Quitar la imagen",
     "imageTooLarge": "Imagen demasiado grande, máx {{size}}MB",
-    "dragDropHint": "Dejar imágenes aquí"
+    "dragDropHint": "Dejar imágenes aquí",
+    "retryWillResend": "El reintento reenviará el contenido anterior",
+    "attachTooLarge": "{{n}} archivo(s) superan el límite de {{size}}MB y no se adjuntaron",
+    "attachTooMany": "Solo se pueden adjuntar {{max}} imágenes — no se añadieron {{n}} más",
+    "attachNotImage": "{{n}} archivo(s) que no son imágenes no se adjuntaron",
+    "attachReadFailed": "No se pudieron leer algunos archivos adjuntos y no se añadieron"
   },
   "markdown": {
     "copyContent": "Copiar el contenido",
@@ -683,6 +692,8 @@
     "termSearch": "Búsqueda en terminal",
     "termToChat": "Añadir la selección terminal a chat",
     "newConversation": "Nueva conversación",
+    "focusComposer": "Entrar en modo inserción (enfoca el cuadro de mensaje; j/k vuelven a navegar)",
+    "leaveComposer": "Esc dentro del cuadro: salir del modo inserción y volver a la navegación de lista",
     "cycleSessionTab": "Siguiente pestaña de conversación",
     "cycleSessionTabPrev": "Pestaña de conversación anterior"
   },

@@ -1886,6 +1886,11 @@ export const api = {
                     cancelled,
                     emptyReply,
                     messageId: resultMessageId,
+                    // 终态 `done` 就是「传输没断」的权威事实。
+                    // 缺这一行时，消费方只能拿 `segments === undefined` 猜断线，
+                    // 而纯文本回复的 done 本来就可以不带 segments → 正常结束被误判成
+                    // 断线、多走一次 reattach（气泡闪一下、滚动跳回）。W42。
+                    softDisconnected: !sawTerminal,
                   });
                   reader.cancel().catch(() => {});
                   watchdog?.stop();

@@ -40,27 +40,14 @@ export function rightPanelMaxWidth(spaceForChatPanel: number): number {
   return Math.max(0, space - chatReserve);
 }
 
-/** What the L1/L2 rails should do on a right-panel open/close transition. */
-export type RailsAction = 'collapse' | 'restore' | 'none';
-
 /**
- * Decide the rail action for a right-panel transition.
+ * The panel's minimum width — the SAME formula the drag clamp uses (LN-19).
  *
- * - opening  → collapse both rails: the panel needs the space.
- * - closing  → restore them **only if they were open before the panel took
- *   them**. A rail set the user had already collapsed (Cmd+B, or the persisted
- *   preference) stays collapsed — a manual collapse is never undone behind the
- *   user's back.
- *
- * Only *transitions* act, so a manual Cmd+B performed while the panel is closed
- * is not fought by a later render.
+ * The auto branch of the panel row used to carry a second, drifting copy of
+ * this floor (`min-w-[320px]` in a className). One formula, one owner:
+ * cap at PANEL_MIN_W, and yield BELOW it when the container is tighter, so
+ * the chat keeps its reserve instead of the panel squeezing it away.
  */
-export function railsActionOnPanelTransition(
-  prevOpen: boolean,
-  open: boolean,
-  railsCollapsedBeforePanel: boolean | null,
-): RailsAction {
-  if (open && !prevOpen) return 'collapse';
-  if (!open && prevOpen) return railsCollapsedBeforePanel === false ? 'restore' : 'none';
-  return 'none';
+export function panelMinWidthFor(maxPanelWidth: number): number {
+  return Math.max(0, Math.min(PANEL_MIN_W, maxPanelWidth));
 }

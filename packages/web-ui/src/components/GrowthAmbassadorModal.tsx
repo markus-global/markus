@@ -89,7 +89,7 @@ export function GrowthAmbassadorModal({ onClose }: Props) {
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[10000] p-4" onClick={onClose}>
       <div
-        className="bg-surface-secondary border border-border-default rounded-xl w-[460px] max-w-full max-h-[calc(100vh-2rem)] overflow-y-auto shadow-2xl p-6"
+        className="bg-surface-secondary border border-border-default rounded-xl w-[460px] max-w-full max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-2xl p-6"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-start gap-2 mb-4">
