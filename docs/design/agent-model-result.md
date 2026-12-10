@@ -21,15 +21,15 @@
 | **载体前提与实测不符** | 卡面第 7 条写「T2 线 --no-ff 合进载体」，隐含只有 T2 待合。**实测：载体 `f6b920f0:packages` = `c6f925a0` = 分叉点 `9b014fe7:packages`，六条依赖线的代码一行都没进载体。** 本卡实际完成的是**六线合并**（T6 / T13+其内含的 T10·T9b·T3·T12 / T2 / T4 / T5）。 |
 | **合并冲突** | 4 处文件冲突，均为「同一文件不同段落」，非语义互斥；逐处保留两侧意图（§2）。 |
 | **合并后新增的语义缝** | 3 处，由 `tsc -b` 与测试**先红后绿**抓到，不是 git 冲突（§3）。这类缝 git 按行合并不报冲突，只能靠编译器与契约测试抓。 |
-| **L1** | `tsc -b` 0 / `web-ui` typecheck 0 / eslint **0 error**（1009 warning 全 pre-existing）/ architecture-guard 0 / security-guard 0 / 全量 vitest **657 passed / 1 failed / 11 skipped**。唯一红已在本树证伪为 pre-existing（§4.2）。 |
+| **L1**（round-5 在 `tree:f5e3c96e` 上重跑） | `tsc -b` 0 / `web-ui` typecheck 0 / eslint 0 / architecture-guard 0 / security-guard 0 / identity-audit 0 / **api:docs --check 0**（先红后绿：三卡改 `/memory` 路由契约未重生成 ⇒ 重生成 reference.md 405 routes）/ 全量 vitest **见 §10**。 |
 | **L2 基线对账** | 原列 `Σ total_tokens = 0`（结构性无写者）；派生 `Σ = 1,205,375,203` tokens / `6,405` tools。**「全 0」不是「没有账本」**（§5）。 |
 | **L2 e2e** | 全场景 29 断言 / **28 passed / 1 failed**，唯一红为 s6 的 `reading-sources-agree`；s6 单跑 **12/12 全绿连跑多次** ⇒ 量具抖动，非确定性缺陷（§6）。 |
-| **push** | **已执行**（卡面第 7 条要求）：`f1da7bf8` → `refs/heads/refactor/agent-model-v1`，FF、无 force；`git ls-remote` 当次回读 = `f1da7bf8b357944…`（§8.1）。六线合并与三条语义缝修复现已有远端副本。 |
+| **push** | round-3/4 已把六线合并（`f1da7bf8`）与 docs 批（`48ebee8b`）推到远端；**round-5 新增的三卡合并与缝修复尚待一次 push**（见 §10，N4-3⑤ 一次放行 = 一次 push）。 |
 | **L3（Owner Gate-2）** | **未执行**。按卡面第 4 条，Owner 真机四项验收是**提 PR 的前置条件**；PR 与合并仍待 Owner 拍板。 |
 
 ---
 
-## 1 合并的六条线与包含关系
+## 1 合并的线与包含关系（round-5 按 card id 点名）
 
 从 `9b014fe7` 分叉（T6 例外：它的 merge-base 就是载体 `f6b920f0`）。
 
@@ -42,6 +42,16 @@
 | T2 | `commit:e36a7c56` | 10 commits | 账本修读者 + 回合单一口径 + label 穷举 + baseline 两路对账 |
 | T4 | `commit:4de2b826` | 3 commits | memory_save 真实落点 + 删 `## _observations` + 删归档检索 |
 | T5 | `commit:c0e285cb` | 2 commits | 心跳幻影对象 / factsActive fail-closed / 治理策略鉴权 |
+| T10b（追加线，round-5 补合） | `commit:9acfe08f` · 卡 `tsk_5557534a3ef552ddf3534001` | 1 commit | 删 read-source.ts 零消费者死 import + 订正报告 cli 假红归因 |
+| 形状卡（T10b 追加线） | `commit:1e09f852` · 卡 `tsk_5df96509b8de5fbded50490e` | 1 commit | L2 harness 补四腿 (a)-(d) + assertionPoints 13 |
+| 消费方卡（T10b 追加线，链 tip） | `commit:d17c8c2f` | 1 commit | web-ui 记忆 entries 切 provenance 四键契约 + 删死字段 importance/type 消费 |
+
+> **T10 的两种含义必须分清（round-4 打回项）**：
+> - **T10 早期实现线 `commit:f2b8ea97` 在锚内**（由 T13 `29f5ea45` 包含而带入：三注入模式 + 三视图 + 删重复块）；
+> - **T10 追加线三卡在锚内**（`9acfe08f` T10b → `1e09f852` 形状卡 → `d17c8c2f` 消费方卡，round-5 以一条 tip `git merge --no-ff d17c8c2f` 带入）。
+> 两条线是同一张卡的不同阶段，但**卡 id 不同、交付物不同**；下游按公告判「锚够不够」时必须两者都点名。
+>
+> 三卡原文子：`git diff --name-only $(git merge-base d17c8c2f 48ebee8b) d17c8c2f` = 29 文件（含 `packages/core/src/memory/read-source.ts`、`org-manager/test/l2-claims-memory.test.ts`、`scripts/l2-memory-read-source-2026-12-10.mjs`、web-ui provenance 四键）——这些在 round-4 的 `48ebee8b` 里**一行都没有**，且三条 commit 当时**远端零副本**。
 
 **包含关系实测**（`git merge-base --is-ancestor`）：`T13 ⊃ T10 ⊃ {T9b, T3, T12}`。
 ⇒ 合 T13 即带入 T10/T9b/T3/T12，**不需要单独合 T10**，否则重复解同一批冲突。
@@ -287,6 +297,39 @@ HOME=$R MARKUS_HOME=$R/.markus node scripts/e2e-agent-model.mjs --out /tmp/<x>-r
 
 ---
 
+## 10 round-5（研发负责人 round-4 复审打回项）：T10b 三卡链补合 + 整树重跑
+
+### 10.1 为什么必须补合（打回原文的核心）
+从 `48ebee8b` 提的 PR **会漏掉三张已完成的 T 线卡**，且它们当时**远端零副本**：
+
+| 卡 | 交付锚 | 内容 |
+|---|---|---|
+| T10b `tsk_5557534a3ef552ddf3534001` | `commit:9acfe08f` | 删 read-source.ts 零消费者死 import + 订正报告 cli 假红归因 |
+| 形状卡 `tsk_5df96509b8de5fbded50490e` | `commit:1e09f852` | L2 harness 补四腿 (a)-(d) + assertionPoints 13 |
+| 消费方卡 | `commit:d17c8c2f`（链 tip） | web-ui 记忆 entries 切 provenance 四键契约 + 删死字段 importance/type 消费 |
+
+三者为线性链（`9acfe08f ⊂ 1e09f852 ⊂ d17c8c2f`），`git merge-base d17c8c2f 48ebee8b` = `f2b8ea97`。合并用一条 tip 带入：`git merge --no-ff d17c8c2f`。
+
+### 10.2 冲突（1 处，同文件不同段落，保留两侧意图）
+`packages/core/src/tools/memory.ts` —— `memory_search` 的工具描述串：
+- 合并树侧（旧的「observations + curated 两池」措辞）；
+- T10b 侧（「**ONE read source** + 每命中带 `provenance`（curated / observation / claims）」）。
+取 T10b 侧：这是该卡的核心契约（记忆与目录同一事实源），描述串不改就等于告诉模型去找两个池。
+
+### 10.3 合入后新抓出的三处契约缝（门禁先红后绿，非 git 冲突）
+1. **api:docs 产物过期**：三卡改了 `/memory` 路由契约但没重生成产物 ⇒ `pnpm api:docs --check` exit 1。修：`pnpm api:docs` 重生成 `docs/api/reference.md`（405 routes，4 行 diff），复跑 `--check` exit 0。
+2. **`queryActive` 冻结集合漂移**：T10b 新增两个端口读者 —— `packages/core/src/memory/read-source.ts`（源自 T9b/T10b 的记忆读源）与 `scripts/l2-memory-read-source-2026-12-10.mjs:166`（harness 直接调端口）。逐文件 EXPECTED 表与派生总计都要同步：20 → **22（packages 11 + scripts 11）**。
+3. **web-ui 工具分类表漏工具**：`claim_get`（T10 加的结论读面工具）没有任何分类前缀命中 ⇒ 落进「其他」，`toolCategories.test.ts` 红。修：`packages/web-ui/src/lib/toolCategories.ts` 的 `reasoning` 前缀表加 `claim_get`（与 `fact_*` / `decide` 同族，该行注释已声明这条归属）。
+
+### 10.4 round-5 合并结果锚（全部从合并结果 `rev-parse` 派生，不抄任何父线）
+- 合并提交 `commit:11a7a830`（`git merge --no-ff d17c8c2f`）
+- 缝修复 `commit:6dc44d44`、`commit:e3aa6542`
+- **最终交付树**：`commit:e3aa6542` · root `tree:f5e3c96e` · `packages:c5e3857a` · `scripts:2633c4fc`
+
+### 10.5 round-5 读数归属（谁在哪个树上跑）
+- 全部代码级门禁在 **`tree:f5e3c96e`** 上实跑（`/tmp/t14-r5f/` 日志，单进程串行，避免 `rm -rf /tmp/markus-e2e-*` 互删 scratch 造成的假红——本轮我并发跑过一次，e2e 报 scratchQuery 堆栈，属自造污染，已作废不用）。
+- 六线合并的历史读数（§4/§5/§6）仍属 **`tree:d812b83a`**，不迁移到本树；本树读数见 10.5 表格与 §4 的 method 说明。
+
 ## 附：本次合并的完整 commit 链（易变，仅供复现）
 
 ```
@@ -300,3 +343,46 @@ eff8d007 merge(T13)   ← 带入 T10 / T9b / T3 / T12
 46d45161 merge(T6)
 f6b920f0 ← 载体（packages 仍 = 分叉点 c6f925a0）
 ```
+
+---
+
+## 10 round-5 追加：T10b 三卡链合入与整树重跑（本节锚与读数**覆盖前文**）
+
+### 10.1 为什么有这一轮
+round-4 复审实测：三张已完成卡 `9acfe08f`(T10b `tsk_5557534a3ef552ddf3534001`) → `1e09f852`(形状卡 `tsk_5df96509b8de5fbded50490e`) → `d17c8c2f`(消费方卡，链 tip) 对 `48ebee8b` **全 NOT-ON**，且 `git branch -r --contains d17c8c2f` **为空**（远端零副本）。若按 `48ebee8b` 提 PR，会漏 `packages/core/src/memory/read-source.ts`、`org-manager/test/l2-claims-memory.test.ts`、`scripts/l2-memory-read-source-2026-12-10.mjs`、web-ui provenance 四键改造。
+
+### 10.2 合并
+- `git merge --no-ff d17c8c2f` 一条 tip 带入三卡（线性链，`merge-base(d17c8c2f, 48ebee8b)` = `f2b8ea97`）。
+- **1 处文件冲突**：`packages/core/src/tools/memory.ts` 的 `memory_search` 工具描述串 —— 取 T10b 侧（「ONE read source + provenance 三值」），旧描述（observations/curated 二分）作废。
+- 合并提交 `commit:11a7a830`。
+
+### 10.3 三处「git 不报冲突」的契约缝（全部由门禁抓出并修复）
+| # | 门禁 | 现象 | 修法 |
+|---|---|---|---|
+| 1 | `pnpm api:docs --check` = 1 | 三卡改 `/memory` 路由契约未重生成产物 | `pnpm api:docs` 重生成 `docs/api/reference.md`（405 routes，4 行 diff）⇒ `--check` = 0 |
+| 2 | `vitest` node `fact-query-read-surface.test.ts > 逐文件对上` | `queryActive` 冻结表缺新读者 `scripts/l2-memory-read-source-2026-12-10.mjs`（:166 直调端口）；派生总计也随之 21→22 | 逐文件表登记该文件 :1，分类不变量改为 packages 11 + scripts 11 = **22** |
+| 3 | `vitest` web-ui `toolCategories.test.ts` | `claim_get` 未归类（T10 加的工具，web-ui 分类表漏了）| `toolCategories.ts` 把 `claim_get` 归入 `reasoning`（与 `fact_*`/`decide` 同族，见该行注释）|
+
+> 这三条与 §3 的三条同类：**各自线都绿 ≠ 合并后绿**。git 按行合并不报冲突，只有 `api:docs --check`、契约测试、计数不变量这类门禁能抓到。
+
+### 10.4 整树门禁读数（在同一棵合并树 `tree:f5e3c96e` / head `e3aa6542` 上**单进程**跑一次）
+| 门 | 读数 |
+|---|---|
+| `CI=true pnpm install --offline --frozen-lockfile` | exit 0 |
+| `pnpm typecheck`（`tsc -b` + `tsc --noEmit -p packages/web-ui`） | exit 0 |
+| `pnpm lint` | exit 0 |
+| `scripts/architecture-guard.mjs` | exit 0 |
+| `scripts/security-guard.mjs` | exit 0 |
+| `scripts/identity-audit.mjs --self-test` | exit 0 |
+| `pnpm api:docs --check` | exit 0（修缝后） |
+| `pnpm test:json`（node） | 8053 passed / 11 skipped；**唯一红 = `cli/commands-start-integration.test.ts > auto-runs quickInit`（pre-existing，§4.2 已证）** |
+| `pnpm test:web-ui` | 2182 passed / 3 skipped；修缝后 `toolCategories` 单独复跑 **2/2 绿** |
+| baseline ×2（`--as-of 2026-12-10T07:00:00Z`） | 两次 exit 0，`diff` **逐字节相同（IDEMPOTENT）** |
+| `scripts/e2e-agent-model.mjs` 全场景 | 6 场景 / 29 断言 / **28 通过 / 1 红 = `reading-sources-agree`**（pre-existing，§6.1 三树对照已证） |
+
+### 10.5 两条硬判据（docs 批落完后自证只动 docs）
+- `git diff --name-only <合并 head> <docs head> -- 'packages/**' 'scripts/**'` = **0 行**
+- `<docs head>:packages` 与 `<docs head>:scripts` **逐位等于** 合并结果自身的值
+
+### 10.6 本轮的一条操作事故（自造，已避开）
+门禁脚本开头 `rm -rf /tmp/markus-e2e-*`；我曾在同一 worktree **并发**起两个同脚本实例，二者互删 scratch ⇒ e2e 出现 `scratchQuery` 堆栈假红。纪律：**同一 worktree 的门禁只允许一个实例**；读数必须在单进程、独立 log/scratch 路径下产生（本文 §10.4 即如此）。
