@@ -145,7 +145,6 @@ CREATE TABLE IF NOT EXISTS teams (
   org_id TEXT NOT NULL REFERENCES organizations(id),
   name TEXT NOT NULL,
   description TEXT,
-  lead_agent_id TEXT,
   manager_id TEXT,
   manager_type TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -161,8 +160,6 @@ CREATE TABLE IF NOT EXISTS agents (
   status TEXT NOT NULL DEFAULT 'offline',
   skills TEXT DEFAULT '[]',
   llm_config TEXT DEFAULT '{}',
-  compute_config TEXT DEFAULT '{}',
-  channels TEXT DEFAULT '[]',
   agent_role TEXT NOT NULL DEFAULT 'worker',
   heartbeat_interval_ms INTEGER NOT NULL DEFAULT 1800000,
   -- A5: 自主档位 'observe' | 'act'。DEFAULT 'act' 就是关键：加这列之前每个 agent
@@ -171,7 +168,6 @@ CREATE TABLE IF NOT EXISTS agents (
   autonomy TEXT NOT NULL DEFAULT 'act',
   container_id TEXT,
   tokens_used_today INTEGER NOT NULL DEFAULT 0,
-  active_task_ids TEXT DEFAULT '[]',
   profile TEXT,
   last_heartbeat TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -1207,6 +1203,24 @@ export function openSqlite(dbPath: string): DatabaseSync {
         log.info(`Migration: added column ${m.column} to ${m.table}`);      }
     }
 
+    // T13 死字段清理：只在「老库仍存在该列」时 DROP。新库的 SCHEMA_SQL 已不含这些列，
+    // PRAGMA 查不到 ⇒ 跳过（幂等）。老库升级后列消失 ⇒ 与 fresh 库的全列形状比对一致
+    // （见 packages/storage/test/c10-a-identity-columns.test.ts:100 的 fresh-vs-upgraded）。
+    // 这些列全仓零 reader/writer（删列前的实证见 T13 卡面），无索引/视图引用 ⇒ DROP 安全。
+    const dropColumns: Array<{ table: string; column: string }> = [
+      { table: 'agents', column: 'compute_config' },
+      { table: 'agents', column: 'channels' },
+      { table: 'agents', column: 'active_task_ids' },
+      { table: 'teams', column: 'lead_agent_id' },
+    ];
+    for (const d of dropColumns) {
+      const cols = _db.prepare(`PRAGMA table_info(${d.table})`).all() as Array<{ name: string }>;
+      if (cols.some(c => c.name === d.column)) {
+        _db.exec(`ALTER TABLE ${d.table} DROP COLUMN ${d.column}`);
+        log.info(`Migration: dropped dead column ${d.column} from ${d.table}`);
+      }
+    }
+
     // T9 6a：结论表五列的一次性回填（只在「这一次升级刚好补上 facts.state」时执行）。
     //
     // 回填写在手边的判据：
@@ -1981,7 +1995,6 @@ export class SqliteAgentRepo {
     agentRole?: string;
     skills?: string[];
     llmConfig?: unknown;
-    computeConfig?: unknown;
     heartbeatIntervalMs?: number;
     /** A5: 自主档位。缺省由 DB DEFAULT 'act' 决定。 */
     autonomy?: 'observe' | 'act';
@@ -1989,8 +2002,8 @@ export class SqliteAgentRepo {
     const ts = now();
     this.db
       .prepare(
-        `INSERT INTO agents (id, name, org_id, team_id, role_id, role_name, agent_role, skills, llm_config, compute_config, heartbeat_interval_ms, autonomy, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO agents (id, name, org_id, team_id, role_id, role_name, agent_role, skills, llm_config, heartbeat_interval_ms, autonomy, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         data.id,
@@ -2002,7 +2015,6 @@ export class SqliteAgentRepo {
         data.agentRole ?? 'worker',
         arrayToJson(data.skills),
         toJson(data.llmConfig ?? {}),
-        toJson(data.computeConfig ?? {}),
         data.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
         data.autonomy ?? 'act',
         ts,
@@ -2066,14 +2078,13 @@ export class SqliteAgentRepo {
     this.db.prepare('UPDATE agents SET avatar_url = ?, updated_at = ? WHERE id = ?').run(avatarUrl, now(), id);
   }
 
-  updateConfig(id: string, data: { name?: string; agentRole?: string; skills?: unknown; llmConfig?: unknown; computeConfig?: unknown; heartbeatIntervalMs?: number; autonomy?: 'observe' | 'act'; profile?: unknown }) {
+  updateConfig(id: string, data: { name?: string; agentRole?: string; skills?: unknown; llmConfig?: unknown; heartbeatIntervalMs?: number; autonomy?: 'observe' | 'act'; profile?: unknown }) {
     const sets: string[] = ['updated_at = ?'];
     const vals: SqlParams = [now()];
     if (data.name !== undefined) { sets.push('name = ?'); vals.push(data.name); }
     if (data.agentRole !== undefined) { sets.push('agent_role = ?'); vals.push(data.agentRole); }
     if (data.skills !== undefined) { sets.push('skills = ?'); vals.push(arrayToJson(data.skills)); }
     if (data.llmConfig !== undefined) { sets.push('llm_config = ?'); vals.push(toJson(data.llmConfig)); }
-    if (data.computeConfig !== undefined) { sets.push('compute_config = ?'); vals.push(toJson(data.computeConfig)); }
     if (data.heartbeatIntervalMs !== undefined) { sets.push('heartbeat_interval_ms = ?'); vals.push(data.heartbeatIntervalMs); }
     if (data.autonomy !== undefined) { sets.push('autonomy = ?'); vals.push(data.autonomy); }
     if (data.profile !== undefined) { sets.push('profile = ?'); vals.push(toJson(data.profile)); }
@@ -2095,12 +2106,9 @@ export class SqliteAgentRepo {
       status: r['status'],
       skills: arrayFromJson(r['skills'] as string),
       llmConfig: fromJson(r['llm_config'] as string),
-      computeConfig: fromJson(r['compute_config'] as string),
-      channels: fromJson(r['channels'] as string),
       heartbeatIntervalMs: r['heartbeat_interval_ms'],
       containerId: r['container_id'],
       tokensUsedToday: r['tokens_used_today'],
-      activeTaskIds: fromJson(r['active_task_ids'] as string),
       profile: fromJson(r['profile'] as string),
       avatarUrl: r['avatar_url'] as string | null,
       disabled: !!(r['disabled'] as number | undefined),

@@ -2443,7 +2443,6 @@ export class AgentManager {
     autonomy?: string;
     profile?: unknown;
     tokensUsedToday?: number;
-    activeTaskIds?: unknown;
   }): Promise<Agent> {
     const id = row.id;
     const agentDataDir = join(this.dataDir, id);
@@ -2515,7 +2514,10 @@ export class AgentManager {
       channels: [],
       heartbeatIntervalMs: row.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
       autonomy: (row.autonomy as AgentAutonomy | undefined) ?? 'act',
-      concurrent: (row as Record<string, unknown>)['concurrent'] as AgentConfig['concurrent'] ?? this._concurrentConfig,
+      // T13：并发配置的单一事实源是 AgentManager 全局 `_concurrentConfig`
+      // （markus.json，启动时在 orgService.loadFromDB 之前读回）。原先这里读
+      // `row['concurrent']` 但根本没有这一列 ⇒ 幻影读，恒落 fallback。直接取全局。
+      concurrent: this._concurrentConfig,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -3264,7 +3266,6 @@ export class AgentManager {
     log.info(`Agent restored: ${row.name} (${id})`, {
       profile: config.profile ? 'yes' : 'no',
       tokensUsedToday: row.tokensUsedToday ?? 0,
-      activeTaskIds: Array.isArray(row.activeTaskIds) ? (row.activeTaskIds as string[]).length : 0,
     });
 
     // C8-D fail-fast — same contract as the create path above (including the

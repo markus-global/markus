@@ -217,13 +217,6 @@ export {
   type LoopDetectionResult,
 } from './tool-loop-detector.js';
 export {
-  applyToolPolicy,
-  getToolGroups,
-  getAvailableProfiles,
-  type ToolProfile,
-  type ToolPolicyConfig,
-} from './tool-profiles.js';
-export {
   type SkillManifest,
   type SkillInstance,
   type SkillRegistry,

@@ -61,7 +61,6 @@ function seedBase(db: ReturnType<typeof openSqlite>) {
     agentRole: 'worker',
     skills: ['code'],
     llmConfig: { model: 'gpt-4' },
-    computeConfig: { cpu: 2 },
     heartbeatIntervalMs: 30000,
   });
   agentRepo.create({
@@ -150,9 +149,13 @@ describe('SqliteAgentRepo extended', () => {
     const db = openSqlite(dbPath);
     const { orgRepo, agentRepo } = seedBase(db);
 
-    agentRepo.updateConfig('agent-1', { agentRole: 'specialist', computeConfig: { mem: 8 } });
+    agentRepo.updateConfig('agent-1', { agentRole: 'specialist' });
     expect(agentRepo.findById('agent-1')?.agentRole).toBe('specialist');
-    expect(agentRepo.findById('agent-1')?.computeConfig).toEqual({ mem: 8 });
+    // T13：compute_config 死字段已删（零写者零读者）；老库升级后该列经 DROP COLUMN 迁移消失。
+    const agentCols = (db.prepare('PRAGMA table_info(agents)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(agentCols).not.toContain('compute_config');
+    expect(agentCols).not.toContain('channels');
+    expect(agentCols).not.toContain('active_task_ids');
 
     agentRepo.updateAvatarUrl('agent-1', null);
     expect(agentRepo.findById('agent-1')?.avatarUrl).toBeNull();
