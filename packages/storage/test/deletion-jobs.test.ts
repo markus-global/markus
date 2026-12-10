@@ -48,7 +48,6 @@ function job(id: string, over: Partial<DeletionJobRow> = {}): DeletionJobRow {
     humanUserIds: ['user-a'],
     paths: ['/tmp/some/dir'],
     labels: ['研发一组'],
-    attempts: 0,
     createdAt: ts,
     updatedAt: ts,
     ...over,
@@ -66,29 +65,35 @@ describe('SqliteDeletionJobRepo', () => {
     expect(r.humanUserIds).toEqual(['user-a']);
     expect(r.paths).toEqual([]);
     expect(r.labels).toEqual(['研发一组', '张三']);
-    expect(r.attempts).toBe(0);
     expect(r.startedAt).toBeUndefined();
     expect(r.finishedAt).toBeUndefined();
   });
 
-  it('列形一致：DDL 的列集合与 DeletionJobRow 映射完全对齐', () => {
+  it('列形一致：DDL 的列集合与 DeletionJobRow 映射完全对齐，且没有租约/attempts 列', () => {
     const cols = (db.prepare('PRAGMA table_info(deletion_jobs)').all() as { name: string }[])
       .map(c => c.name)
       .sort();
     expect(cols).toEqual(
       [
         'id', 'org_id', 'kind', 'status', 'team_id', 'agent_ids', 'human_user_ids',
-        'paths', 'labels', 'error', 'attempts', 'lease_until', 'created_at',
-        'updated_at', 'started_at', 'finished_at',
+        'paths', 'labels', 'error', 'created_at', 'updated_at', 'started_at', 'finished_at',
       ].sort(),
     );
-    // 映射必须把 org_id / labels / lease_until / updated_at 都读出来（漏一个就静默丢字段）
     repo.create(job('d_shape', { labels: ['x'] }));
     const r = repo.findById('d_shape')!;
     expect(r.orgId).toBe('default');
     expect(r.labels).toEqual(['x']);
     expect(r.updatedAt).toBeTruthy();
-    expect('leaseUntil' in r).toBe(false); // pending 行没有租约
+    // 删列不是注释：这两个字段根本不存在（复用到下一版时不会「顺手带回来」）
+    expect('leaseUntil' in r).toBe(false);
+    expect('attempts' in r).toBe(false);
+  });
+
+  it('pruneDone 有索引可走：idx_deletion_jobs_status_updated(status, updated_at) 存在', () => {
+    const idx = db
+      .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_deletion_jobs_status_updated'")
+      .get() as { name?: string } | undefined;
+    expect(idx?.name).toBe('idx_deletion_jobs_status_updated');
   });
 
   it('kind / status 由 DB 的 CHECK 强制：脏枚举写不进去', () => {
@@ -98,93 +103,113 @@ describe('SqliteDeletionJobRepo', () => {
     expect(() => repo.create(job('ok_kind', { kind: 'skill', status: 'pending' }))).not.toThrow();
   });
 
-  it('claimNext：原子认领，attempts 只加一次，写完租约', () => {
+  it('claimNext：原子认领（pending→running），started_at 只写第一次', () => {
     repo.create(job('d2'));
 
-    const claimed = repo.claimNext(90_000)!;
+    const claimed = repo.claimNext()!;
     expect(claimed.id).toBe('d2');
     expect(claimed.status).toBe('running');
-    expect(claimed.attempts).toBe(1);
-    expect(claimed.leaseUntil).toBeTruthy();
     expect(claimed.startedAt).toBeTruthy();
+    const firstStarted = claimed.startedAt!;
 
-    // 已被认领 → 再认领拿不到任何东西（不会重复 +1）
-    expect(repo.claimNext(90_000)).toBeUndefined();
-    expect(repo.findById('d2')!.attempts).toBe(1);
+    // 已被认领 → 再认领拿不到任何东西
+    expect(repo.claimNext()).toBeUndefined();
+
+    // failed → requeue → 再认领：started_at 仍是首次认领时间（重试不刷新）
+    expect(repo.markFailed('d2', 'boom')).toBe(true);
+    expect(repo.requeue('d2')).toBe(true);
+    expect(repo.claimNext()!.startedAt).toBe(firstStarted);
   });
 
-  it('claimNext 只认 pending：租约未过期的 running 行不会被抢', () => {
+  it('claimNext 只认 pending：running / done / failed 行不会被抢', () => {
     repo.create(job('d3'));
-    repo.claimNext(90_000);
-    // 即使再调用多次，也不应把同一个 running 行再认领一遍
-    expect(repo.claimNext(90_000)).toBeUndefined();
-    expect(repo.claimNext(90_000)).toBeUndefined();
-    expect(repo.findById('d3')!.attempts).toBe(1);
+    repo.claimNext();
+    expect(repo.claimNext()).toBeUndefined();
+    expect(repo.claimNext()).toBeUndefined();
+    expect(repo.findById('d3')!.status).toBe('running');
   });
 
   it('终态行无法再被认领', () => {
     repo.create(job('d4'));
-    const claimed = repo.claimNext(90_000)!;
-    repo.markDone(claimed.id);
-    expect(repo.claimNext(90_000)).toBeUndefined();
+    const claimed = repo.claimNext()!;
+    expect(repo.markDone(claimed.id)).toBe(true);
+    expect(repo.claimNext()).toBeUndefined();
     expect(repo.findById('d4')!.status).toBe('done');
     expect(repo.findById('d4')!.finishedAt).toBeTruthy();
   });
 
   it('markFailed 保留错误文本，且该行不再"欠活"', () => {
     repo.create(job('d5'));
-    const claimed = repo.claimNext(90_000)!;
-    repo.markFailed(claimed.id, 'EACCES: permission denied');
+    const claimed = repo.claimNext()!;
+    expect(repo.markFailed(claimed.id, 'EACCES: permission denied')).toBe(true);
     const r = repo.findById('d5')!;
     expect(r.status).toBe('failed');
     expect(r.error).toContain('EACCES');
-    expect(repo.claimNext(90_000)).toBeUndefined();
+    expect(repo.claimNext()).toBeUndefined();
   });
 
-  it('reclaimExpired：未过期的 running 不动，过期的回 pending 且 attempts + 1', () => {
-    // 未过期
-    repo.create(job('live'));
-    repo.claimNext(90_000);
-    expect(repo.reclaimExpired(3)).toBe(0);
-    expect(repo.findById('live')!.status).toBe('running');
+  it('reclaimOrphaned：启动把「所有」running 一律回 pending（唯一的僵尸规则，不看时钟）', () => {
+    repo.create(job('r1'));
+    repo.create(job('r2'));
+    repo.claimNext();
+    repo.claimNext();
 
-    // 过期：把租约手工拨到过去
-    db.prepare(`UPDATE deletion_jobs SET lease_until = ? WHERE id = ?`).run(
-      new Date(Date.now() - 1000).toISOString(),
-      'live',
+    expect(repo.reclaimOrphaned()).toBe(2);
+    for (const id of ['r1', 'r2']) {
+      const r = repo.findById(id)!;
+      expect(r.status).toBe('pending');
+      expect(r.error).toContain('reclaimed');
+    }
+    // 没有 running 行了 → 再扫一次 0 changes
+    expect(repo.reclaimOrphaned()).toBe(0);
+  });
+
+  it('终态写入带 AND status=running 守卫：被回收的行，老持有者 markDone 打不进去（0 changes）', () => {
+    repo.create(job('guard'));
+    repo.claimNext();
+    expect(repo.reclaimOrphaned()).toBe(1);
+
+    // ★证伪点：去掉 `AND status='running'`，这两条必须红
+    expect(repo.markDone('guard')).toBe(false);
+    expect(repo.markFailed('guard', 'boom')).toBe(false);
+    expect(repo.findById('guard')!.status).toBe('pending');
+  });
+
+  it('pruneDone：有界批删 LIMIT 500、只裁 done、failed 永不裁', () => {
+    const old = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
+    const stmt = db.prepare(
+      `INSERT INTO deletion_jobs (id, org_id, kind, status, agent_ids, human_user_ids, paths, labels, created_at, updated_at)
+       VALUES (?, 'default', 'team', ?, '[]', '[]', '[]', '[]', ?, ?)`,
     );
-    expect(repo.reclaimExpired(3)).toBe(1);
-    const r = repo.findById('live')!;
-    expect(r.status).toBe('pending');
-    expect(r.attempts).toBe(2);
-    expect(r.error).toContain('reclaimed');
-    expect(r.leaseUntil).toBeUndefined();
+    for (let i = 0; i < 600; i++) stmt.run(`old-${i}`, 'done', old, old);
+    stmt.run('old-failed', 'failed', old, old);
+    stmt.run('fresh-done', 'done', new Date().toISOString(), new Date().toISOString());
+
+    const cutoff = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+    // ★证伪点：去掉 LIMIT 500 则第一轮 600 条全被删，断言红
+    expect(repo.pruneDone(cutoff)).toBe(500);
+    expect(repo.pruneDone(cutoff)).toBe(100);
+    // 没有可裁的了
+    expect(repo.pruneDone(cutoff)).toBe(0);
+
+    const left = repo.list('default', undefined, 1000).map(r => r.id).sort();
+    // failed 永不裁；够新的一行也不裁
+    expect(left).toEqual(['fresh-done', 'old-failed']);
   });
 
-  it('reclaimExpired：attempts 达上限直接置 failed（不无限重跑一个必失败的删除）', () => {
-    repo.create(job('doomed'));
-    repo.claimNext(90_000); // attempts = 1
-    db.prepare(`UPDATE deletion_jobs SET attempts = 2, lease_until = ? WHERE id = ?`).run(
-      new Date(Date.now() - 1000).toISOString(),
-      'doomed',
-    );
-    expect(repo.reclaimExpired(3)).toBe(1);
-    const r = repo.findById('doomed')!;
-    expect(r.status).toBe('failed');
-    expect(r.attempts).toBe(3);
-  });
-
-  it('requeue：只接受 failed；failed → pending 且 attempts 归零、labels 原样保留', () => {
+  it('requeue：只接受 failed；failed → pending，labels 与 started_at 原样保留', () => {
     repo.create(job('retry_me', { labels: ['张三'] }));
-    repo.claimNext(90_000);
+    repo.claimNext();
+    const startedAt = repo.findById('retry_me')!.startedAt;
     repo.markFailed('retry_me', 'EBUSY');
     expect(repo.requeue('retry_me')).toBe(true);
 
     const r = repo.findById('retry_me')!;
     expect(r.status).toBe('pending');
-    expect(r.attempts).toBe(0);
     expect(r.error).toBeUndefined();
     expect(r.finishedAt).toBeUndefined();
+    // started_at = 首次认领时间，重试不刷新
+    expect(r.startedAt).toBe(startedAt);
     // write-once：重投不重新读 name（此时 team 行已删）
     expect(r.labels).toEqual(['张三']);
   });
@@ -194,7 +219,7 @@ describe('SqliteDeletionJobRepo', () => {
     expect(repo.requeue('live2')).toBe(false);
     expect(repo.findById('live2')!.status).toBe('pending');
 
-    repo.claimNext(90_000);
+    repo.claimNext();
     expect(repo.requeue('live2')).toBe(false);
     expect(repo.findById('live2')!.status).toBe('running');
 
@@ -207,8 +232,8 @@ describe('SqliteDeletionJobRepo', () => {
     expect(repo.findUnfinishedByTeam('org-a', 'team-1')?.id).toBe('org_a_job');
     expect(repo.findUnfinishedByTeam('org-b', 'team-1')).toBeUndefined();
 
+    repo.claimNext(); // 让它先 running 再 done
     repo.markDone('org_a_job');
-    repo.claimNext(90_000); // 让它先 running 再 done
     expect(repo.findUnfinishedByTeam('org-a', 'team-1')).toBeUndefined();
   });
 

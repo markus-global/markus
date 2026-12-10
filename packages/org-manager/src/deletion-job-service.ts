@@ -6,12 +6,17 @@ import type { DeletionJobRow } from '@markus/storage';
 
 const log = createLogger('deletion-job-service');
 
-/** Lease window for a claimed job. Mirrors `work_units.lease_until`. */
-const DEFAULT_LEASE_MS = 90_000;
-/** Heartbeat cadence — well inside the lease so a slow tree never looks dead. */
-const DEFAULT_LEASE_RENEW_MS = 30_000;
-/** Attempt ceiling before a crashed job is parked as `failed` instead of re-run. */
-const DEFAULT_MAX_ATTEMPTS = 3;
+/**
+ * How long a `done` row is kept for the UI before the 60s tick prunes it.
+ *
+ * A finished delete is history, not state: the team/agent row is already gone.
+ * Seven days is long enough for a human to still see "it finished" and short
+ * enough that the table stays small (the prune walks an index either way).
+ * `failed` is never pruned — that is a fact someone must still act on.
+ */
+const DONE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+/** Bounded prune batch. `node:sqlite` is synchronous — never delete unbounded. */
+const PRUNE_BATCH = 500;
 
 /**
  * The repo shape this service needs. Structural, so a test can pass a stub.
@@ -22,11 +27,16 @@ const DEFAULT_MAX_ATTEMPTS = 3;
 export interface DeletionJobRepoLike {
   create(row: DeletionJobRow): void;
   findById(id: string): DeletionJobRow | undefined;
-  claimNext(leaseMs: number): DeletionJobRow | undefined;
-  renewLease(id: string, leaseMs: number): boolean;
-  markDone(id: string): void;
-  markFailed(id: string, error: string): void;
-  reclaimExpired(maxAttempts: number): number;
+  /** `pending -> running`; undefined when nothing is pending. */
+  claimNext(): DeletionJobRow | undefined;
+  /** Guarded by `AND status='running'`; false = the row is no longer ours. */
+  markDone(id: string): boolean;
+  /** Guarded by `AND status='running'`; false = the row is no longer ours. */
+  markFailed(id: string, error: string): boolean;
+  /** Boot only: every `running` row is a leftover from a dead process. */
+  reclaimOrphaned(): number;
+  /** Bounded `done` prune; `failed` never pruned. */
+  pruneDone(olderThanIso: string, limit?: number): number;
   requeue(id: string): boolean;
   findUnfinishedByTeam(orgId: string, teamId: string): DeletionJobRow | undefined;
   list(orgId: string, statuses?: string[], limit?: number): DeletionJobRow[];
@@ -192,9 +202,6 @@ export interface DeletionJobDeps {
   removePath?: (path: string) => Promise<void>;
   /** Yield to the event loop between targets. Injectable for deterministic tests. */
   yieldToLoop?: () => Promise<void>;
-  leaseMs?: number;
-  leaseRenewMs?: number;
-  maxAttempts?: number;
 }
 
 const defaultYield = (): Promise<void> => new Promise<void>(resolve => setImmediate(resolve));
@@ -222,9 +229,9 @@ const defaultRemovePath = async (path: string): Promise<void> => {
  *      this for a concurrency pool: overlapping trees would be removed twice
  *      concurrently. (A parallel pool would need a path-overlap lock first.)
  *   2. `claimNext` is a conditional update → at most one runner owns a row.
- *   3. Progress is never stored separately: `pending` / expired-lease `running`
- *      means "still owed", and re-running from the top is safe because every
- *      target is force-removed.
+ *   3. Progress is never stored separately: `pending` (and an orphaned `running`
+ *      row left by a dead process) means "still owed", and re-running from the top
+ *      is safe because every target is force-removed.
  *   4. `failed` is terminal **by design**, with exactly one exit: `retry()`. No
  *      boot-time loop re-runs a delete that keeps failing, and no operator has to
  *      `UPDATE` the table by hand.
@@ -235,9 +242,6 @@ export class DeletionJobService {
   private readonly removeAgentRuntime: (agentId: string) => Promise<void>;
   private readonly removePath: (path: string) => Promise<void>;
   private readonly yieldToLoop: () => Promise<void>;
-  private readonly leaseMs: number;
-  private readonly leaseRenewMs: number;
-  private readonly maxAttempts: number;
 
   private draining = false;
   private scheduled = false;
@@ -250,9 +254,6 @@ export class DeletionJobService {
     this.removeAgentRuntime = deps.removeAgentRuntime;
     this.removePath = deps.removePath ?? defaultRemovePath;
     this.yieldToLoop = deps.yieldToLoop ?? defaultYield;
-    this.leaseMs = deps.leaseMs ?? DEFAULT_LEASE_MS;
-    this.leaseRenewMs = deps.leaseRenewMs ?? DEFAULT_LEASE_RENEW_MS;
-    this.maxAttempts = deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   }
 
   get available(): boolean {
@@ -302,7 +303,6 @@ export class DeletionJobService {
       humanUserIds: plan.humanUserIds ?? [],
       paths,
       labels: this.labelsFor(plan),
-      attempts: 0,
       createdAt: ts,
       updatedAt: ts,
     });
@@ -312,18 +312,50 @@ export class DeletionJobService {
 
   // ── Lifecycle ───────────────────────────────────────────────────────────────
 
-  /** Startup recovery. Same entry function as the periodic reclaim, by design. */
+  /**
+   * Startup recovery — the **only** zombie rule.
+   *
+   * Under one drainer per DB (unique assembly point = APIServer's setStorage, one
+   * in-process loop), a `running` row can only be left behind by a process that
+   * died. So at boot *every* `running` row is orphaned by definition: reclaim them
+   * and start draining. No lease, no heartbeat, no attempt ceiling — a zombie is
+   * detected by "this process just started and does not own that row", which needs
+   * no clock at all.
+   */
   recover(): void {
-    this.reconcileAndKick();
+    const repo = this.repo;
+    if (!repo) return;
+    try {
+      const reclaimed = repo.reclaimOrphaned();
+      if (reclaimed > 0) {
+        log.warn('Reclaimed orphaned deletion jobs after restart', { count: reclaimed });
+      }
+    } catch (err) {
+      log.error('Failed to reclaim orphaned deletion jobs', { error: String(err) });
+    }
+    this.scheduleKick();
   }
 
   /**
-   * Periodic zombie reclaim, hooked to the existing 60s reconcile tick — no second
-   * timer. Identical to `recover()` **on purpose**: "who still owes work" must have
-   * exactly one definition, or the two paths drift apart.
+   * Periodic housekeeping, hooked to the existing 60s reconcile tick — no second
+   * timer. Only prunes old `done` rows: it must never touch `running` (that row
+   * belongs to this process's live drain) and never prune `failed`.
+   *
+   * Failures are logged and swallowed by design: a prune failure must not kill the
+   * tick that also reconciles work units.
    */
-  reconcileExpired(): void {
-    this.reconcileAndKick();
+  pruneDone(nowMs = Date.now()): number {
+    const repo = this.repo;
+    if (!repo) return 0;
+    try {
+      const cutoff = new Date(nowMs - DONE_RETENTION_MS).toISOString();
+      const pruned = repo.pruneDone(cutoff, PRUNE_BATCH);
+      if (pruned > 0) log.info('Pruned done deletion jobs', { pruned });
+      return pruned;
+    } catch (err) {
+      log.warn('Failed to prune done deletion jobs', { error: String(err) });
+      return 0;
+    }
   }
 
   /** Explicit retry of a `failed` job. Returns false when the row is not failed. */
@@ -377,21 +409,6 @@ export class DeletionJobService {
     }
   }
 
-  /** The one definition of "who still owes work": reclaim zombies, then drain. */
-  private reconcileAndKick(): void {
-    const repo = this.repo;
-    if (!repo) return;
-    try {
-      const reclaimed = repo.reclaimExpired(this.maxAttempts);
-      if (reclaimed > 0) {
-        log.warn('Reclaimed expired deletion jobs', { count: reclaimed, maxAttempts: this.maxAttempts });
-      }
-    } catch (err) {
-      log.error('Failed to reclaim expired deletion jobs', { error: String(err) });
-    }
-    this.scheduleKick();
-  }
-
   /**
    * Defer the first claim to the next macrotask.
    *
@@ -422,7 +439,7 @@ export class DeletionJobService {
     try {
       for (;;) {
         if (this.stopped) return;
-        const job = repo.claimNext(this.leaseMs);
+        const job = repo.claimNext();
         if (!job) return;
         await this.runJob(job);
         // Yield between jobs so a long queue of small deletes cannot starve HTTP.
@@ -443,73 +460,59 @@ export class DeletionJobService {
     const repo = this.repo;
     if (!repo) return;
 
-    // Heartbeat, independent of target boundaries: one target is a whole tree and
-    // may outlive a lease window. Only a live process can renew, so process death
-    // makes the lease lapse exactly on schedule.
-    const heartbeat = setInterval(() => {
-      try {
-        repo.renewLease(job.id, this.leaseMs);
-      } catch (err) {
-        log.warn('Failed to renew deletion lease', { jobId: job.id, error: String(err) });
-      }
-    }, this.leaseRenewMs);
-    heartbeat.unref?.();
-
     const errors: string[] = [];
-    try {
-      // Defence in depth: re-validate every path before touching the filesystem.
-      // The writer already validated them; a hand-edited/tampered row must fail the
-      // whole job rather than delete something outside the allowed roots.
-      const unsafe = job.paths.filter(p => !isSafeDeletionPath(p, this.allowedRoots));
-      if (unsafe.length > 0) {
-        repo.markFailed(job.id, `unsafe path rejected: ${unsafe.join(', ')}`);
-        log.error('Deletion job rejected: unsafe path in row', { jobId: job.id, unsafe });
-        return;
-      }
-
-      // Runtime teardown first: stopping an agent releases MCP sessions, browser and
-      // terminal scopes. Cheap in-memory work that must not wait behind 2M files.
-      for (const agentId of job.agentIds) {
-        try {
-          await this.removeAgentRuntime(agentId);
-        } catch (err) {
-          errors.push(`runtime ${agentId}: ${String(err)}`);
-          log.warn('Deletion: agent runtime teardown failed', { jobId: job.id, agentId, error: String(err) });
-        }
-        repo.renewLease(job.id, this.leaseMs);
-        await this.yieldToLoop();
-      }
-
-      for (const path of job.paths) {
-        try {
-          await this.removePath(path);
-        } catch (err) {
-          errors.push(`${path}: ${String(err)}`);
-          log.warn('Deletion: path removal failed', { jobId: job.id, path, error: String(err) });
-        }
-        repo.renewLease(job.id, this.leaseMs);
-        await this.yieldToLoop();
-      }
-    } finally {
-      clearInterval(heartbeat);
+    // Defence in depth: re-validate every path before touching the filesystem.
+    // The writer already validated them; a hand-edited/tampered row must fail the
+    // whole job rather than delete something outside the allowed roots.
+    const unsafe = job.paths.filter(p => !isSafeDeletionPath(p, this.allowedRoots));
+    if (unsafe.length > 0) {
+      repo.markFailed(job.id, `unsafe path rejected: ${unsafe.join(', ')}`);
+      log.error('Deletion job rejected: unsafe path in row', { jobId: job.id, unsafe });
+      return;
     }
 
+    // Runtime teardown first: stopping an agent releases MCP sessions, browser and
+    // terminal scopes. Cheap in-memory work that must not wait behind 2M files.
+    for (const agentId of job.agentIds) {
+      try {
+        await this.removeAgentRuntime(agentId);
+      } catch (err) {
+        errors.push(`runtime ${agentId}: ${String(err)}`);
+        log.warn('Deletion: agent runtime teardown failed', { jobId: job.id, agentId, error: String(err) });
+      }
+      await this.yieldToLoop();
+    }
+
+    for (const path of job.paths) {
+      try {
+        await this.removePath(path);
+      } catch (err) {
+        errors.push(`${path}: ${String(err)}`);
+        log.warn('Deletion: path removal failed', { jobId: job.id, path, error: String(err) });
+      }
+      await this.yieldToLoop();
+    }
+
+    // Guarded terminal write: if the row is no longer `running` (reclaimed by the
+    // boot scan / retried), the write lands 0 changes and we say so instead of
+    // silently overwriting someone else's claim.
     if (errors.length > 0) {
       // `failed` is loud and terminal; the exit is `retry()`, not a silent re-run.
-      repo.markFailed(job.id, errors.join('; '));
+      const landed = repo.markFailed(job.id, errors.join('; '));
       log.warn('Deletion job finished with errors', {
         jobId: job.id,
         kind: job.kind,
-        attempts: job.attempts,
         errorCount: errors.length,
+        landed,
       });
     } else {
-      repo.markDone(job.id);
+      const landed = repo.markDone(job.id);
       log.info('Deletion job done', {
         jobId: job.id,
         kind: job.kind,
         paths: job.paths.length,
         agents: job.agentIds.length,
+        landed,
       });
     }
   }

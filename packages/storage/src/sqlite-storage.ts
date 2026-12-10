@@ -899,17 +899,24 @@ CREATE INDEX IF NOT EXISTS idx_external_sources_kind_enabled ON external_sources
 -- 全站请求排队（实测单目录最高 196 万文件）。请求路径必须只写这一行然后返回 202，
 -- 文件清理在后台按行推进。行是唯一的任务真相：内存里不留第二份状态。
 --
--- 唯一写者 = DeletionJobService（enqueue 写 pending；runner 认领/续租/收口）。
+-- 唯一写者 = DeletionJobService（enqueue 写 pending；runner 认领/收口）。
 --
 -- 状态机：pending -> running -> done | failed。failed 是**终态**，唯一出口是显式
--- 重试（requeue：failed -> pending，attempts 归零），不给「重启自动重跑一个必失败
+-- 重试（requeue：failed -> pending），不给「重启自动重跑一个必失败
 -- 的删除」留口子，也不留「只能改库才能恢复」的终态。
 --
--- 为什么有 lease_until：删除不可逆。'running' 僵尸同时意味着「永不重试」和
--- 「人工重跑 = 双跑」。口径对齐 work_units：认领时写 now + 90s，runner 用心跳
--- （30s）续租；租约过期 ⇒ 回收成 pending 且 attempts + 1；attempts 达上限 ⇒ failed。
+-- 没有 lease_until / attempts：这个库的删除 drainer 只有一个（唯一装配点是
+-- api-server 里的 DeletionJobService，进程内单循环 + draining 布尔守卫）。
+-- 租约的用途是区分「慢」和「死」；单进程里「死」只会发生一次 —— 进程没了，
+-- 下次启动看到 running 就是孤儿行。所以启动一条 reclaimOrphaned 就够，
+-- 不需要心跳，也不需要 attempts 计数（没有自动重跑，计数没有消费者）。
+-- 僵尸判定没有丢：僵尸只可能在进程死后出现，进程死后必然重启，重启必扫 running。
+-- 若将来真的支持第二个 drainer 连同一个库，租约与心跳必须一起加回来，
+-- 否则两个 drainer 会把对方的 running 行当成僵尸回收。
 -- 单进程串行消费是**正确性前提**（团队 job 与其成员 agent job 的 paths 会重叠），
--- 不是性能选择 —— 租约只用来判死，不用来并发。
+-- 不是性能选择 —— 串行由进程内 drain 循环保证，不靠租约。
+-- 清理：done 行由 pruneDone 有界批删（每次 LIMIT 500，走
+-- idx_deletion_jobs_status_updated），failed 永不自动清。
 --
 -- org_id NOT NULL：本库每张业务表都有 org 维度；没有它，「同一目标是否已有未完成任务」
 -- 的去重查询会跨组织命中（一个组织删 skill 被另一个组织的记录挡住，甚至读到别人的
@@ -941,14 +948,13 @@ CREATE TABLE IF NOT EXISTS deletion_jobs (
   paths          TEXT NOT NULL DEFAULT '[]',
   labels         TEXT NOT NULL DEFAULT '[]',
   error          TEXT,
-  attempts       INTEGER NOT NULL DEFAULT 0,
-  lease_until    TEXT,
   created_at     TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at     TEXT NOT NULL DEFAULT (datetime('now')),
   started_at     TEXT,
   finished_at    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_deletion_jobs_org_status ON deletion_jobs(org_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_deletion_jobs_status_updated ON deletion_jobs(status, updated_at);
 `;
 
 /**
@@ -8109,26 +8115,21 @@ export interface DeletionJobRow {
   /** Write-once snapshot for the UI, taken before the object itself was deleted. */
   labels: string[];
   error?: string;
-  attempts: number;
-  /** ISO deadline of the current claim. NULL when not running. */
-  leaseUntil?: string;
   createdAt: string;
   updatedAt: string;
+  /** First claim time — never refreshed by an explicit retry. */
   startedAt?: string;
   finishedAt?: string;
-}
-
-/** ISO timestamp `ms` from now — the same clock/format `now()` writes. */
-function leaseFromNow(ms: number): string {
-  return new Date(Date.now() + ms).toISOString();
 }
 
 /**
  * Durable deletion jobs. Narrow, policy-free operations only.
  *
- * Timestamps are all written through `now()` (ISO-8601 UTC), so `lease_until < ?`
- * is a sound string comparison — mixing `datetime('now')` and ISO would silently
- * break that ordering.
+ * Timestamps are all written through `now()` (ISO-8601 UTC) — mixing
+ * `datetime('now')` and ISO would silently break string ordering.
+ *
+ * There is no lease and no attempt counter: see the table comment. The only
+ * zombie rule is "any `running` row seen at boot is orphaned" (`reclaimOrphaned`).
  */
 export class SqliteDeletionJobRepo {
   constructor(private db: DatabaseSync) {}
@@ -8137,8 +8138,8 @@ export class SqliteDeletionJobRepo {
     this.db.prepare(
       `INSERT INTO deletion_jobs
          (id, org_id, kind, status, team_id, agent_ids, human_user_ids, paths, labels,
-          error, attempts, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          error, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       row.id,
       row.orgId,
@@ -8150,7 +8151,6 @@ export class SqliteDeletionJobRepo {
       arrayToJson(row.paths),
       arrayToJson(row.labels),
       row.error ?? null,
-      row.attempts,
       row.createdAt,
       row.updatedAt,
     );
@@ -8164,15 +8164,14 @@ export class SqliteDeletionJobRepo {
   }
 
   /**
-   * Atomically claim the oldest `pending` job: `pending -> running`, attempts + 1,
-   * fresh lease. Returns undefined when nothing is pending.
+   * Atomically claim the oldest `pending` job: `pending -> running`.
+   * Returns undefined when nothing is pending.
    *
-   * Deliberately does **not** claim an expired-lease `running` row — that is
-   * `reclaimExpired`'s job, so a crash costs exactly one extra attempt and the two
-   * paths never double-count. The conditional WHERE is what makes the handoff
-   * atomic: a row already moved on by another writer yields `changes === 0`.
+   * The conditional WHERE is what makes the handoff atomic: a row already moved on
+   * by another writer yields `changes === 0`. `started_at` is set once (COALESCE) —
+   * a retry must not rewrite "first claimed at".
    */
-  claimNext(leaseMs: number): DeletionJobRow | undefined {
+  claimNext(): DeletionJobRow | undefined {
     return runInTransaction(this.db, () => {
       const row = this.db
         .prepare(`SELECT id FROM deletion_jobs WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1`)
@@ -8184,94 +8183,108 @@ export class SqliteDeletionJobRepo {
       const res = this.db
         .prepare(
           `UPDATE deletion_jobs
-              SET status = 'running', attempts = attempts + 1,
-                  started_at = COALESCE(started_at, ?), lease_until = ?, updated_at = ?
+              SET status = 'running', started_at = COALESCE(started_at, ?), updated_at = ?
             WHERE id = ? AND status = 'pending'`,
         )
-        .run(ts, leaseFromNow(leaseMs), ts, id);
+        .run(ts, ts, id);
       if (Number(res.changes) !== 1) return undefined;
       return this.findById(id);
     });
   }
 
   /**
-   * Heartbeat: push the lease out while work is genuinely in progress.
+   * Terminal writes are guarded by `AND status = 'running'`.
    *
-   * Why a timer and not "renew per target": one target is an entire directory tree,
-   * and `rm -rf` on a 2M-entry tree can far exceed one lease window. Renewing only
-   * at target boundaries would let a healthy runner be declared dead mid-tree.
-   * Only a live process can renew, so a dead process's lease lapses on schedule —
-   * which is exactly the semantics we want.
+   * Without the guard, a holder whose row was already reclaimed (boot scan) or
+   * retried can still stamp `done` over a row that is now `pending` — the same
+   * class of bug as an unguarded claim. Returns whether the write landed, so the
+   * runner can tell "I own it" from "I lost it".
    */
-  renewLease(id: string, leaseMs: number): boolean {
+  markDone(id: string): boolean {
     const res = this.db
-      .prepare(`UPDATE deletion_jobs SET lease_until = ?, updated_at = ? WHERE id = ? AND status = 'running'`)
-      .run(leaseFromNow(leaseMs), now(), id);
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = 'done', error = NULL, finished_at = ?, updated_at = ?
+          WHERE id = ? AND status = 'running'`,
+      )
+      .run(now(), now(), id);
     return Number(res.changes) === 1;
   }
 
-  markDone(id: string): void {
-    this.db
-      .prepare(
-        `UPDATE deletion_jobs
-            SET status = 'done', error = NULL, lease_until = NULL, finished_at = ?, updated_at = ?
-          WHERE id = ?`,
-      )
-      .run(now(), now(), id);
-  }
-
-  markFailed(id: string, error: string): void {
-    this.db
-      .prepare(
-        `UPDATE deletion_jobs
-            SET status = 'failed', error = ?, lease_until = NULL, finished_at = ?, updated_at = ?
-          WHERE id = ?`,
-      )
-      .run(error.slice(0, 2000), now(), now(), id);
-  }
-
-  /**
-   * Reclaim `running` rows whose lease lapsed (process died mid-delete).
-   *
-   * `attempts + 1 >= maxAttempts` goes straight to `failed` (loud, needs a human or
-   * an explicit retry) instead of looping a doomed delete on every boot. Returns the
-   * number of rows touched, so callers can log/expose it.
-   *
-   * `lease_until IS NULL` counts as expired: a legitimate `running` row always has a
-   * lease (claimNext/renewLease set it), so NULL means the row predates the lease
-   * column or was written by hand — both must be reclaimed, not trusted.
-   */
-  reclaimExpired(maxAttempts: number): number {
-    const ts = now();
+  markFailed(id: string, error: string): boolean {
     const res = this.db
       .prepare(
         `UPDATE deletion_jobs
-            SET status = CASE WHEN attempts + 1 >= ? THEN 'failed' ELSE 'pending' END,
-                attempts = attempts + 1,
-                error = 'reclaimed: lease expired',
-                lease_until = NULL,
-                updated_at = ?
-          WHERE status = 'running' AND (lease_until IS NULL OR lease_until < ?)`,
+            SET status = 'failed', error = ?, finished_at = ?, updated_at = ?
+          WHERE id = ? AND status = 'running'`,
       )
-      .run(maxAttempts, ts, ts);
+      .run(error.slice(0, 2000), now(), now(), id);
+    return Number(res.changes) === 1;
+  }
+
+  /**
+   * Startup recovery — the ONLY zombie rule. Under one drainer per DB, a `running`
+   * row can only be left behind by a process that died, so at boot every `running`
+   * row is by definition orphaned. Reclaim them all to `pending` (re-running is
+   * safe: every target is force-removed).
+   *
+   * Deliberately not periodic: at runtime a `running` row belongs to this process's
+   * live drain, so a tick must never touch it (that is what a lease would buy, and
+   * it is the complexity this table no longer pays for).
+   */
+  reclaimOrphaned(): number {
+    const res = this.db
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = 'pending', error = 'reclaimed: previous process died mid-delete',
+                updated_at = ?
+          WHERE status = 'running'`,
+      )
+      .run(now());
     return Number(res.changes);
   }
 
   /**
-   * Explicit retry of a `failed` job: `failed -> pending`, attempts reset, error
-   * and finished_at cleared. **Only** `failed` may be requeued (the WHERE clause
-   * enforces it), so a retry can never resurrect or double-run a live job.
+   * Bounded prune of finished rows — called on the existing 60s tick.
+   *
+   * Three hard rules (data-governance, 2026-12-08):
+   *   1. Bounded batch: `node:sqlite` is synchronous, so one unbounded DELETE over
+   *      a large table is a new event-loop block — the very disease this feature
+   *      removes, re-entered through another door. LIMIT 500 per call.
+   *   2. Index-backed: `(status, updated_at)` serves exactly this WHERE clause
+   *      (`idx_deletion_jobs_status_updated`, in SCHEMA_SQL next to the table).
+   *   3. `failed` is never pruned: a failed delete is a fact a human must still see.
+   */
+  pruneDone(olderThanIso: string, limit = 500): number {
+    const cap = Math.max(1, Math.min(500, limit));
+    const res = this.db
+      .prepare(
+        `DELETE FROM deletion_jobs
+          WHERE id IN (
+            SELECT id FROM deletion_jobs
+             WHERE status = 'done' AND updated_at < ?
+             LIMIT ?
+          )`,
+      )
+      .run(olderThanIso, cap);
+    return Number(res.changes);
+  }
+
+  /**
+   * Explicit retry of a `failed` job: `failed -> pending`, error and finished_at
+   * cleared. **Only** `failed` may be requeued (the WHERE clause enforces it), so
+   * a retry can never resurrect or double-run a live job.
    *
    * `labels` / `paths` are intentionally untouched: paths were validated at insert
    * time and labels are a write-once snapshot. Re-reading the object's name here
-   * would be pointless too — the team/agent row is already gone.
+   * would be pointless too — the team/agent row is already gone. `started_at` is
+   * also untouched on purpose: it records the **first** claim, not the last.
    */
   requeue(id: string): boolean {
     const res = this.db
       .prepare(
         `UPDATE deletion_jobs
-            SET status = 'pending', attempts = 0, error = NULL,
-                lease_until = NULL, finished_at = NULL, updated_at = ?
+            SET status = 'pending', error = NULL, finished_at = NULL, updated_at = ?
           WHERE id = ? AND status = 'failed'`,
       )
       .run(now(), id);
@@ -8325,13 +8338,11 @@ export class SqliteDeletionJobRepo {
       humanUserIds: arrayFromJson(r['human_user_ids'] as string | null),
       paths: arrayFromJson(r['paths'] as string | null),
       labels: arrayFromJson(r['labels'] as string | null),
-      attempts: Number(r['attempts'] ?? 0),
       createdAt: r['created_at'] as string,
       updatedAt: (r['updated_at'] as string | null) ?? (r['created_at'] as string),
     };
     if (r['team_id'] != null) out.teamId = r['team_id'] as string;
     if (r['error'] != null) out.error = r['error'] as string;
-    if (r['lease_until'] != null) out.leaseUntil = r['lease_until'] as string;
     if (r['started_at'] != null) out.startedAt = r['started_at'] as string;
     if (r['finished_at'] != null) out.finishedAt = r['finished_at'] as string;
     return out;
