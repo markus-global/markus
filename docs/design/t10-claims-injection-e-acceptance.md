@@ -190,11 +190,86 @@ min(length(id)), max(length(id)) from facts"` ⇒ `216|29|29`, and all 216 match
 **Why all of it together.** A row that renders but cannot be pulled is worse than no row: it
 hands the reviewer a draft evidence line with no way to call `claim_get` / `fact_verify`.
 
-**Two footers, not one.** `[FACTS:]` receives the *whole* fact set of one subject, so its
-`+N more` count is **known** — printing it is not an invented number. The index directory
-only holds a window of L rows, so its footer must never print a count (C2-c). This is why
-the 16:40 ruling's `+N more` and C2-c's "no fabricated numbers" do not contradict: they are
-different blocks.
+**Two footers, one window semantics.** Both blocks are fed by a `queryActive` call that
+carries a `limit`, so **neither** sees "the whole fact set":
+
+- `agent-manager.ts:3964` passes `limit: 20` ⇒ `[FACTS:]` sees a window too. An earlier
+  version of this section claimed its `+N more` count was "known because the block gets the
+  whole set" — that was **wrong** and is withdrawn. `facts.length - kept.length` is the
+  number of rows omitted *inside the window*, nothing more.
+- The index directory holds a window of L rows, so its footer must never print a count (C2-c).
+
+Both blocks therefore obey one rule (16:47 ruling, C below): **N = rows unrendered inside
+this window; never a total; no footer may claim completeness.** The two blocks differ only
+in that the directory may not print N at all, while `[FACTS:]` may print it as a
+window-scoped number.
+
+## C — 2026-12-10 16:47 rulings folded in (orderBy, footer semantics, budget)
+
+Source: reviewer comment `tc_ea9cfddaac1243b1`. Re-verified against branch tip, not the
+commit the message named.
+
+**C-1 `agent-manager.ts:3964` gains three arguments in the same commit as C2-d②.**
+
+```
+queryActive({ subjectKind:'task', subjectId, injections:['prereq'],
+              states:['active','draft'], orderBy:'created_at_desc', limit:20 })
+```
+
+- Verified on `task/tsk_ab61c13f9db667ce5fe86144` tip `1939d104`:
+  `orderSql = created_at_desc ? 'created_at DESC, predicate ASC' : 'predicate ASC, created_at ASC'`
+  (`packages/org-manager/src/fact-service.ts:421-424`) ⇒ the tie-break the ruling assumes
+  **does exist**; equal `created_at` is broken by `predicate ASC`, deterministically.
+- `injections` is already expressible on that tip (core `FactQuery:182-186`, filter at
+  `om:384-386`) ⇒ no port gap; but note `om:384` is `if (query.injections &&
+  query.injections.length > 0)` — an **empty array means "no filter"**, so callers must
+  always pass a non-empty literal or omit the field, never `[]`.
+- Today's call passes no `orderBy` ⇒ the candidate set is the lexicographic first 20, and
+  the priority selection happens *inside an already truncated set*. Not reachable on live
+  data (≤3 rows per subject) but the L2 fixture (>20 rows, one subject) hits it.
+
+**C-2 Footer N semantics.** N = rows unrendered inside the window. The words 「只有这些」 and
+any other completeness claim are forbidden in both blocks.
+
+**D — Budget: measured, not estimated.** Real DB `~/.markus/data.db`, 92 active rows, 71
+subjects (`select ... from facts where superseded_by is null`):
+
+| block | preview cap | mean line | rows that fit |
+|---|---|---|---|
+| `[FACTS:]` (id 29 + predicate + value + refs) | ≤200 | **260** chars (`task.completion_evidence` subset: 264) | **7.5** in 1940 |
+| index directory (`[CLAIMS:]`) | ≤40 | **107** chars (p50 107, max 114) | **10.6** in 1136 |
+| index directory | ≤80 | 147 chars | 7.7 |
+
+`predicate` length avg 23.9, max 31. So the reviewer's directory numbers hold (≤40 → ~10–11
+rows); the `[FACTS:]` estimate of 12–14 rows **does not** — with ids plus a ≤200 preview the
+block holds ~7 facts. Nobody may raise `FACTS_BLOCK_MAX_CHARS` / `FACTS_BLOCK_MAX_FACTS` or
+the 1200-char directory budget to make a test green.
+
+**D-1 The uncapped value is not "budget hygiene", it is today's silent total omission.**
+`lineOf` (`facts-block.ts:76`) renders `stableJson(value)` with no cap. Measured max rendered
+`task.completion_evidence` value = **3807** chars, so a single line can exceed the whole 2000
+budget. `renderFactsBlock` breaks at `chars + lineLen > maxChars` (`:99`) and
+`completion_evidence` is priority 0, i.e. the **first** row examined ⇒ that subject renders
+`header` + `+N more` with **zero fact lines**. Simulated over the live DB: **6 of 71 subjects
+render zero lines today** (`tsk_55656102…`, `tsk_df3169e6…`, `tsk_1a844a6f…`,
+`tsk_770c2c4a…`, `tsk_e15c0f4e…`, `tsk_988293e3…`); with a ≤200 cap that count is **0**.
+
+⇒ acceptance gains a must-have leg: **a fixture whose single value exceeds the budget must
+still render that fact, truncated with `…` — never drop it and print `+N more`.** Red before
+the cap, green after. Without this leg the cap looks like a cosmetic change.
+
+**D-2 "truncation ⇒ must stay pullable" has two axes; only one is satisfiable.**
+
+| axis | what is dropped | is a pull path available? |
+|---|---|---|
+| per-row value `…` | part of one `value` | **yes** — the same row prints its full `fact_…` id ⇒ `claim_get(id)` |
+| row-list window | whole rows | `[FACTS:]`: yes (single subject ⇒ `fact_query` for the same subject re-reads them). **Directory: no** — dropped rows print no id, and the frozen 6-key `fact_query` cannot enumerate "all subjects" |
+
+⇒ the directory footer question in "Open" is no longer a wording question: under D, option 1
+(footer states only that more exist) is admissible **only** as a named, registered known
+limitation ("window remainder unreachable this round — this is not a content limit"), because
+as written it otherwise equals hiding data. Options 2/3 change block shape / the model-facing
+contract. Implementation waits for that one word.
 
 ## Open — the index directory footer has no valid tool pointer yet (needs one ruling)
 
