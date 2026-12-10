@@ -219,11 +219,23 @@ export interface GroupChat {
   createdAt: Date;
 }
 
+/**
+ * 频道成员角色。D4：一条消息最多产生 **一个** owner 义务，不按团队数乘。
+ *
+ * - `owner`  —— 该频道的兜底责任人（无 `@` 时唯一该回的人）。
+ * - `member` —— 只是看得见，不欠回合。
+ *
+ * 「谁该回」只有一个判定入口：`resolveChannelOwner`（org-manager）。
+ * 团队群的 owner 不落这张表，由 `team.manager_id` 派生 —— 一个事实一个写者。
+ */
+export type GroupChatMemberRole = 'owner' | 'member';
+
 export interface GroupChatMember {
   groupChatId: string;
   memberId: string;
   memberType: 'human' | 'agent';
   memberName: string;
+  role: GroupChatMemberRole;
   addedAt: Date;
 }
 

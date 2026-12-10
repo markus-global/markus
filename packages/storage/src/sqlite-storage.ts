@@ -626,6 +626,7 @@ CREATE TABLE IF NOT EXISTS group_chat_members (
   member_id TEXT NOT NULL,
   member_type TEXT NOT NULL CHECK(member_type IN ('human', 'agent')),
   member_name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
   added_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (group_chat_id, member_id)
 );
@@ -1133,6 +1134,12 @@ export function openSqlite(dbPath: string): DatabaseSync {
     { table: 'agent_activity_logs', column: 'work_unit_ref', sql: 'ALTER TABLE agent_activity_logs ADD COLUMN work_unit_ref TEXT' },
     { table: 'execution_stream_logs', column: 'work_unit_ref', sql: 'ALTER TABLE execution_stream_logs ADD COLUMN work_unit_ref TEXT' },
     { table: 'task_logs', column: 'work_unit_ref', sql: 'ALTER TABLE task_logs ADD COLUMN work_unit_ref TEXT' },
+    // ─── D4：谁该回（group_chat_members.role）───
+    // 老库的每条成员行都是「看得见、不欠回合」⇒ 回填 'member' 不是编造历史，而是
+    // 引入该列之前平台唯一存在过的语义（当时没有 owner 概念，谁都不兜底）。
+    // 幂等：PRAGMA table_info 已存在则整段跳过，重复打开库不写任何一行。
+    // 团队群的 owner 不进这张表 —— 由 team.manager_id 派生，一个事实一个写者。
+    { table: 'group_chat_members', column: 'role', sql: "ALTER TABLE group_chat_members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'" },
   ];
     const addedColumns: string[] = [];
     for (const m of migrations) {
@@ -6159,6 +6166,8 @@ export class SqliteGroupChatRepo {
     creatorName: string;
     members: Array<{ id: string; type: 'human' | 'agent'; name: string }>;
     channelKey?: string;
+    /** 指定的频道 owner（可选）。缺省 = 无 owner（不猜、不兜底成全员）。 */
+    ownerId?: string;
   }): GroupChat & { members: GroupChatMember[] } {
     const id = generateId('gc');
     const channelKey = data.channelKey ?? `group:custom:${id}`;
@@ -6172,15 +6181,17 @@ export class SqliteGroupChatRepo {
     const insertMember = this.db.prepare(
       'INSERT OR IGNORE INTO group_chat_members (group_chat_id, member_id, member_type, member_name, added_at) VALUES (?,?,?,?,?)'
     );
-    const members: GroupChatMember[] = [];
+    let ownerId: string | null = null;
     for (const m of data.members) {
       insertMember.run(id, m.id, m.type, m.name, ts);
-      members.push({ groupChatId: id, memberId: m.id, memberType: m.type as 'human' | 'agent', memberName: m.name, addedAt: new Date(ts) });
+      if (data.ownerId && m.id === data.ownerId) ownerId = m.id;
     }
+    // owner 必须是成员：ignored / 不存在的 id 不会被写成 owner（否则数据上会留下幽灵 owner）。
+    if (ownerId) this.db.prepare("UPDATE group_chat_members SET role = 'owner' WHERE group_chat_id = ? AND member_id = ? AND member_type = 'agent'").run(id, ownerId);
 
     return {
       id, orgId: data.orgId, name: data.name, channelKey, creatorId: data.creatorId,
-      creatorName: data.creatorName, createdAt: new Date(ts), members,
+      creatorName: data.creatorName, createdAt: new Date(ts), members: this.getMembers(id),
     };
   }
 
@@ -6230,8 +6241,63 @@ export class SqliteGroupChatRepo {
       memberId: r['member_id'] as string,
       memberType: r['member_type'] as 'human' | 'agent',
       memberName: r['member_name'] as string,
+      role: (r['role'] as GroupChatMember['role']) ?? 'member',
       addedAt: toDate(r['added_at'] as string)!,
     }));
+  }
+
+  // ─── D4 · 频道 owner：唯一的写入与读取入口 ────────────────────────────────
+  //
+  // 「谁该回」的数据答案只有两处来源，不允许第三种：
+  //   1. 自建群（group:custom:<id>）→ 本表 role='owner' 的成员；
+  //   2. 团队群（group:<teamId>）  → team.manager_id（不落这张表，一个事实一个写者）。
+  //
+  // setOwner 只写 `role` 这一列，且在一个事务里先降级旧 owner 再升级新 owner ——
+  // 任何时刻这张表里「一个群最多一个 owner」，不会出现两个都该回的中间态。
+
+  /** 该群当前 owner 的 memberId；没有 owner 返回 null（不猜、不兜底成全员）。 */
+  getOwner(groupChatId: string): string | null {
+    const row = this.db
+      .prepare("SELECT member_id FROM group_chat_members WHERE group_chat_id = ? AND role = 'owner' AND member_type = 'agent' LIMIT 1")
+      .get(groupChatId) as { member_id: string } | undefined;
+    return row?.member_id ?? null;
+  }
+
+  getOwnerByChannelKey(channelKey: string): string | null {
+    const gc = this.db.prepare('SELECT id FROM group_chats WHERE channel_key = ?').get(channelKey) as { id: string } | undefined;
+    return gc ? this.getOwner(gc.id) : null;
+  }
+
+  /**
+   * 设定该群的唯一 owner。
+   *
+   * 只写 `group_chat_members.role` 一列。返回 `false` = 目标不是该群的 agent 成员
+   * （调用方必须当成 400，不能静默成功）—— 库不留下指不到人的 owner。
+   *
+   * **校验在写入之前**：先降级旧 owner 再发现目标非法，会让一个群凭空失去负责人，
+   * 而调用方只看到一个 false（本卡的测试当场抓到过这个写法）。
+   */
+  setOwner(groupChatId: string, memberId: string): boolean {
+    return runInTransaction(this.db, () => {
+      const target = this.db
+        .prepare('SELECT member_type FROM group_chat_members WHERE group_chat_id = ? AND member_id = ?')
+        .get(groupChatId, memberId) as { member_type: string } | undefined;
+      if (!target || target.member_type !== 'agent') return false; // 只有 agent 才欠回合
+      this.db
+        .prepare("UPDATE group_chat_members SET role = 'member' WHERE group_chat_id = ? AND role <> 'member'")
+        .run(groupChatId);
+      this.db
+        .prepare("UPDATE group_chat_members SET role = 'owner' WHERE group_chat_id = ? AND member_id = ?")
+        .run(groupChatId, memberId);
+      return true;
+    });
+  }
+
+  /** 清空该群的 owner（回到「没人兜底」）。同样只写 `role` 一列。 */
+  clearOwner(groupChatId: string): void {
+    this.db
+      .prepare("UPDATE group_chat_members SET role = 'member' WHERE group_chat_id = ? AND role <> 'member'")
+      .run(groupChatId);
   }
 
   getAgentMemberIds(channelKey: string): string[] {
