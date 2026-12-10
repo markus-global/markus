@@ -1354,8 +1354,6 @@ export interface RoleUpdateStatus {
 
 export interface AgentConfigInfo {
   llmConfig: { modelMode?: 'default' | 'custom'; primary: string; defaultModel?: string; fallback?: string; maxTokensPerRequest?: number; maxTokensPerDay?: number };
-  computeConfig: { type: string; image?: string; cpu?: number; memoryMb?: number };
-  channels: Array<{ platform: string; channelId: string; role: string }>;
   heartbeatIntervalMs: number;
   orgId: string;
   teamId?: string;
