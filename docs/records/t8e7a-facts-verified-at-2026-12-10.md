@@ -3,9 +3,9 @@
 **卡**：`tsk_8e7a6861d01ebca1b221ab17`（reviewer: Markus 运行时工程师）
 **日期**：2026-12-10
 **锚（内容寻址，N1）**：
-- `commit:1802bee628c633e82e09c79cca329dc6d0a3a9b2`（分支 `task/tsk_8e7a6861d01ebca1b221ab17`，易变）
-- `tree:2cf6fa2e16aff465a1566599e823a82df0bcdf52`
-- `packages:ee9ebcaea0cfaed2d147e2270fd1d0860cd0c2e4` / `docs:790ed75fb7b010eefc2c1a80dfbf9f89765b4d28`
+- **代码锚**：`commit:1802bee628c633e82e09c79cca329dc6d0a3a9b2` / `tree:2cf6fa2e16aff465a1566599e823a82df0bcdf52`
+  —— §5 的全部验证读数在这棵树上跑出；`packages:ee9ebcaea0cfaed2d147e2270fd1d0860cd0c2e4`、`docs:790ed75fb7b010eefc2c1a80dfbf9f89765b4d28`。
+- **载体 tip**：在本文件追加后前进一个 docs-only 提交（内容哈希见任务台账 `task_note`，分支 `task/tsk_8e7a6861d01ebca1b221ab17`，易变）。文档提交不改任何代码，故不重跑读数。
 - 父线：`commit:1939d104`（T9 tip，本卡 rebase 基线）
 
 ---
