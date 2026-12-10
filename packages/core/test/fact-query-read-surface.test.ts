@@ -95,11 +95,13 @@ describe('④ 模型面 fact_query：键集合冻结（白名单六键 + 唯一�
   });
 });
 
-describe('⑤ queryActive 消费点 = 冻结集合（9 点：packages 6 + scripts 3）', () => {
+describe('⑤ queryActive 消费点 = 冻结集合（13 点：packages 10 + scripts 3）', () => {
   /** 写死期望集合，不按「跑出来是多少就期望多少」的方式同义反复。 */
   const EXPECTED: Record<string, number> = {
-    'packages/core/src/agent-manager.ts': 1,
-    'packages/core/src/tools/fact-tools.ts': 1,
+    // 任务块 1 + 目录 T1/T2 两次查询（claim_get 之外新增的两个消费点）
+    'packages/core/src/agent-manager.ts': 3,
+    // fact_query 1 + claim_get 2（按 id 取行 + 同 subject/predicate 的取代链）
+    'packages/core/src/tools/fact-tools.ts': 3,
     'packages/org-manager/src/api-server.ts': 1,
     'packages/org-manager/src/routes/tasks.ts': 1,
     'packages/org-manager/src/task-service.ts': 2,
@@ -162,7 +164,9 @@ describe('⑤ queryActive 消费点 = 冻结集合（9 点：packages 6 + script
     const counts = actual();
     const inPackages = Object.entries(counts).filter(([f]) => f.startsWith('packages/')).reduce((s, [, n]) => s + n, 0);
     const inScripts = Object.entries(counts).filter(([f]) => f.startsWith('scripts/')).reduce((s, [, n]) => s + n, 0);
-    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 6, inScripts: 3, total: 9 });
+    // T10 抬两处：fact-tools.ts 1→3（claim_get 两次查询）、agent-manager.ts 1→3
+    // （任务块 + 目录 T1/T2），其余冻结值未动。
+    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 10, inScripts: 3, total: 13 });
   });
 
   it('port 声明与唯一实现本体不在调用点集合里（AST 语义：声明/实现 ≠ 调用）', () => {

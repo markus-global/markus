@@ -76,7 +76,7 @@ import { createOfficeGenerateTool } from './tools/office-generate.js';
 import { createMemoryTools } from './tools/memory.js';
 import { createMailboxTools, type MailboxToolContext } from './tools/mailbox-tools.js';
 import { createFactTools } from './tools/fact-tools.js';
-import { toFactView, type FactsPromptContext } from './facts/facts-block.js';
+import { CLAIMS_DIR_MAX_ROWS, toClaimsRow, toFactView, type FactsPromptContext } from './facts/facts-block.js';
 import type { FactService } from './facts/fact-service.js';
 // C8-D: action-tool reachability — the whitelist is asserted against the live
 // face at assembly (below), so an "always reachable" tool can never be missing
@@ -3944,11 +3944,21 @@ export class AgentManager {
   private applyFactsCapability(agent: Agent): void {
     const facts = this.factService;
     if (!facts) return;
+    /**
+     * 读可见性（T10 C1-b）：由运行时按回合上下文注入，**模型侧不可见**。
+     * `queryActive` 只在传了 viewer 时过滤 ⇒ 漏传等于「能读全组织 private」；
+     * teamIds 取本 agent 自己的 team，不从 payload 推导。
+     */
+    const viewer = (): { agentId: string; teamIds: string[]; orgId?: string } => ({
+      agentId: agent.id,
+      teamIds: agent.config.teamId ? [agent.config.teamId] : [],
+    });
     for (const tool of createFactTools({
       agentId: agent.id,
       facts,
       // C8 身份链：本回合的 ref 从内存读，**不重新解析、不查库**。
       turnWorkUnitRef: () => agent.turnWorkUnitRef(),
+      viewer,
     })) {
       agent.registerTool(tool);
     }
@@ -3961,13 +3971,67 @@ export class AgentManager {
       // 现在什么状态"只能靠模型自己想起来去 fact_query，注入层等于不存在。
       const taskId = agent.getCurrentTaskId() ?? firstTaskIdIn(agent.getLastUserMessageText());
       if (!taskId) return null;
-      const active = facts.queryActive({ subjectKind: 'task', subjectId: taskId, activeOnly: true, limit: 20 });
+      // T10 C2-d②：任务块读 **prereq**（不是 index）且含 draft —— reviewer 必须看到
+      // 它要判的未核验证据，而 draft 行不印 id 就没人能 verify。`limit:1000` = 端口上限：
+      // 取数完整，截断发生在渲染层（渲染预算决定 prompt 显示多少，不由查询决定）。
+      // `orderBy:'created_at_desc'`：没有它，候选集是「字母序前 N」，优先级选择发生在
+      // 一个已经被字母序截断的集合上（>20 条同 subject 时必触）。
+      const rows = facts.queryActive({
+        subjectKind: 'task',
+        subjectId: taskId,
+        states: ['active', 'draft'],
+        injections: ['prereq'],
+        orderBy: 'created_at_desc',
+        limit: 1000,
+        viewer: viewer(),
+      });
       const ctx: FactsPromptContext = {
         subjectKind: 'task',
         subjectId: taskId,
-        facts: active.map(toFactView),
+        facts: rows.map(toFactView),
+        truncated: rows.length === 1000,
       };
       return ctx;
+    });
+
+    // ─── `[CLAIMS:]`：每回合目录（T10 item 1） ─────────────────────────────
+    // 选序两层：T1 = 本回合 subject 的 index 行在前，T2 = viewer 可见的其余 index 行按 SQL 序
+    // 在后；**跨层不重排**（重排一次 = LIMIT 处丢掉「本来会被选中的行」）。
+    // 窗口故意比块宽（× 4），否则 T1 会把 T2 挤空。
+    agent.getContextEngine().setClaimsProvider(() => {
+      const taskId = agent.getCurrentTaskId() ?? firstTaskIdIn(agent.getLastUserMessageText());
+      const window = CLAIMS_DIR_MAX_ROWS * 4;
+      const first = taskId
+        ? facts.queryActive({
+            subjectKind: 'task',
+            subjectId: taskId,
+            states: ['active'],
+            injections: ['index'],
+            orderBy: 'created_at_asc',
+            limit: window,
+            viewer: viewer(),
+          })
+        : [];
+      const rest = facts.queryActive({
+        states: ['active'],
+        injections: ['index'],
+        orderBy: 'created_at_asc',
+        limit: window,
+        excludeSubject: taskId ? { kind: 'task', id: taskId } : undefined,
+        viewer: viewer(),
+      });
+      const seen = new Set<string>();
+      const merged = [...first, ...rest].filter(r => {
+        if (seen.has(r.id)) return false;
+        seen.add(r.id);
+        return true;
+      });
+      const rows = merged.slice(0, CLAIMS_DIR_MAX_ROWS);
+      return {
+        rows: rows.map(toClaimsRow),
+        truncated: merged.length > rows.length,
+        now: Date.now(),
+      };
     });
   }
 

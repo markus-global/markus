@@ -46,7 +46,7 @@ import {
   SYSTEM_WORKFLOW_DESC_CHARS_CONVERSE,
   SYSTEM_DYNAMIC_CONTEXT_CHARS_CONVERSE,
 } from '@markus/shared';
-import type { IMemoryStore, MemoryEntry } from './memory/types.js';
+import type { IMemoryStore } from './memory/types.js';
 import type { SemanticMemorySearch } from './memory/semantic-search.js';
 import { getDefaultTokenCounter, type TokenCounter } from './token-counter.js';
 import { summarizeComposition, formatComposition } from './context-composition.js';
@@ -57,7 +57,7 @@ import { omittedNotice, isPlausibleReported, truncateWithNotice } from './contex
 import type { EnvironmentProfile } from './environment-profile.js';
 import { scenarioToPack, packToPromptProfile, type PromptProfile } from './capability-packs.js';
 import { deriveAssignment, renderAssignmentPrompt, type AssignmentCallbackRow } from './derive-assignment.js';
-import { renderFactsContext, type FactsPromptContext } from './facts/facts-block.js';
+import { renderClaimsContext, renderFactsContext, type ClaimsPromptContext, type FactsPromptContext } from './facts/facts-block.js';
 import {
   compactionGuidance,
   compactionActionLine,
@@ -464,6 +464,21 @@ export class ContextEngine {
 
   setFactsProvider(provider: (() => FactsPromptContext | null) | undefined): void {
     this.factsProvider = provider;
+  }
+
+  /**
+   * T10 `[CLAIMS:]` — the per-turn index directory.
+   *
+   * A separate provider from `factsProvider` because the two have different shapes and
+   * different windows: `[FACTS:]` is one subject at a terminal hook, the directory is the
+   * viewer's visible claims every turn. Injecting rather than deriving here keeps
+   * `ContextEngine` free of any database dependency (the subject/viewer is agent knowledge).
+   * `null` ⇒ no block, same discipline as the facts provider.
+   */
+  private claimsProvider?: () => ClaimsPromptContext | null;
+
+  setClaimsProvider(provider: (() => ClaimsPromptContext | null) | undefined): void {
+    this.claimsProvider = provider;
   }
 
   setSemanticSearch(ss: SemanticMemorySearch): void {
@@ -1167,7 +1182,7 @@ export class ContextEngine {
           if (h.observationPercent >= MEMORY_HEALTH_WARN_PERCENT) {
             volatile.push(
               `> 🗒️ **观察缓冲 ${h.observationPercent}%**（${h.observationChars}/${h.observationCap} 字符 · ${h.observations} 条观察${h.archiveChars > 0 ? ` · 已归档 ${h.archiveChars} 字符` : ''}）。`
-              + '观察缓冲**不注入** prompt（仅 `memory_search` 按需检索）；超上限时最旧的观察会被无损归档，仍可检索。'
+              + '观察缓冲不进常规回合 prompt；heartbeat 回合另注入至多一条 `## Last Heartbeat`；其余观察只能 `memory_search` 按需检索。超上限时最旧的观察会被无损归档，仍可检索。'
               + '平台会在下一轮 dream 周期自动合并重复项；也可现在就主动处理：`memory_organize`（把重复观察合并进 curated 段落）或 `memory_update`（`mode:"delete"` 删除过时项）。',
             );
           }
@@ -1400,24 +1415,17 @@ export class ContextEngine {
       }
     }
 
-    const alreadyShownIds = new Set<string>();
     // Deterministic situational block (recent activity + working-memory keys).
     // 审计 P-03：情境块有**唯一目的地**——本轮 prompt（不落盘、不进可缓存前缀）。
-    // 它与下面的相关记忆检索**互补**而非互斥：两者都注入。
+    //
+    // T10 item 4：`## Relevant Memories` 已整块删除。它每回合把**最近 N 条观察全文**
+    // （`getEntries('fact')` = `slice(-limit)`，按插入序取尾，根本不是相关度）塞进 prompt，
+    // 与 `## Cognitive Context` / `## Notebook` / 策划知识段构成同一份状态的多重渲染。
+    // 目录（`[CLAIMS:]`）+ 两个视图（Cognitive Context / Notebook）取代它；观察只能
+    // `memory_search` 按需检索。删掉它之后，观察缓冲 banner 的「不注入」才成立。
     if (opts.cognitiveContext) {
       dynamic.push('\n## Cognitive Context');
       dynamic.push(opts.cognitiveContext);
-    }
-    if (!isDream) {
-      const relevantMemories = await this.retrieveRelevantMemories(opts.memory, opts.currentQuery, opts.agentId, alreadyShownIds);
-      if (relevantMemories.length > 0) {
-        // 审计 P-03：检索结果只注入本轮，不写共享 NOTEBOOK。
-        volatile.push('\n## Relevant Memories');
-        for (const mem of relevantMemories) {
-          const ts = mem.timestamp ? new Date(mem.timestamp).toLocaleDateString() : '';
-          volatile.push(`- [${ts}] ${mem.content}`);
-        }
-      }
     }
 
     // NOTE: Colleague real-time status lives at the VERY END of the dynamic
@@ -1656,6 +1664,12 @@ export class ContextEngine {
     if (this.factsProvider) {
       const factsCtx = this.factsProvider();
       if (factsCtx) volatile.push(`\n${renderFactsContext(factsCtx)}`);
+    }
+    // `[CLAIMS:]` — the per-turn directory. Right after the subject block: both are live
+    // conclusion state, both belong in the volatile tail (never the cached prefix).
+    if (this.claimsProvider) {
+      const claimsCtx = this.claimsProvider();
+      if (claimsCtx) volatile.push(`\n${renderClaimsContext(claimsCtx)}`);
     }
 
     const volatileText = volatile.join('\n').trim();
@@ -3382,90 +3396,9 @@ export class ContextEngine {
     return lines.join('\n');
   }
 
-  /**
-   * Match insight entries against the current task description
-   * using keyword overlap. Returns entries whose content shares significant
-   * words with the task, ranked by overlap score.
-   */
-  private matchInsightsForTask(
-    memory: IMemoryStore,
-    taskDescription: string,
-    excludeIds: Set<string>,
-  ): MemoryEntry[] {
-    const insights = memory.getEntriesByTag('insight');
-    // Also include legacy lesson/best-practice tags for backward compat
-    const legacyLessons = memory.getEntriesByTag('lesson');
-    const legacyBP = memory.getEntriesByTag('best-practice');
-    const allIds = new Set<string>();
-    const candidates = [...insights, ...legacyLessons, ...legacyBP]
-      .filter(e => {
-        if (allIds.has(e.id) || excludeIds.has(e.id)) return false;
-        allIds.add(e.id);
-        return true;
-      });
-    if (candidates.length === 0) return [];
-
-    const stopWords = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been',
-      'to', 'of', 'in', 'for', 'on', 'with', 'at', 'by', 'from', 'and', 'or', 'not',
-      'this', 'that', 'it', 'as', 'if', 'but', 'do', 'does', 'did', 'has', 'have', 'had',
-      'will', 'would', 'could', 'should', 'can', 'may', 'must', 'use', 'task', 'using']);
-    const tokenize = (text: string) => {
-      const words = text.toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').split(/\s+/).filter(w => w.length > 2);
-      return new Set(words.filter(w => !stopWords.has(w)));
-    };
-
-    const taskTokens = tokenize(taskDescription);
-    if (taskTokens.size === 0) return [];
-
-    const scored = candidates.map(entry => {
-      const entryTokens = tokenize(entry.content);
-      let overlap = 0;
-      for (const t of entryTokens) {
-        if (taskTokens.has(t)) overlap++;
-      }
-      return { entry, score: overlap };
-    }).filter(s => s.score >= 2);
-
-    scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, 5).map(s => s.entry);
-  }
-
-  private async retrieveRelevantMemories(
-    memory: IMemoryStore,
-    query?: string,
-    agentId?: string,
-    excludeIds?: Set<string>,
-  ): Promise<MemoryEntry[]> {
-    const exclude = excludeIds ?? new Set<string>();
-    const facts = memory.getEntries('fact', this.config.memorySearchTopK)
-      .filter(f => !exclude.has(f.id));
-
-    if (query && this.semanticSearch?.isEnabled()) {
-      try {
-        const semResults = await this.semanticSearch.search(query, {
-          agentId,
-          topK: this.config.memorySearchTopK,
-        });
-        const semEntries = semResults.map(r => r.entry).filter(e => !exclude.has(e.id));
-        const semIds = new Set(semEntries.map(e => e.id));
-        const combined = [...facts.filter(f => !semIds.has(f.id)), ...semEntries];
-        return combined.slice(0, this.config.memorySearchTopK * 2);
-      } catch {
-        // fall through to substring search
-      }
-    }
-
-    if (query) {
-      try {
-        const searchResults = memory.search(query).filter(e => !exclude.has(e.id));
-        const searchIds = new Set(searchResults.map(m => m.id));
-        const combined = [...facts.filter(f => !searchIds.has(f.id)), ...searchResults];
-        return combined.slice(0, this.config.memorySearchTopK * 2);
-      } catch {
-        // fall through to facts-only
-      }
-    }
-
-    return facts;
-  }
+  // ─── T10 item 4：两个死读口已删除 ───────────────────────────────────────────
+  // `matchInsightsForTask`（关键词打分）全仓零调用点；`retrieveRelevantMemories` 只被
+  // `## Relevant Memories` 那一块调用，而那一块已随本卡删除。保留它们的代价是下一个读者
+  // 以为「观察/洞见仍然每回合进 prompt」，从而在别处重复实现一遍注入（R1）。
+  // 观察与结论现在各有唯一入口：`memory_search`（按需）与 `[CLAIMS:]` / `[FACTS:]`。
 }
