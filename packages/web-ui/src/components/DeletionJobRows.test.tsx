@@ -2,9 +2,10 @@
  * Rendering guards for the deletion-job rows.
  *
  * The assertions go through `data-deletion-*` attributes on purpose: they pin the
- * *user-visible state machine* (queued / running / recovering / failed + retry entry),
- * not internal implementation details. The retry button must never show for a job the
- * backend is going to re-run by itself (recovering) — clicking it would 409.
+ * *user-visible state machine* (queued / running / failed + retry entry), not internal
+ * implementation details. There is no `recovering` phase: without a backend lease a
+ * running job is genuinely running, and a crashed process's rows are reset to pending
+ * on boot (rendered as queued).
  */
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -29,8 +30,6 @@ function job(partial: Partial<DeletionJob> & { id: string }): DeletionJob {
     paths: [],
     labels: ['Data Team'],
     error: null,
-    attempts: 0,
-    leaseUntil: null,
     createdAt: '2026-12-08T10:00:00.000Z',
     updatedAt: '2026-12-08T10:00:00.000Z',
     startedAt: null,
@@ -40,8 +39,6 @@ function job(partial: Partial<DeletionJob> & { id: string }): DeletionJob {
   };
 }
 
-const NOW = Date.parse('2026-12-08T10:00:00.000Z');
-
 describe('DeletionJobRows', () => {
   it('renders nothing when there are no jobs', () => {
     const { container } = render(<DeletionJobRows jobs={[]} onRetry={() => {}} onDismiss={() => {}} />);
@@ -49,7 +46,7 @@ describe('DeletionJobRows', () => {
   });
 
   it('renders a pending job as "cleaning" and shows its label snapshot', () => {
-    render(<DeletionJobRows jobs={[job({ id: 'job_1' })]} onRetry={() => {}} onDismiss={() => {}} nowMs={NOW} />);
+    render(<DeletionJobRows jobs={[job({ id: 'job_1' })]} onRetry={() => {}} onDismiss={() => {}} />);
     const row = screen.getByTestId('deletion-jobs').querySelector('[data-deletion-job="job_1"]');
     expect(row).toBeTruthy();
     expect(row!.getAttribute('data-deletion-phase')).toBe('queued');
@@ -58,32 +55,16 @@ describe('DeletionJobRows', () => {
     expect(row!.querySelector('[data-deletion-retry]')).toBeNull();
   });
 
-  it('marks a running job with a live lease as running (still no retry)', () => {
+  it('marks a running job as running (still no retry)', () => {
     render(
       <DeletionJobRows
-        jobs={[job({ id: 'job_1', status: 'running', leaseUntil: '2999-01-01T00:00:00.000Z' })]}
+        jobs={[job({ id: 'job_1', status: 'running' })]}
         onRetry={() => {}}
         onDismiss={() => {}}
-        nowMs={NOW}
       />,
     );
     const row = document.querySelector('[data-deletion-job="job_1"]')!;
     expect(row.getAttribute('data-deletion-phase')).toBe('running');
-    expect(row.querySelector('[data-deletion-retry]')).toBeNull();
-  });
-
-  it('renders a crashed job (expired lease) as recovering and deliberately offers no retry', () => {
-    render(
-      <DeletionJobRows
-        jobs={[job({ id: 'job_1', status: 'running', leaseUntil: '2026-12-08T09:00:00.000Z' })]}
-        onRetry={() => {}}
-        onDismiss={() => {}}
-        nowMs={NOW}
-      />,
-    );
-    const row = document.querySelector('[data-deletion-job="job_1"]')!;
-    expect(row.getAttribute('data-deletion-phase')).toBe('recovering');
-    expect(row.textContent).toContain('deletionJobs.recovering');
     expect(row.querySelector('[data-deletion-retry]')).toBeNull();
   });
 
@@ -92,10 +73,9 @@ describe('DeletionJobRows', () => {
     const onDismiss = vi.fn();
     render(
       <DeletionJobRows
-        jobs={[job({ id: 'job_1', status: 'failed', error: 'EBUSY: resource busy', attempts: 3 })]}
+        jobs={[job({ id: 'job_1', status: 'failed', error: 'EBUSY: resource busy' })]}
         onRetry={onRetry}
         onDismiss={onDismiss}
-        nowMs={NOW}
       />,
     );
     const row = document.querySelector('[data-deletion-job="job_1"]')!;
@@ -115,7 +95,6 @@ describe('DeletionJobRows', () => {
         jobs={[job({ id: 'job_1', labels: ['Data Team', 'agent-a', 'agent-b'] })]}
         onRetry={() => {}}
         onDismiss={() => {}}
-        nowMs={NOW}
       />,
     );
     const row = document.querySelector('[data-deletion-job="job_1"]')!;
@@ -131,7 +110,6 @@ describe('DeletionJobRows', () => {
         ]}
         onRetry={() => {}}
         onDismiss={() => {}}
-        nowMs={NOW}
       />,
     );
     expect(document.querySelector('[data-deletion-job="job_t"]')!.getAttribute('data-deletion-kind')).toBe('team');

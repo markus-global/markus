@@ -14,26 +14,22 @@ export interface DeletionJobRowsProps {
   onRetry: (id: string) => void;
   onDismiss: (id: string) => void;
   className?: string;
-  /** Injectable clock for deterministic tests. */
-  nowMs?: number;
 }
 
 const PHASE_TEXT: Record<string, { key: string; className: string }> = {
   queued: { key: 'deletionJobs.cleaning', className: 'text-fg-tertiary' },
   running: { key: 'deletionJobs.cleaning', className: 'text-fg-tertiary' },
-  recovering: { key: 'deletionJobs.recovering', className: 'text-amber-500' },
   failed: { key: 'deletionJobs.partialFailed', className: 'text-red-500' },
 };
 
-export function DeletionJobRows({ jobs, onRetry, onDismiss, className, nowMs }: DeletionJobRowsProps) {
+export function DeletionJobRows({ jobs, onRetry, onDismiss, className }: DeletionJobRowsProps) {
   const { t } = useTranslation(['common']);
   if (jobs.length === 0) return null;
-  const now = nowMs ?? Date.now();
 
   return (
     <div data-testid="deletion-jobs" className={className ?? 'space-y-1'}>
       {jobs.map(job => {
-        const phase = rowPhase(job, now);
+        const phase = rowPhase(job);
         const meta = PHASE_TEXT[phase];
         const extra = extraLabelCount(job);
         const isFailed = phase === 'failed';

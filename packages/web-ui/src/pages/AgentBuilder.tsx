@@ -229,15 +229,26 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
     if (!installedMap.has(key)) return;
     setActionInProgress({ key, action: 'uninstall' });
     try {
-      // The response carries no jobId (see api.ts) — only that the uninstall was accepted.
-      await api.builder.artifacts.uninstall(art.type, art.name);
       const jobKind = art.type === 'team' ? 'team' : art.type === 'agent' ? 'agent' : 'skill';
-      // This endpoint reports NO jobId (routes/skills.ts answers
-      // `200 {uninstalled,type,name,removedAgents,removedTeamId}`) yet the skill branch does
-      // enqueue a background directory delete. So never assume the field: ask the job endpoint
-      // what is actually unfinished and bind the row from the write-once labels snapshot.
-      const unfinished = await deletionJobStore.refreshFromServer();
-      const job = matchJobForLabel(unfinished, art.name);
+      // The endpoint now reports the real jobId (202). Bind the tracked row straight
+      // from it — the store is still the single writer, we only hand it identity.
+      const res = await api.builder.artifacts.uninstall(art.type, art.name);
+      let job = res.jobId
+        ? deletionJobStore.trackResponse({
+            jobId: res.jobId,
+            kind: jobKind,
+            labels: [art.name],
+            teamId: res.removedTeamId ?? null,
+            agentIds: res.removedAgents,
+          })
+        : null;
+      if (!job) {
+        // Degradation path only (jobId === null = no job service, work done inline).
+        // Ask the job list what is actually unfinished and bind by the write-once
+        // label snapshot, kind-scoped so a same-named skill/team cannot be mistaken.
+        const unfinished = await deletionJobStore.refreshFromServer();
+        job = matchJobForLabel(unfinished, art.name, jobKind) ?? null;
+      }
       if (jobKind === 'skill') {
         // A skill's directory is still on disk until its job finishes and the skills list is
         // derived from a disk scan ⇒ removing the entry here would make it reappear. Keep it

@@ -63,7 +63,6 @@
   "deleting": "Eliminación...",
   "deletionJobs": {
     "cleaning": "Limpiando…",
-    "recovering": "Reanudando limpieza…",
     "partialFailed": "Limpieza incompleta",
     "retry": "Reintentar",
     "dismiss": "Descartar",

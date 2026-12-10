@@ -1,12 +1,14 @@
 /**
  * Async deletion jobs — shared wire types and pure helpers.
  *
- * Backend contract (packages/org-manager/src/api-server.ts, PR #534):
- *   DELETE /api/teams/:id                       → 202 { deleted, purgedFiles, jobId: string|null, status: 'pending' }
- *   DELETE /api/agents/:id?purgeFiles=true      → 202 { deleted, purgedFiles: true, jobId, status: 'pending' }
+ * Backend contract — verified against the producer source (routes/skills.ts and
+ * api-server.ts on the wrap-up branch `task/tsk_4c138b4cc68d0cae31674c22`), not
+ * against the client declaration:
+ *   DELETE /api/teams/:id                       → 202 { deleted, purgedFiles?, jobId: string|null, status?: 'pending' }
+ *   DELETE /api/agents/:id?purgeFiles=true      → 202 { deleted, purgedFiles: true, jobId: string|null, status?: 'pending' }
  *   DELETE /api/agents/:id                      → 200 { deleted, purgedFiles: false }  (memory/DB only, no file work)
- *   DELETE /builder/artifacts/:type/:name/uninstall → 202 { uninstalled, type, name, jobId|null, status: 'pending', removedAgents?, removedTeamId? }
- *   DELETE /api/skills/installed/:name          → 202 { deleted, kind: 'skill', name, jobId|null, status: 'pending', removedFromAgents[] }
+ *   POST /builder/artifacts/:type/:name/uninstall → 202 { uninstalled, type, name, jobId: string|null, removedAgents[], removedTeamId? }
+ *   DELETE /api/skills/installed/:name          → 202 { deleted, name, jobId: string|null, removedFromAgents[] }
  *   GET    /api/deletion-jobs/:id               → 200 { job } | 404
  *   GET    /api/deletion-jobs?status=a,b&limit  → 200 { jobs }  (DESC by created_at, org-scoped server-side)
  *   POST   /api/deletion-jobs/:id/retry         → 202 { job, status: 'pending' } | 409 DELETION_JOB_NOT_FAILED
@@ -14,13 +16,15 @@
  * Contract rules this module encodes (do not duplicate them in components):
  *  - 202 is the only signal that starts a tracked row. `jobId === null` means the
  *    work finished synchronously inside the request — nothing to poll, no row.
+ *    `status` accompanies a non-null jobId only; a null job never says "pending".
  *  - team / agent rows may be removed from the list as soon as 202 arrives (the DB
  *    row is gone in the same transaction; other operations 404). A `skill` row may
  *    NOT: `GET /api/skills` re-scans well-known dirs on disk, so until the job is
  *    done the directory still exists and would resurrect the entry.
- *  - `running` with an expired lease = the process died; the backend reclaims and
- *    re-runs it. That is surfaced as "recovering" and must NOT offer a retry —
- *    `failed` (attempts >= 3) is the only state with a retry exit.
+ *  - There is no lease, no heartbeat, no attempt counter and therefore no
+ *    "recovering" state: the backend keeps exactly one drainer, so a `running` row
+ *    is only ever a job that is actually being worked on. A dead process's rows are
+ *    reclaimed to `pending` on boot and simply show up as `queued` again.
  */
 
 export type DeletionJobKind = 'team' | 'agent' | 'skill';
@@ -39,8 +43,6 @@ export interface DeletionJob {
   /** Write-once snapshot of human-readable names taken at enqueue time. May be empty. */
   labels: string[];
   error?: string | null;
-  attempts: number;
-  leaseUntil?: string | null;
   createdAt: string;
   updatedAt: string;
   startedAt?: string | null;
@@ -82,23 +84,17 @@ export function isTerminal(status: DeletionJobStatus): boolean {
   return status === 'done' || status === 'failed';
 }
 
-/** True when the backend runner is going to reclaim this job (dead process, live lease expired). */
-export function isLeaseExpired(job: Pick<DeletionJob, 'status' | 'leaseUntil'>, nowMs: number): boolean {
-  if (job.status !== 'running' || !job.leaseUntil) return false;
-  const until = Date.parse(job.leaseUntil);
-  return Number.isFinite(until) && until < nowMs;
-}
-
 /**
- * The four states the UI can render. `recovering` exists so the UI never offers a
- * retry for a job the backend is about to re-run by itself.
+ * The three states the UI can render. There is no `recovering`: without a lease the
+ * backend cannot have a "crashed but not yet reclaimed" state — a running row is
+ * genuinely running, and a dead process's rows are reset to `pending` on boot.
  */
-export type DeletionRowPhase = 'queued' | 'running' | 'recovering' | 'failed';
+export type DeletionRowPhase = 'queued' | 'running' | 'failed';
 
-export function rowPhase(job: Pick<DeletionJob, 'status' | 'leaseUntil'>, nowMs: number): DeletionRowPhase {
+export function rowPhase(job: Pick<DeletionJob, 'status'>): DeletionRowPhase {
   if (job.status === 'failed') return 'failed';
   if (job.status === 'pending') return 'queued';
-  if (job.status === 'running') return isLeaseExpired(job, nowMs) ? 'recovering' : 'running';
+  if (job.status === 'running') return 'running';
   // `done` rows are dropped before render; treating them as queued keeps the
   // union total without inventing a fifth visual state.
   return 'queued';
@@ -128,21 +124,24 @@ export function mayRemoveOptimistically(kind: DeletionJobKind): boolean {
 }
 
 /**
- * Find the server-side job that refers to a given artifact / skill name.
+ * Find the server-side job that refers to a given artifact / skill name AND kind.
  *
- * Needed because `POST /api/builder/artifacts/:type/:name/uninstall` does NOT return
- * a jobId (routes/skills.ts answers `200 {uninstalled,type,name,removedAgents,removedTeamId}`
- * and drops the `requestPathDeletion()` return value) even though it does enqueue a
- * background directory delete for skills. So the only way to bind a tracked row is to
- * ask the job list and match on the write-once `labels` snapshot (falling back to the
- * paths, which carry the artifact directory name).
+ * Only needed on the degradation path (a backend that reports `jobId: null`): the
+ * normal 202 now carries the jobId, so callers bind directly. When they do fall back
+ * to the list, matching must be kind-scoped: a skill and a team can share a name, and
+ * a bare label match would bind the wrong row (e.g. a skill row onto a team uninstall).
  */
-export function matchJobForLabel(jobs: DeletionJob[], name: string): DeletionJob | undefined {
+export function matchJobForLabel(
+  jobs: DeletionJob[],
+  name: string,
+  expectedKind: DeletionJobKind,
+): DeletionJob | undefined {
   if (!name) return undefined;
   const suffix = `/${name}`;
   return jobs.find(job =>
-    job.labels.some(l => l === name) ||
-    job.paths.some(p => p === name || p.endsWith(suffix)),
+    job.kind === expectedKind &&
+    (job.labels.some(l => l === name) ||
+      job.paths.some(p => p === name || p.endsWith(suffix))),
   );
 }
 
@@ -171,8 +170,6 @@ export function optimisticJobRow(params: {
     paths: params.paths ?? [],
     labels: params.labels,
     error: null,
-    attempts: 0,
-    leaseUntil: null,
     createdAt: now,
     updatedAt: now,
     startedAt: null,
