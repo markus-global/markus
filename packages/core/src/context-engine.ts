@@ -1150,9 +1150,9 @@ export class ContextEngine {
           // was a permanent false alarm: a healthy large buffer read >100%).
           if (h.observationPercent >= MEMORY_HEALTH_WARN_PERCENT) {
             volatile.push(
-              `> 🗒️ **观察缓冲 ${h.observationPercent}%**（${h.observationChars}/${h.observationCap} 字符 · ${h.observations} 条观察${h.archiveChars > 0 ? ` · 已归档 ${h.archiveChars} 字符` : ''}）。`
-              + '观察缓冲**不注入** prompt（仅 `memory_search` 按需检索）；超上限时最旧的观察会被无损归档，仍可检索。'
-              + '平台会在下一轮 dream 周期自动合并重复项；也可现在就主动处理：`memory_organize`（把重复观察合并进 curated 段落）或 `memory_update`（`mode:"delete"` 删除过时项）。',
+              `> 🗒️ **观察缓冲 ${h.observationPercent}%**（${h.observationChars}/${h.observationCap} 字符 · ${h.observations} 条观察）。`
+              + '观察缓冲**不注入** prompt（仅 `memory_search` 按需检索）；越界时新的观察会被**拒绝写入**——平台既不驱逐也不归档，空间要自己腾。'
+              + '下一轮 dream 周期会检查并整理重复项；也可现在就主动处理：`memory_organize`（把重复观察合并进 curated 段落）或 `memory_update`（`mode:"delete"` 删除过时项）。',
             );
           }
         } catch { /* health signal is best-effort */ }

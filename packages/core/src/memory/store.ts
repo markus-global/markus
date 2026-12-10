@@ -691,8 +691,9 @@ export class MemoryStore implements IMemoryStore {
     try {
       if (existsSync(this.longTermFile)) content = readFileSync(this.longTermFile, 'utf-8');
     } catch { /* unreadable — treat as empty */ }
-    // H24 — "archived chars" is the TOTAL lossless overflow across EVERY archive (curated sections,
-    // observations, fragments), which is exactly what the banner's "已归档 N 字符" claims.
+    // H24/§24 — "archived chars" is the total size of the archives that still EXIST: curated
+    // section overflow, prompt scaffolding and session fragments. Observations have NO archive
+    // (the buffer REFUSES at its ceiling), so they are deliberately absent from this sum.
     let archiveChars = 0;
     for (const f of [this.longTermArchiveFile, this.longTermArchiveScaffoldingFile, this.fragmentArchiveFile]) {
       try {
@@ -1120,11 +1121,10 @@ export class MemoryStore implements IMemoryStore {
       }
     } catch { /* archive missing/unreadable — non-fatal */ }
 
-    // H24 — observation archive (JSON records): memory_search must still find trimmed observations.
-    // The observation ARCHIVE is retired: since §24 the platform never moves an observation out
-    // of the buffer (it refuses at the hard ceiling instead), and nothing in this repo writes
-    // `observations-archive.json` any more. Reading it was a promise to the model that a file
-    // nobody produces still holds its data.
+    // §24 — the observation ARCHIVE is retired, so there is nothing to search here. The platform
+    // never moves an observation out of the buffer (it REFUSES at the hard ceiling instead) and
+    // nothing in this repo writes `observations-archive.json`; reading it was a promise to the
+    // model that a file nobody produces still holds its data.
 
     scored.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
     return scored.map((s) => s.entry);

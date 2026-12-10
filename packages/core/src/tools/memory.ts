@@ -524,7 +524,7 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
             ? 'This turn injects close to the knowledge injection ceiling — sections beyond it never reach the prompt (they are named in the index line). Run memory_organize to merge observations into a section, or memory_curate with op="forget"/"replace" for a batch tidy across knowledge + notebook in ONE call (no need for one call per section).'
             : undefined,
           observationHint: health.observationPercent >= MEMORY_HEALTH_WARN_PERCENT
-            ? 'The observation buffer is near its own limit (it is NOT injected into the prompt). It is trimmed losslessly, oldest-first, when it overflows — memory_organize merges recurring patterns into curated sections before that happens.'
+            ? 'The observation buffer is near its own limit (it is NOT injected into the prompt). When it overflows, NEW writes are REFUSED — the platform neither trims nor archives it. Make room yourself with memory_organize (merge recurring observations into a curated section) or memory_update(mode:"delete").'
             : undefined,
         });
       },

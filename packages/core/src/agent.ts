@@ -11455,7 +11455,7 @@ export class Agent {
       '**How to act (each one is a tool call, by entry id):**',
       '- `memory_search` / `memory_list` / `memory_stats` — look before you cut: what is actually in the buffer, what the curated sections already say, and how close the injected payload is to its ceiling.',
       '- `memory_delete` — remove observations you are confident are redundant or outdated: `{ ids: ["...", "..."] }`.',
-      '- `memory_organize` — merge a cluster of observations into one curated section in a single call: `{ ids: [...], target_section: "procedures" }` (or `{ query, target_section }`). The merged text lands in the section and the source observations are archived out of the buffer.',
+      '- `memory_organize` — merge a cluster of observations into one curated section in a single call: `{ ids: [...], target_section: "procedures" }` (or `{ query, target_section }`). The merged text lands in the section and the source observations are removed from the observation buffer.',
       '- `memory_update` / `memory_update_longterm` — write or reword the synthesized insight into a curated section yourself; `memory_update` with `mode: "forget"` drops a section that is no longer true.',
       '',
       '**Rules:**',

@@ -64,7 +64,7 @@ describe('MemoryStore.getMemoryHealth', () => {
     }
   });
 
-  it('观察缓冲区超限时，最旧观察被无损归档且仍可检索', () => {
+  it('观察缓冲区超限时，条目全部留在原地（不归档、不驱逐）且仍可检索', () => {
     const dir = tmp();
     try {
       const store = new MemoryStore(dir);
