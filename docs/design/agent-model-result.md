@@ -24,7 +24,8 @@
 | **L1** | `tsc -b` 0 / `web-ui` typecheck 0 / eslint **0 error**（1009 warning 全 pre-existing）/ architecture-guard 0 / security-guard 0 / 全量 vitest **657 passed / 1 failed / 11 skipped**。唯一红已在本树证伪为 pre-existing（§4.2）。 |
 | **L2 基线对账** | 原列 `Σ total_tokens = 0`（结构性无写者）；派生 `Σ = 1,205,375,203` tokens / `6,405` tools。**「全 0」不是「没有账本」**（§5）。 |
 | **L2 e2e** | 全场景 29 断言 / **28 passed / 1 failed**，唯一红为 s6 的 `reading-sources-agree`；s6 单跑 **12/12 全绿连跑多次** ⇒ 量具抖动，非确定性缺陷（§6）。 |
-| **L3（Owner Gate-2）** | **未执行**。按卡面第 4 条，Owner 真机四项验收是**提 PR 的前置条件**，故本卡停在「整合树 + 全部门读数 + 报告 + PR 文案就绪」，**不自行 push、不提 PR**。 |
+| **push** | **已执行**（卡面第 7 条要求）：`f1da7bf8` → `refs/heads/refactor/agent-model-v1`，FF、无 force；`git ls-remote` 当次回读 = `f1da7bf8b357944…`（§8.1）。六线合并与三条语义缝修复现已有远端副本。 |
+| **L3（Owner Gate-2）** | **未执行**。按卡面第 4 条，Owner 真机四项验收是**提 PR 的前置条件**；PR 与合并仍待 Owner 拍板。 |
 
 ---
 
@@ -190,6 +191,8 @@ MARKUS_HOME=/tmp/markus-e2e-<sha>-<pid>/.markus HOME=/tmp/markus-e2e-<sha>-<pid>
 
 **读数（合并树 `e1ac037f`）**：`scenarios 6 / checks 29 / passed 28 / failed 1`。
 
+三棵树对照（第 3 轮复审要求，§6.1）：base `f6b920f0` = **20/20 全绿且无 s6**；pre-merge 线 `29f5ea45` = **27/28（同一条红）**；合并树 `f1da7bf8` = **28/29（同一条红）**。
+
 | 场景 | 结果 |
 |---|---|
 | s1 无 @ 群消息 | ✅ |
@@ -199,12 +202,38 @@ MARKUS_HOME=/tmp/markus-e2e-<sha>-<pid>/.markus HOME=/tmp/markus-e2e-<sha>-<pid>
 | s5 目录注入 + `claim_get` | ✅ |
 | s6 长会话消枝 | ⚠ 12 项中 1 项红：`reading-sources-agree` |
 
-### 6.1 唯一红 `reading-sources-agree` 的归因（不是确定性缺陷）
+### 6.1 唯一红 `reading-sources-agree` 的归因：**pre-existing（pre-merge 线同红）**
 
-- **现象**：全场景跑时 `db={early:3543, late:596}`（`slopeDropped=true`）、`stub={early:-932, late:598}`（`slopeDropped` 因 early<0 判 false）⇒ 两路判决不一致。
-- **单跑复验**：`--scenarios s6` 连跑多次，**12/12 全绿**，读数稳定（`db early=5861/late=611`、`stub early≈1604/late=602`，两路 `slopeDropped` 均 true）。
-- **归因**：s6 的 stub 序列按「把捕获的请求体映射回第几轮」构造；全场景连跑时前面场景的请求也在同一批记录里，轮次归属会偏（T3 设计稿 §2.2 记录过同一类偏差：「回合是异步的——启动期请求一多，索引就整体偏移」）。这是**量具在长串场景下的取样抖动**，不是代码缺陷。
-- **诚实边界**：我没有把这条洗成绿。全场景读数是 **28/29**；s6 单独读数是 **12/12**。两者并列，由评审判断。
+第 3 轮复审指出：只证「单跑绿」只能说明**不确定**，分不清「量具本来就抖」与「六线合并引入跨场景污染」。下面按「同一份 harness、只换被测代码」给出可复现读数。
+
+**打回里给的字面做法实测不可行，必须先说清**：要求「在载体 `f6b920f0` 跑全场景看 s6 是否同红」，但载体**根本没有 s6 场景**——`git show f6b920f0:scripts/e2e-agent-model.mjs | grep -c "id: 's6'"` = **0**、`grep -c reading-sources-agree` = **0**（s6「长会话消枝」由 T3 线 `9ce46f16` 带来）。base 跑全场景只能得 s1–s5。
+
+**等价判据（三棵树，各自独立 worktree，`CI=true pnpm install --offline --frozen-lockfile` + `npx tsc -b`，不软链主树依赖）**：
+
+| 树 | 身份 | 全场景读数 | s6 `reading-sources-agree` |
+|---|---|---|---|
+| `f6b920f0` | 载体 base | **20/20 全绿**（5 场景，**无 s6**） | 场景不存在 ⇒ 不可能是 base 回归 |
+| `29f5ea45` | T3/T10/T13 线自身 tip（**在我的合并之前**） | **27/28** | **红** · `db={early:3543, late:596}` / `stub={early:-918, late:598}` |
+| `f1da7bf8` | 本次合并树 | **28/29** | **红** · `db={early:323, late:148}` / `stub={early:-1122, late:598}`（复跑一次 `db={early:3491, late:596}` / `stub={early:-1122, late:740}`） |
+
+**判定**：该红**在我的合并之前就已存在**（pre-merge 线 `29f5ea45` 全场景同红、失败签名同构），且 base 完全没有该场景 ⇒ **既不是 base 回归，也不是六线合并引入/放大**。合并树与 pre-merge 线同为 1 红，差值只有检查总数 28 vs 29（合并树多一项检查）。
+
+**为什么它是量具缺陷而非产品缺陷**（判据在读数本身，不靠推断）：
+- `stub.early` 是**负数**（-918 / -1122）——「early 段增量」不可能为负 ⇒ stub 侧把请求体映射回轮次时串了段。
+- 同一条 s6 单跑（`--scenarios s6`）**12/12 全绿**、连跑多次稳定，两路 `slopeDropped` 均为 true。
+- 机制：s6 的 stub 序列按「把捕获的请求体映射回第几轮」构造；全场景连跑时前面场景的请求混进同一批记录，轮次索引整体偏移（T3 设计稿 §2.2 已记录同一现象：「回合是异步的——启动期请求一多，索引就整体偏移」）。
+
+**诚实边界**：全场景 **28/29** 与单跑 **12/12** 两个读数并列在案，不洗成绿。修取样会动 `scripts/**`（属本卡 code-domain，技术上可改），但会改变已验读数口径且与本卡「收口」目标无关 ⇒ 单独开卡，本卡不夹带。
+
+**复现命令**：
+```bash
+# 三棵树各建一个独立 worktree（不得软链主树 node_modules）
+git worktree add --detach /tmp/w-<tree> <sha>
+cd /tmp/w-<tree> && CI=true pnpm install --offline --frozen-lockfile && npx tsc -b
+# 跑全场景（HOME 与 MARKUS_HOME 必须同指 /tmp/markus-e2e-*，LIVE_HOME 取 userInfo().homedir 故隔离判据仍盯真实 ~/.markus）
+R=/tmp/markus-e2e-<x>; mkdir -p $R
+HOME=$R MARKUS_HOME=$R/.markus node scripts/e2e-agent-model.mjs --out /tmp/<x>-report.json
+```
 
 ### 6.2 数据隔离
 
@@ -229,8 +258,9 @@ MARKUS_HOME=/tmp/markus-e2e-<sha>-<pid>/.markus HOME=/tmp/markus-e2e-<sha>-<pid>
 | # | 项 | 状态 |
 |---|---|---|
 | 1 | **L3 Owner Gate-2 真机四项**（①桌面壳启动 ②真实 IM 收发 ③真实模型成本与三表回合数 ④UI：群 owner 选择器/话题折叠/审批中心） | **未执行**。按卡面第 4 条，这是提 PR 的前置条件。 |
-| 2 | **push 与提 PR** | **未做**。合并、push、开 PR 都是对外动作，须 Owner 拍板；本卡停在「整合树 + 读数 + 报告 + PR 文案就绪」。 |
-| 3 | `s6 reading-sources-agree` 在全场景下的取样抖动 | 已定位为量具问题（§6.1），未修 harness。修法会动 `scripts/**` ⇒ 需在 Owner Gate-2 之后单独评估。 |
+| 2 | **push** | **已执行**（卡面第 7 条，2026-12-10 21:33）。`git push origin f1da7bf8:refs/heads/refactor/agent-model-v1` → `f6b920f0..f1da7bf8`（FF、无 `+`/force），`git ls-remote` 当次回读 = `f1da7bf8b357944…`。本地 `integrate/agent-model-t14` 不另 push（不成第二载体）。 |
+| 2b | **提 PR / 合并到 main** | **未做**，仍待 Owner Gate-2（§8.1）。 |
+| 3 | `s6 reading-sources-agree` 在全场景下的取样偏差 | **已证 pre-existing**（§6.1 三树对照：pre-merge 线 `29f5ea45` 同红、base 无该场景），未修 harness。修取样会动 `scripts/**` 并改变读数口径 ⇒ 单独开卡。 |
 | 4 | 全量 vitest 的 `cli quickInit` 60s 超时 | pre-existing（§4.2 已在载体层自证），不属本卡范围。 |
 | 5 | 合并后 3 处语义缝的修复 | 都已落进合并树（§3），但它们是**跨卡契约的收口**（T12↔T2、T6↔web-ui、T6↔T1 harness），建议各归原卡复核一次。 |
 
