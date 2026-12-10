@@ -1073,29 +1073,23 @@ export function composerMaxHeightPx(compact: boolean): number {
 }
 
 /**
- * Whether the composer should stack input and controls on separate rows.
- * Mobile always stacks so the model selector never steals textarea width
- * (需求 7: 窄屏下模型选择器不再挤压输入框); desktop stacks once typing/attaching.
- */
-export function composerStacked(isMobile: boolean, composing: boolean): boolean {
-  return isMobile || composing;
-}
-
-/**
- * Alignment class for the composer's control row (model selector + send/stop).
+ * Structural classes for the composer's three slots.
  *
- * Only needed once stacked. Un-stacked, the two rows are merged into a single
- * flex row via `display: contents`, so the control row is content-sized and
- * already rests at the right edge on its own. Stacked, it becomes a full-width
- * block - and a full-width flex container defaults to the START edge, so
- * without `justify-end` the buttons hug the LEFT.
+ * Invariant (Owner, 2026-12-10): the model selector always sits on the row
+ * BELOW the input, never beside it. Putting the picker to the right of the
+ * textarea stole width from the textarea, so its scrollbar rendered in the
+ * middle of the card and the right half of the input area was dead space.
  *
- * Keying this on `composerExpanded` ("has content") was the bug: on mobile the
- * composer is always stacked, so an *empty* input - precisely the case with no
- * content - produced a full-width row with left-aligned model + send buttons
- * instead of the expected bottom-right corner.
+ * Hence `root` is a column unconditionally and `toolbar` is a full-width row
+ * pinned to the right edge (`justify-end` — a full-width flex row defaults to
+ * the START edge). The textarea spans the whole card width, so its scrollbar
+ * hugs the right border.
  */
-export function composerToolbarAlign(stacked: boolean): string {
-  return stacked ? 'justify-end' : '';
+export function composerLayout(): { root: string; mainRow: string; toolbar: string } {
+  return {
+    root: 'flex flex-col gap-2 min-w-0',
+    mainRow: 'flex gap-2 items-end min-w-0',
+    toolbar: 'flex items-center gap-1.5 shrink-0 justify-end',
+  };
 }
 

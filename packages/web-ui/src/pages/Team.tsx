@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, use
 import { useTranslation } from 'react-i18next';
 import { setDocScrollBlocked } from '../lib/mobileDocScroll.ts';
 import { L1_PANEL } from '../lib/l1Panel.ts';
+import { applyComposerAutosize } from '../lib/composerAutosize.ts';
+import { usePeriodicRefresh } from '../hooks/usePeriodicRefresh.ts';
 import { setMobileNavDepth } from '../lib/mobileNavDepth.ts';
 import { startVisibilityInterval } from '../lib/visibilityPoll.ts';
 import type { TFunction } from 'i18next';
@@ -150,7 +152,7 @@ import {
   shouldRenderChatMsg,
   formatSmartTime, getDateKey, formatDateLabel, throttle,
   resolveTeamChatShortcut, cycleSessionTabId,
-  composerMaxHeightPx, composerStacked, composerToolbarAlign,
+  composerMaxHeightPx, composerLayout,
   resumeRecoveryTarget,
 } from './ChatHelpers.ts';
 import { timeAgo, formatExactTime } from '../lib/timeAgo.ts';
@@ -961,24 +963,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   /** Compact (1-line) composer vs taller empty-chat starter. Synced before render. */
   const compactComposerRef = useRef(false);
 
-  /** 上一次写入的高度：值没变就不碰 DOM（见 adjustTextareaHeight 注释）。 */
-  const lastTextareaHeightRef = useRef(0);
-
   const adjustTextareaHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
     const compact = compactComposerRef.current;
-    const minH = compact ? 36 : 52;
-    const maxH = composerMaxHeightPx(compact);
-    el.style.height = 'auto';
-    const h = Math.max(minH, Math.min(el.scrollHeight, maxH));
-    const overflowY = h >= maxH ? 'auto' : 'hidden';
-    // 高度没变就别写回：写回会再触发一次样式/布局计算，而这次复测本就发生在
-    // paint 之后 —— 那一帧的几何变化就是「每输入一个字整页抖一下」的一半来源。
-    if (lastTextareaHeightRef.current === h && el.style.overflowY === overflowY) return;
-    lastTextareaHeightRef.current = h;
-    el.style.height = `${h}px`;
-    el.style.overflowY = overflowY;
+    // 测量 + 写回只有一处实现：lib/composerAutosize —— **任何出口都以显式 px 收尾**。
+    // 旧版在这里把 `height='auto'` 留在 DOM 上就提前 return（「高度没变就不写回」），
+    // textarea 于是缩回 rows 初始高度 —— 正是「闪一下正确高度又缩回去」。
+    applyComposerAutosize(el, { compact, maxHeight: composerMaxHeightPx(compact) });
   }, []);
 
   // Session management (direct mode)
@@ -4813,6 +4805,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       }, 400);
     };
     const unsubA = wsClient.on('approval:requested', scheduleRefresh);
+    // ↑ 服务端**从未发出过** `approval:requested`（`hitl-service` 只在终态走
+    //   `emitApprovalChanged` → 广播 `approval:resolved`）。保留订阅是为了服务端哪天
+    //   补上时立刻生效；在那之前，新提问靠下面的低频回读兜住。
     // A terminal approval transition, from ANY surface — including an external
     // IM (Feishu card tap) that never touches this client. Without this the
     // banner above the composer would linger after the approval was already
@@ -4833,6 +4828,24 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       window.removeEventListener('markus:notifications-changed', onNotifChanged);
     };
   }, [refreshUserInputs, refreshSessionNotifies]);
+
+  /**
+   * 「Agent 提问」没有可靠的服务端推送 —— 这就是 Owner 2026-12-10 报的
+   * 「横幅不及时出现，要退出聊天页再进来才看到」：
+   *   · `hitl-service.requestApproval()` 新建时只发一条 notification，且
+   *     `targetUserId` 缺省为 `'all'`（`ws.sendToUser('all')` 到不了这个浏览器）；
+   *   · 上面订阅的 `approval:requested` 服务端**从未发出**（只有终态 `approval:resolved`）。
+   * 于是新提问只有「页面重新挂载时的全量拉取」这一条来路。
+   *
+   * 这里在一轮进行中按固定间隔回读 pending 列表：真相仍然只有服务端那一份，这只是
+   * 补一个触发点。有界 —— 轮次结束（sending=false）自动停，不常驻轮询；移动端从
+   * 后台回到前台时由 hook 立刻补一次。
+   */
+  usePeriodicRefresh(
+    !previewMode && chatMode === 'direct' && !!selectedAgent && sending,
+    refreshUserInputs,
+    2500,
+  );
 
   // Tool approvals BLOCK the agent turn. A bell notification the user may never open
   // is not enough — so when a fresh one lands on the chat the user is actually looking
@@ -5030,11 +5043,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const id = requestAnimationFrame(() => adjustTextareaHeight());
     return () => cancelAnimationFrame(id);
   }, [compactComposer, adjustTextareaHeight]);
-  // Typed / attached content -> full-width textarea; model + send on a dedicated bottom row.
-  const composerExpanded = Boolean(input.trim() || pendingImages.length > 0);
-  // Computed once and reused by both rows so they can never disagree about
-  // whether the composer is stacked (mobile always is, even when empty).
-  const composerIsStacked = composerStacked(isMobile, composerExpanded);
+  // 模型选择器始终在输入框下面一行（不再和 textarea 抢宽度）：输入框满宽，
+  // 滚动条贴右边缘，模型名再长也只会截断自己那一行。
+  const composerSlots = composerLayout();
 
   return (
     <div ref={teamContainerRef} className="flex-1 overflow-hidden flex relative">
@@ -6348,8 +6359,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               </button>
             </div>
           )}
-          <div className={composerIsStacked ? 'flex flex-col gap-2 min-w-0' : 'flex flex-wrap gap-2 items-end min-w-0'}>
-            <div className={composerIsStacked ? 'flex gap-2 items-end min-w-0' : 'contents'}>
+          <div className={composerSlots.root}>
+            <div className={composerSlots.mainRow}>
               <button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={chatMode === 'direct' && (!selectedAgent || isAgentOffline)}
@@ -6439,12 +6450,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 placeholder={placeholder}
                 disabled={chatMode === 'direct' && (!selectedAgent || isAgentOffline)}
                 rows={compactComposer ? 1 : 2}
-                // min-w-[7rem]（不是 min-w-0）：这一行是单行 flex 且两侧都是
-                // shrink-0（回形针 / 模型选择器 + 发送按钮），只有 textarea 可缩。
-                // 写 min-w-0 会让它在窄桌面窗口被压到一个字宽 —— placeholder
-                // 「输入消息…」于是逐字换行变成竖排。给一个下限，宁可先由
-                // 模型名 truncate 让位，也不让输入区塌成不可读。
-                className={`flex-1 min-w-[7rem] w-full bg-transparent rounded-xl text-sm outline-none disabled:opacity-40 transition-colors resize-none overflow-y-auto leading-relaxed placeholder:text-fg-secondary ${
+                // 满宽（模型选择器已在下面一行，不再和它抢宽度）：输入框占满
+                // 卡片宽度，滚动条贴右边缘。min-w-0 是 flex 子项能正确收缩的
+                // 前提，这一行只剩回形针一个 shrink-0，不会再被压成竖排。
+                className={`flex-1 min-w-0 w-full bg-transparent rounded-xl text-sm outline-none disabled:opacity-40 transition-colors resize-none overflow-y-auto leading-relaxed placeholder:text-fg-secondary ${
                   compactComposer ? 'px-2 py-1.5' : 'px-4 py-3'
                 }`}
                 style={{
@@ -6453,7 +6462,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 }}
               />
             </div>
-            <div className={`flex items-center gap-1.5 shrink-0 ml-auto ${composerToolbarAlign(composerIsStacked)}`}>
+            <div className={composerSlots.toolbar}>
               {chatMode === 'direct' && (
                 <ChatModelMenu
                   value={agentBoundModel}
