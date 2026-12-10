@@ -152,7 +152,7 @@ import {
   shouldRenderChatMsg,
   formatSmartTime, getDateKey, formatDateLabel, throttle,
   resolveTeamChatShortcut, cycleSessionTabId,
-  composerMaxHeightPx, composerStacked, composerToolbarAlign,
+  composerMaxHeightPx, composerLayout,
   resumeRecoveryTarget,
 } from './ChatHelpers.ts';
 import { timeAgo, formatExactTime } from '../lib/timeAgo.ts';
@@ -5043,11 +5043,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const id = requestAnimationFrame(() => adjustTextareaHeight());
     return () => cancelAnimationFrame(id);
   }, [compactComposer, adjustTextareaHeight]);
-  // Typed / attached content -> full-width textarea; model + send on a dedicated bottom row.
-  const composerExpanded = Boolean(input.trim() || pendingImages.length > 0);
-  // Computed once and reused by both rows so they can never disagree about
-  // whether the composer is stacked (mobile always is, even when empty).
-  const composerIsStacked = composerStacked(isMobile, composerExpanded);
+  // 模型选择器始终在输入框下面一行（不再和 textarea 抢宽度）：输入框满宽，
+  // 滚动条贴右边缘，模型名再长也只会截断自己那一行。
+  const composerSlots = composerLayout();
 
   return (
     <div ref={teamContainerRef} className="flex-1 overflow-hidden flex relative">
@@ -6361,8 +6359,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               </button>
             </div>
           )}
-          <div className={composerIsStacked ? 'flex flex-col gap-2 min-w-0' : 'flex flex-wrap gap-2 items-end min-w-0'}>
-            <div className={composerIsStacked ? 'flex gap-2 items-end min-w-0' : 'contents'}>
+          <div className={composerSlots.root}>
+            <div className={composerSlots.mainRow}>
               <button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={chatMode === 'direct' && (!selectedAgent || isAgentOffline)}
@@ -6452,12 +6450,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 placeholder={placeholder}
                 disabled={chatMode === 'direct' && (!selectedAgent || isAgentOffline)}
                 rows={compactComposer ? 1 : 2}
-                // min-w-[7rem]（不是 min-w-0）：这一行是单行 flex 且两侧都是
-                // shrink-0（回形针 / 模型选择器 + 发送按钮），只有 textarea 可缩。
-                // 写 min-w-0 会让它在窄桌面窗口被压到一个字宽 —— placeholder
-                // 「输入消息…」于是逐字换行变成竖排。给一个下限，宁可先由
-                // 模型名 truncate 让位，也不让输入区塌成不可读。
-                className={`flex-1 min-w-[7rem] w-full bg-transparent rounded-xl text-sm outline-none disabled:opacity-40 transition-colors resize-none overflow-y-auto leading-relaxed placeholder:text-fg-secondary ${
+                // 满宽（模型选择器已在下面一行，不再和它抢宽度）：输入框占满
+                // 卡片宽度，滚动条贴右边缘。min-w-0 是 flex 子项能正确收缩的
+                // 前提，这一行只剩回形针一个 shrink-0，不会再被压成竖排。
+                className={`flex-1 min-w-0 w-full bg-transparent rounded-xl text-sm outline-none disabled:opacity-40 transition-colors resize-none overflow-y-auto leading-relaxed placeholder:text-fg-secondary ${
                   compactComposer ? 'px-2 py-1.5' : 'px-4 py-3'
                 }`}
                 style={{
@@ -6466,7 +6462,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 }}
               />
             </div>
-            <div className={`flex items-center gap-1.5 shrink-0 ml-auto ${composerToolbarAlign(composerIsStacked)}`}>
+            <div className={composerSlots.toolbar}>
               {chatMode === 'direct' && (
                 <ChatModelMenu
                   value={agentBoundModel}
