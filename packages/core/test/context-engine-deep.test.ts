@@ -395,10 +395,28 @@ describe('ContextEngine prepareMessages compaction paths', () => {
       modelMaxOutput: 300,
     });
 
-    const toolMsg = prepared.messages.find(m => m.role === 'tool');
-    expect(toolMsg).toBeDefined();
-    // No pre-flight shrinking: the recorded result is delivered as-is.
-    expect(String(toolMsg!.content).length).toBe(12000);
+    const toolMsgs = prepared.messages.filter(m => m.role === 'tool');
+    expect(toolMsgs.length).toBeGreaterThan(0);
+
+    // ── T3 把这里的契约一分为二，两个半边都必须锁住 ──────────────────────
+    //
+    // 原来只有一句：“No pre-flight shrinking: the recorded result is delivered as-is。”
+    // 那条不可变量针对的是**静默按预算比例切碎**的历史行为（不声不响地删掉 agent 的
+    // 工作内存）。T3 并不恢复那个行为：它把**超出 keepRecent 窗口的陈旧结果**换成
+    // 一条可见 stub（自带原始大小 + 如何取回），而**窗口内的工作集仍然一字不改地送达**。
+    //
+    // 所以断言分两半，而不是把 12000 放宽成任意值：
+    //   (a) 最新一条工具结果必须 12000 字符原样送达（抗静默切碎的不变量仍成立）；
+    //   (b) 最老一条必须是可见 stub，且**声明了原始大小**（不遮蔽损失）。
+    const newest = toolMsgs[toolMsgs.length - 1]!;
+    expect(String(newest.content).length).toBe(12000);
+
+    const oldest = toolMsgs[0]!;
+    const oldestText = String(oldest.content);
+    expect(oldestText.startsWith('[tool result elided')).toBe(true);
+    expect(oldestText).toContain('12,000 chars');
+    // 身份不丢：消枝改的是 content，绝不是 toolCallId。
+    expect((oldest as { toolCallId?: string }).toolCallId).toBe('tc_0');
   });
 
   it('summarizer failure falls back without throwing', async () => {

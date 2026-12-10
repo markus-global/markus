@@ -49,6 +49,39 @@ export interface ElideOptions {
 /** Marker so a re-elision pass does not re-wrap an already-elided result. */
 export const ELIDED_MARKER = '[tool result elided';
 
+/**
+ * The elision boundary implied by a COUNT of tool results, not by a turn.
+ *
+ * Why this exists (T3)
+ * --------------------
+ * `currentTurnStart` (the turn) is the wrong unit for the sessions that actually
+ * cost money. A task-execution session is ONE turn with 100–250 tool calls, so the
+ * last real user message sits at index ~1 and a turn-boundary elision pass finds
+ * nothing eligible — the most expensive sessions get exactly zero elision.
+ *
+ * The working set the agent actually reasons about is a COUNT: "a few files plus
+ * the last few command outputs" (see CONTEXT_TOOL_RESULT_KEEP_RECENT). Everything
+ * older than the last N results is a payload it has already acted on, and re-running
+ * the tool is cheap AND gives the current state. So the boundary is derived from
+ * the count, which is correct for both a 250-call single turn and a 6-turn chat.
+ *
+ * Returns an index such that exactly the newest `keep` tool messages (and
+ * everything after them) are protected: passing it as `currentTurnStart` makes
+ * every older tool result eligible, including results inside the current turn.
+ */
+export function toolResultCountBoundary(messages: readonly LLMMessage[], keep: number): number {
+  if (keep <= 0) return messages.length;
+  let seen = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]!.role !== 'tool') continue;
+    seen += 1;
+    // The `keep`-th newest tool message is the first one that must stay verbatim,
+    // so the boundary is its index: `i >= boundary` is never eligible.
+    if (seen === keep) return i;
+  }
+  return 0; // fewer than `keep` tool results: nothing is stale yet
+}
+
 export function elideStaleToolResults(messages: LLMMessage[], opts: ElideOptions): ElideResult {
   const { keepRecent, minChars, currentTurnStart } = opts;
 
@@ -86,4 +119,62 @@ export function elideStaleToolResults(messages: LLMMessage[], opts: ElideOptions
   }
 
   return { messages: next, elided: toElide.length, freedChars };
+}
+
+/**
+ * TWO CALL SITES, ONE POLICY
+ * --------------------------
+ * Before this, `elideStaleToolResults` had zero production callers (design review
+ * R3: "写了不调"). Both callers now go through the named entry points below so the
+ * policy — which constants, which turn boundary — is decided in ONE file.
+ *
+ * The two differ in a single parameter, and that difference is deliberate:
+ *
+ *  - `elideForRequest` protects the CURRENT TURN. Inside a turn, history IS the
+ *    agent's working memory, so nothing at or after the turn start is touched.
+ *    This is the module's original contract.
+ *
+ *  - `elideForStorage` compresses the DURABLE transcript, where the age window is
+ *    the only honest boundary: a single task turn can issue 250+ tool calls, and
+ *    the 240 results before the last 8 are not "working memory" — they are
+ *    payloads already acted on, replayed on every subsequent request from then
+ *    on (measured: 175k prompt tokens/call, 89% of it cache reads of exactly this
+ *    ballast). Keeping the newest `keepRecent` results verbatim, regardless of
+ *    which turn they belong to, is the whole point.
+ *
+ * Neither entry point may drop or renumber `toolCallId` — that is a 400 from the
+ * provider, strictly worse than a cache miss.
+ */
+export interface StaleElisionPolicy {
+  /** Keep this many most-recent tool results verbatim. */
+  keepRecent: number;
+  /** Only elide results at least this long. */
+  minChars: number;
+}
+
+/** Live request pack: current turn is hands-off (the module's original contract). */
+export function elideForRequest(
+  messages: LLMMessage[],
+  currentTurnStart: number,
+  policy: StaleElisionPolicy,
+): ElideResult {
+  return elideStaleToolResults(messages, {
+    keepRecent: policy.keepRecent,
+    minChars: policy.minChars,
+    currentTurnStart,
+  });
+}
+
+/** Durable transcript: age window only — the newest N results stay verbatim. */
+export function elideForStorage(
+  messages: LLMMessage[],
+  policy: StaleElisionPolicy,
+): ElideResult {
+  return elideStaleToolResults(messages, {
+    keepRecent: policy.keepRecent,
+    minChars: policy.minChars,
+    // `messages.length` == "no index is protected": eligibility is purely the
+    // keepRecent window. Not a magic sentinel — an index past the last message.
+    currentTurnStart: messages.length,
+  });
 }

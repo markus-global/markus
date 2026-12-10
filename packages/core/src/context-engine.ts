@@ -50,7 +50,8 @@ import type { IMemoryStore, MemoryEntry } from './memory/types.js';
 import type { SemanticMemorySearch } from './memory/semantic-search.js';
 import { getDefaultTokenCounter, type TokenCounter } from './token-counter.js';
 import { summarizeComposition, formatComposition } from './context-composition.js';
-import { elideStaleToolResults } from './tool-result-elision.js';
+import { elideForRequest } from './tool-result-elision.js';
+import { findCurrentTurnStart } from './turn-boundary.js';
 import { normalizeHistoryContent } from './llm/message-content.js';
 import { omittedNotice, isPlausibleReported, truncateWithNotice } from './context-budgets.js';
 import type { EnvironmentProfile } from './environment-profile.js';
@@ -322,6 +323,21 @@ export class ContextEngine {
    * water level).
    */
   private reportedInputBySession = new Map<string, { tokens: number; messageCount: number; pct?: number }>();
+
+  /**
+   * Per-session reading of the LAST stale-tool-result elision pass.
+   *
+   * A reading, not a prompt line: the agent does not need to be told that ballast
+   * was dropped (the in-band stub already says so), but an operator does — "did
+   * the cost lever actually fire on this session" must be answerable without
+   * grepping logs.
+   */
+  private lastElisionBySession = new Map<string, { elided: number; freedChars: number }>();
+
+  /** Last elision pass for a session (observability only; see the field doc). */
+  getLastElisionStats(sessionId: string): { elided: number; freedChars: number } {
+    return this.lastElisionBySession.get(sessionId) ?? { elided: 0, freedChars: 0 };
+  }
 
   /**
    * Per-session compaction economics (see `compactionGuidance`).
@@ -2493,6 +2509,42 @@ export class ContextEngine {
     // (see dedupeTransientPrompts).
     messages = this.dedupeTransientPrompts(messages);
 
+    // ── Stage 2: elide STALE tool results (T3 — the cost lever) ──────────
+    //
+    // Before this, `elideStaleToolResults` had ZERO production callers (design
+    // review R3: "写了不调"). Every LLM call replayed every tool result of the
+    // session verbatim, which is the mechanism behind 175k prompt tokens/call.
+    //
+    // Policy lives in `tool-result-elision.ts` (`elideForRequest`), not here: this
+    // call site only supplies the boundary. Emitting the count makes the effect
+    // observable — a silent rewrite is the failure mode we already paid for.
+    //
+    // Runs AFTER sanitize/dedupe on purpose: those two can DROP messages, and
+    // eliding first would have produced a boundary index into a sequence that no
+    // longer exists.
+    const turnStart = findCurrentTurnStart(messages);
+    const elision = elideForRequest(messages, turnStart, {
+      keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+      minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+    });
+    if (elision.elided > 0) {
+      messages = elision.messages;
+      log.info('Stale tool results elided', {
+        agentId: opts.agentId,
+        sessionId: opts.sessionId,
+        elided: elision.elided,
+        freedChars: elision.freedChars,
+        keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+        minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+        turnStart,
+        messageCount: messages.length,
+      });
+    }
+    this.lastElisionBySession.set(opts.sessionId, {
+      elided: elision.elided,
+      freedChars: elision.freedChars,
+    });
+
     // Facts, not estimates.
     const variableChars = messages.reduce(
       (n, m) => n + getTextContent(m.content).length + (m.toolCalls?.length ? JSON.stringify(m.toolCalls).length : 0),
@@ -2591,8 +2643,7 @@ export class ContextEngine {
       // Calls already issued in THIS user turn — the honest proxy for how much
       // work is still ahead. (The first version used calls/turns, which measured
       // nEst=1 on a session that was mid-flight; see estimateCompactionFractions.)
-      const turnStartForEst = this.findCurrentTurnStart(messages);
-      const callsThisTurn = messages.slice(turnStartForEst + 1).filter((m) => m.role === 'assistant').length;
+      const callsThisTurn = messages.slice(turnStart + 1).filter((m) => m.role === 'assistant').length;
       const { fEst, nEst } = estimateCompactionFractions({
         promptTokens: reportedInputTokens,
         totalChars,
@@ -2656,7 +2707,9 @@ export class ContextEngine {
     });
     this.lastPackMessageCountBySession.set(opts.sessionId, opts.sessionMessages.length);
 
-    const turnStart = this.findCurrentTurnStart(messages);
+    // `turnStart` is the one computed above, before elision: elision rewrites the
+    // CONTENT of stale tool results and never inserts or removes a message, so the
+    // boundary index is still valid here.
     if (turnStart > 0) {
       messages[turnStart - 1] = { ...messages[turnStart - 1], cacheBreakpoint: true };
     }
@@ -3168,45 +3221,6 @@ export class ContextEngine {
       if (t.startsWith('[SYSTEM] Loop detected:')) return i === lastLoopWarn;
       return true;
     });
-  }
-
-  /**
-   * Messages the engine itself synthesises into history (compaction summary,
-   * the per-call live-context tail, transient harness prompts). They are
-   * `role: 'user'` for provider-compatibility reasons, but they are NOT user
-   * turns.
-   *
-   * Why this matters: `findCurrentTurnStart()` decides both the turn boundary and
-   * where the prefix-cache breakpoint goes. Treating a synthetic message as the
-   * turn start pointed the breakpoint at the summary block and made the "current
-   * turn" include it, so the turn-length accounting and the re-arm / first-call
-   * detection were all measured against the wrong boundary.
-   *
-   * Note: promoting these to `role: 'system'` is NOT an option — the Anthropic
-   * adapter does `find(m => m.role === 'system')` and then
-   * `filter(m => m.role !== 'system')`, so any non-first system message is
-   * silently dropped there. Skipping them during accounting is the safe fix.
-   */
-  private static isSyntheticMessage(m: LLMMessage): boolean {
-    const t = getTextContent(m.content).trim();
-    return (
-      t.startsWith('[SYSTEM] [Live context]') ||
-      t.startsWith('[SYSTEM] [State checkpoint]') ||
-      t.startsWith('[SYSTEM] [Conversation history summary') ||
-      t.startsWith('[SYSTEM] Loop detected:') ||
-      t.startsWith('[Continue from where you left off') ||
-      t.startsWith('[CONTEXT SUMMARY]')
-    );
-  }
-
-  private findCurrentTurnStart(messages: LLMMessage[]): number {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i]!;
-      if (m.role !== 'user') continue;
-      if (ContextEngine.isSyntheticMessage(m)) continue;
-      return i;
-    }
-    return 0;
   }
 
   private sanitizeMessageSequence(messages: LLMMessage[]): LLMMessage[] {
