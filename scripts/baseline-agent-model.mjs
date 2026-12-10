@@ -15,15 +15,19 @@
  *   3. 启动时断言 `PRAGMA query_only` 回读为 1，否则立即退出（防 sqlite 版本差异）。
  *
  * 幂等性
- *   窗口是**闭合区间** `[asOf - days, asOf)`。用同一个 `--as-of` 连跑两次，**窗口类键**
- *   （`win*`、`turns.*`、`llm.*`、`activities.*`、`channelMessages.*`、`mailbox.*`、`facts.*`）
- *   逐字节相同（不含任何 now()/时间戳）。
- *   ⚠ **例外：`all*` 类键（`allActivities` / `allMailboxItems` / `allDecisionsPick` /
- *   `allActivitiesWithTokens`）的 population 是全表**，而线上库一直在长 —— 实测同一 `--as-of`
- *   连跑两次，`allMailboxItems` 从 4,185 变成 4,187（期间新到 2 条投递）。
- *   ⇒ 验证「连跑两次一致」时要么排除 `all*` 键，要么接受它们的漂移并在报告里写明。
- *   这不是 bug：`all*` 键的定义就是「此刻全表有多少」，它没有窗口可锚。要可复现的全量读数，
- *   必须显式记录 `--as-of` 与库快照时刻，不能用它做「无变化」证明。
+ *   窗口是**闭合区间** `[asOf - days, asOf)`。用同一个 `--as-of` 连跑两次，**整份 JSON 逐字节相同**
+ *   （不含任何 now()/时间戳）。
+ *   实现方式：所有「全表」类键（`all*`、`facts.*`）也按各自的创建时刻列做 `… < asOfIso` 截断 ——
+ *   `agent_decisions.created_at` / `mailbox_items.queued_at`（该表**没有** created_at）/
+ *   `agent_activities.created_at` / `facts.created_at`。实测这四列在本库均无 NULL。
+ *
+ *   ⚠ **已知不精确（不是「不可锚」，是「锚了但受保留期影响」）**：`all*` 计的是
+ *   「截至 asOf **且仍在表内**的行」。`mailbox_items` 的终态行会被 `db-maintenance` 清理
+ *   ⇒ 这些键**不是历史全量总数，不可重建**；跨时间比较时只能当「当时库里的存量」读。
+ *   这条限制由数据结构自带（`metricSemantics` 里逐键写明），不依赖读的人记得本注释。
+ *
+ *   历史注记：本注释上一版写「`all*` 没有窗口可锚，这不是 bug」—— 那句话是**错的**
+ *   （研发负责人 2026-12-10 打回）。四张表都有创建时刻列，只是当时没锚。
  *
  * 用法
  *   node scripts/baseline-agent-model.mjs                       # 打印 JSON 到 stdout
@@ -204,9 +208,16 @@ const HAS_END_EVENT = `e.activity_id IS NOT NULL`;
 
 const ledger = query(`
   SELECT
-    (SELECT COUNT(*) FROM agent_decisions WHERE decision_type='pick') AS allDecisionsPick,
-    (SELECT COUNT(*) FROM mailbox_items)                              AS allMailboxItems,
-    (SELECT COUNT(*) FROM agent_activities)                           AS allActivities,
+    -- 四个 all* 计数一律按**各自表的创建时刻列**截断到 asOf：
+    -- agent_decisions.created_at / mailbox_items.queued_at（该表没有 created_at）/
+    -- agent_activities.created_at。这样同一个 --as-of 对所有键只有一种含义（R2），
+    -- 且 T14 的 before/after 不再被「库还在长」污染。
+    (SELECT COUNT(*) FROM agent_decisions
+       WHERE decision_type='pick' AND created_at < '${asOfIso}')                                AS allDecisionsPick,
+    (SELECT COUNT(*) FROM mailbox_items
+       WHERE queued_at < '${asOfIso}')                                                          AS allMailboxItems,
+    (SELECT COUNT(*) FROM agent_activities
+       WHERE created_at < '${asOfIso}')                                                         AS allActivities,
     (SELECT COUNT(*) FROM agent_activities
        WHERE started_at >= '${startIso}' AND started_at < '${asOfIso}')                       AS winActivities,
     -- 「真零」只数**有 end 事件**的行；无 end 事件的行走下面独立的 winActivitiesUnclosed。
@@ -222,9 +233,30 @@ const ledger = query(`
     (SELECT CAST(COALESCE(SUM(COALESCE(json_extract(e.metadata,'$.totalTools'), a.total_tools)),0) AS INTEGER)
        ${ACTIVITY_DERIVED_JOIN})                                                              AS winSumTotalTools,
     (SELECT COUNT(*) ${ACTIVITY_DERIVED_JOIN} AND ${DERIVED_TOKENS} > 0)                       AS winActivitiesWithTokens,
-    -- 全表 population（**不带**窗口谓词）：键名带 all，population 就必须是全表。
-    (SELECT COUNT(*) ${ACTIVITY_DERIVED_JOIN_ALL} WHERE ${DERIVED_TOKENS} > 0)                AS allActivitiesWithTokens;
+    -- 全表 population（不带窗口谓词），但**按创建时刻截断到 asOf**：键名带 all ⇒ 全表；
+    -- 同一个 --as-of ⇒ 同一个含义。残余不精确见 METRIC_SEMANTICS。
+    (SELECT COUNT(*) ${ACTIVITY_DERIVED_JOIN_ALL}
+       WHERE a.created_at < '${asOfIso}' AND ${DERIVED_TOKENS} > 0)                            AS allActivitiesWithTokens;
 `)[0];
+
+/**
+ * 自检不变量（研发负责人 2026-12-10 要求）：窗口内的活动划分必须是**完备且互斥**的。
+ * 三条查询是「同一个划分事实的三个执行点」（R2 正形），任何一处漂移都应当场红，
+ * 而不是等人去人肉核对 1017 = 771 + 229 + 17。
+ */
+{
+  const total = Number(ledger.winActivities ?? 0);
+  const withTokens = Number(ledger.winActivitiesWithTokens ?? 0);
+  const zero = Number(ledger.winActivitiesZeroTokens ?? 0);
+  const unclosed = Number(ledger.winActivitiesUnclosed ?? 0);
+  if (total > 0 && total !== withTokens + zero + unclosed) {
+    die(
+      `自检不变量失败：winActivities(${total}) ≠ withTokens(${withTokens}) + zero(${zero}) + unclosed(${unclosed})`
+      + ` = ${withTokens + zero + unclosed}。三条查询是同一划分的三个执行点，任一漂移都要先修口径再出数。`,
+      2,
+    );
+  }
+}
 
 /** 4. channel_messages 命名空间分布（dm / group / notes / …，前缀到第一个冒号）。 */
 const channelRows = query(`
@@ -272,7 +304,7 @@ const mailboxStatusRows = query(`
 
 /** 7. 结论层（facts）现状：行数 + 谓词族分布（D1 的基线）。 */
 const factRows = query(`
-  SELECT COUNT(*) AS n FROM facts;
+  SELECT COUNT(*) AS n FROM facts WHERE created_at < '${asOfIso}';
 `)[0];
 const factPredicateRows = query(`
   SELECT
@@ -281,6 +313,7 @@ const factPredicateRows = query(`
          ELSE predicate END AS family,
     COUNT(*) AS n
   FROM facts
+  WHERE created_at < '${asOfIso}'
   GROUP BY family
   ORDER BY n DESC, family ASC;
 `);
@@ -304,25 +337,27 @@ const METRIC_SEMANTICS = {
   'ledger.winActivitiesZeroTokens': 'v2 起只数「有 activity_end 事件且派生 token = 0」的行（真零）。v1 读原列 ⇒ 所有行都算零。无 end 事件的行见 winActivitiesUnclosed。',
   'ledger.winActivitiesUnclosed': 'v2 新增。窗口内没有 activity_end 事件的 activities 数 = 用量从未记账，不等于零成本。winActivities = winActivitiesWithTokens + winActivitiesZeroTokens + winActivitiesUnclosed。',
   'ledger.winActivitiesWithTokens': 'v2 新增。窗口内派生 token > 0 的行数。',
-  'ledger.allActivitiesWithTokens': 'v2 修正 population：全表（不带窗口谓词）派生 token > 0 的行数，恢复 v1 键名承诺的「全量」语义（v1 读原列 ⇒ 恒 0）。v1→v2 的 0 → 13 万不是暴涨，是原列墓碑被揭开。窗口口径见 winActivitiesWithTokens。',
+  'ledger.allActivitiesWithTokens': 'v2 修正 population：全表（不带窗口谓词、按 agent_activities.created_at < asOf 截断）派生 token > 0 的行数，恢复 v1 键名承诺的「全量」语义（v1 读原列 ⇒ 恒 0）。窗口口径见 winActivitiesWithTokens。',
+  'ledger.allActivities': '截至 asOf 且**仍在表内**的 activities 行数（agent_activities.created_at < asOf）。不精确来源：保留期清理会少算，历史全量总数不可重建。',
+  'ledger.allDecisionsPick': '截至 asOf 的 pick 决策数（agent_decisions.created_at < asOf）。不精确来源：该表不清理 ⇒ 相对稳定，但同一条 item 的 requeue 会重复计 pick。',
+  'ledger.allMailboxItems': '截至 asOf 的投递数（**mailbox_items.queued_at** < asOf —— 该表没有 created_at 列）。不精确来源：db-maintenance 清理终态行 ⇒ 只代表「当时库里的存量」，不是历史全量。',
+  'facts.total': '截至 asOf 且仍在表内的 facts 行数（facts.created_at < asOf），含已取代行。',
+  'facts.byPredicateFamily': '同上，按谓词族分组（facts.created_at < asOf）。',
 };
 
 /**
- * **非幂等键**（population 是全表、不受 `--as-of` 约束 ⇒ 线上库一直在长，同一窗口连跑两次也会变）。
+ * **非幂等键**：population 不受 `--as-of` 约束、会随线上库增长而漂的键。
  *
- * 【为什么写进输出结构，而不只写在 docstring 里（运行时工程师 2026-12-10 建议）】
- * 比对工具按统一规则遍历键时不会读 docstring，会把 `all*` 当成基线，于是每次都飘。
- * 「不幂等」必须是**数据自带的属性**，读的人不需要记得任何注释。
- * ⇒ 这些键不进 `comparison.changes`（那会伪造回归），单独落 `comparison.nonReproducible`。
+ * 【现在是空数组，这是结论不是遗漏（研发负责人 2026-12-10 打回后修正）】
+ * 上一版我写「`all*` 没有窗口可锚，这不是 bug」——**那是错的**。四张表都有创建时刻列
+ * （`agent_decisions.created_at` / `mailbox_items.queued_at`（该表无 created_at）/
+ * `agent_activities.created_at` / `facts.created_at`），`all*` 与 `facts.*` 现在一律按
+ * `… < asOfIso` 截断 ⇒ 同一个 `--as-of` 对所有键只有一个含义（R2），整份 JSON 逐字节可复现。
+ *
+ * 机制保留而不是删掉：一旦有人再引入「不截断的全表计数」，必须把它登记在这里，
+ * 而不是让「不幂等」只活在某条注释里（比对工具不读注释）。
  */
-const NON_IDEMPOTENT_KEYS = [
-  'ledger.allDecisionsPick',
-  'ledger.allMailboxItems',
-  'ledger.allActivities',
-  'ledger.allActivitiesWithTokens',
-  'facts.total',
-  'facts.byPredicateFamily',
-];
+const NON_IDEMPOTENT_KEYS = [];
 
 // ── 汇总（确定性键序）──────────────────────────────────────────────────────
 const report = {
@@ -398,6 +433,9 @@ if (comparePath && comparePath !== true) {
     if (k.startsWith('window.')) continue; // 窗口端点天然随 as-of 漂移
     if (k.startsWith('metricSemantics.')) continue; // 语义表随版本走，不是数据
     if (k === 'nonIdempotentKeys') continue;
+    // 版本行本身不是数据：不排除它的话，每次升版都会永久多出一条假 diff。
+    if (k === 'baselineVersion') continue;
+    if (k === 'comparison.baselineVersion' || k === 'comparison.currentVersion') continue;
     if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) {
       const row = { key: k, before: a[k] ?? null, after: b[k] ?? null };
       // 非幂等键的差异不是回归（population 是全表、线上库一直在长），单独一栏。
