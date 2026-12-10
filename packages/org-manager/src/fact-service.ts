@@ -259,7 +259,7 @@ export class SqliteFactService implements FactService {
         code: 'must_supersede',
         message:
           `Fact ${fact.id} was superseded by ${fact.supersededBy}. A superseded claim keeps the verdict ` +
-          'it had; verify the current row instead (fact_query with activeOnly).',
+          'it had; verify the current row instead — use fact_query to find the active row for this subject and predicate.',
         existingFactId: fact.supersededBy,
       };
     }
