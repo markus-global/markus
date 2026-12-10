@@ -1703,7 +1703,6 @@ export class AgentManager {
       llmConfig: request.llmProvider
         ? { modelMode: 'custom' as const, primary: request.llmProvider }
         : { modelMode: 'default' as const, primary: this.llmRouter.defaultProviderName },
-      channels: [],
       heartbeatIntervalMs: request.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
       autonomy: request.autonomy ?? 'act',
       concurrent: this._concurrentConfig,
@@ -2678,7 +2677,6 @@ export class AgentManager {
           maxTokensPerDay: raw.maxTokensPerDay as number | undefined,
         };
       })(),
-      channels: [],
       heartbeatIntervalMs: row.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
       autonomy: (row.autonomy as AgentAutonomy | undefined) ?? 'act',
       concurrent: (row as Record<string, unknown>)['concurrent'] as AgentConfig['concurrent'] ?? this._concurrentConfig,
