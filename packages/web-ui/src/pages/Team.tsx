@@ -22,6 +22,17 @@ import { ToolApprovalModal } from '../components/ToolApprovalModal.tsx';
 import { NotifyUserModal } from '../components/NotifyUserModal.tsx';
 import { notifTitle, notifBody } from '../lib/notifyText.ts';
 import { ActivityIndicator, type ActivityStep } from '../components/ActivityIndicator.tsx';
+import { planSendToLanding, shouldConsumeSendToNow } from '../lib/sendToLanding.ts';
+import { switchAgent, setSession, type ConversationTarget } from '../lib/teamConversation.ts';
+
+/**
+ * 稳定的空数组常量。
+ *
+ * memo 默认浅比较，`[] !== []` —— 在 JSX 里写字面量会让「空活动列表」的每条
+ * 消息行 memo 恒为失效，于是任何父组件重渲染（包括每敲一个字）都要全量重解析
+ * markdown。用同一个冻结常量，memo 才真的生效。
+ */
+const EMPTY_ACTIVITIES: ActivityStep[] = [];
 import { ListLoading, PageLoading, Spinner, EmptyState } from '../components/AsyncState.tsx';
 import {
   ToolCallRow, ExecEntryRow, ThinkingDots,
@@ -204,6 +215,24 @@ export interface TeamPreviewData {
   streamLastMessage?: boolean;
 }
 
+// Persist the active session per agent so a page refresh restores the same
+// session the user was on (instead of always snapping back to the main session).
+// Module level (not inside the component): `selectAgent` needs it, and a stable
+// identity keeps it out of every dependency array.
+const getStoredActiveSession = (agentId: string): string | null => {
+  try { return localStorage.getItem(`markus_active_session_${agentId}`); } catch { return null; }
+};
+const setStoredActiveSession = (agentId: string, sessionId: string | null) => {
+  if (!agentId) return;
+  try {
+    if (sessionId && sessionId !== NEW_CHAT_PLACEHOLDER_ID) {
+      localStorage.setItem(`markus_active_session_${agentId}`, sessionId);
+    } else {
+      localStorage.removeItem(`markus_active_session_${agentId}`);
+    }
+  } catch { /* ignore */ }
+};
+
 export function TeamPage({ initialAgentId, authUser, previewMode, previewData }: { initialAgentId?: string; authUser?: AuthUser; previewMode?: boolean; previewData?: TeamPreviewData } = {}) {
   const { t, i18n } = useTranslation(['team', 'common']);
   const dateLabels = useMemo(() => ({ today: t('page.dateToday'), yesterday: t('page.dateYesterday') }), [t]);
@@ -294,6 +323,28 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // Header × collapses the panel (keeps tabs); tab × closes one tab.
   const collapseRightPanel = layout?.collapseRightPanelOnly ?? layout?.toggleRightPanel;
   const openRightPanel = layout?.openRightPanel;
+
+  /**
+   * 跳转到聊天页时把 L1 展开，并把「当前会话」那一行露出来。
+   *
+   * 补的是两个缺口：
+   *   1) 侧栏被 Cmd+B 收起后，任何导航落地都不会展开它 —— 用户被送到一个会话，
+   *      却看不到它在名单里的位置。
+   *   2) L1 只恢复「上次停在哪」（滚动记忆），而导航落地要的是「目标在哪」；
+   *      两者常常不是同一个位置，于是目标行落在视口外，等于没跳。
+   *
+   * 用显式 seq 信号而不是监听 selection 变化：只有**导航落地**才抢滚动与展开，
+   * 用户自己点行 / 滚列表时一律不干预（否则会和手势打架）。
+   */
+  const [l1RevealSeq, setL1RevealSeq] = useState(0);
+  const revealL1Active = useCallback(() => {
+    if (isMobile) return; // 移动端 L1 是独立层（roster layer），语义不同
+    if (layoutLeftCollapsed) layout?.setLeftCollapsed(false);
+    setL1RevealSeq(n => n + 1);
+  }, [isMobile, layoutLeftCollapsed, layout]);
+  // handleNav / 冷挂载 effect 的闭包可能来自旧 render，读 ref 保证用当前版本。
+  const revealL1ActiveRef = useRef(revealL1Active);
+  revealL1ActiveRef.current = revealL1Active;
 
   // Right-side resource panel (preview / selection-to-agent).
   // The rendered width is derived reactively from the space actually available in
@@ -459,6 +510,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    * 「点确认后输入框没有 chip」就是这个顺序问题）。
    */
   const pendingSendToRef = useRef<{ agentId: string; sessionId: string; chips: string | null } | null>(null);
+  /**
+   * 消费 pending 发送意图的执行器。存成 ref 是因为它依赖后面才定义的
+   * switchSession / applyNavChatChips，而 handleNav 在它们之前就要能调用。
+   */
+  const consumePendingSendToRef = useRef<null | (() => Promise<void>)>(null);
+  /** 落地序号：后来的意图顶掉前面的，避免旧回调把 chip / 会话写错地方。 */
+  const sendToSeqRef = useRef(0);
 
   // L2 team panel 已移除（Owner 2026-12-07）：团队成员在 L1 内联展开，点击 L1
   // 团队行会同时展开/收起成员并切到该团队的群聊，不再需要第二列侧栏。
@@ -626,7 +684,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   const handleViewProfile = useCallback((agentId: string, opts?: { tab?: ProfileTab; highlightMailboxId?: string }) => {
     setChatMode('direct');
-    setSelectedAgent(agentId);
+    selectAgent(agentId);
     if (isMobile) enterMobileDetail();
     switchToProfile(opts?.tab, opts?.highlightMailboxId);
     setAvatarPopover(null);
@@ -657,9 +715,37 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const [chatMode, setChatMode] = useState<ChatMode>(
     () => previewData?.chatMode ?? urlConvInit?.mode ?? 'direct'
   );
-  const [selectedAgent, setSelectedAgent] = useState(
-    () => urlConvInit?.agent || initialAgentId || ''
-  );
+  // ── 单一事实源：当前看的是哪个 agent 的哪个会话 ───────────────────────
+  // 曾经是两个独立 useState（selectedAgent / activeSessionId）。两块内存各自
+  // 可写 ⇒「新 agent + 旧会话」是一个**可被构造出来**的状态：界面看起来完全
+  // 正常，下一条消息却带着别人的 sessionId 发出去。现在它是一个对象，唯一的
+  // agent 变更入口 selectAgent 必须同时决定会话（判据见 lib/teamConversation），
+  // 坏状态在类型层面就写不出来。
+  const [conversation, setConversation] = useState<ConversationTarget>(() => ({
+    agentId: urlConvInit?.agent || initialAgentId || '',
+    sessionId: null,
+  }));
+  const selectedAgent = conversation.agentId;
+  const activeSessionId = conversation.sessionId;
+
+  /** 原子切 agent：会话与 agent 在同一次更新里落定，绝不继承上一个 agent 的。 */
+  const selectAgent = useCallback((agentId: string, explicitSessionId?: string | null) => {
+    setConversation(prev => switchAgent({
+      prev, agentId, explicitSessionId, storedSession: getStoredActiveSession(agentId),
+    }));
+  }, []);
+
+  /**
+   * 原子改会话：**动不了 agentId**，所以不可能把会话挂到别的 agent 名下。
+   * 保留函数式更新形式——useChatStream 用它做「仅在视图仍属于本次流时才落定」。
+   */
+  const setActiveSessionId = useCallback(
+    (next: string | null | ((prev: string | null) => string | null)) => {
+      setConversation(prev => setSession(
+        prev,
+        typeof next === 'function' ? next(prev.sessionId) : next,
+      ));
+    }, []);
   const [activeChannel, setActiveChannel] = useState(
     () => previewData?.activeChannel ?? (urlConvInit?.channel || '#general')
   );
@@ -875,6 +961,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   /** Compact (1-line) composer vs taller empty-chat starter. Synced before render. */
   const compactComposerRef = useRef(false);
 
+  /** 上一次写入的高度：值没变就不碰 DOM（见 adjustTextareaHeight 注释）。 */
+  const lastTextareaHeightRef = useRef(0);
+
   const adjustTextareaHeight = useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -883,15 +972,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const maxH = composerMaxHeightPx(compact);
     el.style.height = 'auto';
     const h = Math.max(minH, Math.min(el.scrollHeight, maxH));
+    const overflowY = h >= maxH ? 'auto' : 'hidden';
+    // 高度没变就别写回：写回会再触发一次样式/布局计算，而这次复测本就发生在
+    // paint 之后 —— 那一帧的几何变化就是「每输入一个字整页抖一下」的一半来源。
+    if (lastTextareaHeightRef.current === h && el.style.overflowY === overflowY) return;
+    lastTextareaHeightRef.current = h;
     el.style.height = `${h}px`;
-    el.style.overflowY = h >= maxH ? 'auto' : 'hidden';
+    el.style.overflowY = overflowY;
   }, []);
-
-  useEffect(() => {
-    // Layout may switch between single-row and two-row when content appears; remeasure after paint.
-    const id = requestAnimationFrame(() => adjustTextareaHeight());
-    return () => cancelAnimationFrame(id);
-  }, [input, pendingImages.length, adjustTextareaHeight]);
 
   // Session management (direct mode)
   // Persist closed session tabs in localStorage so they don't reappear on refresh
@@ -912,28 +1000,36 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       try { localStorage.setItem(`markus_closed_tabs_${agentId}`, JSON.stringify([...closed])); } catch { /* ignore */ }
     }
   };
-  // Persist the active session per agent so a page refresh restores the same
-  // session the user was on (instead of always snapping back to the main session).
-  const getStoredActiveSession = (agentId: string): string | null => {
-    try { return localStorage.getItem(`markus_active_session_${agentId}`); } catch { return null; }
-  };
-  const setStoredActiveSession = (agentId: string, sessionId: string | null) => {
-    if (!agentId) return;
-    try {
-      if (sessionId && sessionId !== NEW_CHAT_PLACEHOLDER_ID) {
-        localStorage.setItem(`markus_active_session_${agentId}`, sessionId);
-      } else {
-        localStorage.removeItem(`markus_active_session_${agentId}`);
-      }
-    } catch { /* ignore */ }
-  };
-
   const [sessions, setSessions] = useState<ChatSessionInfo[]>([]);
   const [sessionsTotal, setSessionsTotal] = useState(0);
   const [sessionsPage, setSessionsPage] = useState(1);
   const [sessionsHasMore, setSessionsHasMore] = useState(false);
   const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+
+  /**
+   * 只读镜像：handleNav 的闭包可能是旧 render 的，判断「是否已停在该 agent 上」
+   * 必须读实时值，否则会把「已经在这个 agent」误判成「要切过去」。
+   * 声明在这里（而非 hook 区顶部）是因为 selectedAgent 本身是后面才声明的 state。
+   */
+  const selectedAgentRef = useRef(selectedAgent);
+  selectedAgentRef.current = selectedAgent;
+
+  /**
+   * 导航落地那一拍的 hash —— direction 1 必须跳过它一次。
+   *
+   * 真机复现的根因：从任务页点「发送到对话」时，App.navigate 会**恢复上次的
+   * Team 子路由**（URL 里带旧会话），然后 handleNav 才把新会话写进 state。
+   * 紧接着 direction 1（URL → state）看到 URL 里那个**旧** conv，与当前 state
+   * 不等，就把旧会话应用回去 —— 于是 chip 进了输入框，聊天区却停在旧会话。
+   *
+   * 记下这一拍的 hash，direction 1 碰到完全相同的 hash 就跳过并清掉。
+   * 只吞这一拍：真正的 Back/Forward（不同 hash）不受影响。
+   */
+  const ignoreUrlConvRef = useRef<string | null>(null);
+
+  // （原来的 prevAgentForSessionRef + nextActiveSessionOnAgentChange effect 已删除：
+  //  那是「两个 state 需要同步」的补偿。现在 agent 变更通过 selectAgent 原子
+  //  完成，会话在同一次更新里落定，不再需要事后收敛。）
   const [showSessions, setShowSessions] = useState(false);
   // Mobile-only overflow menu in the chat header (detail / search / new / history).
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -1162,6 +1258,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     if (previewMode) return;
     const route = parseTeamHash(hash);
     if (!route.pageIsTeam || route.layer !== 'chat' || !route.convKey) return;
+    // 这一拍 URL 是导航落地顺带改的（里面还是旧会话）—— 跳过，交给 direction 2 重写。
+    if (ignoreUrlConvRef.current !== null && ignoreUrlConvRef.current === hash) {
+      ignoreUrlConvRef.current = null;
+      return;
+    }
     if (route.convKey === activeConvKeyRef.current) return;
     const parts = parseConvKey(route.convKey);
     appliedFromUrlRef.current = true;
@@ -1169,11 +1270,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // Channel/dm keys carry NO agent — keep the previously selected agent (the
     // regular click paths do the same); blanking it would let the secretary
     // auto-select fallback stomp the applied conversation (real-machine probe).
-    if (parts.agent) setSelectedAgent(parts.agent);
+    if (parts.agent) selectAgent(parts.agent);
     setActiveChannel(parts.channel || '#general');
     setActiveDmUserId(parts.dmUserId);
     setMainTab('chat');
-  }, [hash, previewMode]);
+  }, [hash, previewMode, selectAgent]);
 
   // Direction 2 — state → URL: the single writer. pushState is silent (no
   // native hashchange) — dispatch it manually so the hash stores (_subHash
@@ -1710,21 +1811,32 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const handleNav = (e: Event) => {
       const detail = (e as CustomEvent<{ page: string; params?: Record<string, string> }>).detail;
       if (resolvePageId(detail.page) === PAGE.TEAM) {
+        // 导航落地：展开 L1（若被收起）+ 把目标行滚进视口。
+        revealL1ActiveRef.current();
+        // 这一拍的 URL 是 App 恢复的**旧**子路由 —— 标记它，别让 direction 1
+        // 把刚落地的会话又覆盖回去（真机复现：chip 进了、聊天区没切）。
+        ignoreUrlConvRef.current = window.location.hash;
         if (detail.params?.agentId) {
           if (detail.params.profileTab) {
             handleViewProfile(detail.params.agentId, { tab: detail.params.profileTab as ProfileTab });
           } else {
             setChatMode('direct');
-            setSelectedAgent(detail.params.agentId);
+            selectAgent(detail.params.agentId);
             setMainTab('chat');
             if (isMobile) enterMobileDetail();
             if (detail.params.sessionId) {
-              // 记下意图，等 selectedAgent 真正切过去后由 effect 完成会话切换 + 落 chip。
+              // 意图是**一对** (agentId, sessionId)，必须一起落地。原来只记 pending，
+              // 等「selectedAgent 状态相等」的 effect 去消费 —— 同值 setState 不重渲染，
+              // effect 不重跑，activeSessionId 就留在**上一个 agent 的会话**上。
               pendingSendToRef.current = {
                 agentId: detail.params.agentId,
                 sessionId: detail.params.sessionId,
                 chips: detail.params.chatChips ?? null,
               };
+              // 已经停在该 agent 上时 effect 不会重跑 —— 直接消费，别把选择丢掉。
+              if (shouldConsumeSendToNow(pendingSendToRef.current, selectedAgentRef.current)) {
+                void consumePendingSendToRef.current?.();
+              }
             } else if (detail.params.preferMain === '1') {
               // Message/report navigation carries no session id: land on that agent's
               // MAIN session instead of「whatever session I looked at last」. Without
@@ -1744,7 +1856,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         }
         if (detail.params?.selectAgent) {
           setChatMode('direct');
-          setSelectedAgent(detail.params.selectAgent);
+          selectAgent(detail.params.selectAgent);
           setMainTab('chat');
           if (isMobile) enterMobileDetail();
         }
@@ -1817,18 +1929,42 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         }
       }
     };
+    // 冷挂载（刷新 / 新标签页 / 重新登录）同样要展开 L1 并露出目标行 ——
+    // 与运行时导航同一条规则，否则「点完链接再刷新」就退回旧行为。
+    // 必须放在下面消费 nav key **之前**，否则键已被移除，判定不到。
+    if (['markus_nav_agentId', 'markus_nav_selectAgent', 'markus_nav_channel', 'markus_nav_dm', 'markus_nav_selectTeam']
+      .some(k => localStorage.getItem(k) !== null)) {
+      revealL1ActiveRef.current();
+    }
+    // 「发送到对话」冷挂载（刷新 / 重登后首次进页面）：意图是**一对**
+    // (agentId, sessionId)，必须整体消费。这里以前只读 agentId 与 chips，从
+    // 不读 sessionId —— 于是点完「发送到对话」再刷新，目标会话被静默丢掉，
+    // 落到该 agent 的「上次会话」，chip 也先落进了那个错误的会话。
+    const navSessionId = localStorage.getItem('markus_nav_sessionId');
+    if (navSessionId) localStorage.removeItem('markus_nav_sessionId');
     const navAgent = localStorage.getItem('markus_nav_agentId');
     if (navAgent) {
       localStorage.removeItem('markus_nav_agentId');
       const pTab = localStorage.getItem('markus_nav_profileTab');
       localStorage.removeItem('markus_nav_profileTab');
       setChatMode('direct');
-      setSelectedAgent(navAgent);
+      selectAgent(navAgent);
       if (pTab) {
         handleViewProfile(navAgent, { tab: pTab as 'overview' });
       } else {
         setMainTab('chat');
         if (isMobile) enterMobileDetail();
+      }
+      if (navSessionId) {
+        // 收起来，交给同一条落地握手（切完会话再落 chip）；否则下面那段
+        // 会先把 chip 落进「冷挂载时的当前会话」，也就是错误的目的地。
+        const chipsForLanding = localStorage.getItem('markus_nav_chatChips');
+        if (chipsForLanding) localStorage.removeItem('markus_nav_chatChips');
+        pendingSendToRef.current = {
+          agentId: navAgent,
+          sessionId: navSessionId,
+          chips: chipsForLanding,
+        };
       }
     }
     const navDm = localStorage.getItem('markus_nav_dm');
@@ -1872,11 +2008,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         }).catch(() => { /* ignore missing deliverable */ });
       }
     }
-    const selectAgent = localStorage.getItem('markus_nav_selectAgent');
-    if (selectAgent) {
+    const navSelectAgent = localStorage.getItem('markus_nav_selectAgent');
+    if (navSelectAgent) {
       localStorage.removeItem('markus_nav_selectAgent');
       setChatMode('direct');
-      setSelectedAgent(selectAgent);
+      selectAgent(navSelectAgent);
       setMainTab('chat');
       if (isMobile) enterMobileDetail();
     }
@@ -1935,14 +2071,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       ?? agents.find(a => a.name?.toLowerCase().includes('secretary'));
     if (secretary) {
       setChatMode('direct');
-      setSelectedAgent(secretary.id);
+      selectAgent(secretary.id);
       setMainTab('chat');
     } else if (agents.length > 0) {
       setChatMode('direct');
-      setSelectedAgent(agents[0]!.id);
+      selectAgent(agents[0]!.id);
       setMainTab('chat');
     }
-  }, [agents, selectedAgent, chatMode]);
+  }, [agents, selectedAgent, chatMode, selectAgent]);
 
   // ── Sticky-bottom follow (intent-driven) ─────────────────────────────────
   // Contract: the system keeps the viewport glued to the newest output ONLY
@@ -3840,10 +3976,18 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     }
   };
 
-  const switchSession = async (s: ChatSessionInfo) => {
+  /**
+   * 切到某个会话。
+   *
+   * `keyOverride` 是给「跨会话意图」（发送到对话）用的：那条路径上 agent 刚刚变，
+   * `currentConvKeyRef.current` 还是**上一个 agent 的 key**，拿它去 loadSessionMessages
+   * 就把目标会话的消息写进了旧 key 的缓冲 —— 新 key 是空的，于是 chip 进了输入框、
+   * 聊天区却是空白（真机复现）。调用方知道目标 agent，就应该把 key 显式传进来。
+   */
+  const switchSession = async (s: ChatSessionInfo, keyOverride?: string) => {
     const switchSeq = ++sessionSwitchSeqRef.current;
     const prevSessionId = activeSessionId;
-    const key = currentConvKeyRef.current;
+    const key = keyOverride ?? currentConvKeyRef.current;
     // Leaving this view: remember where the user was, so coming back to it (now
     // or later in this process) restores that spot instead of inheriting the
     // next view's scrollTop.
@@ -3918,27 +4062,61 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    * 现在等 `selectedAgent` 真的切到目标 agent 后才取会话、切过去，**最后**才落 chip；
    * chip 必须在切换之后落，因为切换会话会重载草稿，先落的会被覆盖。
    */
+  const runPendingSendTo = useCallback(async () => {
+    const pending = pendingSendToRef.current;
+    if (!pending) return;
+    pendingSendToRef.current = null;
+    // 本次落地的身份令牌。"发送到对话"的是**一对** (agentId, sessionId)，
+    // 而 switchSession 内部用闭包里的 selectedAgent 去写
+    // markus_active_session_<agent> —— 如果这次回调是 agent 切换完成前那一帧
+    // 创建的，就会把目标会话 id 写到**旧 agent** 名下，目标 agent 那边什么也没写，
+    // 表现为「选了 B 却发给 A」。所以下面所有写操作都显式绑定 pending.agentId，
+    // 并用自己的 seq 防被后来的意图顶掉。
+    const agentId = pending.agentId;
+    const seq = ++sendToSeqRef.current;
+    try {
+      const { sessions: rows } = await api.sessions.listByAgent(agentId, 50);
+      if (sendToSeqRef.current !== seq) return; // 已被更新的意图取代
+      const target = rows.find(s => s.id === pending.sessionId) ?? null;
+      const plan = planSendToLanding({
+        intentAgentId: agentId,
+        intentSessionId: pending.sessionId,
+        found: target,
+      });
+      if (plan.action === 'abort' || !target) {
+        // 目的地自相矛盾（会话属于别的 agent）或已消失。这里**绝不能**把 chip
+        // 落进「当前那个」会话 —— 那正是「发错地方」本身：用户会以为那就是目标。
+        // 会话说自己是谁才是唯一权威，宁可不动，并留下可诊断痕迹。
+        console.warn('[send-to-chat] abort landing', {
+          reason: plan.action === 'abort' ? plan.reason : 'session-missing',
+          agentId, sessionId: pending.sessionId, listed: rows.length,
+        });
+        return;
+      }
+      // 显式传目标 agent 的 conv key：不依赖 currentConvKeyRef（它这一刻还是旧 agent 的）。
+      await switchSession(target, makeConvKey('direct', agentId, activeChannel, activeDmUserId));
+      if (sendToSeqRef.current !== seq) return;
+      // 把会话归属**显式钉在会话自己的 agentId 上**（退化到意图值）：不依赖
+      // switchSession 闭包里的 selectedAgent，也不让两个 agent 共享一个会话 id。
+      setStoredActiveSession(target.agentId ?? agentId, target.id);
+      if (pending.chips) applyNavChatChips(pending.chips);
+    } catch (err) {
+      // 与上面同理：不要静默吞错，也不要在失败路径上把 chip 落进当前会话。
+      // 落进去 = 让用户拿着「以为在对的地方」的内容发出去，正是要修的 bug。
+      console.error('[send-to-chat] failed to land on target conversation', err, {
+        agentId, sessionId: pending.sessionId,
+      });
+    }
+  }, [switchSession, applyNavChatChips]);
+  consumePendingSendToRef.current = runPendingSendTo;
+
   useEffect(() => {
     const pending = pendingSendToRef.current;
+    // 「已停在该 agent 上」那一半由 handleNav 直接消费（同值 setState 不重渲染，
+    // 这个 effect 根本不会重跑）；这里只负责需要一次 agent 切换的情况。
     if (!pending || selectedAgent !== pending.agentId) return;
-    pendingSendToRef.current = null;
-    void (async () => {
-      try {
-        const { sessions: rows } = await api.sessions.listByAgent(pending.agentId, 50);
-        const target = rows.find(s => s.id === pending.sessionId);
-        if (!target) {
-          // 目标已不存在（被删 / 翻页外）：不静默什么都不做 —— chip 仍要落，
-          // 否则用户以为「发送成功」却什么也看不到。
-          if (pending.chips) applyNavChatChips(pending.chips);
-          return;
-        }
-        await switchSession(target);
-        if (pending.chips) applyNavChatChips(pending.chips);
-      } catch {
-        if (pending.chips) applyNavChatChips(pending.chips);
-      }
-    })();
-  }, [selectedAgent, switchSession, applyNavChatChips]);
+    void runPendingSendTo();
+  }, [selectedAgent, runPendingSendTo]);
 
   const closeSessionTab = (sessionId: string) => {
     setOpenSessionTabs(prev => prev.filter(t => t.id !== sessionId));
@@ -4011,7 +4189,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     if (result.source === 'direct' && result.agentId) {
       setChatMode('direct');
       setMainTab('chat');
-      if (result.agentId !== selectedAgent) setSelectedAgent(result.agentId);
+      if (result.agentId !== selectedAgent) selectAgent(result.agentId);
       pendingFocusRef.current = {
         messageId: result.id,
         mode: 'direct',
@@ -4022,7 +4200,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         createdAt: result.createdAt,
       };
     }
-  }, [selectedAgent]);
+  }, [selectedAgent, selectAgent]);
 
   // Drive a pending focus request forward as its prerequisites become true.
   //
@@ -4762,10 +4940,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   const selectAgentFromRoster = useCallback((agentId: string) => {
     setChatMode('direct');
-    setSelectedAgent(agentId);
+    selectAgent(agentId);
     setMainTab('chat');
     void maybeReviewAgentNotifications(agentId);
-  }, [maybeReviewAgentNotifications]);
+  }, [maybeReviewAgentNotifications, selectAgent]);
 
   const handleNotifyAcknowledge = useCallback(async (notificationId: string) => {
     setAcknowledgingNotifyId(notificationId);
@@ -4843,6 +5021,15 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // Non-empty sessions: Cursor-style single-line composer that grows with content.
   const compactComposer = mainTab === 'chat' && visibleMessages.length > 0;
   compactComposerRef.current = compactComposer;
+
+  // 自增高复测：**只在布局形态变化时**跑一次（单行↔多行切换、图片条出现）。
+  // 依赖里绝不能再放 input —— onChange 已经同步测过一次，再来一次 post-paint
+  // 复测就会把高度写晚一帧：第 N 帧按旧高度绘制，第 N+1 帧才把 composer 拔高，
+  // 上方 flex-1 消息区随之上移 —— 用户看到的就是每键一下抖。
+  useEffect(() => {
+    const id = requestAnimationFrame(() => adjustTextareaHeight());
+    return () => cancelAnimationFrame(id);
+  }, [compactComposer, adjustTextareaHeight]);
   // Typed / attached content -> full-width textarea; model + send on a dedicated bottom row.
   const composerExpanded = Boolean(input.trim() || pendingImages.length > 0);
   // Computed once and reused by both rows so they can never disagree about
@@ -4897,6 +5084,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         onResizeStart={isMobile ? undefined : chatSidebar.onResizeStart}
         hidden={(isMobile && mobileLayer !== 'roster') || (!isMobile && layoutLeftCollapsed)}
         onCollapse={() => layout?.setLeftCollapsed(true)}
+        revealActiveSeq={l1RevealSeq}
         initialLoading={initialLoading}
         focused={!isMobile && !layoutLeftCollapsed && keyboardPane === 'l1'}
         openMenuRequest={entityMenuRequest}
@@ -5564,7 +5752,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               teamId={activeTeamId}
               onBack={() => setMainTab('chat')}
               inline
-              onSelectAgent={(agentId) => { setChatMode('direct'); setSelectedAgent(agentId); setMainTab('chat'); }}
+              onSelectAgent={(agentId) => { setChatMode('direct'); selectAgent(agentId); setMainTab('chat'); }}
             />
           </div>
         )}
@@ -5592,7 +5780,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               inline
               headless
               activeTab={mainTab as TeamTab}
-              onSelectAgent={(agentId) => { setChatMode('direct'); setSelectedAgent(agentId); setMainTab('chat'); }}
+              onSelectAgent={(agentId) => { setChatMode('direct'); selectAgent(agentId); setMainTab('chat'); }}
             />
           </div>
         )}
@@ -5799,7 +5987,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                               <AgentMessageBody
                                 msg={msg}
                                 isStreaming={isStreamingMsg}
-                                liveActivities={isStreamingMsg ? activities : []}
+                                liveActivities={isStreamingMsg ? activities : EMPTY_ACTIVITIES}
                                 onMentionClick={handleMentionClick}
                                 knownNames={agentNames}
                               />

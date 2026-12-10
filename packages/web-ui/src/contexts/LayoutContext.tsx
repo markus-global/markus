@@ -314,6 +314,21 @@ function collapsePool(pool: PanelPool): PanelPool {
 }
 
 /**
+ * 关掉右栏 = 折叠**两个**池。这是「关闭」的唯一实现，三条通道（右上角 ×、Cmd+L、
+ * Cmd+J）共用。
+ *
+ * browser / terminal 是**同一块面板的两个视图**，不是两块面板。任何一条关闭路径
+ * 若只折叠当前 mode 的池，另一池仍 tabs>0，而 `mode` 也被持久化 —— 刷新即被顶开。
+ * 真机踩过两次（2026-12-08：先「收起面板」按钮，后两个快捷键）。
+ * 已空的池只清 activeId，保住 stash（会话不丢，重开可还原）。
+ */
+function collapseEveryPool(state: RightPanelState): RightPanelState {
+  const collapse = (pool: PanelPool): PanelPool =>
+    pool.tabs.length === 0 ? { ...pool, activeId: null } : collapsePool(pool);
+  return { ...state, browser: collapse(state.browser), terminal: collapse(state.terminal), fullscreen: false };
+}
+
+/**
  * Ensure a pool has a visible tab: keep as-is → restore the stash → mint a
  * blank. The ONE home of the restore-or-create logic that used to be
  * copy-pasted across three callbacks.
@@ -486,14 +501,9 @@ function transitionPanel(state: RightPanelState, intent: PanelIntent): PanelTran
     }
 
     case 'collapse': {
-      const mode = state.mode;
-      const pool = poolFor(state, mode);
-      const beforeOpen = pool.tabs.length > 0;
-      const effects: PanelEffects = {};
-      if (mode === 'browser') effects.hideBrowsers = true;
-      const nextPool = pool.tabs.length === 0 ? { ...pool, activeId: null } : collapsePool(pool);
-      const next: RightPanelState = { ...withPool(state, mode, nextPool), fullscreen: false };
-      return { next, effects, rails: railsForTransition(beforeOpen, false) };
+      const beforeOpen = panelOpenIn(state);
+      const effects: PanelEffects = state.browser.tabs.length > 0 ? { hideBrowsers: true } : {};
+      return { next: collapseEveryPool(state), effects, rails: railsForTransition(beforeOpen, false) };
     }
 
     case 'toggleMode': {
@@ -501,11 +511,10 @@ function transitionPanel(state: RightPanelState, intent: PanelIntent): PanelTran
       const beforeOpen = panelOpenIn(state);
       const currentPool = poolFor(state, state.mode);
       if (state.mode === x && currentPool.tabs.length > 0) {
-        // Already showing X → collapse it (toggle off).
-        const effects: PanelEffects = {};
-        if (x === 'browser') effects.hideBrowsers = true;
-        const next: RightPanelState = { ...withPool(state, x, collapsePool(currentPool)), fullscreen: false };
-        return { next, effects, rails: 'restore' };
+        // 正在看 X → 这次按的是「关」；关的是整块面板（两个池一起），不是这一个模式。
+        // 旧实现只 collapsePool(currentPool)，另一池仍活着 → 用户得按两个键才关干净。
+        const effects: PanelEffects = state.browser.tabs.length > 0 ? { hideBrowsers: true } : {};
+        return { next: collapseEveryPool(state), effects, rails: railsForTransition(beforeOpen, false) };
       }
       // Otherwise → switch to X and ensure a visible tab. The panel stays OPEN
       // across a mode switch → rails fire only when it was closed before (LN-4:
