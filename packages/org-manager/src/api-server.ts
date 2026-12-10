@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { readdirSync, readFileSync, existsSync, writeFileSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { rm as rmAsync } from 'node:fs/promises';
 import { gzipSync, brotliCompressSync } from 'node:zlib';
 import { homedir } from 'node:os';
 import { execSync } from 'node:child_process';
@@ -2345,14 +2346,15 @@ export class APIServer {
       // 纠偏失败不阻断启动/心跳，但要说出来（静默失败比不纠偏更坏）。
       log.warn('Failed to reconcile stale running WorkUnits', { error: String(err) });
     }
-    // 删除任务的僵死回收挂在**这个已有的 60s tick** 上，不新增第二个 timer：
-    // 它只做「租约过期 → 回 pending / 达上限 → failed」，不承担消费（消费是事件驱动、
-    // 202 后立刻 kick），所以一个大目录不会拖慢别的定时任务。与 recover() 共用
-    // 同一个 reconcileAndKick，口径只有一份。
+    // 删除任务的**清理**挂在这个已有的 60s tick 上，不新增第二个 timer：它只裁
+    // 7 天前的 done 行（有界 LIMIT 500，走 idx_deletion_jobs_status_updated），
+    // 从不碰 running（那是本进程正在跑的活），也从不删 failed。
+    // 僵尸回收不在 tick 里：单 drainer 下 running 只可能来自已经死掉的进程，
+    // 启动时扫一次就够（DeletionJobService.recover()）。
     try {
-      this.deletionJobs?.reconcileExpired();
+      this.deletionJobs?.pruneDone();
     } catch (err) {
-      log.warn('Failed to reclaim expired deletion jobs', { error: String(err) });
+      log.warn('Failed to prune done deletion jobs', { error: String(err) });
     }
   }
 
@@ -6100,10 +6102,12 @@ export class APIServer {
         success: true,
         metadata: { purgeFiles, jobId },
       });
+      // `deleted: true` = 已从 registry / DB / 运行时卸载，**不表示盘上文件已消失**。
+      // `status` 与 team 同口径：只在真有 job 时出现（jobId 为 null 时不存在该字段）。
       this.json(res, purgeFiles ? 202 : 200, {
         deleted: true,
         purgedFiles: purgeFiles,
-        ...(purgeFiles ? { jobId: jobId ?? null, status: 'pending' } : {}),
+        ...(purgeFiles ? { jobId: jobId ?? null, ...(jobId ? { status: 'pending' } : {}) } : {}),
       });
       return;
     }
@@ -6388,7 +6392,16 @@ export class APIServer {
         }
         throw err;
       }
-      this.json(res, 202, { deleted: true, purgedFiles: purgeFiles, jobId: jobId ?? null, status: 'pending' });
+      // `deleted: true` 只表示「已从 registry 与各 agent 配置里卸载」——**不表示盘上
+      // 文件已消失**。文件活由一个后台 job 负责，所以真正可轮询的事实是 jobId。
+      // `status` 只在真有 job 时出现：jobId 为 null 却说 pending，就是「没有任务却说
+      // 已受理、进行中」——与 skills 的假 'done' 同一类谎，只修一处就是双口径。
+      this.json(res, 202, {
+        deleted: true,
+        purgedFiles: purgeFiles,
+        jobId: jobId ?? null,
+        ...(jobId ? { status: 'pending' } : {}),
+      });
       return;
     }
 
@@ -6399,7 +6412,10 @@ export class APIServer {
       if (!authUser) return;
       const jobId = path.split('/')[3]!;
       const job = this.deletionJobs?.get(jobId);
-      if (!job) {
+      // Org-scoped, same as the list endpoint above. 404 — not 403 — because 403
+      // would confirm "this job exists" to another org. A job carries labels
+      // (team/member names) and absolute `paths`, so a cross-org read is a leak.
+      if (!job || job.orgId !== (authUser.orgId ?? 'default')) {
         this.json(res, 404, { error: 'Deletion job not found' });
         return;
       }
@@ -6416,7 +6432,9 @@ export class APIServer {
       if (!authUser) return;
       const jobId = path.split('/')[3]!;
       const job = this.deletionJobs?.get(jobId);
-      if (!job) {
+      // Same org gate as GET: an outsider must not be able to retry (or even
+      // learn about) another org's delete. 404 keeps the existence unknowable.
+      if (!job || job.orgId !== (authUser.orgId ?? 'default')) {
         this.json(res, 404, { error: 'Deletion job not found' });
         return;
       }
@@ -16894,20 +16912,25 @@ EXPLANATION_END`;
     const purgedTeams: string[] = [];
     const failures: string[] = [];
 
+    // Async removal, one target at a time: an orphan agent dir can hold ~2M files
+    // (worktrees). `rmSync` here was the same disease as the original team delete —
+    // it holds the single event loop while every page/poll/chat waits.
     for (const o of orphans.orphanAgents) {
       if (filter && !filter.has(o.id)) continue;
       try {
-        rmSync(o.path, { recursive: true, force: true });
+        await rmAsync(o.path, { recursive: true, force: true, maxRetries: 3 });
         purgedAgents.push(o.id);
       } catch { failures.push(o.id); }
+      await new Promise<void>(resolve => setImmediate(resolve));
     }
 
     for (const o of orphans.orphanTeams) {
       if (filter && !filter.has(o.id)) continue;
       try {
-        rmSync(o.path, { recursive: true, force: true });
+        await rmAsync(o.path, { recursive: true, force: true, maxRetries: 3 });
         purgedTeams.push(o.id);
       } catch { failures.push(o.id); }
+      await new Promise<void>(resolve => setImmediate(resolve));
     }
 
     return {

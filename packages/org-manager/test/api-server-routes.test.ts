@@ -582,7 +582,9 @@ describe('APIServer targeted route coverage', () => {
 
     it('POST /api/builder/artifacts/agent/:name/uninstall removes deployed agents', async () => {
       const res = await request(ctx.server, 'POST', '/api/builder/artifacts/agent/deploy-agent/uninstall');
-      expect([200, 500]).toContain(res.status);
+      // 202 = 受理：uninstall 契约改为「202 + jobId」（文件删除交后台任务），
+      // 500 只在 fireAgent 这一层意外失败时出现。
+      expect([202, 500]).toContain(res.status);
     });
 
     it('DELETE /api/builder/artifacts/agent/:name removes artifact directory', async () => {

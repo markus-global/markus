@@ -560,18 +560,23 @@ INVARIANT_RULES.push({
       hint: '请求路径等待删除完成 = 全站排队；应写任务行后 202',
       // 只断言团队 DELETE 那一段：本文件别处还有启动期孤儿清理的 rmSync，
       // 整文件禁止会制造假红（假红和假绿一样会让人不再相信门禁）。
+      // 形状变了（team DELETE 的 `status` 从恒定值改为「只在真有 job 时出现」，
+      // 见 req 收口卡第 2 项），断言跟着新形状走，判据没变：
+      // ①真的把活记成 job 并回 202（不是等删完回 200） ②请求路径窗口内没有同步删除
+      // ③没有 job 时不谎报 pending（`status` 必须是有条件的）。
       detect: t => {
         const cleaned = stripComments(t);
         const anchor = cleaned.indexOf('await this.orgService.deleteTeam(');
-        const window = anchor >= 0 ? cleaned.slice(Math.max(0, anchor - 2000), anchor + 1200) : cleaned;
+        const window = anchor >= 0 ? cleaned.slice(Math.max(0, anchor - 2000), anchor + 1800) : cleaned;
         return (
           anchor >= 0 &&
-          /jobId: jobId \?\? null, status: 'pending'/.test(t) &&
+          /this\.json\(res, 202, \{[\s\S]{0,300}?jobId: jobId \?\? null/.test(window) &&
+          /\.\.\.\(jobId \? \{ status: 'pending' \} : \{\}\)/.test(window) &&
           !hasSyncDelete(window)
         );
       },
       fixtures: {
-        ok: "({ jobId } = await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles }));\n      this.json(res, 202, { deleted: true, purgedFiles: purgeFiles, jobId: jobId ?? null, status: 'pending' });",
+        ok: "({ jobId } = await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles }));\n      this.json(res, 202, { deleted: true, purgedFiles: purgeFiles, jobId: jobId ?? null, ...(jobId ? { status: 'pending' } : {}) });",
         bad: "await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles });\n      this.json(res, 200, { deleted: true, purgedFiles: purgeFiles });",
       },
     },
