@@ -67,7 +67,8 @@ describe('evidence drives the stage end to end', () => {
   });
 
   it('turns done only when the verification is an independent pass', () => {
-    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer' } }));
+    // 内联裁决必须带 pointer（T-8e7a）：空 evidence_refs 的 pass 与散文一样不可证伪，写入即拒。
+    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer', evidence_refs: ['c1'] } }));
     expect(deriveTaskThreadStage(task, { facts: activeFacts() })).toBe('done');
   });
 
@@ -101,7 +102,7 @@ describe('evidence drives the stage end to end', () => {
 
 describe('structural inputs beat facts', () => {
   it('a pending human need wins over complete evidence', () => {
-    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer' } }));
+    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer', evidence_refs: ['c1'] } }));
     const stage = deriveTaskThreadStage(task, {
       facts: activeFacts(),
       pendingHumanNeeds: [{ kind: 'approval', status: 'pending' }],
@@ -110,7 +111,7 @@ describe('structural inputs beat facts', () => {
   });
 
   it('a running work unit wins over complete evidence', () => {
-    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer' } }));
+    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer', evidence_refs: ['c1'] } }));
     expect(deriveTaskThreadStage(task, { facts: activeFacts(), runningWorkUnits: 1 })).toBe('running');
   });
 
