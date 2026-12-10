@@ -210,8 +210,12 @@ const ledger = query(`
   SELECT
     -- 四个 all* 计数一律按**各自表的创建时刻列**截断到 asOf：
     -- agent_decisions.created_at / mailbox_items.queued_at（该表没有 created_at）/
-    -- agent_activities.created_at。这样同一个 --as-of 对所有键只有一种含义（R2），
-    -- 且 T14 的 before/after 不再被「库还在长」污染。
+    -- agent_activities.created_at。
+    -- ⚠ all* 与 win* 的 population **不同**（all* = asOf 前创建；win* = 窗口内启动），
+    -- 同一个 --as-of 只是同一个**时刻**，落在两个不同列上：
+    -- created_at < asOf 但 started_at >= asOf 的行只进 all*、不进 win*。
+    -- ⇒ 二者之差**不对应任何真实量**，也不能互为校验；若将来需要衔接，
+    -- 新增显式键（如 allActivitiesStartedBeforeAsOf），现在不做。
     (SELECT COUNT(*) FROM agent_decisions
        WHERE decision_type='pick' AND created_at < '${asOfIso}')                                AS allDecisionsPick,
     (SELECT COUNT(*) FROM mailbox_items
@@ -332,6 +336,7 @@ const factPredicateRows = query(`
 const BASELINE_VERSION = 2;
 
 const METRIC_SEMANTICS = {
+  'ledger.winActivities': '窗口内按 started_at 归属的 activities 行数（started_at ∈ [asOf-days, asOf)）。与 allActivities（按 created_at < asOf）population 不同：asOf 前创建、asOf 后才启动的行只进 all*、不进 win*。⇒ 二者之差不对应任何真实量，也不能互为校验；若将来需要衔接，新增显式键（如 allActivitiesStartedBeforeAsOf），现在不做。',
   'ledger.winSumTotalTokens': '窗口内派生 token 求和（最新 activity_end 的 $.totalTokens，COALESCE 回原列）。v1 读原列，结构性恒 0 ⇒ v1 的 0 不是「没有用量」。',
   'ledger.winSumTotalTools': '同上，取 $.totalTools。v1 读原列，恒 0。',
   'ledger.winActivitiesZeroTokens': 'v2 起只数「有 activity_end 事件且派生 token = 0」的行（真零）。v1 读原列 ⇒ 所有行都算零。无 end 事件的行见 winActivitiesUnclosed。',
