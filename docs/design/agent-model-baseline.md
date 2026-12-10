@@ -66,17 +66,25 @@ node scripts/baseline-agent-model.mjs --as-of 2026-12-10T07:00:00Z --out /tmp/ba
 
 > 同一周同一台机器，四个来源四个数字（740 / 938 / 1017 / 1000）。**这是 T2「修账本」的验收起点**：T2 完成后，这里必须收敛到同一个数。
 
-### 1.3 账本坏了：「窗口内 total_tokens 全 0」
+### 1.3 账本：原列是结构性墓碑，账本在 `activity_end`（2026-12-10 更正）
 
-| 指标 | 读数 |
+| 指标（窗口 2026-12-03T07:00Z→2026-12-10T07:00Z，population 锚 = `started_at`） | 读数 |
 |---|---|
 | 窗口内 `agent_activities` 行数 | **1017** |
-| 其中 `total_tokens = 0` | **1017**（**100%**） |
-| 窗口内 `Σ total_tokens` | **0** |
-| 窗口内 `Σ total_tools` | **0** |
-| 全量有 token 的 activities | 129 585 / 254 153 |
+| 原列 `agent_activities.total_tokens = 0` | **1017**（**100%**） |
+| 窗口内原列 `Σ total_tokens` / `Σ total_tools` | **0** / **0** |
+| 窗口内**派生** `Σ total_tokens`（`activity_end` 每 activity 取最后一条） | **1 205 375 203** |
+| 窗口内**派生** `Σ total_tools` | **6 405** |
+| 窗口内缺 `activity_end` 事件的 activities | **17** |
+| 全量 `agent_activities` 行数 | 254 153 |
 
-> 结论：**近 7 天每一行的 `total_tokens` 都是 0**，而逐次明细（§1.1 的 1.2 亿 prompt token）就在隔壁表里没人汇总。设计稿 §0.2 的这一条在今天重新复核，仍然成立。
+> **更正（2026-12-10，数据与治理工程师指出，本卡独立复现）**：`agent_activities.total_tokens` 自 C10-0E 起**零写者**（全仓 `UPDATE agent_activities SET …total_tokens` = 0 处；只有 schema `DEFAULT 0` 与测试断言 0）。唯一写者是 `SqliteActivityRepo.appendActivityEnd`（追加 `agent_activity_logs` 的 `activity_end`，payload 在 `metadata`）；读侧唯一形态是 `packages/storage/src/sqlite-storage.ts` 的 `ACTIVITY_CURRENT_SELECT` → `COALESCE(json_extract(e.metadata,'$.totalTokens'), a.total_tokens)`。
+>
+> ⇒ 原列全 0 是**结构性墓碑，不是「没有账本」**：同一窗口里账本已有 **1.2 亿+ tokens**（本表第 4 行）。**禁止**用原列单独判「账本缺失」或「账本未修」——那会把已存在的账本判成不存在。
+>
+> **canonical 口径**：派生值 + 窗口锚 `started_at`（与 `activities` 同一 population；读侧 `windowTotals` 的谓词也是 `started_at`）。`activity_end.created_at` 口径（同窗 **1000** 条）只作**旁证**，与 canonical 行数不同、**不可相加或相减**，报告里只引 canonical。
+>
+> 本表第 2/3 行（原列）与第 4/5 行（派生）**并列保留**，用于对账：两路差的收敛过程就是「写路径/读路径口径对齐」的进度。
 
 ### 1.4 信号通路与活动分类
 
@@ -252,7 +260,7 @@ HOME=/tmp/markus-e2e-$SHA-$$ ... node scripts/e2e-agent-model.mjs \
 
 | 卡 | 用哪一节做 before | 翻绿的条件 |
 |---|---|---|
-| T2 修账本 | §1.2 三个回合数、§1.3 `total_tokens` 全 0 | 回合数收敛到同一个数；`winActivitiesZeroTokens` 从 1017 → 显著下降 |
+| T2 修账本 | §1.2 三个回合数、§1.3 **两路对账**（原列 0 / 派生 1 205 375 203） | 回合数收敛到同一个数；读路径与写路径口径统一后，原列与派生值**对账一致**（两路差收敛）。**不得**只用原列判绿——原列是墓碑，全 0 是结构事实，不是「账本未修」 |
 | T3 成本主项 | §1.1 `avgPromptTokens` 151 192.7 / prompt:output 186:1 | 同会话多轮后斜率下降 |
 | T6 审批信任 | §3.2 #1 / #2 | 非法转移回 4xx；`reviewer_agent_id` 落库非空 |
 | T9/T10 结论层 | §3.2 #3、§1.5 facts 191 行 | `claimsDirectoryInjected=true`、`claimGetToolOffered=true`、facts 谓词族长出 `agent.conclusion.*` |

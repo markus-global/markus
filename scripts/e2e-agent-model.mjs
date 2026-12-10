@@ -176,14 +176,40 @@ function liveHomeInventory() {
   return { count: top.length, files: top, findStatus: r.status };
 }
 
-/** 允许被「运行中的线上实例」自己改写的热文件（否则零新增断言必假红）。 */
-const LIVE_HOT = [
-  join(LIVE_HOME, 'data.db'),
-  join(LIVE_HOME, 'data.db-wal'),
-  join(LIVE_HOME, 'data.db-shm'),
-  join(LIVE_HOME, 'logs') + '/',
-];
-const isLiveHot = (p) => LIVE_HOT.some(h => p === h || (h.endsWith('/') && p.startsWith(h)));
+/**
+ * 线上目录「每文件 mtime / size / birth」快照（depth<=3；实测 4 040 个文件 0.17s，每轮都值得取）。
+ *
+ * 判据设计（2026-12-10 研发负责人 N4-R1 裁定：**不接受路径模式白名单**）
+ *   `llm-logs/`、`agents/*\/metrics.json` 这类文件是被**运行中的线上实例**持续写的，而
+ *   **路径本身无法区分写者**——按路径豁免等于把唯一的隔离判据关掉（硬编码 `homedir()` 写穿
+ *   也会落进同一个目录，一起被赦免）。所以判据改成「可归因性」，三档：
+ *     ① 跑后 `find -newer` 命中且**不在**跑前快照里 ⇒ 本次运行期间才出现的写 ⇒ 硬红（与 newPaths 同源）；
+ *     ② 命中在跑前快照里 ⇒ 记 warning，逐条保留 size / mtime 前后差，**全量不折叠、不按路径豁免**；
+ *     ③ 撕裂检测：probe 全部 stop 之后隔 2s 再取一次 mtime，仍在变 ⇒ `externalWriterObserved=true`
+ *        （外部写者实锤、可归因）；不再变 ⇒ `attributable=false`，warning 照发，由评审判断。
+ */
+function liveHomeStats() {
+  const r = spawnSync('find', [LIVE_HOME, '-maxdepth', '3', '-type', 'f',
+    '-exec', 'stat', '-f', '%m\t%z\t%B\t%N', '{}', '+'],
+    { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024, timeout: 120_000 });
+  const map = new Map();
+  for (const line of String(r.stdout ?? '').split('\n')) {
+    if (!line) continue;
+    const [mtimeS, sizeS, birthS, ...rest] = line.split('\t');
+    const path = rest.join('\t').replace(/^"|"$/g, '');
+    if (!path) continue;
+    map.set(path, { mtimeMs: Number(mtimeS) * 1000, size: Number(sizeS), birthMs: Number(birthS) * 1000 });
+  }
+  return { timedOut: Boolean(r.error && /ETIMEDOUT/.test(String(r.error))), count: map.size, map };
+}
+
+/** 单文件 mtime（ms）；取不到返回 null。用于 teardown 后的撕裂检测。 */
+function mtimeOf(path) {
+  const r = spawnSync('stat', ['-f', '%m', path], { encoding: 'utf8', timeout: 10_000 });
+  if (r.status !== 0) return null;
+  const v = Number(String(r.stdout).trim());
+  return Number.isFinite(v) ? v * 1000 : null;
+}
 
 // ════════════════════════════════════════════════════════════════════════════
 // §4 Stub LLM provider（OpenAI 兼容；记录每个请求体，供提示词断言）
@@ -723,6 +749,9 @@ async function main() {
   // ① 线上目录清单（跑之前）——只读
   const invBefore = liveHomeInventory();
   log(`线上 ~/.markus 文件数（前）= ${invBefore.count}`);
+  // ①' 每文件 mtime/size 快照（depth<=3，0.2s 级）：用于「跑前已存在」与前后差，替代旧的路径白名单
+  const statsBefore = liveHomeStats();
+  log(`线上 ~/.markus 文件快照（前，depth<=3）= ${statsBefore.count}${statsBefore.timedOut ? '（超时，归因不可用）' : ''}`);
 
   const apiPort = await freePort();
   if (apiPort === LIVE_PORT) guardFail(`探测到的端口是线上端口 ${LIVE_PORT}，重试`);
@@ -784,6 +813,8 @@ async function main() {
 
   // ② 线上目录清单（跑之后）+ 零新增断言
   const invAfter = liveHomeInventory();
+  // ②' 跑后逐文件快照（同 depth<=3），与 ①' 求差 —— 这是「跑前已存在」与前后差的唯一来源
+  const statsAfter = liveHomeStats();
   const beforeSet = new Set(invBefore.files);
   const newPaths = invAfter.files.filter(f => !beforeSet.has(f));
   const gonePaths = invBefore.files.filter(f => !new Set(invAfter.files).has(f));
@@ -812,11 +843,16 @@ async function main() {
       })()
     : { timedOut: false, files: [], skipped: true };
   const newerRaw = newerDepth3.files;
-  const newerHot = newerRaw.filter(isLiveHot);
-  const newerUnexpected = newerRaw.filter((p) => !isLiveHot(p));
+  const attributionUsable = !statsBefore.timedOut && !statsAfter.timedOut;
+  // ① 本次运行期间**新出现**的文件（跑前快照里没有）⇒ 硬红：新路径没有无辜解释
+  const newerCreated = newerRaw.filter(p => !statsBefore.map.has(p));
+  // ② 跑前已存在却被改写 ⇒ warning 级 + 逐条前后差，**不按路径豁免、不折叠**
+  const newerExisting = attributionUsable ? newerRaw.filter(p => statsBefore.map.has(p)) : [];
   const isolationChecks = [];
   check(isolationChecks, 'live-home-zero-new-paths', newPaths.length === 0, 0, newPaths);
-  check(isolationChecks, 'live-home-no-unexpected-writes', newerUnexpected.length === 0, 0, newerUnexpected);
+  check(isolationChecks, 'live-home-no-writes-to-new-files', newerCreated.length === 0, 0, newerCreated);
+  check(isolationChecks, 'live-home-write-attribution-usable', attributionUsable, 0,
+    { statsBeforeTimedOut: statsBefore.timedOut, statsAfterTimedOut: statsAfter.timedOut });
   // 「删除路径」只记录不判红：线上实例自己会清理临时文件，那不是本脚本的动作。
   // （本脚本对 ~/.markus 一次写、一次删都没有——只 find 过清单。）
   report.isolation.deletedPaths = gonePaths;
@@ -824,10 +860,31 @@ async function main() {
   report.isolation.checks = isolationChecks;
   report.isolation.liveHomeAfter = invAfter.count;
   report.isolation.newPaths = newPaths;
-  // 运行中的线上实例自己的热文件属于「预期内」，单独列出，不算失败
-  report.isolation.expectedHotWrites = newerHot.map(p => p.replace(LIVE_HOME, '~/.markus'));
+  // 跑前已存在、跑后被改写的文件：warning 级。teardown 之后 probe 已全停，再取两次 mtime
+  // 隔 2s 比对——仍在变 ⇒ 外部写者实锤（可归因）；不再变 ⇒ 不能归因，warning 照发、不折叠。
+  const existingWrites = newerExisting.map((p) => {
+    const b = statsBefore.map.get(p) ?? {};
+    const a = statsAfter.map.get(p) ?? {};
+    const m1 = mtimeOf(p);
+    spawnSync('sleep', ['2']);
+    const m2 = mtimeOf(p);
+    const stillChanging = m1 !== null && m2 !== null && m1 !== m2;
+    return {
+      path: p.replace(LIVE_HOME, '~/.markus'),
+      sizeBefore: b.size ?? null, sizeAfter: a.size ?? null,
+      sizeDelta: (b.size != null && a.size != null) ? a.size - b.size : null,
+      mtimeBeforeMs: b.mtimeMs ?? null, mtimeAfterMs: a.mtimeMs ?? null,
+      mtimeDeltaMs: (b.mtimeMs != null && a.mtimeMs != null) ? a.mtimeMs - b.mtimeMs : null,
+      stillChangingAfterTeardown: stillChanging,
+      attributable: stillChanging,
+    };
+  });
+  report.isolation.existingFileWrites = existingWrites;   // 全量、逐条前后差，不折叠
+  report.isolation.externalWriterObserved = existingWrites.filter(w => w.attributable).map(w => w.path);
+  report.isolation.unattributableWrites = existingWrites.filter(w => !w.attributable).map(w => w.path);
   report.isolation.newerScan = {
-    depth3: { timedOut: newerDepth3.timedOut, hits: newerRaw.length, unexpected: newerUnexpected.length },
+    depth3: { timedOut: newerDepth3.timedOut, hits: newerRaw.length, created: newerCreated.length, existingRewritten: newerExisting.length },
+    statsSnapshot: { before: statsBefore.count, after: statsAfter.count, usable: attributionUsable },
     fullDepth: { skipped: Boolean(newerFull.skipped), timedOut: newerFull.timedOut, hits: newerFull.files.length },
     note: newerFull.skipped
       ? '全深度扫描默认跳过（78 万文件在 macOS 上 >120s）；判据取 ① 顶层结构逐条比对 + ② depth<=3 的 -newer。需要全深度证据时加 --deep-scan'
