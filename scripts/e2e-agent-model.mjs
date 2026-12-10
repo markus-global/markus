@@ -405,10 +405,22 @@ async function ensureTwoAgents(inst) {
       name: 'E2E Worker', roleName: 'developer', orgId: 'default',
     });
     log(`  创建第二个 agent: ${created.status}`);
+    const createdId = created.json?.agent?.id ?? created.json?.id ?? null;
+    if (createdId) {
+      // **必须启动**：`buildAgentNameMap` / `deliver` 都从 live AgentManager 取 agent，
+      // 一个只存在于库里的 agent 会让 `@名字` 解析不出 id（T8 L2 实测：s2 因此
+      // 回落到 owner 而不是被 @ 的人）。
+      const started = await http(inst.base, 'POST', `/api/agents/${createdId}/start`, {});
+      log(`  启动第二个 agent: ${started.status}`);
+    }
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       agents = listOf(await http(inst.base, 'GET', '/api/agents'), 'agents');
-      if (agents.length >= 2) break;
+      const live = agents.filter(a => {
+        const st = a.status ?? a.lifecycle ?? null;
+        return st === null || !['offline', 'stopped', 'stopping'].includes(String(st));
+      });
+      if (agents.length >= 2 && live.length >= 2) break;
       await sleep(300);
     }
   }
@@ -418,7 +430,7 @@ async function ensureTwoAgents(inst) {
 const agentName = (a) => a.name ?? a.config?.name ?? a.id;
 const agentId = (a) => a.id ?? a.agentId;
 
-async function createGroup(inst, members, name) {
+async function createGroup(inst, members, name, ownerId) {
   const ids = members.map(agentId);
   const r = await http(inst.base, 'POST', '/api/group-chats', {
     name,
@@ -428,6 +440,8 @@ async function createGroup(inst, members, name) {
     memberIds: ids,
     memberTypes: Object.fromEntries(ids.map(id => [id, 'agent'])),
     memberNames: Object.fromEntries(members.map(a => [agentId(a), agentName(a)])),
+    // D4/T8：owner 决定「无 @ 时谁该回」。不指定 = 没人兜底（T7 契约：不猜、不默认 creator）。
+    ...(ownerId ? { ownerId } : {}),
   });
   return { r, channelKey: r.json?.chat?.channelKey ?? null, chatId: r.json?.chat?.id ?? null };
 }
@@ -442,18 +456,36 @@ function channelTurns(inst, channelKey) {
   `);
 }
 
+/**
+ * 人类在浏览器里的**频道消息**（群聊 / 单聊）走 `POST /api/channels/:channelKey/messages`。
+ *
+ * 为什么必须钉死这个入口：`POST /api/message` 是**单 agent 入口**
+ * （`orgService.routeMessage` 只挑一个 agent），它从不经过群扇出分支 ——
+ * 用它测「群消息该投给谁」，测的是另一条路。
+ */
+async function postChannelMessage(inst, channelKey, body) {
+  return http(inst.base, 'POST', `/api/channels/${encodeURIComponent(channelKey)}/messages`, body);
+}
+
 async function scenarioGroup(inst, { id, label, mention }) {
   const checks = [];
   const agents = await ensureTwoAgents(inst);
+  const owner = agents[0];
   const target = agents[agents.length - 1];
-  const g = await createGroup(inst, agents.slice(0, 2), `e2e-${id}`);
+  // D4/T8：建群时显式指定 owner —— 「无 @ 时谁该回」的唯一答案。
+  // 不指定 owner 时群里没人欠这一回合（T7 契约：不猜、不默认 creator），
+  // 那种情况由 s1b 单独断言。
+  const g = await createGroup(inst, agents.slice(0, 2), `e2e-${id}`, agentId(owner));
   check(checks, 'group-created', g.r.status === 201 && Boolean(g.channelKey),
     { status: 201, channelKey: '<non-empty>' }, { status: g.r.status, body: g.r.json ?? g.r.text });
   if (!g.channelKey) return { id, label, checks, observations: {} };
 
+  const chKey = g.channelKey.replace(/'/g, "''");
   const text = mention ? `@${agentName(target)} 请看一下这个 E2E 消息` : '这是一条没有 @ 的群消息（E2E）';
-  const sent = await http(inst.base, 'POST', '/api/message', {
-    orgId: 'default', channelId: g.channelKey, text, stream: false,
+  const sent = await postChannelMessage(inst, g.channelKey, {
+    orgId: 'default', text, stream: false,
+    // 人类 @ 是**名字**；后端用本群花名册把它解析成 id（T8：解析不出来的名字不算点名）。
+    ...(mention ? { mentions: [agentName(target)] } : {}),
   });
   check(checks, 'message-accepted', sent.status >= 200 && sent.status < 300,
     '2xx', { status: sent.status, body: sent.text });
@@ -469,16 +501,144 @@ async function scenarioGroup(inst, { id, label, mention }) {
 
   const perAgent = channelTurns(inst, g.channelKey);
   const recipients = perAgent.length;
-  // 今天的现状（设计稿 §1.3 / D4 要改的就是这一条）：无 @ 会唤醒全部成员。
-  // 这里不硬性要求那种错误行为，只把读数结构化——目标态由后续卡把 recipients 压到 1。
+  const expectAgent = mention ? agentName(target) : agentName(owner);
+  const expectAgentId = mention ? agentId(target) : agentId(owner);
   const expectations = {
     mention: Boolean(mention),
+    expectRecipient: expectAgent,
     targetAgent: agentName(target),
+    ownerAgent: agentName(owner),
     recipients,
+    // D4 的核心读数：一条人类群消息 = **恰好 1 个人**进 mailbox。
+    // 旧行为是 `team.memberAgentIds` 全员（这里 members=2 ⇒ 2）。
+    mailboxRecipients: perAgent.map(r => r.agent_id),
     perAgent: Object.fromEntries(perAgent.map(r => [r.agent_id, Number(r.n)])),
   };
-  check(checks, 'recipients-observed', recipients >= 1, '>=1', expectations);
+  check(checks, 'recipients-exactly-one', recipients === 1, 1, expectations);
+  check(checks, 'recipient-is-expected', perAgent[0]?.agent_id === expectAgentId,
+    expectAgentId, perAgent[0]?.agent_id ?? null);
+
+  // 自动回写必须为 0：群聊里「回不回、回什么」是 agent 自己调用 postReply 的决定，
+  // 平台不再替它写（旧的 collectReply:true + 逐目标 postReply 已删）。
+  // 等一会儿让被唤醒的那个回合真的跑完（stub provider 一轮即结束），再读回写数。
+  await sleep(6000);
+  const writeback = scratchOne(
+    inst.dbPath,
+    `SELECT COUNT(*) AS n FROM channel_messages WHERE channel='${chKey}' AND sender_type='agent';`,
+  );
+  expectations.agentChannelWrites = Number(writeback.n ?? 0);
+  check(checks, 'no-auto-writeback', Number(writeback.n ?? 0) === 0, 0, writeback);
+
   return { id, label, checks, observations: expectations };
+}
+
+/**
+ * s1b 无 @ + 无 owner ⇒ 0 个回合。
+ *
+ * 这是「不兜底成全员」的反向证据：没有点名、也没有负责人时，平台**绝不**回到
+ * 「投给所有成员」那种兜底。消息仍然落 channel_messages（人在频道里看得见）。
+ */
+async function scenarioGroupNoOwner(inst) {
+  const checks = [];
+  const agents = await ensureTwoAgents(inst);
+  const g = await createGroup(inst, agents.slice(0, 2), 'e2e-s1b');
+  if (!g.channelKey) {
+    return { id: 's1b', label: '无@无owner群消息', checks: [{ name: 'group-created', pass: false, expected: 'channelKey', actual: g.r.text }], observations: {} };
+  }
+  const before = scratchOne(inst.dbPath,
+    `SELECT COUNT(*) AS n FROM mailbox_items WHERE payload LIKE '%${g.channelKey}%';`);
+  const sent = await postChannelMessage(inst, g.channelKey, {
+    orgId: 'default', text: '没有 @ 也没有 owner 的群消息（E2E）', stream: false,
+  });
+  check(checks, 'message-accepted', sent.status >= 200 && sent.status < 300, '2xx', { status: sent.status, body: sent.text });
+  await sleep(4000);
+  const after = scratchOne(inst.dbPath,
+    `SELECT COUNT(*) AS n FROM mailbox_items WHERE payload LIKE '%${g.channelKey}%';`);
+  const persisted = scratchOne(inst.dbPath,
+    `SELECT COUNT(*) AS n FROM channel_messages WHERE channel='${g.channelKey.replace(/'/g, "''")}';`);
+  const observations = {
+    mailboxBefore: Number(before.n ?? 0),
+    mailboxAfter: Number(after.n ?? 0),
+    mailboxDelta: Number(after.n ?? 0) - Number(before.n ?? 0),
+    channelMessages: Number(persisted.n ?? 0),
+  };
+  check(checks, 'no-turn-without-owner', observations.mailboxDelta === 0, 0, observations);
+  // 消息本身必须留下（不唤醒 ≠ 看不见）。
+  check(checks, 'message-still-persisted', observations.channelMessages >= 1, '>=1', observations);
+  return { id: 's1b', label: '无@无owner群消息', checks, observations };
+}
+
+/**
+ * s6 人类单聊（Web 主聊天 / DM 语义）—— 行为不变：**1 项通信 + 1 条回写**。
+ *
+ * 为什么要在 T8 里单独锁住：群聊刚刚从「投给全员」收成「投给一个」，
+ * 而单聊本来就是「投给一个」。所以单聊读数必须逐位不动，否则说明改动越界了。
+ */
+async function scenarioHumanDirect(inst) {
+  const checks = [];
+  const agents = await ensureTwoAgents(inst);
+  const a = agents[0];
+  const id = agentId(a);
+  const tag = `E2E-S6-${Date.now()}`;
+
+  // ① Web 主聊天（单 agent 入口 `POST /api/message`）：**1 项入队 + 回复随 HTTP 响应返回**。
+  //    这是 T8 明令不许动的路径（群聊收窄不得波及单聊）。
+  const beforeMail = scratchOne(inst.dbPath,
+    `SELECT COUNT(*) AS n FROM mailbox_items WHERE payload LIKE '%${tag}%';`);
+  const sent = await http(inst.base, 'POST', '/api/message', {
+    orgId: 'default', targetAgentId: id, text: `${tag} 单聊：你需要回我一条`, stream: false,
+  });
+  check(checks, 'direct-message-accepted', sent.status >= 200 && sent.status < 300, '2xx',
+    { status: sent.status, body: sent.text.slice(0, 300) });
+  const afterMail = await waitForDb(
+    inst,
+    `SELECT COUNT(*) AS n FROM mailbox_items WHERE payload LIKE '%${tag}%';`,
+    (r) => Number(r.n ?? 0) >= 1,
+    20_000,
+    's6: direct mailbox item',
+  );
+
+  // ② `dm:` 频道（人—人 DM）**不路由给 agent**：投递 0，只落人类自己那一行。
+  //    这是 `isHumanChannel` 的既有语义，T8 一位都没改；下面两条断言把它焊住。
+  const dmKey = `dm:e2e-admin:${id}`;
+  const dmTag = `${tag}-DM`;
+  const dmSent = await postChannelMessage(inst, dmKey, {
+    orgId: 'default', targetAgentId: id, text: `${dmTag} 人-人 DM，不应唤醒任何 agent`, stream: false,
+  });
+  check(checks, 'dm-message-accepted', dmSent.status >= 200 && dmSent.status < 300, '2xx',
+    { status: dmSent.status, body: dmSent.text.slice(0, 200) });
+  await sleep(4000);
+  const dmMail = scratchOne(inst.dbPath,
+    `SELECT COUNT(*) AS n FROM mailbox_items WHERE payload LIKE '%${dmTag}%';`);
+  const dmHuman = scratchOne(inst.dbPath,
+    `SELECT COUNT(*) AS n FROM channel_messages WHERE channel='${dmKey.replace(/'/g, "''")}' AND sender_type='human';`);
+
+  // 回复是否落库：`POST /api/message`（Web 主聊天）把回合产出写进**会话消息表**，
+  // 不是 channel_messages —— 判据读 `chat_messages`；响应键名只当证据记录，
+  // 不对某个具体字段写死断言（字段名属呈现层细节，不是本卡契约）。
+  const agentChat = scratchOne(inst.dbPath,
+    `SELECT COUNT(*) AS n FROM chat_messages WHERE agent_id='${id}' AND role='assistant';`);
+
+  const observations = {
+    agentId: id,
+    direct: {
+      mailboxBefore: Number(beforeMail.n ?? 0),
+      mailboxAfter: Number(afterMail.n ?? 0),
+      // 响应键名只当证据；判据读库（chat_messages 的 assistant 行）。
+      responseKeys: Object.keys(sent.json ?? {}),
+      agentChatMessages: Number(agentChat.n ?? 0),
+    },
+    dm: {
+      mailboxItems: Number(dmMail.n ?? 0),
+      humanChannelRows: Number(dmHuman.n ?? 0),
+    },
+  };
+  check(checks, 'direct-one-item', observations.direct.mailboxAfter - observations.direct.mailboxBefore === 1,
+    1, observations.direct);
+  check(checks, 'direct-reply-persisted', observations.direct.agentChatMessages >= 1, '>=1', observations.direct);
+  check(checks, 'dm-no-agent-turn', observations.dm.mailboxItems === 0, 0, observations.dm);
+  check(checks, 'dm-message-persisted', observations.dm.humanChannelRows >= 1, '>=1', observations.dm);
+  return { id: 's6', label: '人类单聊（Web 主聊天 + dm: 频道）', checks, observations };
 }
 
 /**
@@ -756,6 +916,8 @@ async function main() {
 
     if (want('s1')) await runScenario(report, 's1', '无@群消息', () => scenarioGroup(inst, { id: 's1', label: '无@群消息', mention: false }));
     if (want('s2')) await runScenario(report, 's2', '有@群消息', () => scenarioGroup(inst, { id: 's2', label: '有@群消息', mention: true }));
+    if (want('s1b')) await runScenario(report, 's1b', '无@无owner群消息', () => scenarioGroupNoOwner(inst));
+    if (want('s6')) await runScenario(report, 's6', '人类单聊（Web 主聊天）', () => scenarioHumanDirect(inst));
 
     if (want('s3')) {
       await runScenario(report, 's3', '建卡', () => scenarioTaskCreate(inst));
