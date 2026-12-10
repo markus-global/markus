@@ -1,8 +1,9 @@
 # Agent 平台重构 v1 · 验收地基（T1）
 
-> **锚点**：本卡产物 `commit:8c2b4817335310744da61eb5cfade388bfac0edf` · `tree:34d1b5b2568ac2e9c38c5bd24b666b065e04fc79`
+> **锚点（代码域）**：`commit:ea2d3dc4645ae910383e4dda1a62582576ad309a` · root `tree:927a0d6ea62ba3016809631ec580476afb24deeb`
+> （T1 三件产物落在该提交。本文档的修订是 docs-only：`scripts` 子树 `tree:d6910f2e`、`packages` 子树 `tree:c6f925a0` 与 `ea2d3dc4` 逐位相同，故代码域读数继续以 `ea2d3dc4` / `927a0d6e` 为准，无需重跑 e2e 或全量门。）
 > 基线：`commit:b0b07e456347bf140fc0597eaf219cb355e0b79f` · root `tree:9f9a1d77e8701249e22aa8da947158f2189e709b`
-> · `docs` 子树 `tree:61d229c2`（= 设计稿所在目录，卡面写的 `tree:61d229c2` 是这个子树，不是 root tree）
+> · `docs/design` 子树 `tree:61d229c22e63621831ad5801ac43f9a2e363a6cb`（= 设计稿所在目录；卡面写的 `tree:61d229c2` 是这个子树，不是 root tree）
 > **分支**：`refactor/agent-model-v1`（易变，仅附注）
 > **日期**：2026-12-10 · **执行者**：Markus 生态与集成工程师
 > **用途**：后续每一张卡都用本文的读数做前后对比。改了什么、有没有效，只认这里的结构事实。
