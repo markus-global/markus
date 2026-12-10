@@ -1933,7 +1933,9 @@ describe('APIServer route handlers', () => {
 
       it('DELETE /api/teams/:id', async () => {
         const res = await request(ctx.server, 'DELETE', `/api/teams/${TEAM_1}`);
-        expect(res.status).toBe(200);
+        // 删除异步化：请求路径只记任务 → 202 受理（文件清理在后台）
+        expect(res.status).toBe(202);
+        expect(res.json['deleted']).toBe(true);
       });
 
       it('POST /api/teams/:id/members', async () => {
