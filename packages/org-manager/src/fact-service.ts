@@ -371,9 +371,15 @@ export class SqliteFactService implements FactService {
     }
     if (query.activeOnly !== false) where.push('superseded_by IS NULL');
     // ─── T9 6a：目录（index）的读过滤器 —— 只在 SQL 构造这一处定义 ──────────
-    if (query.states && query.states.length > 0) {
-      where.push(`state IN (${query.states.map(() => '?').join(',')})`);
-      params.push(...query.states);
+    //
+    // 缺省 **fail-closed**：不传 states 就只读 `active`（= 当前结论）。
+    // 反向（缺省不限状态）会让任何漏传 states 的调用方把 draft（没被判断过的观察）
+    // 与 superseded/expired（历史）灌进上下文 —— 迁移落了 2481 条 draft 观察 +
+    // 82 行 draft 遗留谓词，漏一次就是一次泄漏。要历史/草稿就显式索取。
+    const states: FactState[] = query.states ?? ['active'];
+    if (states.length > 0) {
+      where.push(`state IN (${states.map(() => '?').join(',')})`);
+      params.push(...states);
     }
     if (query.injections && query.injections.length > 0) {
       where.push(`injection IN (${query.injections.map(() => '?').join(',')})`);
@@ -410,10 +416,16 @@ export class SqliteFactService implements FactService {
       params.push(query.createdBefore);
     }
     const limit = Math.max(1, Math.min(query.limit ?? 200, 1000));
+    // 排序白名单（不拼字符串）：LIMIT 发生在 SQL 里，先按字母序截断再在内存排序
+    // 拿到的是「字母序前 N」而不是「最近 N」—— 目录选序必须让 DB 先按时间排。
+    const orderSql =
+      query.orderBy === 'created_at_desc'
+        ? 'created_at DESC, predicate ASC'
+        : 'predicate ASC, created_at ASC';
     const sql =
       `SELECT * FROM facts` +
       (where.length > 0 ? ` WHERE ${where.join(' AND ')}` : '') +
-      ' ORDER BY predicate ASC, created_at ASC LIMIT ?';
+      ` ORDER BY ${orderSql} LIMIT ?`;
     const rows = this.db.prepare(sql).all(...params, limit) as FactRow[];
     return rows.map(r => this.toRecord(r));
   }
@@ -518,6 +530,22 @@ export class SqliteFactService implements FactService {
       }
     }
 
+    // 可见性收口（写侧，不用时间/时钟口径）：visibility='team' 的行必须说清
+    // 「哪个 team 拥有它」。scope_id 为空的 team 行，读侧会把它当作迁移历史行而
+    // 对所有人开放（豁免是为了已存数据），于是新写的团队 draft 就成了全组织可读。
+    const scope = this.resolveScope(input, resolved);
+    if (resolved.visibility === 'team' && scope.scopeId === '') {
+      return {
+        status: 'rejected',
+        code: 'missing_scope',
+        message:
+          `${resolved.predicate} is team-visible, so it must say which team owns it: pass ` +
+          'scope_id (the owning team id, or the agent/team subject id). An empty scope would make ' +
+          'a team claim readable by every team — the migration exemption exists for historical rows only.',
+        path: '/scope_id',
+      };
+    }
+
     const verification = input.verification;
     if (verification && verification.verified_by === input.assertedBy) {
       return {
@@ -545,8 +573,9 @@ export class SqliteFactService implements FactService {
     const verification: FactVerification | undefined = input.verification;
 
     // 作用域/状态/可见性/注入/TTL 全部从**族策略**落下，不让 payload 指定。
-    const scopeKind = input.scopeKind ?? (input.subjectKind === 'agent' ? 'agent' : 'team');
-    const scopeId = input.scopeId ?? (input.subjectKind === 'agent' ? trimmed(input.subjectId) : '');
+    const scope = this.resolveScope(input, resolved);
+    const scopeKind = scope.scopeKind;
+    const scopeId = scope.scopeId;
     // 需第二核验的族：写入即 draft，独立 fact_verify pass 后才 active。
     // 已经带上 verification 的行（极少：评审闸自证）直接 active —— 它已经有第二人。
     const state: FactState =
@@ -586,6 +615,41 @@ export class SqliteFactService implements FactService {
     const row = this.getById(id);
     if (!row) throw new Error(`fact ${id} vanished right after insert`);
     return row;
+  }
+
+  /**
+   * 作用域派生（写侧唯一一处；validate 与 insert 共用，避免两份口径）。
+   *
+   * 语义：「谁拥有它」。存储层不知道成员关系，所以**只允许两种不靠外部映射的派生**：
+   *   · private 族 → `agent:<subject_id>`（本 agent 拥有自己的知识）；
+   *   · 主体就是 team 本身 → `team:<subject_id>`；
+   *   · 审计行（review-gate 族）→ scope 就是它的主体行（audit_only，读路径不传 viewer）；
+   *   · org 可见 → `agent:<asserted_by>`（谁写的谁拥有；可见范围由 visibility 决定）。
+   * 其余（team 可见 + 非 agent/team 主体）必须**显式给 scope_id**（团队 id）。
+   * 编一个 scope 就是伪造可见性，所以宁可拒：validate 用空 scopeId 报 `missing_scope`。
+   */
+  private resolveScope(
+    input: FactAssertInput,
+    resolved: ResolvedFactPredicate,
+  ): { scopeKind: 'agent' | 'team' | 'org'; scopeId: string } {
+    const subjectId = trimmed(input.subjectId);
+    const explicitId = trimmed(input.scopeId ?? '');
+    if (input.scopeKind) {
+      return { scopeKind: input.scopeKind, scopeId: explicitId || subjectId };
+    }
+    if (explicitId) {
+      // agent 主体 + 显式给的不是自己 ⇒ 它指的是一个团队 id（team 族断言 agent 结论的写法）。
+      const kind: 'agent' | 'team' =
+        input.subjectKind === 'agent' && explicitId === subjectId ? 'agent' : 'team';
+      return { scopeKind: kind, scopeId: explicitId };
+    }
+    if (resolved.visibility === 'private') return { scopeKind: 'agent', scopeId: subjectId };
+    if (input.subjectKind === 'team') return { scopeKind: 'team', scopeId: subjectId };
+    if (resolved.policy.assertor === 'review-gate') return { scopeKind: 'team', scopeId: subjectId };
+    if (resolved.visibility === 'org') {
+      return { scopeKind: 'agent', scopeId: trimmed(input.assertedBy) || subjectId };
+    }
+    return { scopeKind: 'team', scopeId: '' };
   }
 
   private findActive(

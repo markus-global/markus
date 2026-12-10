@@ -106,11 +106,17 @@ describe('策略：写入由族决定，不由 payload 决定', () => {
       workUnitRef: 'wu:1',
       assertedBy: 'agt_a',
       sourceRefs: ['docs/architecture/storage.md'],
+      // team 可见性必须说清「哪个 team 拥有它」：存储层不知道成员关系，
+      // 不给 scope 就拒（否则 team 结论会退化成全组织可读）。
+      scopeKind: 'team',
+      scopeId: 'team_platform',
     });
     expect(asserted.status).toBe('asserted');
     if (asserted.status !== 'asserted') return;
     expect(asserted.fact.state).toBe('draft');
     expect(asserted.fact.injection).toBe('index');
+    expect(asserted.fact.scopeKind).toBe('team');
+    expect(asserted.fact.scopeId).toBe('team_platform');
 
     // draft 不进目录
     const index = svc.queryActive({ states: ['active'], injections: ['index'], limit: 10 });
@@ -172,6 +178,18 @@ describe('读：目录过滤器只有一处定义', () => {
       assertedBy: 'agt_a',
       sourceRefs: ['docs/x.md'],
     });
+    // 写入即 draft（org 族需第二核验）；目录缺省只读 active，所以外团队此刻读不到。
+    const outsiderBefore = svc.queryActive({ viewer: { agentId: 'agt_z', teamIds: ['team_x'] }, limit: 20 });
+    expect(outsiderBefore.map(c => c.predicate)).not.toContain('org.rule.r1');
+    // 第二核验 pass ⇒ active ⇒ 全组织可见（visibility='org' 的真正含义）。
+    const row = svc.queryActive({ predicate: 'org.rule.r1', states: ['draft'], limit: 1 })[0]!;
+    svc.verify({
+      factId: row.id,
+      result: 'pass',
+      verifiedBy: 'agt_b',
+      evidenceRefs: ['docs/x.md'],
+      workUnitRef: 'wu:2',
+    });
     const outsider = svc.queryActive({ viewer: { agentId: 'agt_z', teamIds: ['team_x'] }, limit: 20 });
     expect(outsider.map(c => c.predicate)).toContain('org.rule.r1');
   });
@@ -180,7 +198,8 @@ describe('读：目录过滤器只有一处定义', () => {
     // created_at 早于 now - 96h
     svc.assertDraft({ ...agentClaim({ predicate: 'agent.focus.stale' }), createdAt: '2026-11-01T00:00:00.000Z' });
     // draft 行不是 active ⇒ 不会派生 expired；先升 active 再判
-    const draft = svc.queryActive({ predicate: 'agent.focus.stale', limit: 1 })[0]!;
+    // 目录缺省只读 active：要看 draft 必须显式索取（fail-closed）。
+    const draft = svc.queryActive({ predicate: 'agent.focus.stale', states: ['draft'], limit: 1 })[0]!;
     expect(draft.state).toBe('draft');
     expect(draft.expired).toBe(false);
 
@@ -198,7 +217,7 @@ describe('读：目录过滤器只有一处定义', () => {
       reason: 'new evidence',
     });
     expect(next.status).toBe('asserted');
-    const old = svc.queryActive({ factId: first.fact.id, activeOnly: false, limit: 1 })[0]!;
+    const old = svc.queryActive({ factId: first.fact.id, activeOnly: false, states: ['superseded', 'active'], limit: 1 })[0]!;
     expect(old.state).toBe('superseded');
     expect(old.supersededBy).toBeDefined();
   });

@@ -132,7 +132,9 @@ export type FactRejectionCode =
   | 'disabled'
   | 'invalid_subject'
   /** A verdict already exists on this fact; a changed verdict is a changed claim. */
-  | 'already_verified';
+  | 'already_verified'
+  /** team/org 可见的行缺 scope_id：可见范围会退化成「全组织」，故拒绝写入。 */
+  | 'missing_scope';
 
 export interface FactRejected {
   status: 'rejected';
@@ -171,8 +173,19 @@ export interface FactQuery {
   createdBefore?: string;
   limit?: number;
   // ─── T9 6a：结论目录（index）的读过滤器 —— 过滤只在这一个方法里定义 ────────
-  /** 只看这些状态（默认仍是不限状态、只看未取代）。 */
+  /**
+   * 只看这些状态。**缺省 = `['active']`**（fail-closed）：目录语义是「当前结论」，
+   * draft（没被判断过的观察）/ superseded（历史）/ expired 必须显式索取才返回。
+   * 反向（缺省不限状态）会让任何漏传的调用方把「可查不可见」的行灌进上下文。
+   * 要全状态（审计页）就显式传四项。
+   */
   states?: FactState[];
+  /**
+   * 排序。缺省 `predicate_asc`（字典序，审计页与既有读口的稳定序）。
+   * 目录要用 `created_at_desc`：`LIMIT` 发生在 SQL 里，先按字母序截断再在内存排序
+   * 得到的是「字母序前 N」而不是「最近 N」。
+   */
+  orderBy?: 'predicate_asc' | 'created_at_desc';
   /** 只看这些注入模式（例如 ['index'] 给每回合目录；['prereq'] 给动作前）。 */
   injections?: FactInjection[];
   /**

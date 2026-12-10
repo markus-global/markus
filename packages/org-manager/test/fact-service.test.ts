@@ -154,12 +154,13 @@ describe('supersede — one call, history preserved', () => {
     expect(res.status).toBe('asserted');
     if (res.status !== 'asserted') return;
 
-    const old = svc.queryActive({ factId: first.fact.id, activeOnly: false })[0];
+    // 被取代的行状态是 superseded：读口缺省只读 active，这里显式要历史。
+    const old = svc.queryActive({ factId: first.fact.id, activeOnly: false, states: ['superseded', 'active'] })[0];
     expect(old.supersededBy).toBe(res.fact.id);
     expect(old.supersededAt).toBe(NOW);
     expect((old.value as { summary: string }).summary).toBe('facts layer landed');
 
-    const active = svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1' });
+    const active = svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1', states: ['active', 'draft'] });
     expect(active).toHaveLength(1);
     expect((active[0].value as { summary: string }).summary).toBe('newer evidence');
   });
@@ -196,7 +197,13 @@ describe('supersede — one call, history preserved', () => {
     const first = svc.assert(input());
     if (first.status !== 'asserted') throw new Error('setup failed');
     const res = svc.supersede({
-      ...input({ predicate: 'work.defect_class', value: { class: 'R1', instances: [] } }),
+      ...input({
+        predicate: 'work.defect_class',
+        value: { class: 'R1', instances: [] },
+        // team 可见性必须说清 scope（否则可见范围退化成全组织，validate 拒绝）。
+        scopeKind: 'team',
+        scopeId: 'team_x',
+      }),
       supersededFactId: first.fact.id,
       reason: 'r',
     });
@@ -227,7 +234,7 @@ describe('supersede — one call, history preserved', () => {
       reason: 'r',
     });
     expect(res.status).toBe('rejected');
-    const still = svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1' });
+    const still = svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1', states: ['active', 'draft'] });
     expect(still).toHaveLength(1);
     expect(still[0].id).toBe(first.fact.id);
     expect(still[0].supersededBy).toBeUndefined();
@@ -241,6 +248,8 @@ describe('queryActive — exact matching only', () => {
       input({
         predicate: 'work.defect_class',
         value: { class: 'R1', instances: ['two writers'] },
+        scopeKind: 'team',
+        scopeId: 'team_x',
       }),
     );
     svc.assert(
@@ -254,18 +263,21 @@ describe('queryActive — exact matching only', () => {
   });
 
   it('filters by subject, predicate and predicate prefix', () => {
-    expect(svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1' })).toHaveLength(2);
-    expect(svc.queryActive({ predicate: 'work.defect_class' })).toHaveLength(1);
-    expect(svc.queryActive({ predicatePrefix: 'task.' })).toHaveLength(1);
-    expect(svc.queryActive({ subjectKind: 'requirement' })).toHaveLength(1);
+    // 夹具行是 draft（task.* / requirement.* 族需第二核验）：读口缺省只给 active，
+    // 所以这里显式要回 draft —— 本用例测的是匹配，不是状态默认。
+    const drafts = ['active', 'draft'];
+    expect(svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1', states: drafts })).toHaveLength(2);
+    expect(svc.queryActive({ predicate: 'work.defect_class', states: drafts })).toHaveLength(1);
+    expect(svc.queryActive({ predicatePrefix: 'task.', states: drafts })).toHaveLength(1);
+    expect(svc.queryActive({ subjectKind: 'requirement', states: drafts })).toHaveLength(1);
   });
 
   it('does not do fuzzy matching: a partial predicate name matches nothing', () => {
-    expect(svc.queryActive({ predicate: 'completion' })).toHaveLength(0);
+    expect(svc.queryActive({ predicate: 'completion', states: ['active', 'draft'] })).toHaveLength(0);
   });
 
   it('respects the limit', () => {
-    expect(svc.queryActive({ subjectKind: 'task', limit: 1 })).toHaveLength(1);
+    expect(svc.queryActive({ subjectKind: 'task', states: ['active', 'draft'], limit: 1 })).toHaveLength(1);
   });
 });
 

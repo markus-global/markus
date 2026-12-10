@@ -9453,6 +9453,11 @@ EXPLANATION_END`;
         predicate: url.searchParams.get('predicate') ?? undefined,
         predicatePrefix: url.searchParams.get('predicatePrefix') ?? undefined,
         activeOnly: url.searchParams.get('includeSuperseded') === '1' ? false : true,
+        // 审计页是给人看「全部发生过什么」的地方：草稿（没被判断过的观察）、
+        // 历史（superseded）、过期（ttl 到）都必须能看到 —— `queryActive` 的缺省
+        // 只读 active，这里显式要全量。否则 82 行 draft 遗留谓词会静默从审计页消失。
+        states: ['active', 'draft', 'superseded', 'expired'],
+        includeExpired: true,
         createdAfter: url.searchParams.get('since') ?? undefined,
         createdBefore: url.searchParams.get('until') ?? undefined,
         limit,

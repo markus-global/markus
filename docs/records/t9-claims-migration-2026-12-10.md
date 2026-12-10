@@ -9,6 +9,7 @@
 3. 写者仍然**只有一个**：`SqliteFactService`（`fact-service.ts`）。新状态由同一个写者沿 `draft → active → superseded|expired` 推进，库里用触发器守。
 4. `knowledge.md` 降为**导出物**：`packages/org-manager/src/claims/knowledge-view.ts` 是它唯一的格式定义（parse ↔ render 是纯函数，可 round-trip 断言）；admin REST 直写入口已封（410）。
 5. 在**真实数据副本**上跑过迁移：199 行 facts（含 113 行已取代）+ 109 个 `knowledge.md` + 2487 条 observations。真库零写入。
+6. 本轮（第 2 轮）按 T10 消费方的契约复核补齐三处收口：读口 `states` 缺省 **fail-closed**、`FactQuery.orderBy`、team 可见性 `missing_scope` 拒绝（详见 §7.7–§7.9）。测试与全量读数已随之重跑（§5）。
 
 ## 2. 事实源与写者（判据：这个字段有几个写者？）
 
@@ -61,16 +62,21 @@
 
 判据是**正文集合**（每段 trim 后排序比较），不是字节相等：文件是导出物，标题的确定性归一不改变内容。
 
-## 5. 验证读数（L1 代码级，全部当场跑）
+## 5. 验证读数（L1 代码级；最终一次全量运行，在本轮代码改动之后）
 
-- `tsc -b`（shared/storage/core/org-manager）：exit 0。
-- `node scripts/architecture-guard.mjs`：35 处命中全部在白名单内，**契约不变量 29/29 满足**（含新增 `no-admin-knowledge-write` 与增强后的 `facts-single-writer`）。
-- 新增/更新的测试：
+- `tsc -b`（shared/storage/core/org-manager）：**exit 0**。
+- `node scripts/architecture-guard.mjs`：35 处命中全部在白名单内，**契约不变量 29/29 满足**（含 `no-admin-knowledge-write` 与增强后的 `facts-single-writer`）。
+- 改动/新增的测试（逐个实跑，全部通过）：
   - `packages/storage/test/facts-migration.test.ts`（5）：旧 schema → 升级、回填按族策略、幂等二次打开、漏填六列被拒。
   - `packages/storage/test/facts-schema.test.ts`（19）：四触发器齐备；`source_refs` 只守形状（空数组允许、非数组拒绝）。
   - `packages/org-manager/test/claims-policy.test.ts`（11）：未登记拒绝（含族形状建议）、族策略落地、owner-agent、证据必填、第二核验 draft→active、task.\* audit_only、private/team/org 可见性、过期派生、supersede 状态一致。
+  - `packages/org-manager/test/fact-service.test.ts`（18）、`fact-verifier-and-hooks.test.ts`（16）、`thread-stage.test.ts`（10）：读口 fail-closed 改造后的调用点（终态闸门 / 阶段派生 / 审计过滤器）逐条实跑。
   - `packages/org-manager/test/knowledge-view.test.ts`（9）：round-trip、确定性、映射与 manual、`_observations` 跳过、嵌套 `###`、slug。
-- 全量 `vitest run --project node`：**7 failed / 7946 passed** —— 6 条为本次改动的预期变化（已全部更新为 410 / 新谓词清单），第 7 条是本卡范围外的 pre-existing 红（`packages/cli/test/commands-start-integration.test.ts > auto-runs quickInit`，T1 已记录）。
+- 全量 `npx vitest run --project node`（最终一次，读数如下，逐字照抄终端）：
+  - `Test Files  1 failed | 650 passed (651)`
+  - `Tests  1 failed | 7961 passed | 11 skipped (7973)`
+  - **唯一**失败：`packages/cli/test/commands-start-integration.test.ts > start command integration > auto-runs quickInit when config is missing` —— **本卡范围外的 pre-existing 红**（T1 已登记），与本卡改动无关；本轮未改 `packages/cli`。
+  - 同一次日志里另有 `listen EADDRINUSE 0.0.0.0:8056`（2 次）：并发环境下其它 worker 的测试进程占用了该端口，属**环境噪声**，未计入失败数 —— 同一测试文件单跑时全绿。
 
 ## 6. 数据隔离（Owner 硬约束的执行情况）
 
@@ -86,6 +92,11 @@
 4. **core 端口是纯增量改动**（`FactRecord` 可选字段、`FactAssertInput.scopeKind/scopeId` 可选、`FactQuery.states/injections/viewer/includeExpired`）——非破坏性，老 fake 无需改；但它是**共享契约**，已通知运行时工程师（T10 消费方）。
 5. **web-ui 的 `FACT_SUBJECT_KINDS` 镜像未含 `team`/`org`**（`packages/web-ui/src/lib/factsAudit.ts`）：属界面工程师模块，未改，已在交接里点名。
 6. **D2 要求的「证据必填」只在族层落地**；`team-member` / `review-gate` 这类「谁可写」在存储层不可结构校验（需要成员表/角色），由工具层与评审闸守，报告不假装它已被结构强制。
+7. **读口缺省是 fail-closed（本轮按 T10 消费方复核落地）**：`queryActive` 不传 `states` 只返回 `active`；`draft` / `superseded` / `expired` 必须显式索取。四个既有读点已同步：`task-service` 两个终态闸门与 `routes/tasks` 阶段派生 → 显式 `['active','draft']`（它们问的是「证据行写了没有」，核验是之后的事）；`api-server` 审计页 → 显式四态 + `includeExpired`；`core` 的 `[FACTS:]` 注入不传 ⇒ 只读 active，这正是目录要的。
+8. **`FactQuery.orderBy`**：缺省 `predicate_asc`（审计页与既有读口的稳定序），目录用 `created_at_desc`。理由：`LIMIT` 发生在 SQL 里，先按字母序截断再在内存排序，拿到的是「字母序前 N」而不是「最近 N」。
+9. **team 可见性收口（`missing_scope`）**：`visibility='team'` 且作用域解析为空 ⇒ 拒绝写入。派生顺序：private 族 → `agent:<subject_id>`；team 主体 → `team:<subject_id>`；review-gate（task/requirement 审计行）→ 主体行；org 可见 → `agent:<asserted_by>`；其余（team 可见 + 非 agent/team 主体）必须显式给 `scope_id`。迁移行 `scope_id=''` 是**历史豁免**（读侧原样保留），新行进不来 —— 不用 `created_at<=迁移时刻` 那种时钟口径，也不写 DB 触发器（族策略在 TS，无条件触发器会误伤回填）。
+10. **`observations.json` 改名的执行顺序（T10 消费方复核指出，重要）**：`core` 的 `observations.json` 目前仍是**权威容器**（`memory-convergence.test.ts` / `memory-store.test.ts` 断言它），所以 `--apply` 里的「`observations.json` → `.migrated`」**不得在 core 写路径切到 claims 之前执行** —— 否则 core 下一次写观察会重建一份 JSON，与 claims 的 draft 行形成两份真相。顺序只能是：先切写路径（T4）→ 再切读路径 → 最后跑 `--apply` 改名。本卡只在 `/tmp` 副本上演练过，真库从未执行该改名。
+11. **`verified_at` 已存在，缺的是读口透传**：`FactVerification.verified_at`（`core/facts/fact-service.ts`）由写侧 `verify()` 落库；`core` 的 `tools/fact-tools.ts` 里 `readVerification()` 未透传该字段 —— 属 T10 消费方文件，未改，已在交接里点名。
 
 ## 8. 复现命令
 
