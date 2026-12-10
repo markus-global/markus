@@ -297,7 +297,7 @@ HOME=$R MARKUS_HOME=$R/.markus node scripts/e2e-agent-model.mjs --out /tmp/<x>-r
 
 ---
 
-## 10 round-5（研发负责人 round-4 复审打回项）：T10b 三卡链补合 + 整树重跑
+## 9bis round-5 背景摘要（研发负责人 round-4 复审打回项）：T10b 三卡链补合 + 整树重跑
 
 ### 10.1 为什么必须补合（打回原文的核心）
 从 `48ebee8b` 提的 PR **会漏掉三张已完成的 T 线卡**，且它们当时**远端零副本**：
