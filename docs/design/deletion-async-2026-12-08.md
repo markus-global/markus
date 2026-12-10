@@ -166,3 +166,68 @@ failed ──POST /api/deletion-jobs/:id/retry（requeue：attempts 归零）─
   - 真实 `deleteTeam`：返回耗时 **< 1s**，返回时团队目录**仍在**（⇒ 请求路径没有同步删）；
     后台跑完后目录消失、`deletion_jobs` 行 `done`、`teamRepo` 行已删。
 
+## 7. 收口轮（2026-12-10）：契约不再说谎 + 安全收口 + 复杂度收敛
+
+本轮不是新功能，是把 #534/#535 里「能跑但不对劲」的六处一次收掉。**改动文件与第 5 节同源**，
+所以做成同一张卡的 stacked PR，而不是另开卡（两张卡 = 两个写者）。
+
+### 7.1 安全：job 读取/重试按 org 收口
+`GET /api/deletion-jobs/:id` 原来只 `requireAuth`，不校验 `job.orgId`（`list` 收了、`get` 没收）⇒
+跨组织能读到别人的 `labels`（团队/成员名）与 `paths`（绝对路径）。修法：`job.orgId !== authOrgId`
+回 **404**（不是 403 —— 403 会确认「这条 job 存在」）。`POST /:id/retry` 同一处同改。
+
+### 7.2 响应契约（逐条对照）
+
+| 端点 | 旧 | 新 |
+|---|---|---|
+| `POST /api/builder/artifacts/:type/:name/uninstall` | 200 `{uninstalled,type,name,removedAgents,removedTeamId}`（`requestPathDeletion` 返回值被丢弃 ⇒ 永无 jobId） | **202** `{uninstalled,type,name,jobId:string\|null,removedAgents,removedTeamId?}` |
+| `DELETE /api/skills/installed/:name` | 202 `{deleted,name,deletedFs,jobId,status:'pending'\|'done',removedFromAgents}` | **202** `{deleted,name,jobId,removedFromAgents}`（删 `deletedFs` + `status`） |
+| `DELETE /api/teams/:id` | 202 `{deleted,purgedFiles,jobId,status:'pending'}`（jobId=null 时也说 pending） | 同左，但 **`status` 只在 `jobId` 非空时出现** |
+| `DELETE /api/agents/:id?purgeFiles=true` | 同上 | 同上 |
+
+- `deleted:true` / `uninstalled:true` 的真语义（写进响应旁注释）：**只表示已从 registry 与各 agent
+  配置卸载，不表示盘上文件已消失**。可轮询的事实只有 `jobId`。
+- 不新增同义字段（不叫 `enqueued`）。
+
+### 7.3 复杂度收敛：删掉为「不存在的多 worker」付的钱
+取证链（写进 PR 描述）：`new DeletionJobService` 全仓**唯一装配点**是 `APIServer.setStorage`
+（CLI `start.ts` 与桌面端走同一个 APIServer 进程）；进程内 drain loop 有 `draining` 布尔守卫 ⇒
+一个进程一个 drainer；`claimNext` 是条件 UPDATE ⇒ 即使假设出现第二个进程，行级也不会双认领；
+`rm` recursive+force+maxRetries 幂等 ⇒ 树级并发只是重复 IO，不会损坏。
+
+因此删除：`lease_until` 列、30s 心跳、`renewLease`、`attempts/maxAttempts`、`reclaimExpired`
+的时间语义；**开机只做一件事**：`running → pending`（单进程里 `running` 只可能来自已经死掉的进程）。
+僵尸判定没有丢：僵尸只可能出现在进程死后，而进程死后必然重启，重启必扫 `running`。
+`markDone/markFailed` 的 `AND status='running'` 守卫保留并改为**返回是否落盘**（`boolean`）。
+
+### 7.4 done 行裁剪（原 1b）
+`pruneDone(cutoff, limit=500)`：只裁 `status='done'`、**`failed` 永不裁**、有界 `LIMIT 500`、
+索引 `idx_deletion_jobs_status_updated(status, updated_at)`（SCHEMA_SQL 索引块，不动迁移数组）、
+挂现有 60s tick、失败只 `log.warn` 不打死 tick。保留期 7 天（`DONE_RETENTION_MS`）。
+
+### 7.5 同根因扫尾
+`purgeOrphans()` 两处 `rmSync` 与 Builder「删除产物」`DELETE /api/builder/artifacts/:type/:name`
+的 `rmSync` 改 `await rm(...)`（后者保持 200 契约不变）。
+
+### 7.6 本轮读数（2026-12-10，本机 macOS/APFS）
+
+- `tsc -b packages/storage packages/core packages/org-manager`：通过（0 error）。
+- `node scripts/architecture-guard.mjs`：通过，契约不变量 **33/33**。
+- 删除相关测试：4 个文件 **51 条全绿**（DB 15 / 服务 25 / HTTP 10 / 失败可观测 1）。
+- 第 4 项并发探针：`DELETE artifacts(6000 files)` 期间并发 20 × `GET /api/teams`
+  **p95 = 3.4ms**（判据 < 200ms）。
+- 每条的证伪方式：去 org 校验 ⇒ 跨组织读变 200/409；把 `deletedFs`/`status` 加回 ⇒ 字段不存在断言红；
+  去 `AND status='running'` 守卫 ⇒ 回收后老持有者能改写终态；去 `LIMIT 500` ⇒ 1200 条一次删光；
+  artifact DELETE 改回 `rmSync` ⇒ p95 探针红。
+
+### 7.7 已知债务（本卡不做，写清触发条件）
+
+1. `GET/POST /api/deletion-jobs/*` 的 org 维度来自 `authUser.orgId`；多 org 部署下 `setStorage`
+   装配的 `DeletionJobService` 仍是单实例（无 org 分区）—— 出现第二个 drainer 需求时，租约与
+   attempts 必须一并加回来（见 7.3 的反向条件）。
+2. `~/.markus/skills` 在 skills 路由里仍是 `homedir()+'.markus'` 硬拼（不尊重 `MARKUS_HOME`）；
+   `MARKUS_HOME` 安装下技能卸载会被 fail-closed 判越界。修它要动「路径拼法唯一」那条纪律，
+   不在本卡范围。
+3. `scripts/architecture-guard.mjs` 与删除无关（仓库级门禁：禁 `console.*` / 禁空 catch），
+   本卡随 #534 一起来、**可独立回滚**；不拆出去是因为改写已通过 PR 的 history 代价更大。
+
