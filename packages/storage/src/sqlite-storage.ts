@@ -4463,6 +4463,13 @@ export interface ActivityLogRecord {
 //   于是 2026-12-10 的读数把「1,205,375,203 tokens」记成了「全 0」——不是账本坏了，
 //   是读数绕过了派生视图。把列表达式收敛在这一个常量里，聚合查询就只能复用它，
 //   不可能再出现「第二个口径」。回归测试：sqlite-activity-totals.test.ts。
+//
+// 【`a.total_tokens` 这个 fallback 的适用前提（写死在这，别当成兜底随意用）】
+//   COALESCE 的第二项只对「**没有 activity_end 事件的旧行**」（C10-0E 之前的纪元）
+//   成立：那些行的结束数据在行上、没有 end 事件，派生必须是恒等映射，否则老数据会
+//   静默变成 0（且无法迁移——agent_activities 是 append-only）。
+//   ⇒ 一旦某行**有** end 事件，真值只能是事件里的值；原列的值永远不参与。
+//   ⇒ 任何聚合都不得绕过本常量直接 SUM 原列（那会得到 0，而不是"老数据"）。
 const ACTIVITY_DERIVED_COLS = `COALESCE(json_extract(e.metadata, '$.endedAt'), a.ended_at) AS ended_at,
        COALESCE(json_extract(e.metadata, '$.totalTokens'), a.total_tokens) AS total_tokens,
        COALESCE(json_extract(e.metadata, '$.totalTools'), a.total_tools) AS total_tools,

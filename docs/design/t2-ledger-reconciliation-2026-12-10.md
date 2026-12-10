@@ -118,7 +118,7 @@ MARKUS_HOME=$ROOT/.markus HOME=$ROOT node scripts/e2e-agent-model.mjs --keep
 | `total_tokens` 非 0 且与明细求和 ±1% | 派生台账 **8076** vs 明细（prompt+output）**8076** ⇒ **差 0.00%** | ✅ |
 | 原列是否仍全 0（应是） | `SUM(agent_activities.total_tokens)` = **0**，`total_tokens=0` 的行 **8/8** | ✅ 设计如此（原列零写者） |
 | 三个回合数在同一窗口可解释 | activities **8** · activity_end **8** · mailbox_items **6** · picks **8** | ✅ 8 回合 = 8 次收口；6 条投递（含 merged）；8 次 pick（含 requeue 重复） |
-| `internal` 不再含 Human Chat | 补丁前：`internal` / `Human Chat` = **1**；补丁后：`internal` = `Reviewing task from 秘书`(3) + **`Loop Turn`**(1)，`Human Chat` = **0** | ✅（需 core 补丁，见 §5） |
+| `internal` 不再含 Human Chat | 探针 DB（scratch，全部行都是改动后新行）：`internal` = `Autonomous Loop`(1) + `Reviewing task from 秘书`(3)，**`Human Chat` = 0** | ✅（需 core 补丁，见 §5/§8） |
 
 ### 4.2 harness 自身的读数
 
@@ -166,4 +166,87 @@ MARKUS_HOME=$ROOT/.markus HOME=$ROOT node scripts/e2e-agent-model.mjs --keep
    scratch 上成立，是因为没触发截断）。真实库 7 天窗口的偏差是 **+2.9%**（台账 12.05 亿 vs
    明细 12.42 亿，台账**少记**）——若要收紧到 ±1%，需要把 end 汇总从「内存里的日志」改成
    「按 activity_id 回查 `agent_activity_logs`」，那需要动 core 的 `endActivity`，应单独立项。
+
+---
+
+## 8 落实研发负责人裁定 A（2026-12-10 16:0x–16:2x）——本节覆盖 §5 第 1 条与 §4.1 的 label 串读数
+
+裁定 A 附四条硬约束（穷举表白名单 / 四条逐字保持 / 行为级表测试 + 锁有效性证明 / 先红再绿）
+与两处对第 1 条的更正（聚合不得 SUM 原列 + 基线脚本本卡同批改掉 + 不许删列）。逐条落实如下。
+
+### 8.1 label 从 switch 搬成穷举表（删掉 `default` 桶）
+
+`packages/core/src/session-workspace.ts` 新增，与 `SCENARIO_ACTIVITY_TYPE` 同处：
+
+```ts
+export interface ActivityLabelContext { peerName?: string; userMessage: string }
+export const SCENARIO_ACTIVITY_LABEL: Record<AgentScenario, (ctx: ActivityLabelContext) => string>
+```
+
+- **签名含 `userMessage`**：heartbeat 三态（`DAILY REPORT` / `MEMORY FLUSH` / 兜底）由消息内容决定。
+  只给 scenario 的话，实现时必然有人往表外塞回 `if (userMessage.includes(...))`，穷举表白立，
+  且 `never` 兜底拦不住（漏的是内容分支，不是 scenario 分支）。
+- **`loop → 'Autonomous Loop'`**：不复用 heartbeat 的 `'Internal Operation'`。
+  `agent_activities` 没有 scenario 列，label 是行内唯一场景痕迹；复用会让 loop 与 heartbeat
+  的成本在账本里不可分，正好否掉本卡目的。已核：全仓零重名、不撞 `reviewActivities.ts` 的
+  `/^(Reviewing task from\b|Task Review$)/`。
+- `chat` / `group_chat` / `peer_query` / `task_execution` **逐字保持**既有标签（`'Chat with X'` / `'Human Chat'`）。
+- `agent.ts` 的 switch **整块删除**，调用点变成一次查表；**没有任何 `default` 桶**。
+
+### 8.2 锁有效性证明（两块锁都实测过）
+
+| 锁 | 手法 | 读数 |
+|---|---|---|
+| 结构锁 | 从 `SCENARIO_ACTIVITY_LABEL` 删掉 `loop` 一个键 → `npx tsc -b packages/core` | **TS2741**：`Property 'loop' is missing in type '{…}' but required in type 'Record<AgentScenario, (ctx: ActivityLabelContext) => string>'` |
+| 行为锁 | 把 `loop` 暂改回 `'Human Chat'` → 跑 `scenario-activity-label.test.ts` | **2 条红**：`loop 恒为 'Autonomous Loop'` + 反向不变量 `凡 type='internal' 的场景 label 不得是 'Human Chat'`；还原后 **11 条全绿** |
+
+（这就是「先红再绿」：先让断言在错误实现下红出声，再改对。）
+
+### 8.3 测试是行为级表测试，不是源码文本栅栏
+
+`packages/core/test/scenario-activity-label.test.ts`（11 条）：
+
+- 期望串是**测试里的字面量清单**（禁止由实现或 helper 计算，否则同义反复永不红）。
+- 覆盖变体：peerName 有/无 × heartbeat 消息三态（`Daily Report` / `Memory Flush` / `Internal Operation`）。
+- 反向不变量：遍历 `AGENT_SCENARIOS` 里 `SCENARIO_ACTIVITY_TYPE[s]==='internal'` 的场景，
+  断言 label ≠ `'Human Chat'` 且不以 `'Chat with '` 开头 —— **这条就是 1978 行事故的拦截器**。
+- 键覆盖：`Object.keys(SCENARIO_ACTIVITY_LABEL)` 与 `AGENT_SCENARIOS` 排序后相等（缺/多都红）。
+- 与消费方正则相容：`review` 的两态都命中 `reviewActivities.ts:46` 的前缀正则。
+
+### 8.4 第 1 条的两处更正已落实
+
+1. **单行读者本来就已经是派生的**（`sqlite-storage.ts:4455` 的 COALESCE），本卡新增的是
+   「**任何聚合不得 SUM 原列**」+ 把 `a.total_tokens` fallback 的适用前提写死在常量注释里
+   （只对无 end 事件的旧行成立；一旦有 end 事件，真值只能是事件值）。
+2. **`scripts/baseline-agent-model.mjs` 的三条读数本卡同批改掉并重跑**（`:169-175` 原直读原列）：
+
+| 键 | 改前 | 改后（派生读） |
+|---|---|---|
+| `winSumTotalTokens` | 0 | **1,205,375,203** |
+| `winSumTotalTools` | 0 | **6,405** |
+| `winActivitiesZeroTokens` | 1017（全部） | **246**（1,017 行中） |
+| `allActivitiesWithTokens` | 129,585（旧口径语义） | **771**（派生口径语义） |
+
+键名保持不变，避免破坏既有 baseline JSON 的 `--compare` 维度；脚本内加了改因注释。
+
+3. **未删列**：`agent_activities.total_tokens` 保留（append-only 老数据的唯一 fallback，
+   `c10-0e-activities-append-only.test.ts:89,145` 夹具依赖它）。删列属 schema 变更，另立卡。
+
+### 8.5 L2 的口径更正（append-only ⇒ 历史不可回溯）
+
+`agent_activities` 是 append-only，历史 1978 行改不掉、也不许 UPDATE。所以：
+
+- **判定绑定新行**：探针 DB（scratch 实例，全部行都是改动后新行）读数
+  = `internal` / `Autonomous Loop`(1) + `Reviewing task from 秘书`(3)，**`Human Chat` = 0**。
+- **真库历史显式标注**：`internal` + `Human Chat` 全量 **1978 行、7 天窗口 404 行** ——
+  **历史、按设计不修**（不是「已修复」，也不是「仍有 bug」）。新口径自改动生效时刻起生效。
+- 台账自校验在同一探针 DB：派生 **8076** = 明细(prompt+output) **8076** ⇒ 差 **0.00%**。
+
+### 8.6 core 补丁的最终形态与锚点
+
+原 `ca145db3` 的 switch+never 形态已被本次改写**取代**（同一目的的更好形态，
+`Record` 表 = 与 `SCENARIO_ACTIVITY_TYPE` 完全同构，且没有 `default` 桶）。最终锚点见文末。
+边界按裁定改写为：「`agent.ts:6041-6071` label 映射穷举化，**仅改标签产出**；其余 12 条 label 逐字不变」——
+「不动行为」四个字已从卡面删除，因为 label 是消费方可见字段。
+
 

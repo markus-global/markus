@@ -158,7 +158,29 @@ const turns = query(`
        WHERE type='activity_end' AND created_at >= '${startIso}' AND created_at < '${asOfIso}')  AS activityEnds;
 `)[0];
 
-/** 3. 账本核对（D1 前置）：三个 total 的口径差 + total_tokens 是否全 0。 */
+/**
+ * 3. 账本核对（D1 前置）：三个 total 的口径差 + total_tokens 是否全 0。
+ *
+ * 【2026-12-10 T2 更正：这里原先读的是 `agent_activities.total_tokens` 原列】
+ * 该列自 C10-0E 起**零写者**（全仓 `UPDATE agent_activities SET …total_tokens` = 0 处），
+ * 唯一写者是 `SqliteActivityRepo.appendActivityEnd`（追加 `agent_activity_logs` 的
+ * `activity_end` 事件，payload 在 metadata）。直读原列 ⇒ 三项读数**结构上恒为 0**，
+ * 会把「1,205,375,203 tokens 的账本」测成「没有账本」，进而让 T1/T14 的前后对比失真。
+ * 现在改为**派生读**（与 storage 的 ACTIVITY_DERIVED_COLS 同一表达式）：
+ * 取每个 activity 的最新一条 activity_end，COALESCE 回原列（仅对无 end 事件的旧行生效）。
+ * 键名保持不变，避免破坏既有 baseline JSON 的 --compare 维度。
+ */
+const ACTIVITY_DERIVED_JOIN = `
+  FROM agent_activities a
+  LEFT JOIN (
+    SELECT activity_id, metadata,
+           ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY seq DESC, id DESC) AS rn
+    FROM agent_activity_logs
+    WHERE type = 'activity_end'
+  ) e ON e.activity_id = a.id AND e.rn = 1
+  WHERE a.started_at >= '${startIso}' AND a.started_at < '${asOfIso}'`;
+const DERIVED_TOKENS = `COALESCE(json_extract(e.metadata,'$.totalTokens'), a.total_tokens)`;
+
 const ledger = query(`
   SELECT
     (SELECT COUNT(*) FROM agent_decisions WHERE decision_type='pick') AS allDecisionsPick,
@@ -166,13 +188,13 @@ const ledger = query(`
     (SELECT COUNT(*) FROM agent_activities)                           AS allActivities,
     (SELECT COUNT(*) FROM agent_activities
        WHERE started_at >= '${startIso}' AND started_at < '${asOfIso}')                       AS winActivities,
-    (SELECT COALESCE(SUM(CASE WHEN total_tokens = 0 THEN 1 ELSE 0 END),0) FROM agent_activities
-       WHERE started_at >= '${startIso}' AND started_at < '${asOfIso}')                       AS winActivitiesZeroTokens,
-    (SELECT COALESCE(SUM(total_tokens),0) FROM agent_activities
-       WHERE started_at >= '${startIso}' AND started_at < '${asOfIso}')                       AS winSumTotalTokens,
-    (SELECT COALESCE(SUM(total_tools),0) FROM agent_activities
-       WHERE started_at >= '${startIso}' AND started_at < '${asOfIso}')                       AS winSumTotalTools,
-    (SELECT COUNT(*) FROM agent_activities WHERE total_tokens > 0)                            AS allActivitiesWithTokens;
+    (SELECT COALESCE(SUM(CASE WHEN ${DERIVED_TOKENS} = 0 THEN 1 ELSE 0 END),0)
+       ${ACTIVITY_DERIVED_JOIN})                                                              AS winActivitiesZeroTokens,
+    (SELECT CAST(COALESCE(SUM(${DERIVED_TOKENS}),0) AS INTEGER)
+       ${ACTIVITY_DERIVED_JOIN})                                                              AS winSumTotalTokens,
+    (SELECT CAST(COALESCE(SUM(COALESCE(json_extract(e.metadata,'$.totalTools'), a.total_tools)),0) AS INTEGER)
+       ${ACTIVITY_DERIVED_JOIN})                                                              AS winSumTotalTools,
+    (SELECT COUNT(*) ${ACTIVITY_DERIVED_JOIN} AND ${DERIVED_TOKENS} > 0)                       AS allActivitiesWithTokens;
 `)[0];
 
 /** 4. channel_messages 命名空间分布（dm / group / notes / …，前缀到第一个冒号）。 */
