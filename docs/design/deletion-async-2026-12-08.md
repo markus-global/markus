@@ -27,6 +27,12 @@
 
 ## 3. 设计
 
+> ⚠️ **本节及 §3.3 / §3.5 / §3.6 / §3.7 中一切「租约 / 心跳 / `attempts` / `recovering`」的描述，
+> 已在 2026-12-10 收口轮作废**：现行契约是四态 `pending/running/done/failed`、无租约、无心跳、
+> 无 `attempts`；进程死亡留下的 `running` 行由**启动时一次** orphan 回收（带原因）打回 `pending`，
+> `failed` 是终态、唯一出口是显式 `retry`。**现行契约以 §7.2 / §7.3 为准**，§3 只作历史记录，
+> 不要照它实现、评审或写测试。
+
 ### 3.1 一条不变量：请求路径只记账，重活在后台
 
 - **请求路径（DELETE）**：鉴权 + 校验 + **一个事务**内完成
@@ -84,7 +90,8 @@ failed ──POST /api/deletion-jobs/:id/retry（requeue：attempts 归零）─
 - `DELETE /api/agents/:id?purgeFiles=true` → **202** `{ deleted:true, jobId, status:'pending' }`
   （不带 `purgeFiles` 时仍 200：没有文件活，本来就不阻塞）
 - `DELETE /api/skills/installed/:name` → **202** `{ deleted:true, jobId, status:'pending', removedFromAgents }`
-- `GET /api/deletion-jobs/:jobId` → `{ job }`（job 含 `id/orgId/kind/status/teamId/labels/error/attempts/leaseUntil/createdAt/updatedAt/startedAt/finishedAt`）
+- `GET /api/deletion-jobs/:jobId` → `{ job }`（job 含 `id/orgId/kind/status/teamId/labels/error/createdAt/updatedAt/startedAt/finishedAt`；
+  **没有 `attempts` / `leaseUntil`** —— 收口轮已删，见 §7.2/§7.3）
 - `GET /api/deletion-jobs?status=pending,running&limit=50` → `{ jobs: [...] }`，**按 org 过滤**
 - `POST /api/deletion-jobs/:jobId/retry` → **202** `{ job, status:'pending' }`；非 `failed` → **409** `DELETION_JOB_NOT_FAILED`
 - 路径校验失败（fail-closed）→ **400** `UNSAFE_DELETE_PATH`（一行不写、目录不动）
@@ -96,8 +103,8 @@ failed ──POST /api/deletion-jobs/:id/retry（requeue：attempts 归零）─
 
 `deletion_jobs`：`id` PK / `org_id` NOT NULL REFERENCES organizations(id) / `kind` CHECK(team|agent|skill) /
 `status` CHECK(pending|running|done|failed) / `team_id` / `agent_ids`(JSON) / `human_user_ids`(JSON) /
-`paths`(JSON, **已校验**的绝对路径) / `labels`(JSON, write-once) / `error` / `attempts` / `lease_until` /
-`created_at` / `updated_at` / `started_at` / `finished_at`，
+`paths`(JSON, **已校验**的绝对路径) / `labels`(JSON, write-once) / `error` /
+`created_at` / `updated_at` / `started_at` / `finished_at`（**收口轮已删 `attempts` / `lease_until` 两列**，见 §7.3），
 索引 `idx_deletion_jobs_org_status(org_id, status, created_at)`。既有表 / 列 / 迁移数组一律不动。
 
 - **org_id NOT NULL**：kind='skill' 时 team_id 为空但 org 不会空。去重查询 `findUnfinishedByTeam(orgId, teamId)`
