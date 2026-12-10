@@ -439,6 +439,13 @@
     "dmWith": "· 与 {{name}} 的私信",
     "members": "成员",
     "addMemberPlaceholder": "+ 添加成员...",
+    "ownerLabel": "负责人",
+    "ownerNone": "无负责人",
+    "noOwner": "本群无负责人。在选定负责人之前，群消息不会默认派给任何单个智能体。",
+    "ownerBadge": "负责人",
+    "threadReplies": "{{count}} 条回复",
+    "threadShow": "展开回复",
+    "threadHide": "收起回复",
     "placeholder": {
       "channelWithMention": "在 {{name}} 中发消息…（使用 @名称 提及）",
       "channel": "在 {{name}} 中发消息…",
