@@ -7,7 +7,7 @@
  *    `active_only` 已由 T10 删除（与 `claim_get(id)` 同一提交落地）：模型面**恰好六键**，
  *    任何宽化轴、任何第二项都不允许出现。
  *
- * ⑤ `queryActive(` 的消费点是一个**冻结集合**（20 点 = packages 10 + scripts 10）。
+ * ⑤ `queryActive(` 的消费点是一个**冻结集合**（22 点 = packages 11 + scripts 11）。
  *    为什么用 AST 而不是 `git grep`：`scripts/architecture-guard.mjs` 的 check fixture
  *    里就有 `queryActive({...})` 的**字符串**，grep 会把它算成调用点（假红）；
  *    AST 只认 CallExpression，声明（interface 方法签名）与实现（方法声明）
@@ -95,7 +95,7 @@ describe('④ 模型面 fact_query：键集合冻结（白名单六键 + 唯一�
   });
 });
 
-describe('⑤ queryActive 消费点 = 冻结集合（21 点：packages 11 + scripts 10）', () => {
+describe('⑤ queryActive 消费点 = 冻结集合（22 点：packages 11 + scripts 11）', () => {
   /** 写死期望集合，不按「跑出来是多少就期望多少」的方式同义反复。 */
   const EXPECTED: Record<string, number> = {
     // 任务块 1（目录的 T1/T2 已抽到 claims-directory.ts，不再在这里）
@@ -168,14 +168,16 @@ describe('⑤ queryActive 消费点 = 冻结集合（21 点：packages 11 + scri
     expect(actual()).toEqual(EXPECTED);
   });
 
-  it('20 点 = packages 10 + scripts 10（分类不变量，防止整套调用点搬去 scripts 而总数不变）', () => {
+  it('22 点 = packages 11 + scripts 11（分类不变量，防止整套调用点搬去 scripts 而总数不变）', () => {
     const counts = actual();
     const inPackages = Object.entries(counts).filter(([f]) => f.startsWith('packages/')).reduce((s, [, n]) => s + n, 0);
     const inScripts = Object.entries(counts).filter(([f]) => f.startsWith('scripts/')).reduce((s, [, n]) => s + n, 0);
     // T10 抬四处：fact-tools.ts 1→3（claim_get 两次查询）、claims-directory.ts 0→2
     // （目录 T1/T2 抽成纯函数，agent-manager 3→1）、L2 harness 0→7（验收脚本直接调端口）。
-    // T10b：记忆读源新增 1 点（packages 10 → 11，总 20 → 21）。
-    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 11, inScripts: 10, total: 21 });
+    // T10b：记忆读源新增 2 点 —— packages 侧 read-source 消费 +1（10 → 11），
+    // scripts 侧 L2 harness `l2-memory-read-source-2026-12-10.mjs` 直接调端口 +1（10 → 11）。
+    // 合计 20 → 22。逐文件 EXPECTED 表已含这两点（见上一条用例），此处只同步派生总计。
+    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 11, inScripts: 11, total: 22 });
   });
 
   it('port 声明与唯一实现本体不在调用点集合里（AST 语义：声明/实现 ≠ 调用）', () => {

@@ -671,6 +671,7 @@
     "requirement": {
       "pending": "Pending",
       "in_progress": "Active",
+      "review": "In Review",
       "blocked": "Blocked",
       "completed": "Done",
       "rejected": "Rejected",

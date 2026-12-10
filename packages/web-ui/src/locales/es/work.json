@@ -669,6 +669,7 @@
     "requirement": {
       "pending": "Pendiente",
       "in_progress": "Activo",
+      "review": "En revisión",
       "blocked": "Bloqueado",
       "completed": "Hecho",
       "rejected": "Rechazado",
