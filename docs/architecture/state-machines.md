@@ -946,3 +946,18 @@ inside ALS.
 | `sessionLockKey` | Derived from `context_ref` for chat turns (memory session id, adopted at turn close), `task`/`a2a`/`delegation` context refs fall back |
 | chat WorkUnit creation point | **Turn start** (`openChatTurnWorkUnit`), so `work_status()` can read `running` mid-turn; the close path only settles it to `idle` |
 | task mailbox link | Written from `sendTaskExecution()`'s enqueue callback |
+
+---
+
+## 5. Requirements: who may close one（D2，2026-12-10）
+
+`RequirementStatus` 里**没有** `proposed_completion` —— 它不是状态，是**动作名**（agent 工具
+`requirement_update_status` 与 REST `POST /api/requirements/:id/status` 的取值），映射到
+`RequirementService.proposeCompletion()`：`in_progress` / `blocked → review`，并给 acceptor 投一条
+带判据与「接受 / 驳回」指令的 `action_required` 信箱。直接 POST `status:"review"` 会跳过那条通知，
+需求会静默进 review、受理人毫不知情 —— 所以入口只认这个动作名。
+
+- **executor（`createdBy`）只能提议完成**，不能自己把需求置 `completed`；
+- **裁决者 = `acceptor`**（人 / agent，必须 ≠ `createdBy`；缺省解析组织 manager）。人类（UI 审批者）可直接 `completed`；
+- 判据 `completion_criteria` **创建时必填**；其校验落点**唯一** = `RequirementService.createRequirement`
+  （core 的 `requirement_propose` 只做 schema 声明与透传，**不重复校验** —— 否则同一规则两个写者）。

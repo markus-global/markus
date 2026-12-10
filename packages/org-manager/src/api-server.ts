@@ -14969,14 +14969,27 @@ EXPLANATION_END`;
       }
       const body = await this.readBody(req);
       try {
-        const requirement = this.requirementService.updateRequirementStatus(
-          reqId,
-          body['status'] as string as RequirementStatus,
-          authUser.userId
-        );
+        // D2：`proposed_completion` 不是需求状态（RequirementStatus 里没有这个值），
+        // 它是「提议完成」这个**动作**的名字（与 agent 工具 requirement_update_status 同名）。
+        // 在这里映射到 proposeCompletion：它做的事比 `status:'review'` 多一步 —— 给
+        // acceptor 投一条带判据与接受/驳回指令的 action_required 信箱，并记录 reason。
+        // 若直接 POST status:'review'，需求会静默进 review、受理人毫不知情。
+        const requestedStatus = body['status'] as string;
+        const requirement =
+          requestedStatus === 'proposed_completion'
+            ? this.requirementService.proposeCompletion(
+                reqId,
+                authUser.userId,
+                typeof body['reason'] === 'string' ? (body['reason'] as string) : undefined,
+              )
+            : this.requirementService.updateRequirementStatus(
+                reqId,
+                requestedStatus as RequirementStatus,
+                authUser.userId
+              );
         this.json(res, 200, { requirement });
       } catch (e) {
-        this.json(res, 400, { error: String(e) });
+        this.json(res, 400, { error: String(e).replace(/^Error: /, '') });
       }
       return;
     }
