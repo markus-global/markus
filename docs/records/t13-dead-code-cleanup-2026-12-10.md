@@ -128,6 +128,7 @@
 
 **待收（不在 T13 代码域，未擅动）**
 `packages/cli/src/commands/start.ts:836-839` 注释仍写「恢复的 agent 会以 `row.concurrent ?? manager._concurrentConfig` 取值（agent-manager L2350）」——三处失真：表达式已不存在、行号 2350≠2520、本来就没有这一列。cli 属界面与客户端工程师地盘，已发消息请其处置（他改或点头我改），本卡未改。
+  - **前置条件（2026-12-10 19:35 按界面与客户端工程师实测订正）**：上述「表达式已不存在」只对 **T13 tip** 成立；在合并前基线 `f6b920f0` 上该 row 读仍在 `packages/core/src/agent-manager.ts:2684`（`concurrent: (row as Record<string, unknown>)['concurrent'] ?? this._concurrentConfig`）。因此注释改写必须**同时成立于 T13 前后**；他已采用「不写行号、不写 `row.concurrent`、只留编译前后都为真的不变量」的措辞，与 `api.ts:1357` 收进同一 commit（落 `refactor/agent-model-v1`）。我方本 tip 实测：`grep -n "row.*concurrent" packages/core/src/agent-manager.ts` 仅剩 :2519 注释行与 :2585 无关 CDP 注记。
 
 **API 形状变更（数据与治理工程师口径，已登记）**
 - 删 `agents.channels` 后 `GET /api/agents`（列表，走 storage `_map`）返回体少一个 `channels: []` 键（非破坏，非契约错误）。
