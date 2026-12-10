@@ -3089,11 +3089,6 @@ export class Agent {
           const channelSessionId = channelSessionKey
             ? channelMemorySessionId(this.id, channelSessionKey)
             : undefined;
-          // In-session A2A delegation: if this message replies to a conversation the
-          // agent is awaiting inline (registered via agent_send_message reply_in_session),
-          // route the reply into the ORIGIN session so the delegating thread continues
-          // where it left off, instead of a disconnected a2a_* session.
-          let awaitOriginSessionId: string | undefined;
           // A2A 会话身份按「对话」而不是「消息」绑定：同一条 [conversation:x] 往来的多条
           // 消息必须落在同一个会话里。旧实现把时间戳当默认会话 id，等于每条消息都开一个
           // 新会话 —— 多轮 a2a 协作会彼此失忆（与 human_chat 那个 bug 同源）。
@@ -3102,24 +3097,14 @@ export class Agent {
           if (item.sourceType === 'a2a_message') {
             const convMatch = /\[conversation:([^\]]+)\]/.exec(item.payload.content);
             a2aConversationId = convMatch?.[1];
-            if (convMatch?.[1]) {
-              const cb = pendingCallbackRegistry.findByCorrelation(this.id, convMatch[1]);
-              if (cb && cb.type === 'a2a_reply' && (cb.deliveryMode ?? 'in_session') === 'in_session') {
-                awaitOriginSessionId = cb.originSessionId || undefined;
-                pendingCallbackRegistry.resolve(cb.id);
-                log.info('Resolved in-session A2A await', { agentId: this.id, conversationId: convMatch[1], originSessionId: awaitOriginSessionId });
-              }
-            }
           }
           // 此处位于 `case 'a2a_message'`，回合形状是确定的 'a2a'（查表可得）；
           // 三个分支都必须带上它，否则就会漏给下游的 `?? 'chat'`。
           const defaults: HandleMessageOptions = {
             scenario: mailboxScenario(item.sourceType),
-            ...(awaitOriginSessionId || channelSessionId || a2aConversationId
+            ...(channelSessionId || a2aConversationId
               ? {
-                  sessionId: awaitOriginSessionId
-                    ?? channelSessionId
-                    ?? `a2a_${this.id}_${a2aConversationId}`,
+                  sessionId: channelSessionId ?? `a2a_${this.id}_${a2aConversationId}`,
                 }
               : {}),
           };
@@ -3883,7 +3868,7 @@ export class Agent {
 
     switch (hint.kind) {
       case 'memory':
-        // 回调回到发起轮（background_exec / a2a_reply 的 originSessionId）——正是
+        // 回调回到发起轮（background_exec 的 originSessionId）——正是
         // 2026-10-22 那次「回调与聊天回合并发写同一会话」的入口。
         return this.memory.getSession(hint.memorySessionId)
           ? hint.memorySessionId
@@ -8838,8 +8823,6 @@ export class Agent {
    * After a tool executes, register any async callbacks implied by its result so
    * their eventual completion routes back to the agent:
    * - `background_exec` → a background-session callback (origin-session routing + heartbeat timeout surfacing).
-   * - `agent_send_message` with `reply_in_session` → an `a2a_reply` callback so the
-   *   recipient's reply resumes the ORIGIN session (in-session delegation).
    */
   private registerAsyncCallbacksFromToolResult(
     toolName: string,
@@ -8870,31 +8853,7 @@ export class Agent {
       } catch { /* non-JSON tool result — nothing to register */ }
       return;
     }
-
-    if (toolName === 'agent_send_message' && (args['reply_in_session'] === true || args['await_in_session'] === true)) {
-      try {
-        const parsed = JSON.parse(result) as { status?: string; conversation_id?: string };
-        if (parsed.status === 'dispatched' && parsed.conversation_id) {
-          pendingCallbackRegistry.register({
-            id: `a2a_${this.id}_${parsed.conversation_id}`,
-            agentId: this.id,
-            originSessionId,
-            type: 'a2a_reply',
-            deliveryMode: 'in_session',
-            correlationId: parsed.conversation_id,
-            originScenario: this.activeScenario,
-            note: `Awaiting reply from ${String(args['agent_id'] ?? 'peer')}`,
-            registeredAt: Date.now(),
-            // Cap so a never-answered delegate can't wedge the session forever;
-            // heartbeat's getTimedOut/expireTimedOut surfaces it after this.
-            timeoutMs: 30 * 60 * 1000,
-          });
-          log.info('Registered in-session A2A await', { agentId: this.id, conversationId: parsed.conversation_id, originSessionId });
-        }
-      } catch { /* non-JSON tool result — nothing to register */ }
-    }
   }
-
 
   /**
    * Fire any scheduled wakeups that are due for this agent. Each due wakeup is
@@ -9948,14 +9907,11 @@ export class Agent {
     close_terminal:  { domain: 'terminal', arg: ['terminal_id', 'terminalId', 'id'] },
     select_terminal: { domain: 'terminal' },
     // ── 对外消息 / 通知：按目标细分
-    agent_send_message:       { domain: 'a2a-out', arg: ['agent_id', 'agentId', 'to'] },
     agent_send_group_message: { domain: 'a2a-out', arg: ['channelKey', 'channel_key', 'group_id'] },
-    agent_delegate_task:      { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_stop:               { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_start:              { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_update:             { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_create_group_chat:  { domain: 'a2a-out' },
-    agent_broadcast_status:   { domain: 'a2a-out' },
     delegate_message:         { domain: 'a2a-out', arg: ['agent_id', 'agentId', 'to'] },
     feishu_send_message:      { domain: 'a2a-out', arg: ['chat_id', 'chatId', 'receive_id', 'receiveId'] },
     feishu_send_image:        { domain: 'a2a-out', arg: ['chat_id', 'chatId', 'receive_id', 'receiveId'] },

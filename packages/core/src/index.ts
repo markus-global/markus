@@ -197,8 +197,6 @@ export {
   type PackageToolsContext,
   createA2ATools,
   type A2AContext,
-  createStructuredA2ATools,
-  type StructuredA2AContext,
   createSubagentTool,
   createParallelSubagentTool,
   runSubagentLoop,

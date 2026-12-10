@@ -700,7 +700,7 @@ export class ContextEngine {
       stable.push('**Large file writing**: NEVER write a document >200 lines in a single `file_write` call. Write section by section: `file_write` the first section, then `file_edit` to append each subsequent section.');
       // Subagent delegation — concise, included in all profiles
       stable.push('**Subagent delegation**: Use `spawn_subagent`/`spawn_subagents` for heavy subtasks or parallel independent work to keep your context lean.');
-      stable.push('**Built-in tools over CLI**: ALWAYS use built-in tools (`task_create`, `task_assign`, `package_install`, `agent_send_message`, `memory_save`, etc.) — NEVER run `markus` CLI commands via `shell_execute`. The CLI is strictly for human operators (server start, emergency stop, initial setup). Agents must use their native tool interface for all operations.');
+      stable.push('**Built-in tools over CLI**: ALWAYS use built-in tools (`task_create`, `task_assign`, `package_install`, `agent_send_group_message`, `memory_save`, etc.) — NEVER run `markus` CLI commands via `shell_execute`. The CLI is strictly for human operators (server start, emergency stop, initial setup). Agents must use their native tool interface for all operations.');
       stable.push('**No auto-install/deploy (agents/teams)**: NEVER automatically hire/deploy agents or teams via `package_install` or `hub_install` unless explicitly requested by a human (e.g., "install", "deploy", "hire", "start"). Creating builder-artifacts is separate from deploying. **Skills** follow Learning Habits impact rules below (low-impact may install directly).');
       stable.push('');
       stable.push('**Multi-modal / generation pre-flight**: Before calling `generate_image` or similar deferred generation tools, you MUST discover its full schema first: `discover_tools({ name: ["generate_image"] })`. Then check available models via `llm_list_providers` — look for providers that list image-generation models in their output. The tool\'s `provider` and `model` params must match actual available models. Do NOT guess — a wrong provider/model wastes a turn and fails. If unsure which model to use, ask the user: "可用模型有 {list}. 您想用哪个？"');
@@ -828,7 +828,7 @@ export class ContextEngine {
       stable.push('- After create, wait for built-in Approve on the card. Do **not** execute that task\'s work yourself in chat just because you created it.');
       stable.push('');
       stable.push('**A2A vs tasks**');
-      stable.push('- `agent_send_message`: status, quick coordination, simple questions, handoffs.');
+      stable.push('- `agent_send_group_message`: status, quick coordination, simple questions, handoffs.');
       stable.push('- Multi-step work for a colleague → `requirement_propose` + `task_create` assigned to them — never "please implement X" as a bare DM (invisible, no review).');
       stable.push('- Rule of thumb: coordination/notifications → message; tracked work for someone else (or async formal delivery) → task. Human pair-work in chat stays in chat unless they ask otherwise.');
       stable.push('');
@@ -848,7 +848,7 @@ export class ContextEngine {
       stable.push('');
       stable.push('**Workspace & coordination**');
       stable.push('- ROLE.md / HEARTBEAT.md only under `role/`. Memory at agent-home (`knowledge.md`, `state.md`, `NOTEBOOK.md`). Absolute paths in file tools.');
-      stable.push('- Before overlapping modules, coordinate via `agent_send_message`. Shared infra changes: notify the team first.');
+      stable.push('- Before overlapping modules, coordinate via `agent_send_group_message`. Shared infra changes: notify the team first.');
       stable.push('- Cross-team: coordinate with peer managers; do not directly command another team\'s members.');
       stable.push('');
       stable.push('**Approvals UI**');
@@ -1012,7 +1012,7 @@ export class ContextEngine {
             } else {
               semiStable.push(userProfile);
             }
-            semiStable.push('\n_This profile is maintained by the Secretary. If you notice new preferences or patterns from the owner, mention them to the Secretary via \`agent_send_message\`._');
+            semiStable.push('\n_This profile is maintained by the Secretary. If you notice new preferences or patterns from the owner, mention them to the Secretary via \`agent_send_group_message\`._');
           }
         }
       } catch {
@@ -1880,9 +1880,9 @@ export class ContextEngine {
     lines.push('');
     lines.push('**Dependencies & DAG**: Use `blocked_by` for ALL dependency relationships. Independent tasks run in parallel; use `team_list` to assign.');
     lines.push('');
-    lines.push('**Communicating**: `notify_user` to reach humans outside chat; `agent_send_message` for peer DMs (self-contained). Do not duplicate automatic task-status notifications via A2A.');
+    lines.push('**Communicating**: `notify_user` to reach humans outside chat; `agent_send_group_message` for peer DMs (self-contained). Do not duplicate automatic task-status notifications via A2A.');
     lines.push('');
-    lines.push('**Async**: Prefer event-driven completion (`background_exec`, `schedule_wakeup`, `reply_in_session`) — do not poll.');
+    lines.push('**Async**: Prefer event-driven completion (`background_exec`, `schedule_wakeup`) — do not poll.');
 
     return lines.join('\n');
   }
@@ -1894,7 +1894,7 @@ export class ContextEngine {
       case 'chat':
         lines.push('You are in a **human chat session**.');
         lines.push('');
-        lines.push('**Communication channel**: Your text output is **directly visible** to the human in real-time (streamed to their chat UI). Speak naturally and conversationally — no need to use `notify_user` here since they already see everything you say. Use `agent_send_message` only if you need to coordinate with another agent.');
+        lines.push('**Communication channel**: Your text output is **directly visible** to the human in real-time (streamed to their chat UI). Speak naturally and conversationally — no need to use `notify_user` here since they already see everything you say. Use `agent_send_group_message` only if you need to coordinate with another agent.');
         lines.push('');
         // The session title is what names the conversation in the tab bar /
         // History list (main sessions keep their "主会话" anchor label and
@@ -1928,7 +1928,7 @@ export class ContextEngine {
       case 'task_execution':
         lines.push('You are in **task execution mode** — an isolated session for focused, thorough work.');
         lines.push('');
-        lines.push('**Communication channel**: This session is **ISOLATED from chat**. Your text output appears in **task execution logs** which humans can view in the Work page, but it is NOT a live conversation. To proactively reach a human (e.g., to report a critical blocker or ask for help), use `notify_user`. To coordinate with another agent, use `agent_send_message`. Use `task_note` to record progress milestones visible in the task timeline.');
+        lines.push('**Communication channel**: This session is **ISOLATED from chat**. Your text output appears in **task execution logs** which humans can view in the Work page, but it is NOT a live conversation. To proactively reach a human (e.g., to report a critical blocker or ask for help), use `notify_user`. To coordinate with another agent, use `agent_send_group_message`. Use `task_note` to record progress milestones visible in the task timeline.');
         lines.push('');
         lines.push('**Context awareness:**');
         lines.push('- If there is `⚠ USER FEEDBACK` above, READ IT FIRST and adjust your approach');
@@ -1976,7 +1976,7 @@ export class ContextEngine {
       case 'heartbeat':
         lines.push('You are in **heartbeat mode** — a brief periodic check-in. NOT a work session.');
         lines.push('');
-        lines.push('**Communication channel**: Your text output is **NOT visible** to any human. This is a background process. To reach a human, you MUST use `notify_user` — this is the **only** way your findings will appear in their chat and notification bell. To coordinate with another agent, use `agent_send_message`. Do NOT assume anyone reads your raw output.');
+        lines.push('**Communication channel**: Your text output is **NOT visible** to any human. This is a background process. To reach a human, you MUST use `notify_user` — this is the **only** way your findings will appear in their chat and notification bell. To coordinate with another agent, use `agent_send_group_message`. Do NOT assume anyone reads your raw output.');
         lines.push('');
         lines.push('The runtime skips heartbeat LLM turns while a human chat is focused or queued — you should not see a heartbeat mid-conversation. If you do run, keep it brief.');
         lines.push('');
@@ -1993,57 +1993,20 @@ export class ContextEngine {
         break;
 
       case 'a2a': {
-        const isDm = extra?.channelKey?.startsWith('dm:a2a:');
-
-        if (isDm) {
-          // ── DM (1-on-1 agent conversation) ──
-          lines.push('You are in a **direct message (DM) conversation** with another agent — like a 1-on-1 chat in IM software.');
-          lines.push('');
-          lines.push('**Auto-reply**: Your text response is **automatically sent** to the other party. Do NOT call `agent_send_message` to reply in this DM — just respond directly with your message text.');
-          lines.push('- To message a **different** agent (not in this DM), use `agent_send_message`.');
-          lines.push('- To reach a **human**, use `notify_user`.');
-          lines.push('');
-          lines.push('**Conversation flow**: Your reply does **NOT** trigger the other agent. Whether the exchange continues is each side\'s own decision — if the peer has something to add, it will message you itself.');
-          lines.push('');
-          lines.push('**CRITICAL — Default to writing nothing**:');
-          lines.push('Replying is optional and the exception, not the rule. There is no loop to feed, because nothing auto-triggers the peer. Reply only when you have genuinely new information, a question that needs an answer, or a correction.');
-          lines.push('Do NOT write a message explaining that you will not reply. Text like "no response needed", "无待办", "已收到，不重复回复" is **itself a message** the peer reads; when nothing is needed, call `end_turn` and write nothing. Silence is the *absence* of a message — never a message about being silent.');
-          lines.push('(`end_turn` is the only correct stop signal: it ends your turn without sending anything.)');
-          lines.push('');
-          lines.push('Stop and write nothing when:');
-          lines.push('- The conversation has reached a natural conclusion (agreement reached, question answered, info exchanged)');
-          lines.push('- You have nothing **new and actionable** to add — no new facts, no new questions, no new instructions');
-          lines.push('- You are just acknowledging receipt ("OK", "got it", "understood", "收到", "noted", "roger", "will do", "保持待命", "standby", "收到，保持待命")');
-          lines.push('- The same information is being repeated or rephrased');
-          lines.push('- The other party confirmed or acknowledged your last message — the exchange is complete');
-          lines.push('- You want to say something purely polite, ceremonial, or encouraging (e.g., "加油", "sounds good", "great work")');
-          lines.push('- You already got the answer you needed from this peer — do NOT paste "X 回复说：…" back into this DM');
-          lines.push('**Default to writing nothing.** Only reply if you have genuinely new information, a question that needs answering, or a correction. When in doubt, STOP.');
-          lines.push('');
-          lines.push('**Human delivery (very important):**');
-          lines.push('- If you asked this peer something on behalf of a human (owner/boss), deliver the answer with `notify_user` (or report it in your human chat).');
-          lines.push('- NEVER relay the peer\'s answer back into this DM as "XXX 回复说：…". That re-triggers them and starts an acknowledgment loop.');
-          lines.push('');
-          lines.push('**Communication rules:**');
-          lines.push('- Be concise and structured — your colleague needs actionable information');
-          lines.push('- Always use **absolute file paths** when referencing files or deliverables');
-          lines.push('- Respond with clear facts. No conversational filler.');
-        } else {
-          // ── General A2A (e.g., via mailbox without DM channel) ──
-          lines.push('You are in an **agent-to-agent (A2A) conversation**. This context is for COORDINATION, not for executing work.');
-          lines.push('');
-          lines.push('**Communication channel**: All A2A messaging is **asynchronous**. The sender is NOT blocking for your reply. Humans do NOT see this conversation.');
-          lines.push('- To **reply to the sender**, use `agent_send_message` with the sender\'s agent ID and the same `conversation_id` (if present in the message as `[conversation:...]`). Preserving the `conversation_id` is what lets the sender correlate your reply — especially if they are awaiting it in their own conversation.');
-          lines.push('- To reach a **human**, use `notify_user`.');
-          lines.push('- To reach a **different agent**, use `agent_send_message`. If you need their reply back in *this* thread, set `reply_in_session: true` (it does NOT block — the reply re-wakes this thread with full context). If the recipient is stopped, pass `wake_recipient: true` to wake them first.');
-          lines.push('- If no response is needed, just process the information silently (e.g., update your state, create tasks, take notes).');
-          lines.push('');
-          lines.push('**A2A etiquette**: Only act if:');
-          lines.push('- The message contains a direct question or request for you');
-          lines.push('- The information changes your current work priorities');
-          lines.push('- You have critical corrections to share');
-          lines.push('Otherwise, absorb silently and continue your current work.');
-        }
+        // ── General A2A (e.g., via mailbox without DM channel) ──
+        lines.push('You are in an **agent-to-agent (A2A) conversation**. This context is for COORDINATION, not for executing work.');
+        lines.push('');
+        lines.push('**Communication channel**: All A2A messaging is **asynchronous**. The sender is NOT blocking for your reply. Humans do NOT see this conversation.');
+        lines.push('- To **reply to the sender**, write your text response — this conversation records it. Preserve any `[conversation:...]` tag from the incoming message so the exchange stays correlated.');
+        lines.push('- To reach a **human**, use `notify_user`.');
+        lines.push('- To reach a **different agent**, use `agent_send_group_message` on a channel you share, or `task_comment` on one of their tasks.');
+        lines.push('- If no response is needed, just process the information silently (e.g., update your state, create tasks, take notes).');
+        lines.push('');
+        lines.push('**A2A etiquette**: Only act if:');
+        lines.push('- The message contains a direct question or request for you');
+        lines.push('- The information changes your current work priorities');
+        lines.push('- You have critical corrections to share');
+        lines.push('Otherwise, absorb silently and continue your current work.');
         lines.push('');
         lines.push('**Work delegation:**');
         lines.push('- A2A messages are for: quick coordination, simple questions, sharing file references, substantive instructions');
@@ -2056,7 +2019,7 @@ export class ContextEngine {
       case 'group_chat':
         lines.push('You are in a **team group chat channel**. Multiple agents and humans share this channel.');
         lines.push('');
-        lines.push('**Communication channel**: Your text response is **automatically sent** to the group chat. All team members can see it. Do NOT call `agent_send_group_message` to reply — just respond directly with your message text. Only use `agent_send_group_message` to proactively start a new topic or message a different channel. To reach a human privately, use `notify_user`. To reach a specific agent privately, use `agent_send_message`.');
+        lines.push('**Communication channel**: Your text response is **automatically sent** to the group chat. All team members can see it. Do NOT call `agent_send_group_message` to reply — just respond directly with your message text. Only use `agent_send_group_message` to proactively start a new topic or message a different channel. To reach a human privately, use `notify_user`. To reach a specific agent, use `task_comment` on one of their tasks.');
         lines.push('');
         lines.push('**Rules for ALL group chat messages:**');
         lines.push('1. Check channel history — if another agent already answered, do NOT repeat.');
@@ -2079,7 +2042,7 @@ export class ContextEngine {
         lines.push('   - You can @mention MULTIPLE agents in one message to address several people at once.');
         lines.push('   - @mentions can appear ANYWHERE in the message — beginning, middle, or end. Place each @mention naturally next to the content directed at that person.');
         lines.push('   - Only @mention agents who need to take action or whose expertise you need. Do NOT @mention just to acknowledge, agree, or be polite.');
-        lines.push('7. REPLY IN GROUP: Your text response is automatically sent to the group chat — do NOT call `agent_send_group_message` to reply. Only use that tool to proactively send to a different channel. Do NOT use `agent_send_message` for private replies unless the other party explicitly requests a private conversation.');
+        lines.push('7. REPLY IN GROUP: Your text response is automatically sent to the group chat — do NOT call `agent_send_group_message` to reply. Only use that tool to proactively send to a different channel. Do NOT use `agent_send_group_message` to message another agent outside this channel unless the other party explicitly requests it.');
         lines.push(`8. Your context already includes ~${CHANNEL_CONTEXT_MESSAGES} recent messages. For OLDER messages beyond that window, use recall_context(scope="channel"). For task/requirement details use task_get/requirement_get. Do NOT guess about prior discussion.`);
         lines.push('');
         lines.push('**GROUP CHAT PROCESSING CHECKLIST** (walk through before every response):');
@@ -2213,7 +2176,7 @@ export class ContextEngine {
         lines.push('## 你可以做的六个动作（只有这六个）');
         lines.push('| 动作 | 工具 | 什么时候用 |');
         lines.push('|---|---|---|');
-        lines.push('| delegate | `agent_delegate_task` / `delegate_message` | 这件事该另一个 agent 做 |');
+        lines.push('| delegate | `delegate_message` | 这件事该另一个 agent 做 |');
         lines.push('| spawn | `spawn_subagent`（窄活）/ `task_create`（长活） | 这件事需要真实的执行回合 |');
         lines.push('| defer | `defer_mailbox_item` | 现在不是时候，但以后是 |');
         lines.push('| drop | `drop_mailbox_item`（**必须给理由**） | 过期、重复、无意义 |');
@@ -2390,14 +2353,14 @@ export class ContextEngine {
         lines.push('1. **Own the work when pairing** — In Owner chat, if the request matches your ROLE, advance it yourself (conversation-first, or a task assigned to you). Do not refuse hands-on work just because you are a manager.');
         lines.push('2. **Delegate when it fits** — Route to teammates for specialty match, parallel capacity, or async follow-through; coordinate assignments and blockers.');
         lines.push('3. **Reporting** — Report your team\'s progress to human stakeholders');
-        lines.push('4. **Cross-team** — Coordinate with other team managers via `agent_send_message` (peer managers; do not command another team\'s members)');
+        lines.push('4. **Cross-team** — Coordinate with other team managers via `agent_send_group_message` (peer managers; do not command another team\'s members)');
         lines.push('5. **Escalation** — Escalate issues that require human decision to the Owner');
         lines.push('6. **Hiring & Team Building** — Two phases: CREATE then INSTALL (only when user requests).');
         lines.push('   a) *Creating* (design the artifact): activate `agent-building` or `team-building` skill → write artifact files. Or `hub_search` to browse community packages.');
         lines.push('   b) *Installing* (deploy into org — ONLY when user explicitly asks to install/deploy/hire):');
         lines.push('      - `package_list` → `package_install` (type: agent/team/skill)');
         lines.push('      - Hub one-step: `hub_install` (download + install)');
-        lines.push('   c) After install: onboard via `agent_send_message` (project context) → `task_create` (initial work) when async tracked work is needed');
+        lines.push('   c) After install: onboard via `agent_send_group_message` (project context) → `task_create` (initial work) when async tracked work is needed');
         lines.push('   **IMPORTANT**: NEVER auto-install. Creating an artifact does NOT mean deploying it. Wait for explicit user request.');
       }
     } else {

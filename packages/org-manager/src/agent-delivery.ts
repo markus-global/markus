@@ -6,8 +6,8 @@
  * 这套东西存在的理由（2026-10-25 事故）：
  *   一条 A2A 消息曾经有两个可分离的动作 —— 「写进 channel_messages」和「唤醒对方」，
  *   而唤醒上有三重静默丢弃闸（30s per-channel 冷却、全局唤醒配额、链路正则）。
- *   实测：12 条 DM → 12 行记录、**1 次唤醒**、11 次静默丢弃，而 `agent_send_message`
- *   仍返回 `dispatched`。发送方无从知道消息没到，于是重复发送。
+ *   实测：12 条 DM → 12 行记录、**1 次唤醒**、11 次静默丢弃，而发送方的
+ *   调用仍返回 `dispatched`。发送方无从知道消息没到，于是重复发送。
  *
  * 本模块把两件事各收敛到一个出口：
  *   · deliver()   —— 消息进入对方 mailbox（唯一投递点；同 channelKey 由 mailbox 合并）
@@ -29,7 +29,7 @@ const log = createLogger('agent-delivery');
 /** 一条待投递的 A2A 消息。 */
 export interface DeliveryRequest {
   orgId: string;
-  /** `dm:a2a:a:b` 或 `group:...` —— 同时是持久化频道与合并键。 */
+  /** `group:...` —— 同时是持久化频道与合并键。 */
   channelKey: string;
   fromAgentId: string;
   fromAgentName: string;

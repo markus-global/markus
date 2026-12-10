@@ -136,12 +136,6 @@ describe('group chat is never rendered with 1:1-A2A semantics', () => {
     expect(text).not.toContain('Humans do NOT see this conversation');
   });
 
-  it("scenario='a2a' + DM channel still renders the DM block", async () => {
-    const { text } = await build({ scenario: 'a2a', channelKey: 'dm:a2a:agt_a:agt_b' });
-    expect(text).toContain('direct message (DM) conversation');
-    expect(text).not.toContain('team group chat channel');
-  });
-
   it("scenario='a2a' without a channel keeps the general-A2A block", async () => {
     const { text } = await build({ scenario: 'a2a' });
     expect(text).toContain('agent-to-agent (A2A) conversation');

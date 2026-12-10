@@ -18,7 +18,7 @@ function makeToolMap(names: string[]): Map<string, { name: string; description: 
 }
 
 const ALL_BUILTIN = [
-  'agent_send_message', 'agent_list_colleagues', 'task_create', 'task_list',
+  'agent_list_colleagues', 'task_create', 'task_list',
   'task_update', 'task_comment', 'requirement_comment', 'memory_save', 'memory_search',
   'deliverable_search', 'deliverable_create', 'spawn_subagent', 'spawn_subagents',
   'shell_execute', 'file_read', 'file_write', 'file_edit', 'grep_search', 'glob_find',
@@ -71,7 +71,7 @@ describe('ToolSelector', () => {
     const selected = selector.selectTools({ allTools, userMessage: 'hello', pack: 'converse' });
     const names = selected.map((t) => t.name);
 
-    expect(names).toContain('agent_send_message');
+    expect(names).toContain('agent_list_colleagues');
     expect(names).toContain('task_create');
     expect(names).toContain('memory_search');
     expect(names).toContain('discover_tools');
@@ -268,7 +268,7 @@ describe('ToolSelector', () => {
         toolNames: ['custom_tool'],
       },
     ]);
-    const allTools = makeToolMap(['agent_send_message', 'custom_tool']);
+    const allTools = makeToolMap(['agent_list_colleagues', 'custom_tool']);
     const selected = selector.selectTools({
       allTools,
       userMessage: 'do some magic',
@@ -278,7 +278,7 @@ describe('ToolSelector', () => {
 
   it('builds discover_tools with skill catalog and inactive tools', () => {
     const selector = new ToolSelector();
-    const allTools = makeToolMap(['agent_send_message', 'shell_execute', 'feishu_calendar_list']);
+    const allTools = makeToolMap(['agent_list_colleagues', 'shell_execute', 'feishu_calendar_list']);
     const selected = selector.selectTools({
       allTools,
       userMessage: 'hi',
@@ -303,7 +303,7 @@ describe('ToolSelector', () => {
   it('B2: keeps core tools + discover for empty / synthetic / short inputs (keyword-independent)', () => {
     const selector = new ToolSelector();
     const allTools = makeToolMap(ALL_BUILTIN);
-    const CORE = ['agent_send_message', 'task_create', 'task_list', 'memory_save',
+    const CORE = ['agent_list_colleagues', 'task_create', 'task_list', 'memory_save',
       'memory_search', 'spawn_subagent', 'discover_tools', 'notify_user'];
 
     for (const userMessage of ['', '   ', 'ok', '[Continue]', '<<HANDLE_COMPLETE>>', 'y']) {
@@ -317,7 +317,7 @@ describe('ToolSelector', () => {
     const allTools = makeToolMap(ALL_BUILTIN);
     // Synthetic continuations sometimes have no message; must be handled gracefully.
     const names = selector.selectTools({ allTools, userMessage: undefined as unknown as string }).map(t => t.name);
-    expect(names).toContain('agent_send_message');
+    expect(names).toContain('agent_list_colleagues');
     expect(names).toContain('discover_tools');
   });
 
@@ -524,7 +524,7 @@ describe('ToolSelector', () => {
     const selector = new ToolSelector();
     // Registry order is fixed at construction (insertion order of the Map).
     const allTools = makeToolMap([
-      'agent_send_message', 'task_create', 'task_list', 'memory_save', 'shell_execute',
+      'agent_list_colleagues', 'task_create', 'task_list', 'memory_save', 'shell_execute',
       'file_read', 'file_write', 'web_search', 'web_fetch', 'grep_search', 'glob_find',
     ]);
     const selFor = (msg: string, recent?: string[]) =>

@@ -1464,7 +1464,7 @@ export class APIServer {
         }
 
         // Reject raw tool commands and slash commands — agent should use the actual tool.
-        const TOOL_CMD_RE = /^\s*\/?(?:recall_context|memory_search|memory_save|memory_update|task_get|task_list|task_comment|requirement_get|requirement_comment|file_read|agent_send_message|agent_send_group_message|check_mailbox|notebook_upsert|notebook_clear|defer_mailbox_item|drop_mailbox_item|prioritize_mailbox_item|notify_user|recall_activity)\b/i;
+        const TOOL_CMD_RE = /^\s*\/?(?:recall_context|memory_search|memory_save|memory_update|task_get|task_list|task_comment|requirement_get|requirement_comment|file_read|agent_send_group_message|check_mailbox|notebook_upsert|notebook_clear|defer_mailbox_item|drop_mailbox_item|prioritize_mailbox_item|notify_user|recall_activity)\b/i;
         const SLASH_CMD_RE = /^\s*\/(?:history|help|status|list|search|get|set|info|ping|who|whois|me|join|leave|invite|kick|ban|mute|unmute|clear|purge|poll|remind|note|todo|roll|flip|ask)\b/i;
         const blockedLines = cleanText.split('\n').filter(line => TOOL_CMD_RE.test(line) || SLASH_CMD_RE.test(line));
         if (blockedLines.length > 0) {
@@ -1528,7 +1528,7 @@ export class APIServer {
 
         // Resolve all agent members in this channel
         let allAgentIds: string[] = [];
-        if ((channelKey.startsWith('group:custom:') || channelKey.startsWith('dm:a2a:')) && this.storage?.groupChatRepo) {
+        if (channelKey.startsWith('group:custom:') && this.storage?.groupChatRepo) {
           allAgentIds = this.storage.groupChatRepo.getAgentMemberIds(channelKey);
         } else if (channelKey.startsWith('group:')) {
           const teamId = channelKey.replace(/^group:/, '');
@@ -1540,104 +1540,61 @@ export class APIServer {
         const peerAgentIds = allAgentIds.filter(id => id !== senderId);
         if (peerAgentIds.length > 0) {
           const agentManager = this.orgService.getAgentManager();
-          const isDmChannel = channelKey.startsWith('dm:a2a:');
+          const nameMap = this.buildAgentNameMap(allAgentIds, agentManager);
+          const mentionedNames = this.parseAgentMentions(cleanText, [...nameMap.keys()]);
+          const filteredMentions = mentionedNames.filter(n => {
+            const id = nameMap.get(n);
+            return id && id !== senderId;
+          });
 
-          if (isDmChannel) {
-            // DM channels: auto-trigger peer agent via processGroupChatReply
-            // (same IM-style auto-reply as group chat — agent's response is
-            //  persisted to channel and the other party is auto-triggered).
-            for (const peerId of peerAgentIds) {
+          if (filteredMentions.length > 0) {
+            // Targeted: trigger A2A chain for @mentioned agents
+            let channelContext: Array<{ role: string; content: string }> = [];
+            if (this.storage) {
               try {
-                // ── 投递 = mailbox item（唯一机制，见 docs/architecture/a2a-communication.md §11.1.1）
-                //
-                // 旧实现在这里用 30 秒墙钟冷却 `continue` 掉「唤醒」：消息留在了
-                // channel_messages 里，但对方永远不会被唤醒，而 agent_send_message
-                // 仍返回 "dispatched"。实测（2026-10-25）：12 条 DM → 12 行记录、
-                // **1 次唤醒**、11 次静默丢弃 → 发送方以为已送达，重复发送。
-                //
-                // 现在：每条消息都作为 a2a_message 进对方 mailbox；同一 channelKey
-                // 的突发会在 enqueue 时合并成一个 item（§14），风暴控制交给合并，
-                // 不再有任何"丢弃但不告知"的分支。
-                // 投递经唯一执行点（AgentDelivery.deliver，§11.1.1）。
-                // 合并由 mailbox 负责，这里不做任何时间窗/配额判断。
-                const outcome = this.delivery.deliver({
-                  orgId, channelKey,
-                  fromAgentId: senderId, fromAgentName: senderName,
-                  content: cleanText,
-                  targetAgentIds: [peerId],
-                  addressedTargetIds: [peerId],
-                  replyToMsgId: persistedMsgId,
-                  chainId,
-                  depth: chainDepth,
-                  collectReply: true,
-                });
-
-                for (const replyPromise of outcome.replies ?? []) {
-                  void replyPromise
-                    .then(reply => this.delivery.postReply({
-                      orgId, channelKey, agentId: peerId, text: reply, replyToMsgId: persistedMsgId,
-                    }))
-                    .catch(() => { /* 回复写回尽力而为；消息本身已投递 */ });
-                }
-              } catch { /* agent may not exist */ }
+                const recent = await this.storage.channelMessageRepo.getMessages(channelKey, CHANNEL_CONTEXT_MESSAGES);
+                channelContext = (recent.messages ?? []).map((m: ChannelMsg) => ({
+                  role: m.senderType === 'agent' ? 'assistant' : 'user',
+                  content: m.senderType === 'agent' ? stripInternalBlocks(m.text) : `[${m.senderName}]: ${m.text}`,
+                }));
+              } catch { /* best-effort */ }
             }
-          } else {
-            const nameMap = this.buildAgentNameMap(allAgentIds, agentManager);
-            const mentionedNames = this.parseAgentMentions(cleanText, [...nameMap.keys()]);
-            const filteredMentions = mentionedNames.filter(n => {
-              const id = nameMap.get(n);
-              return id && id !== senderId;
+            // @提及：只投递，不替 agent 决定是否回复（所有者 2026-10-25 裁定：
+            // agent 自己决定要不要回、要不要继续下一轮）。
+            const mentionTargets = filteredMentions
+              .map(n => nameMap.get(n))
+              .filter((id): id is string => !!id);
+            const mentionOutcome = this.delivery.deliver({
+              orgId, channelKey,
+              fromAgentId: senderId, fromAgentName: senderName,
+              content: `[From @${senderName}]: ${cleanText}`,
+              targetAgentIds: mentionTargets,
+              mentions: filteredMentions,
+              addressedTargetIds: mentionTargets,
+              replyToMsgId: persistedMsgId,
+              chainId,
+              depth: chainDepth,
+              collectReply: true,
             });
-
-            if (filteredMentions.length > 0) {
-              // Targeted: trigger A2A chain for @mentioned agents
-              let channelContext: Array<{ role: string; content: string }> = [];
-              if (this.storage) {
-                try {
-                  const recent = await this.storage.channelMessageRepo.getMessages(channelKey, CHANNEL_CONTEXT_MESSAGES);
-                  channelContext = (recent.messages ?? []).map((m: ChannelMsg) => ({
-                    role: m.senderType === 'agent' ? 'assistant' : 'user',
-                    content: m.senderType === 'agent' ? stripInternalBlocks(m.text) : `[${m.senderName}]: ${m.text}`,
-                  }));
-                } catch { /* best-effort */ }
-              }
-              // @提及：只投递，不替 agent 决定是否回复（所有者 2026-10-25 裁定：
-              // agent 自己决定要不要回、要不要继续下一轮）。
-              const mentionTargets = filteredMentions
-                .map(n => nameMap.get(n))
-                .filter((id): id is string => !!id);
-              const mentionOutcome = this.delivery.deliver({
-                orgId, channelKey,
-                fromAgentId: senderId, fromAgentName: senderName,
-                content: `[From @${senderName}]: ${cleanText}`,
-                targetAgentIds: mentionTargets,
-                mentions: filteredMentions,
-                addressedTargetIds: mentionTargets,
-                replyToMsgId: persistedMsgId,
-                chainId,
-                depth: chainDepth,
-                collectReply: true,
-              });
-              mentionOutcome.deliveredTo.forEach((targetId, i) => {
-                const replyPromise = mentionOutcome.replies?.[i];
-                if (!replyPromise) return;
-                void replyPromise
-                  .then(reply => this.delivery.postReply({
-                    orgId, channelKey, agentId: targetId, text: reply, replyToMsgId: persistedMsgId,
-                  }))
-                  .catch(() => { /* 回复写回尽力而为；消息本身已投递 */ });
-              });
-            } else {
-              // No @mentions: 投递为 a2a_message（同 channelKey 由 mailbox 合并），不延伸链
-              this.delivery.deliver({
-                orgId, channelKey,
-                fromAgentId: senderId, fromAgentName: senderName,
-                content: `[Group chat message from ${senderName}]:\n${cleanText}`,
-                targetAgentIds: peerAgentIds,
-                chainId,
-                depth: chainDepth,
-              });
-            }
+            mentionOutcome.deliveredTo.forEach((targetId, i) => {
+              const replyPromise = mentionOutcome.replies?.[i];
+              if (!replyPromise) return;
+              void replyPromise
+                .then(reply => this.delivery.postReply({
+                  orgId, channelKey, agentId: targetId, text: reply, replyToMsgId: persistedMsgId,
+                }))
+                .catch(() => { /* 回复写回尽力而为；消息本身已投递 */ });
+            });
+          } else {
+            // No @mentions: 投递为 a2a_message（同 channelKey 由 mailbox 合并），不延伸链
+            this.delivery.deliver({
+              orgId, channelKey,
+              fromAgentId: senderId, fromAgentName: senderName,
+              content: `[Group chat message from ${senderName}]:\n${cleanText}`,
+              targetAgentIds: peerAgentIds,
+              chainId,
+              depth: chainDepth,
+            });
           }
         }
 
@@ -1723,27 +1680,6 @@ export class APIServer {
           })),
           hasMore: result.hasMore,
         };
-      },
-      ensureDmChannel: async (
-        channelKey: string,
-        member1: { id: string; name: string },
-        member2: { id: string; name: string },
-      ) => {
-        if (!this.storage?.groupChatRepo) return { channelKey };
-        const existing = this.storage.groupChatRepo.getByChannelKey(channelKey);
-        if (existing) return { channelKey: existing.channelKey };
-        const gc = this.storage.groupChatRepo.create({
-          orgId: 'default',
-          name: `DM: ${member1.name} ↔ ${member2.name}`,
-          creatorId: member1.id,
-          creatorName: member1.name,
-          members: [
-            { id: member1.id, type: 'agent', name: member1.name },
-            { id: member2.id, type: 'agent', name: member2.name },
-          ],
-          channelKey,
-        });
-        return { channelKey: gc.channelKey };
       },
     });
 
@@ -3279,7 +3215,7 @@ export class APIServer {
    * 为什么不在这里链式触发下一次回复：DM 自动回复链正是 2026-10
    * 「43 回合 / 35 分钟 / 103 条 DM」风暴的来源（互相主动 sendMessage 每跳把
    * depth 重置为 1，`DM_MAX_DEPTH` 单独挡不住）。投递统一到 mailbox 之后，
-   * 对端若真需要再说一句，由它自己调 `agent_send_message` —— 那是一次**有意的
+   * 对端若真需要再说一句，由它自己在频道里主动开口 —— 那是一次**有意的
    * 动作**，而不是被自动链推着说。这删掉了整个"回复风暴"的可能。
    */
 
@@ -5652,7 +5588,7 @@ export class APIServer {
       return;
     }
 
-    if (path.match(/^\/api\/agents\/[^/]+\/(start|stop|cancel-processing|daily-report|a2a|message)$/) && req.method === 'POST') {
+    if (path.match(/^\/api\/agents\/[^/]+\/(start|stop|cancel-processing|daily-report|message)$/) && req.method === 'POST') {
       const authUser = await this.requireAuth(req, res);
       if (!authUser) return;
       const parts = path.split('/');
@@ -5690,38 +5626,6 @@ export class APIServer {
         const agent = this.orgService.getAgentManager().getAgent(agentId!);
         const report = await agent.generateDailyReport();
         this.json(res, 200, { agentId: agentId!, report });
-        return;
-      }
-      if (action === 'a2a') {
-        const body = await this.readBody(req);
-        const fromAgentId = body['fromAgentId'] as string;
-        const messageText = body['message'] as string;
-        const fromAgent = this.orgService.getAgentManager().getAgent(fromAgentId);
-        // 唯一投递点（docs/architecture/a2a-communication.md §11.1.1）。
-        // 这里曾经直接 targetAgent.sendMessage(...)：绕过 deliver() 就成了
-        // 一条「没有来源标记、不走 mailbox 合并、不记统一投递日志」的旁路，
-        // 而文档却声称本层只有一个投递出口。
-        const orgId = (body['orgId'] as string)
-          ?? (authUser as { orgId?: string }).orgId
-          ?? 'default';
-        const outcome = this.delivery.deliver({
-          orgId,
-          channelKey: `dm:a2a:${[fromAgentId, agentId!].sort().join(':')}`,
-          fromAgentId,
-          fromAgentName: fromAgent.config.name,
-          content: messageText,
-          targetAgentIds: [agentId!],
-          addressedTargetIds: [agentId!],
-          chainId: newChainId(),
-          depth: 1,
-        });
-        // 投递即返回，不等回复（a2a-communication.md §11.2：A2A 永远异步）。
-        // 旧实现在这里同步等交对端回答，与异步契约直接矛盾：对端选择不回复时，
-        // 请求就只能靠超时结束，调用方分不清「对方在思考」和「对方不回」。
-        this.json(res, 200, {
-          from: fromAgentId, to: agentId,
-          deliveryId: outcome.deliveryId, state: outcome.state,
-        });
         return;
       }
       if (action === 'message') {
@@ -15840,7 +15744,7 @@ EXPLANATION_END`;
       regex(/^\/api\/sessions\/[^/]+\/model-override$/, 'PUT'),
       regex(/^\/api\/sessions\/[^/]+\/title$/, 'PATCH'),/** Start agent */
 
-      regex(/^\/api\/agents\/[^/]+\/(start|stop|cancel-processing|daily-report|a2a|message|evolve-from-message)$/, 'POST'),
+      regex(/^\/api\/agents\/[^/]+\/(start|stop|cancel-processing|daily-report|message|evolve-from-message)$/, 'POST'),
       regex(/^\/api\/agents\/[^/]+\/evolve-from-message$/, 'POST'),/** Get agent details */
 
       regex(/^\/api\/agents\/[^/]+$/, 'GET', 'DELETE'),/** Get agent mind state (attention, focus, mailbox, notebook) */

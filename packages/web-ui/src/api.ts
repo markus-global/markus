@@ -1317,7 +1317,7 @@ export interface ScheduledWakeup {
 
 export interface PendingCallbackInfo {
   id: string;
-  type: 'background_exec' | 'wakeup' | 'a2a_reply';
+  type: 'background_exec' | 'wakeup';
   label: string;
   correlationId?: string;
   registeredAt: string;
