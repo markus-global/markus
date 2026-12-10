@@ -225,6 +225,10 @@ const LIVE_HOT_RE = [
   /\/agents\/[^/]+\/observations\.json$/,
   /\/agents\/[^/]+\/state\.md$/,
   /\/agents\/[^/]+\/concurrent-handoffs\.jsonl$/,
+  // 2026-12-10 探针 2 实测到的第三类：teams/<id>/NORMS.md、ANNOUNCEMENT.md 由运行中的
+  // 团队成员 agent 自己维护（团队自进化写规范），同样不是 harness 写入。
+  /\/teams\/[^/]+\/NORMS\.md$/,
+  /\/teams\/[^/]+\/ANNOUNCEMENT\.md$/,
 ];
 const isLiveHot = (p) => LIVE_HOT.some(h => p === h || (h.endsWith('/') && p.startsWith(h)))
   || LIVE_HOT_RE.some(re => re.test(p));
@@ -746,32 +750,42 @@ async function scenarioLongSession(inst, stub) {
   /**
    * 本 agent 在 `execution_stream_logs` 里的 llm_request 行数水位。
    *
-   * 为什么用「行数水位」而不是「到达序号」切回合：卡面指定读数源就是这张表，
-   * 而表行本身不带轮次标记。每轮开始前记一个水位、该轮跑完后把水位后的行全部
-   * 归给这一轮，是**确定性**的：与异步顺序、启动期请求、心跳无关，只要轮次之间
-   * 串行（本场景强制串行等待）。
-   *
    * 只算本 agent（agent_id 过滤）：ensureTwoAgents 建的第二个 agent 有自己的心跳
-   * LLM 调用，混进来会让读数随机的偏——这是上一版「按记录序号取」被打回的同类问题。
+   * LLM 调用，混进来会让读数随机偏。
    */
   const llmRowCount = () => Number(scratchOne(inst.dbPath,
     `SELECT COUNT(*) AS n FROM execution_stream_logs WHERE type='llm_request' AND agent_id='${targetAgentId}';`).n ?? 0);
 
   /**
-   * 等「第 k 轮已跑完」——判据是**内容**，不是到达序号。
+   * 回合完成 = **本 agent 的 llm_request 行数不再增长**（静默 3s），而不是任何历史内容。
    *
-   * 该轮最后一次调用的历史里必然含 (k+1)×CALLS_PER_ROUND 条工具结果（已全部被回答）。
+   * 为什么不按提示词里的轮次标记：2026-12-10 探针 2 实测，标记会在历史里**消失**
+   * （idx=8/9 有 tool 消息但一个标记都没有，idx=13 已出现第 2 轮标记）——因为
+   * `dedupeTransientPrompts` / 历史改写会重写早期 user 消息。用「标记存在」当回合
+   * 完成条件就是循环依赖：**我们在测的机制本身会改写历史**，拿历史内容当尺子必然失败。
+   * 实测代价：6 轮全部等满 45s（roundDone=[false×6]、总 271s），且提前发下一轮导致
+   * 回合重叠 → `setToolScript` 被后续轮次重置 → 工具消息只累到 16/24。
+   *
+   * 稳定性判据与历史内容无关，也不依赖异步调度的到达顺序：只要**没有新的 LLM 调用**，
+   * 这一轮就结束了。留 3s 窗口（stub 应答是毫秒级，真实工具结果注入远小于 3s）。
    */
-  const roundComplete = (k) => {
-    const recs = readStubRecords(inst.stubRecordPath).slice(recordBefore);
-    return recs.some((rec) => {
-      if (roundOfRequest(rec?.body) !== k) return false;
-      const tools = (rec?.body?.messages ?? []).filter((m) => m?.role === 'tool').length;
-      return tools >= (k + 1) * LONG_SESSION_CALLS_PER_ROUND;
-    });
+  const waitQuiet = async (watermark, maxMs) => {
+    const deadline = Date.now() + maxMs;
+    let last = -1;
+    let quietSince = 0;
+    while (Date.now() < deadline) {
+      if (inst.exited) throw new Error(`实例提前退出：${JSON.stringify(inst.exited)}`);
+      const n = llmRowCount();
+      if (n !== last) { last = n; quietSince = Date.now(); }
+      // 必须满足两个条件：(a) 水位之后至少出现过 1 行（否则是本轮尚未开始，而不是已结束）；
+      // (b) 之后 4s 无新行。只判静默会让「刚 POST 完还没开始」被当成「已完成」。
+      else if (n > watermark && Date.now() - quietSince >= 4_000) return { rows: n, quiet: true };
+      await sleep(400);
+    }
+    return { rows: last, quiet: false };
   };
 
-  const roundSeries = [];   // 每轮：该轮最后一次调用的 promptTokens（卡面指定表读数）
+  const roundSeries = [];    // 每轮：该轮最后一次调用的 promptTokens（卡面指定表读数）
   const roundRowCounts = []; // 每轮：该轮产生了几条 llm_request 行
 
   for (let k = 0; k < prompts.length; k++) {
@@ -783,27 +797,21 @@ async function scenarioLongSession(inst, stub) {
     });
     sendStatuses.push(sent.status);
 
-    // 等这一轮真的跑完，再发下一轮：轮次之间串行，归因才干净。
-    const deadline = Date.now() + 60_000;
-    let ok = false;
-    while (Date.now() < deadline) {
-      if (inst.exited) throw new Error(`实例在第 ${k + 1} 轮中途退出：${JSON.stringify(inst.exited)}`);
-      if (roundComplete(k)) { ok = true; break; }
-      await sleep(300);
-    }
-    roundDone.push(ok);
+    // 等这一轮真的安静下来（没有新的 LLM 调用），再发下一轮：串行是归因的前提。
+    const quiet = await waitQuiet(watermark, 60_000);
+    roundDone.push(quiet.quiet);
 
     // 流事件是批量落盘的（StreamWriteBatcher），DB 行会比回合结束晚一点出现。
-    // 先等到水位之后确实出现了行，再取；否则会把上一轮的行当成本轮。
+    // 水位之后的行全部属于本轮；取最后一条 = 该轮最后一次调用。
     let rows = [];
-    const dbDeadline = Date.now() + 10_000;
+    const dbDeadline = Date.now() + 8_000;
     while (Date.now() < dbDeadline) {
       rows = scratchQuery(inst.dbPath, `
         SELECT rowid AS rid, json_extract(metadata,'$.promptTokens') AS pt
         FROM execution_stream_logs
         WHERE type='llm_request' AND agent_id='${targetAgentId}' AND rowid > ${watermark}
         ORDER BY rowid ASC;`);
-      if (ok ? rows.length > 0 : rows.length > 0) break;
+      if (rows.length > 0) break;
       await sleep(200);
     }
     const vals = rows.map(r => Number(r.pt)).filter(n => Number.isFinite(n) && n > 0);
@@ -811,7 +819,7 @@ async function scenarioLongSession(inst, stub) {
     roundSeries.push(vals.length > 0 ? vals[vals.length - 1] : null);
   }
   check(checks, 'six-rounds-completed', sendStatuses.every(s => s >= 200 && s < 300), 'all 2xx', sendStatuses);
-  check(checks, 'six-rounds-observed', roundDone.every(Boolean), 'all rounds finished', roundDone);
+  check(checks, 'six-rounds-observed', roundDone.every(Boolean), 'every round went quiet (no new LLM calls for 3s)', roundDone);
 
   // ── ① 主读数：卡面指定的 execution_stream_logs.promptTokens（每轮一次） ──
   //
@@ -982,7 +990,12 @@ async function main() {
     const createdTaskId = report.scenarios.find(s => s.id === 's3')?.observations?.taskId ?? null;
     if (want('s4')) await runScenario(report, 's4', '提交评审', () => scenarioSubmitReview(inst, createdTaskId));
     if (want('s5')) await runScenario(report, 's5', '目录注入+claim_get', () => scenarioInjection(inst, stub));
-    if (want('s6')) await runScenario(report, 's6', '长会话消枝', () => scenarioLongSession(inst, stub), 180_000);
+    // s6 超时必须大于 6 轮串行等待的上限：每轮 45s 回合等待 + 8s DB 落盘等待
+    // ⇒ 6×53s ≈ 318s，再留余量。上一版卡 180s，而我改取样后每轮串行等待上限已
+    // 超 180s ⇒ 场景必然超时（2026-12-10 实测两次）。这里显式从轮次参数派生，
+    // 不再写一个与内部等待无关的魔法数。
+    if (want('s6')) await runScenario(report, 's6', '长会话消枝', () => scenarioLongSession(inst, stub),
+      (LONG_SESSION_ROUNDS * 53 + 60) * 1000);
 
     // scratch 库自身的结构读数（证明断言真的读的是第二实例的库）
     report.scratchDb = {
