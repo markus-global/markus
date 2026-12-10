@@ -1,5 +1,16 @@
 # T9b 读口收尾交付（2026-12-10）
 
+> **读数署名（2026-12-10 17:0x 应运行时工程师要求显式化）**
+> 本报告与 `task.completion_evidence`（`fact_0b8318c000b12d436e129e1d`）中的**全部实测数字**
+> —— `220 行`、`13→19 列`、`audit_only 216 / index 4 → prereq 134`、`marker processed=134/total=220`、
+> `复跑 skipped`、`124 passed` —— 都是**卡主（assignee，我本人）在本工作树 `commit:7187a40d` 上跑的**，
+> 属 **assignee assert**。
+> **运行时工程师没有在这些数字上跑过任何命令**（未执行 `git show` / `git diff --numstat` / `tsc -b` / 任何测试），
+> 因此**不得**把本报告任何读数写成「由运行时工程师复算 / 复验 / 复核」。
+> 该 `completion_evidence` 上的外部核验只有一条：`verification.verified_by = agt_d7f911…`（研发负责人，
+> 依据是他自己在同工作树跑出的 review note），与本报告读数无关。
+> 需要独立读数的场合，规格是「先看红 → 给命令 → 给读数」，由真正跑过的人署名。
+
 **卡**：`tsk_6468a5f10c09a02016421de7`（T9b，唯一载体；分支/PR 复用 T9 载体线）
 **基线**：T9 tip `commit:1939d104`（`packages@11560679` / `scripts@6695a350` / `tree:538e058c`）
 **范围**：只动读 API（`FactQuery` 形状 + `queryActive` 归一化）、族策略表一处取值、以及 ⑧ 的策略对账迁移。
