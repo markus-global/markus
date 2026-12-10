@@ -546,15 +546,101 @@ export class SqliteFactService implements FactService {
       };
     }
 
-    const verification = input.verification;
-    if (verification && verification.verified_by === input.assertedBy) {
-      return {
-        status: 'rejected',
-        code: 'self_verification_forbidden',
-        message:
-          'The assertor cannot verify its own fact. Verification must come from a different agent ' +
-          '(producer ≠ confirmer).',
-      };
+    // ─── 内联核验（评审闸自证）：与 verify() 共用同一组语义检查 ─────────────
+    //
+    // 两层证据必须分清：
+    //   · row 级 source_refs（上面的 evidenceRequired 闸）说明「这条结论从哪来」；
+    //   · verification.evidence_refs 说明「这个裁决可被什么复核」。
+    // 只查前者不查后者 ⇒ 可以写一条「无 pointer 的 pass」；而 state 派生只看
+    // verification 是否存在 ⇒ 该行直接 active，绕过第二核验要求。两者都要。
+    //
+    // verified_at / work_unit_ref 不属于调用方：
+    //   · verified_at 是写者的时钟（一个列只有一个打戳点，insert 负责）；
+    //   · work_unit_ref 是 verifier 的回合，assert 那一刻不可知；用 row 的回合顶替
+    //     就是伪造。白名单外的键一律拒，而不是静默忽略（静默忽略 = 让调用方以为生效）。
+    if (input.verification !== undefined && input.verification !== null) {
+      const rawVerification = input.verification as unknown;
+      if (typeof rawVerification !== 'object' || Array.isArray(rawVerification)) {
+        return {
+          status: 'rejected',
+          code: 'schema_violation',
+          path: '/verification',
+          message: 'verification must be an object {result, verified_by, evidence_refs}.',
+        };
+      }
+      const v = rawVerification as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(v, 'verified_at')) {
+        return {
+          status: 'rejected',
+          code: 'schema_violation',
+          path: '/verification/verified_at',
+          message:
+            'verified_at is stamped by the writer, not supplied by the caller: one column has one clock. ' +
+            'Remove it from the payload — the store sets it at write time.',
+        };
+      }
+      if (Object.prototype.hasOwnProperty.call(v, 'work_unit_ref')) {
+        return {
+          status: 'rejected',
+          code: 'schema_violation',
+          path: '/verification/work_unit_ref',
+          message:
+            "work_unit_ref of a verdict is the verifier's turn, which is unknowable at assert time; " +
+            "copying this row's turn would be a forgery. Remove it — the column stays empty on this path by design.",
+        };
+      }
+      const allowedVerificationKeys = ['result', 'verified_by', 'evidence_refs'];
+      const unknownVerificationKey = Object.keys(v).find(k => !allowedVerificationKeys.includes(k));
+      if (unknownVerificationKey !== undefined) {
+        return {
+          status: 'rejected',
+          code: 'schema_violation',
+          path: `/verification/${unknownVerificationKey}`,
+          message:
+            `Unknown verification field "${unknownVerificationKey}". A verdict carries exactly ` +
+            '{result, verified_by, evidence_refs} — nothing else is written.',
+        };
+      }
+
+      const inlineVerifiedBy = trimmed(v['verified_by']);
+      if (inlineVerifiedBy.length === 0) {
+        return {
+          status: 'rejected',
+          code: 'schema_violation',
+          path: '/verification/verified_by',
+          message: 'verification.verified_by is required: a verdict needs an identity (producer ≠ confirmer).',
+        };
+      }
+      if (inlineVerifiedBy === trimmed(input.assertedBy)) {
+        return {
+          status: 'rejected',
+          code: 'self_verification_forbidden',
+          message:
+            'The assertor cannot verify its own fact. Verification must come from a different agent ' +
+            '(producer ≠ confirmer).',
+        };
+      }
+      if (v['result'] !== 'pass' && v['result'] !== 'fail') {
+        return {
+          status: 'rejected',
+          code: 'schema_violation',
+          path: '/verification/result',
+          message: 'verification.result must be "pass" or "fail".',
+        };
+      }
+      const verdictEvidence = (Array.isArray(v['evidence_refs']) ? v['evidence_refs'] : [])
+        .filter(r => trimmed(r).length > 0);
+      if (verdictEvidence.length === 0) {
+        return {
+          status: 'rejected',
+          code: 'schema_violation',
+          path: '/verification/evidence_refs',
+          message:
+            `A ${String(v['result'])} verdict needs at least one pointer under verification.evidence_refs ` +
+            '(comment / deliverable / decision id, or a path). This is separate from the row-level source_refs: ' +
+            'a verdict with no pointer is the same unfalsifiable claim as prose.',
+        };
+      }
     }
 
     return undefined;
@@ -570,7 +656,13 @@ export class SqliteFactService implements FactService {
     if (!resolved) throw new Error(`fact insert without a registered predicate: ${input.predicate}`);
     const id = forcedId ?? generateId('fact');
     const createdAt = forcedAt ?? this.now();
-    const verification: FactVerification | undefined = input.verification;
+    // verified_at 归写者：调用方既不能供（validate 拒），也不会被静默丢失 ——
+    // 内联核验与 verify() 两个入口由同一处打戳，一个列只有一个时钟来源。
+    // work_unit_ref 不补：那是 verifier 的回合，assert 这一刻不可知；留空是诚实，
+    // 拿 row 的回合顶替就是伪造。
+    const verification: FactVerification | undefined = input.verification
+      ? { ...input.verification, verified_at: forcedAt ?? this.now() }
+      : undefined;
 
     // 作用域/状态/可见性/注入/TTL 全部从**族策略**落下，不让 payload 指定。
     const scope = this.resolveScope(input, resolved);
