@@ -180,7 +180,7 @@ describe('memory_organize（P1-1 观测 → 精选知识）', () => {
     const res = JSON.parse(await tool.execute({ target_section: 'preferences', query: 'prefer' }));
     expect(res.status).toBe('organized');
     expect(res.moved).toBeGreaterThanOrEqual(1); // o1, o3
-    expect(res.archived).toBe(res.moved);
+    expect(res.removed).toBe(res.moved);
     expect(res.section).toBe('preferences');
     // 只留下 o2（不匹配）
     expect(mem.getObservations().map(e => e.id)).toEqual(['o2']);

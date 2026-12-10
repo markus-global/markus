@@ -11267,13 +11267,13 @@ export class Agent {
         'The conversation context is approaching its limit and will be compacted soon.',
         'Review the recent conversation and save any important information that should be remembered long-term.',
         '',
-        'Use `memory_save` once per observation to knowledge.md (## _observations):',
+        'Use `memory_save` once per observation to the observation store (observations.json):',
         '- Key decisions or conclusions reached',
         '- Important facts learned about the project or user preferences',
         '- Task outcomes or status changes',
         '- Technical details that would be costly to rediscover',
         '',
-        'Call shape: `{ content, type?, tags? }` — never an array. Verify `{ status:"saved", store:"knowledge.md" }`.',
+        'Call shape: `{ content, type?, tags? }` — never an array. Verify `{ status:"saved", store:"observations.json" }`.',
         'Also use `notebook_upsert` for current working state.',
         '',
         'Only save genuinely important information. Skip routine exchanges.',
@@ -11442,7 +11442,7 @@ export class Agent {
     const prompt = [
       '[MEMORY CONSOLIDATION — Dream Cycle]',
       '',
-      `You have ${batch.length} observation entries from knowledge.md ## _observations${truncated ? ` (showing most recent ${MAX_ENTRIES_FOR_LLM} of ${entries.length} total)` : ''}.`,
+      `You have ${batch.length} observation entries from the observation store (observations.json)${truncated ? ` (showing most recent ${MAX_ENTRIES_FOR_LLM} of ${entries.length} total)` : ''}.`,
       '',
       'Consolidate them **by calling the memory tools you have in this turn** — those calls are the only way your decisions take effect. Your text output is not a plan anyone executes: plain prose, and any JSON you write inside it, changes nothing.',
       '',
@@ -11500,7 +11500,14 @@ export class Agent {
         replyPreview: response.slice(0, 200),
       });
     } catch (error) {
-      log.warn('Dream cycle failed', { agentId: this.id, error: String(error) });
+      // DR3 invariant 2 — a FAILED dream must not be remembered as done. Rethrowing lets
+      // `consolidateMemory` skip `recordDream(windowKey)`, so the window stays un-armed and the
+      // next tick RETRIES. Swallowing here is what recorded a failure as "completed" and burned
+      // the window (it used to be one warn and an armed window).
+      log.warn('Dream cycle failed — window NOT recorded, next tick will retry', {
+        agentId: this.id, windowKey, error: String(error),
+      });
+      throw error instanceof Error ? error : new Error(String(error));
     }
   }
 }

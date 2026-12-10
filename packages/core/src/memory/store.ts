@@ -2,7 +2,7 @@
  * MemoryStore — the agent's file-system-based memory.
  *
  * Covers two of Tulving's three memory systems:
- * - Semantic Memory: knowledge.md SSOT (curated sections + ## _observations buffer)
+ * - Semantic Memory: knowledge.md SSOT (curated sections) + observations.json (observation log)
  * - Episodic Memory: conversation sessions (sessions/*.json)
  *
  * Additionally exports Notebook (NOTEBOOK.md) parse/serialize for the cognitive workspace.
@@ -12,9 +12,9 @@
  * 记忆读写遵循单一策略：**读取端容忍一切历史格式，写入端只发一种规范格式**。
  * 遗留数据不删除，而是在加载时被**读入并迁移**为规范形态（无损、可检索）：
  *   来源（读）                               → 归宿（写，唯一规范）
- *   1. `memories.json`                       → knowledge.md `## _observations`，源消费
+ *   1. `memories.json`                       → observations.json，源消费
  *   2. `MEMORY.md`                           → knowledge.md（源保留；仅当 knowledge 不存在时并入）
- *   3. `state.md`（已退场介质）              → knowledge.md `## _observations`，源改名 `.migrated`
+ *   3. `state.md`（已退场介质）              → observations.json，源改名 `.migrated`
  *   4. 旧 `<!-- type: x, tags: a, b -->` 行  → 加载时收敛为单 `data-meta` JSON 行
  * 不变量：任一次落盘后，knowledge.md 内不再残留旧格式（`, tags: ` 行）。读取端的
  * 容忍只为让旧数据**能进来**，不是长期形态。清退条件：线上所有 agent 目录均无上述
@@ -514,7 +514,6 @@ export class MemoryStore implements IMemoryStore {
    * record boundary; the H13/H17/H18/H22 family is gone by construction, not by another heuristic.
    */
   private observationFile: string;
-  private observationArchiveFile: string;
   /**
    * H16 — session compaction fragments live in their OWN pool + file, never mixed
    * with `this.entries` (agent-authored observations). See MEMORY_FRAGMENTS_MAX_CHARS.
@@ -536,7 +535,6 @@ export class MemoryStore implements IMemoryStore {
     this.longTermArchiveFile = join(dataDir, 'knowledge-archive.json');
     this.longTermArchiveScaffoldingFile = join(dataDir, 'knowledge-archive-scaffolding.json');
     this.observationFile = join(dataDir, 'observations.json');
-    this.observationArchiveFile = join(dataDir, 'observations-archive.json');
     this.fragmentFile = join(dataDir, 'session-fragments.json');
     this.fragmentArchiveFile = join(dataDir, 'session-fragments-archive.json');
     this.loadFromDisk();
@@ -561,6 +559,11 @@ export class MemoryStore implements IMemoryStore {
 
   getStoreFileName(): string {
     return basename(this.longTermFile);
+  }
+
+  /** Real landing file for observations (JSON records since H24) — `memory_save` reports this. */
+  getObservationStoreFileName(): string {
+    return basename(this.observationFile);
   }
 
   /**
@@ -691,7 +694,7 @@ export class MemoryStore implements IMemoryStore {
     // H24 — "archived chars" is the TOTAL lossless overflow across EVERY archive (curated sections,
     // observations, fragments), which is exactly what the banner's "已归档 N 字符" claims.
     let archiveChars = 0;
-    for (const f of [this.longTermArchiveFile, this.longTermArchiveScaffoldingFile, this.observationArchiveFile, this.fragmentArchiveFile]) {
+    for (const f of [this.longTermArchiveFile, this.longTermArchiveScaffoldingFile, this.fragmentArchiveFile]) {
       try {
         if (existsSync(f)) archiveChars += readFileSync(f, 'utf-8').length;
       } catch { /* archive optional */ }
@@ -1118,14 +1121,10 @@ export class MemoryStore implements IMemoryStore {
     } catch { /* archive missing/unreadable — non-fatal */ }
 
     // H24 — observation archive (JSON records): memory_search must still find trimmed observations.
-    try {
-      if (existsSync(this.observationArchiveFile)) {
-        for (const e of parseRecords(readFileSync(this.observationArchiveFile, 'utf-8')).entries) {
-          const score = scoreKeywordHaystack(`${e.content}\n${formatTags(e.metadata)}`, tokens, fullLower);
-          if (score > 0) scored.push({ entry: e, score });
-        }
-      }
-    } catch { /* archive missing/unreadable — non-fatal */ }
+    // The observation ARCHIVE is retired: since §24 the platform never moves an observation out
+    // of the buffer (it refuses at the hard ceiling instead), and nothing in this repo writes
+    // `observations-archive.json` any more. Reading it was a promise to the model that a file
+    // nobody produces still holds its data.
 
     scored.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
     return scored.map((s) => s.entry);
@@ -2751,22 +2750,6 @@ function formatTags(metadata?: Record<string, unknown>): string {
   return Array.isArray(tags) ? tags.map(String).join(' ') : '';
 }
 
-/**
- * Split a `knowledge.md` body into its two budgeted parts.
- *
- * Invariant (see `saveToDisk`): `## _observations` is always LAST, so everything
- * from that marker onward is the observation buffer and everything before it is
- * the curated (injected) part. Measuring the two together is what made the health
- * percentage read >100% for a healthy agent — see `MemoryHealth`.
- */
-/**
- * Serialize the `## _observations` section EXACTLY as it is written to disk.
- *
- * This is THE canonical definition of the observation buffer's size — the writer,
- * the trimmer and the health report all measure `serializeObservationBuffer(entries).length`,
- * so the number shown to an agent and the number enforced can never drift apart.
- * (H12: `OBSERVATION_ENTRY_OVERHEAD_CHARS` was exactly such a drift.)
- */
 /** Header line of the session-fragment region — fragments live in their OWN file (H16). */
 export const FRAGMENT_REGION_HEADER = '## _session_fragments';
 
@@ -2828,24 +2811,6 @@ function serializeEntryLines(entries: MemoryEntry[]): string[] {
   return lines;
 }
 
-/**
- * LEGACY markdown serialization of the `## _observations` region (the retired H24 container).
- *
- * NOT a production path: since H24 observations are written as JSON records, and H27 removed the
- * last caller that re-serialized this region. It is kept ONLY because the migration reader still
- * has to parse historical markdown, and the regression suites use it to build legacy fixtures.
- * Delete together with `parseObservationsFromMemoryMd` once every agent has migrated (docs §20).
- */
-export function serializeObservationBuffer(entries: MemoryEntry[]): string {
-  return [
-    '## _observations',
-    '<!-- This section is the observation buffer. Searched on-demand, NOT always injected into prompt. -->',
-    '<!-- Dream cycle consolidates recurring patterns into curated sections above. -->',
-    '',
-    ...serializeEntryLines(entries),
-  ].join('\n');
-}
-
 /** Serialize the `## _session_fragments` region EXACTLY as it is written to disk. */
 export function serializeFragmentRegion(entries: MemoryEntry[]): string {
   return [
@@ -2867,6 +2832,13 @@ export function extractFragmentRegion(content: string): string {
   return content;
 }
 
+/**
+ * Split a `knowledge.md` body into curated vs the LEGACY observation region.
+ *
+ * `## _observations` is read-only migration input: since H24 observations live in
+ * observations.json, and the single writer (`writeKnowledgeMd`) drops the region on every save.
+ * Kept so pre-H24 files still parse losslessly; nothing re-serializes the region any more.
+ */
 export function splitKnowledgeSections(content: string): { curated: string; observations: string } {
   const idx = content.indexOf('\n## _observations');
   if (idx >= 0) return { curated: content.slice(0, idx), observations: content.slice(idx) };
