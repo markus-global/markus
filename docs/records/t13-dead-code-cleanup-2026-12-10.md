@@ -112,6 +112,31 @@
 4. **`concurrent` 不新增持久化**：改全局并发后重启仍生效依赖既有 markus.json 链路（api-server 写 → start.ts 读回 → restore 取全局），本卡未改该链路，只删了幻影读。
 5. **web-ui `api.ts:1357` 的 `AgentConfigInfo.computeConfig` 类型字段**：属界面与客户端工程师地盘，本卡只删后端列；已按裁定告知需其改类型字段（或将随 T14 统一）。
 6. **设计稿 `agent-model-review-2026-12-10.md` 的「humanMemberIds 只在内存」错误断言**：本卡未改该 SSOT（避免 T14 撞车），更正留 T14/docs 批。
+7. **`agents.active_task_ids` 删列的语义后果（数据与治理工程师要求登记）**：该列的设计目的 `rehydrateAgentTasks`（`packages/core/src/agent-manager.ts:3289`）**生产链路零调用方**（全仓唯一调用是 `packages/core/test/agent-manager-integration.test.ts:136-139`，且传 `[]`）。删列等于宣告「任务跨重启恢复从未接上」，`agents` 表自此无该槽位；重启后的 in_progress 回灌实际由 `taskService.resumeInProgressTasks()`（`start.ts:3313`，在 `startRestoredAgentsInBackground()` 之后）与 `agent:incomplete → recoverLostTaskExecution`（`start.ts:1702-1714`）承担。若产品要 per-agent 任务恢复，须新卡设计，**不能靠 agents 表一列**。
+
+## 三方复核收口（2026-12-10 19:30，运行时 / 数据与治理 / 界面与客户端 三方回执逐条核对）
+
+**读数订正（运行时工程师 2 处，实测复核后采纳）**
+- 行数：`git diff --numstat e4bc34f9 HEAD -- packages/core/src/agent-manager.ts` = `4	3`（+4/−3；第 2 hunk = 3 行注释 + 1 行替换）。此前口头说的「新增 3、删 2」不准，以此为准。
+- 行号：改后 `concurrent:` 在 `packages/core/src/agent-manager.ts:2520`（hunk@:2517-2520）；同文件 `:1592` 是 create 路径既有行，非本次改动。
+
+**「为什么删掉后不留后门」（运行时工程师要求原样入档）**
+被删的 `row['concurrent']` 读的是一个**从来没建过的列**（`agents` SCHEMA 全文无 `concurrent`），它不是「预留的 per-agent 能力」，是幻影读。今天不存在 per-agent 并发通道：写侧只有全局 setter（`start.ts:841` / `api-server.ts` 的 `am.concurrentConfig`），读侧只有 `agent.config.concurrent` 快照。将来真要做 per-agent：新增列 + 唯一写者 + 改 setter 传播路径，**不得**回退成 row 读。
+
+**已知死重（与 T13 零因果，运行时工程师独立发现）**
+`packages/core/src/agent-manager.ts:3289 rehydrateAgentTasks` 生产链路零调用方（唯一调用方是测试，见上「已知限制 7」）。属 core 地盘，另卡处理；T13 删 row 字段**未制造功能缺口**。T14 基线报告请勿把它读成 T13 副作用。
+
+**待收（不在 T13 代码域，未擅动）**
+`packages/cli/src/commands/start.ts:836-839` 注释仍写「恢复的 agent 会以 `row.concurrent ?? manager._concurrentConfig` 取值（agent-manager L2350）」——三处失真：表达式已不存在、行号 2350≠2520、本来就没有这一列。cli 属界面与客户端工程师地盘，已发消息请其处置（他改或点头我改），本卡未改。
+
+**API 形状变更（数据与治理工程师口径，已登记）**
+- 删 `agents.channels` 后 `GET /api/agents`（列表，走 storage `_map`）返回体少一个 `channels: []` 键（非破坏，非契约错误）。
+- `GET /api/agents/:id` 的 `config` 块（`api-server.ts:8068-8082`，`channels: agent.config.channels`）与 `PATCH /api/agents/:id/config`（`:7295`，整个 `agent.config`）读的是**运行时** config，形状未变 ⇒ web-ui `api.ts:1358 AgentConfigInfo.channels` 保留（界面与客户端工程师裁定：字段真实存在且来自 core，删类型比留恒空字段更坏）。
+
+**同改面复核（数据与治理工程师提出 4 项同改）**
+- 测试调用方已随之清理：`sqlite-comprehensive.test.ts` 现仅 `:162 expect(agentCols).not.toContain('compute_config')`（形状断言，非往返）；`c9b-observability-tables.test.ts` 的 `createAgent` 调用不再传 `computeConfig`；`unread-scope.test.ts` 同。
+- `agents.agent_alias` 保留（C10-A H3 活计划），见「已知限制 3」。
+- 未新增 `agents.concurrent` 列（撤回①），只删幻影读。
 
 ## 回滚点
 - 代码：本卡为两个 commit（`350eee60` 首轮 + 第 2 轮返工提交，见 completion_evidence 的 commit:），可 `git revert` 该范围或按需单 commit revert。
