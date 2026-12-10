@@ -47,7 +47,7 @@ interface Harness {
    * 把 29 条 check 重构成 2 条，退出码依然 0 —— 那是一个静默变稀的守卫，比没有守卫更坏。
    * 计数口径：行首缩进的 `check(` 才算调用点，`function check(` 不计。
    * 实测（2026-12-10，交付树）：claims-directory = 30 次总出现 / 1 处定义 / 29 调用点；
-   * memory-read-source = 10 次总出现 / 1 处定义 / 9 调用点。
+   * memory-read-source = 14 次总出现 / 1 处定义 / 13 调用点（本轮新增 L2 四腿 (a)–(d)）。
    */
   assertionPoints: number;
 }
@@ -61,7 +61,7 @@ const HARNESSES: Harness[] = [
   {
     label: '记忆单一读源（ClaimsMemoryReadSource 端到端）',
     script: 'l2-memory-read-source-2026-12-10.mjs',
-    assertionPoints: 9,
+    assertionPoints: 13,
   },
 ];
 

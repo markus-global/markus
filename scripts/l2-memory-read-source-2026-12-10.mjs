@@ -152,6 +152,74 @@ try {
   check('② 显式 states=[active,draft] 时 draft 观察出现', draftInPull.length === 5, `got=${draftInPull.length}`);
   check("② draft 观察的 provenance = 'observation'", draftInPull.every((e) => e.provenance === 'observation'));
 
+  // ─── L2 四腿（仓储评审必做）：记录型代理包住**真** SqliteFactService ──────────
+  // 为什么是代理而不是 stub：stub 自己给 state / 自己给行，永远发现不了 `toRecord`
+  // 漏映射；只有转调真实现 + 真 SQL 才能证「读源拿到的 state 是数据，不是编的」。
+  // 代理由此必须**透明**：未记录的方法原样转发并 bind 到真 svc（否则 `this` 丢原型）。
+  const recorded = [];
+  const recordingFacts = new Proxy(svc, {
+    get(target, prop) {
+      if (prop === 'queryActive') {
+        return (query) => {
+          // 只记 states（本轮四腿关心的量）；不记 limit/orderBy —— 窗口常量合法漂移会让断言假红。
+          recorded.push({ states: Array.isArray(query?.states) ? [...query.states] : query?.states });
+          return target.queryActive(query);
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const recordedSource = new ClaimsMemoryReadSource({
+    facts: recordingFacts,
+    agentId: AGENT,
+    viewer: () => viewer,
+  });
+
+  // (a) 参数侧 + 先证代理被经过：read 一次 ⇒ 记录恰 1 条，且 states 深等于 ['active','draft']。
+  //     先证「代理被经过」是把「代理挂错位」与「参数写错」两类红分开；空序列在 (a) 上必红。
+  const draftViaProxy = recordedSource.read({ states: ['active', 'draft'], limit: 200 });
+  check(
+    'L2(a) 读源向端口索取的 states 深等于 [active,draft]（且代理确被经过：read 一次 = 记录一次）',
+    recorded.length === 1 && JSON.stringify(recorded[0]?.states) === JSON.stringify(['active', 'draft']),
+    `recorded=${JSON.stringify(recorded.map((r) => r.states))}`,
+  );
+
+  // (b) 夹具侧：按**稳定 draft id** 逐条定位（不是「有若干行」——换掉一行也绿）。
+  const missingDraftIds = draftIds.filter((id) => !draftViaProxy.some((e) => e.id === id));
+  check(
+    'L2(b) 5 条 draft 观察逐条按 id 命中（按稳定 id，不看条数）',
+    missingDraftIds.length === 0,
+    `missing=${JSON.stringify(missingDraftIds)}`,
+  );
+
+  // (c) 数据侧：真 SQL 逐行取 state —— 三条件写全（null、undefined、闭集），不用 `∈` 简写。
+  //     这条是 `claimsRowState` 抛错唯一的测试闸：读源若把 state 静默压成 null，这里立刻红。
+  const proxyIds = draftViaProxy.map((e) => e.id);
+  const stateRows = proxyIds.length
+    ? db.prepare(`SELECT id, state FROM facts WHERE id IN (${proxyIds.map(() => '?').join(',')})`).all(...proxyIds)
+    : [];
+  const badStateRows = stateRows.filter(
+    (r) => !(r.state !== null && r.state !== undefined && (r.state === 'active' || r.state === 'draft')),
+  );
+  check(
+    'L2(c) 真 SQL 逐行 state 非 null/undefined 且属闭集 {active,draft}（三条件写全）',
+    stateRows.length === proxyIds.length && badStateRows.length === 0,
+    `rows=${stateRows.length}/${proxyIds.length} bad=${JSON.stringify(badStateRows.slice(0, 3))}`,
+  );
+
+  // (d) 反向控制：同库、同读源以 states:['active'] 再跑 ⇒ (b) 的 draft id 一条不出现。
+  //     正向出现只证「索取有效」，反向缺席才证「出现是索取造成的」；缺 (d)，忽略 query 直读全表的实现也绿。
+  const activeOnlyViaProxy = recordedSource.read({ states: ['active'], limit: 200 });
+  const leakedDraftIds = draftIds.filter((id) => activeOnlyViaProxy.some((e) => e.id === id));
+  check(
+    "L2(d) states=['active'] 再跑：draft id 一条不出现（反向缺席才证「出现是索取造成的」）",
+    leakedDraftIds.length === 0
+      && recorded.length === 2
+      && JSON.stringify(recorded[1]?.states) === JSON.stringify(['active']),
+    `leaked=${JSON.stringify(leakedDraftIds)} recorded=${JSON.stringify(recorded.map((r) => r.states))}`,
+  );
+
   // ─── ③ 过期行不出现 ──────────────────────────────────────────────────────
   if (expired) {
     check('③ 过期行不出现在默认读结果', !active.some((e) => e.id === expired.id));
