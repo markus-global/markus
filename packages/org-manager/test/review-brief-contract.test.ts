@@ -19,6 +19,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { TaskService } from '../src/task-service.js';
+import { withPermissiveFacts } from './test-facts.js';
 
 const AGENT_A = 'agent-a';
 const REVIEWER = 'reviewer-1';
@@ -79,6 +80,7 @@ function createService() {
     broadcastTaskCreate: vi.fn(),
     broadcastTaskUpdate: vi.fn(),
   } as never);
+  withPermissiveFacts(svc); // 生产 setStorage() 恒接 facts 端口；T5 后证据闸 fail-closed
   return { svc, agentManager };
 }
 

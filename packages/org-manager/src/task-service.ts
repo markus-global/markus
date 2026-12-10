@@ -1104,9 +1104,23 @@ export class TaskService implements ApprovalTargetPort {
    *
    * 拒绝文案必须是**可行动的**：告诉模型到底该调什么、填什么字段，而不是只说“缺事实”。
    * 历史事故（自我宣布完成）的根因不是模型不诚实，而是“完成”从来没有被要求留下证据指针。
+   *
+   * **fail-closed（T5）**：facts 端口未接时不再静默放行，而是拒绝提交并给出可行动指引。
+   * 曾经的写法是 `if (!this.factsActive()) return;` —— 端口没接就等于「这道闸永远打开」，
+   * 一处装配遗漏（例如 `wireWorkUnits` 被 workUnits 早退挡住）会悄悄把整个证据闸变成摆设。
+   * 端口缺失是**部署/装配故障**，不是「这条提交没问题」，所以按故障拒绝，并让运维可修。
    */
   private assertCompletionEvidence(task: Task): void {
-    if (!this.factsActive()) return;
+    if (!this.factsActive()) {
+      throw new Error(
+        `Cannot submit for review: the facts layer is not wired in this process, so evidence for task ${task.id} cannot be checked. ` +
+        'This is a server misconfiguration, not a submission problem — do NOT retry blindly.\n' +
+        'What to do:\n' +
+        '  • Operators: ensure `APIServer.setStorage()` ran and the storage bridge exposes `factService` ' +
+        '(it is wired in `wireWorkUnits`); that is the ONE place the facts port is assembled.\n' +
+        '  • Agents: report this to the operator; once the port is wired the normal evidence check applies.',
+      );
+    }
     const facts = this.factService!.queryActive({
       subjectKind: 'task',
       subjectId: task.id,

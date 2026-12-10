@@ -268,15 +268,23 @@ describe('terminal hook 1 — task_submit_review needs task.completion_evidence 
     expect(task.status).toBe('review');
   });
 
-  it('an unwired TaskService (no fact port) is inert too', async () => {
+  it('an unwired TaskService (no fact port) FAILS CLOSED — T5', async () => {
     const ts = new TaskService();
     ts.setGovernancePolicy({
       enabled: false, defaultTier: 'auto', maxPendingTasksPerAgent: 100, maxTotalActiveTasks: 100,
       requireApprovalForPriority: [], requireRequirement: false, rules: [],
     } as never);
     const { id } = taskInProgress(ts);
-    const task = await ts.submitForReview(id, [{ type: 'file', reference: '/tmp/x.md', summary: 'out' }]);
-    expect(task.status).toBe('review');
+    // 曾经的断言是 `.status === 'review'`（端口没接 = 闸始终打开 = 等于没闸）。
+    // T5 把这条闸改成 fail-closed：端口缺失是**部署故障**，不是「这条提交没问题」，
+    // 所以必须拒绝，并且拒绝文案要能让运维动手修（提到 factService / setStorage）。
+    await expect(
+      ts.submitForReview(id, [{ type: 'file', reference: '/tmp/x.md', summary: 'out' }]),
+    ).rejects.toThrow(/facts layer is not wired/);
+    await expect(
+      ts.submitForReview(id, [{ type: 'file', reference: '/tmp/x.md', summary: 'out' }]),
+    ).rejects.toThrow(/setStorage/);
+    expect(ts.getTask(id)!.status).not.toBe('review');
   });
 });
 
