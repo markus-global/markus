@@ -8094,7 +8094,6 @@ EXPLANATION_END`;
           proficiency: agent.getSkillProficiency(),
           config: {
             llmConfig: agent.config.llmConfig,
-            channels: agent.config.channels,
             heartbeatIntervalMs: agent.config.heartbeatIntervalMs,
             orgId: agent.config.orgId,
             teamId: agent.config.teamId,
