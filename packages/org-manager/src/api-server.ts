@@ -219,6 +219,10 @@ const ROLE_RULES: RoleRule[] = [
   { path: underPrefix('/api/system/maintenance'), minRole: 'admin' },
   // Per-user Hub tokens: every member manages their own.
   { path: underPrefix('/api/settings/hub-token'), minRole: 'member' },
+  // Governance policy (approval tiers, maxPendingTasksPerAgent, requireApprovalForPriority):
+  // 写它是**改治理规则**——能清空 requireApprovalForPriority 就等于关掉审批闸。归 admin（owner 亦可）。
+  // 曾经没有任何 requireAuth：只因全局 deny-by-default 闸把它兜到 member，任何一个成员都能改。
+  { path: underPrefix('/api/governance/policy'), methods: ['POST', 'PUT', 'PATCH', 'DELETE'], minRole: 'admin' },
   // C10-B：外部信号源的自助面（GET/POST /api/external-sources、POST /api/external-sources/:id/toggle）
   // —— 每个成员管**自己的**源；归属裁决在 ExternalSourceService（唯一写者），这里只声明门槛。
   { path: underPrefix('/api/external-sources'), minRole: 'member' },
@@ -226,7 +230,9 @@ const ROLE_RULES: RoleRule[] = [
   { path: underPrefix('/api/oauth'), minRole: 'admin' },
 ];
 
-function requiredApiRole(path: string, method: string): ApiRole {
+/** Route → minimum role. Exported alongside {@link roleSatisfies} so tests can assert the
+ *  gate directly instead of standing up a full session with a given role. */
+export function requiredApiRole(path: string, method: string): ApiRole {
   for (const rule of ROLE_RULES) {
     if (rule.methods && !rule.methods.includes(method)) continue;
     if (rule.path(path)) return rule.minRole;
@@ -2278,6 +2284,9 @@ export class APIServer {
     // 与 workUnits 同样惰性读 storage："暂时没有" 不是事实，晚到的依赖不能冻成 null。
     manager.setFactService(this.storage?.factService ?? null);
     // C9-E：同一份写者交给 TaskService —— 两个终态钩子（提交评审 / 打回）在它是**唯一**执行点。
+    // T5：这条装配现在**承载一个 fail-closed 闸**——`task-submit-evidence` 在端口未接时拒绝提交
+    // （见 TaskService.assertCompletionEvidence）。因此「在这里漏接」不再等于「闸静默打开」，
+    // 而是等于「提交被拒 + 运维指引」，故障可见、可修。
     this.taskService.setFactService(this.storage?.factService ?? null);
     // `work_status()` 自省端口：答案来自 work_units 对象查询，不从 payload 推断。
     manager.setWorkUnitStatusProvider((agentId, opts) => units.workStatus(agentId, opts));
@@ -7900,20 +7909,32 @@ EXPLANATION_END`;
     // Manual heartbeat trigger
     if (path.match(/^\/api\/agents\/[^/]+\/heartbeat\/trigger$/) && req.method === 'POST') {
       const agentId = path.split('/')[3]!;
+      // 曾经的写法是读 `(agent as unknown as { heartbeat: { trigger(); isRunning() } }).heartbeat`
+      // —— `Agent` 上从来没有 `heartbeat` 对象（调度器已被删除，巡检收敛到
+      // `triggerHeartbeat()`）。于是 `hb.isRunning()` 抛 TypeError，被下面那个裸 catch
+      // 兜成 404：对一个**真实存在**的 agent 报告「Agent not found」。
+      // 两件事一起修：① 调真实入口 `triggerHeartbeat()`（与 conservator / 定时心跳同一出口）；
+      // ② 「找不到」与「触发器坏了」分开表达——只有 getAgent() 抛异常才是 404，
+      // 绝不把内部 TypeError 伪装成 404（那正是本 bug 的成因）。
+      let agent: { triggerHeartbeat?: () => void; getState?: () => { lastHeartbeat?: string } };
       try {
-        const agent = this.orgService.getAgentManager().getAgent(agentId);
-        const hb = (
-          agent as unknown as { heartbeat: { trigger(): void; isRunning(): boolean } }
-        ).heartbeat;
-        if (!hb.isRunning()) {
-          this.json(res, 400, { error: 'Heartbeat scheduler is not running' });
-          return;
-        }
-        hb.trigger();
-        this.json(res, 200, { status: 'triggered', message: 'Heartbeat triggered. Check activity logs for results.' });
+        agent = this.orgService.getAgentManager().getAgent(agentId) as unknown as typeof agent;
       } catch {
         this.json(res, 404, { error: `Agent not found: ${agentId}` });
+        return;
       }
+      if (typeof agent.triggerHeartbeat !== 'function') {
+        this.json(res, 500, { error: 'Agent does not expose triggerHeartbeat()' });
+        return;
+      }
+      agent.triggerHeartbeat();
+      const lastHeartbeat = typeof agent.getState === 'function' ? (agent.getState().lastHeartbeat ?? null) : null;
+      this.json(res, 200, {
+        status: 'triggered',
+        agentId,
+        lastHeartbeat,
+        message: 'Heartbeat patrol dispatched. Results appear in the activity logs.',
+      });
       return;
     }
 
