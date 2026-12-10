@@ -4694,15 +4694,35 @@ export interface ActivityLogRecord {
 // activity_end 事件（payload 在 metadata）。旧行（C10-0E 之前）结束数据在行上、
 // 没有 end 事件 ⇒ COALESCE 落回原值，派生是恒等映射，无需迁移。
 // 多个 end 事件取最新（seq DESC, id DESC）—— 与旧 UPDATE 的 last-wins 语义一致。
-const ACTIVITY_CURRENT_SELECT = `SELECT a.id, a.agent_id, a.mailbox_item_id, a.type, a.label, a.task_id,
-       a.started_at, a.work_unit_ref, a.created_at,
-       COALESCE(json_extract(e.metadata, '$.endedAt'), a.ended_at) AS ended_at,
+// ─── 「活动当前态」的唯一派生定义（T2）────────────────────────────────────
+//
+// 这三段是**同一个事实的三块拼图**，必须一起改、一起读：
+//   · ACTIVITY_DERIVED_COLS —— 当前态列 = 最新 activity_end 事件优先，落回原列（C10-0E 之前的老行）
+//   · ACTIVITY_DERIVED_FROM —— 取「每个 activity 的最新一条 activity_end」（seq DESC, id DESC）
+//   · ACTIVITY_CURRENT_SELECT —— 上面两者 + 基础列；所有读路径都从它派生
+//
+// 为什么必须抽出来（2026-12-10 T2 实测的台账事故）：
+//   `agent_activities.total_tokens` 原列自 C10-0E 起**没有任何写者**
+//   （全仓 `UPDATE agent_activities SET …` = 0 处，写者只有 appendActivityEnd）。
+//   任何「SUM(total_tokens) FROM agent_activities」都会诚实地读出 0，
+//   于是 2026-12-10 的读数把「1,205,375,203 tokens」记成了「全 0」——不是账本坏了，
+//   是读数绕过了派生视图。把列表达式收敛在这一个常量里，聚合查询就只能复用它，
+//   不可能再出现「第二个口径」。回归测试：sqlite-activity-totals.test.ts。
+//
+// 【`a.total_tokens` 这个 fallback 的适用前提（写死在这，别当成兜底随意用）】
+//   COALESCE 的第二项只对「**没有 activity_end 事件的旧行**」（C10-0E 之前的纪元）
+//   成立：那些行的结束数据在行上、没有 end 事件，派生必须是恒等映射，否则老数据会
+//   静默变成 0（且无法迁移——agent_activities 是 append-only）。
+//   ⇒ 一旦某行**有** end 事件，真值只能是事件里的值；原列的值永远不参与。
+//   ⇒ 任何聚合都不得绕过本常量直接 SUM 原列（那会得到 0，而不是"老数据"）。
+const ACTIVITY_DERIVED_COLS = `COALESCE(json_extract(e.metadata, '$.endedAt'), a.ended_at) AS ended_at,
        COALESCE(json_extract(e.metadata, '$.totalTokens'), a.total_tokens) AS total_tokens,
        COALESCE(json_extract(e.metadata, '$.totalTools'), a.total_tools) AS total_tools,
        COALESCE(json_extract(e.metadata, '$.success'), a.success) AS success,
        COALESCE(json_extract(e.metadata, '$.summary'), a.summary) AS summary,
-       COALESCE(json_extract(e.metadata, '$.keywords'), a.keywords) AS keywords
-FROM agent_activities a
+       COALESCE(json_extract(e.metadata, '$.keywords'), a.keywords) AS keywords`;
+
+const ACTIVITY_DERIVED_FROM = `FROM agent_activities a
 LEFT JOIN (
   SELECT activity_id, metadata,
          ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY seq DESC, id DESC) AS rn
@@ -4710,8 +4730,130 @@ LEFT JOIN (
   WHERE type = 'activity_end'
 ) e ON e.activity_id = a.id AND e.rn = 1`;
 
+const ACTIVITY_CURRENT_SELECT = `SELECT a.id, a.agent_id, a.mailbox_item_id, a.type, a.label, a.task_id,
+       a.started_at, a.work_unit_ref, a.created_at,
+       ${ACTIVITY_DERIVED_COLS}
+${ACTIVITY_DERIVED_FROM}`;
+
+/**
+ * 窗口内的活动用量汇总 —— **只读派生视图**，与 `queryActivities` 用同一个
+ * `ACTIVITY_DERIVED_COLS`（见上方常量块的说明）。
+ *
+ * 为什么把它做成 repo 方法而不是让调用方自己写 SQL：`total_tokens` 原列自 C10-0E
+ * 起零写者，任何绕过派生视图的聚合都会诚实地读出 0。汇总口径必须只能从这里出去。
+ */
+export interface ActivityWindowTotals {
+  /** 窗口内 start 的活动行数（逐回合的 durable 载体） */
+  activities: number;
+  /** 其中已收口（有 activity_end 事件或 ended_at）的行数 */
+  ended: number;
+  /**
+   * 窗口内**未收口**的行数 = activities − ended。
+   *
+   * 刻意不叫 `open` / `running`：一个没有 activity_end 的活动**不代表它还在跑**
+   * —— liveness 只由 `work_units`(`status=running` + `claimed_by` + `lease_until`) 回答，
+   * 这是 architecture-guard 的 `no-activity-liveness` 规则，也是本字段用补集推导、
+   * 而不去直数「结束时间列为空」的原因（那种写法会把"没记结束"读成"还在跑"）。
+   */
+  notClosed: number;
+  totalTokens: number;
+  totalTools: number;
+  /** totalTokens > 0 的行数 —— 用来暴露"有多少回合根本没记用量" */
+  withTokens: number;
+  /** 按活动类型的明细（同一派生定义，不接受第二个口径） */
+  byType: Array<{ type: string; activities: number; totalTokens: number; totalTools: number; notClosed: number }>;
+}
+
+/** 窗口内 LLM 调用的用量汇总 —— 唯一有逐次明细的介质（`agent_activity_logs.metadata`）。 */
+export interface LlmUsageWindow {
+  calls: number;
+  /** 只覆盖"有 promptTokens 明细"的那部分调用；无明细时 null（不是 0） */
+  avgPromptTokens: number | null;
+  avgOutputTokens: number | null;
+  sumPromptTokens: number;
+  sumOutputTokens: number;
+  sumCacheReadTokens: number;
+  avgCacheHitRate: number | null;
+  failedCalls: number;
+  /** 没有 promptTokens 明细的调用数：告诉读者均值的分母有多大 */
+  callsWithoutPromptDetail: number;
+}
+
 export class SqliteActivityRepo {
   constructor(private db: DatabaseSync) {}
+
+  /**
+   * 窗口用量汇总（派生视图）。`[since, until)` 左闭右开，与基线快照同口径。
+   *
+   * 一次分组查询拿全量，避免两套 SQL 漂移：行数 / token / 工具数 / 未收口数都
+   * 来自同一个子查询（`ACTIVITY_DERIVED_COLS` + `ACTIVITY_DERIVED_FROM`）。
+   */
+  windowTotals(opts: { since: string; until: string }): ActivityWindowTotals {
+    const rows = this.db.prepare(
+      `SELECT t.type AS type,
+              COUNT(*) AS n,
+              CAST(COALESCE(SUM(t.total_tokens), 0) AS INTEGER) AS tokens,
+              CAST(COALESCE(SUM(t.total_tools), 0) AS INTEGER) AS tools,
+              SUM(CASE WHEN t.total_tokens > 0 THEN 1 ELSE 0 END) AS with_tokens,
+              SUM(CASE WHEN t.ended_at IS NOT NULL THEN 1 ELSE 0 END) AS ended
+       FROM (
+         SELECT a.type AS type, ${ACTIVITY_DERIVED_COLS}
+         ${ACTIVITY_DERIVED_FROM}
+         WHERE a.started_at >= ? AND a.started_at < ?
+       ) t
+       GROUP BY t.type`,
+    ).all(opts.since, opts.until) as Record<string, unknown>[];
+
+    let activities = 0;
+    let ended = 0;
+    let totalTokens = 0;
+    let totalTools = 0;
+    let withTokens = 0;
+    const byType: ActivityWindowTotals['byType'] = [];
+    for (const r of rows) {
+      const n = Number(r['n'] ?? 0);
+      const tokens = Number(r['tokens'] ?? 0);
+      const tools = Number(r['tools'] ?? 0);
+      const endedN = Number(r['ended'] ?? 0);
+      activities += n;
+      ended += endedN;
+      totalTokens += tokens;
+      totalTools += tools;
+      withTokens += Number(r['with_tokens'] ?? 0);
+      byType.push({ type: String(r['type']), activities: n, totalTokens: tokens, totalTools: tools, notClosed: n - endedN });
+    }
+    byType.sort((a, b) => b.activities - a.activities || a.type.localeCompare(b.type));
+    return { activities, ended, notClosed: activities - ended, totalTokens, totalTools, withTokens, byType };
+  }
+
+  /** 窗口内 LLM 调用用量（明细唯一介质：`agent_activity_logs.metadata` 的 `llm_request` 行）。 */
+  llmUsage(opts: { since: string; until: string }): LlmUsageWindow {
+    const r = this.db.prepare(
+      `SELECT COUNT(*) AS calls,
+              AVG(json_extract(metadata, '$.promptTokens')) AS avg_prompt,
+              AVG(json_extract(metadata, '$.outputTokens')) AS avg_output,
+              CAST(COALESCE(SUM(json_extract(metadata, '$.promptTokens')), 0) AS INTEGER) AS sum_prompt,
+              CAST(COALESCE(SUM(json_extract(metadata, '$.outputTokens')), 0) AS INTEGER) AS sum_output,
+              CAST(COALESCE(SUM(json_extract(metadata, '$.cacheReadTokens')), 0) AS INTEGER) AS sum_cache_read,
+              AVG(json_extract(metadata, '$.cacheHitRate')) AS avg_cache_hit,
+              SUM(CASE WHEN json_extract(metadata, '$.success') = 0 THEN 1 ELSE 0 END) AS failed,
+              SUM(CASE WHEN json_extract(metadata, '$.promptTokens') IS NULL THEN 1 ELSE 0 END) AS no_prompt
+       FROM agent_activity_logs
+       WHERE type = 'llm_request' AND created_at >= ? AND created_at < ?`,
+    ).get(opts.since, opts.until) as Record<string, unknown> | undefined;
+    const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+    return {
+      calls: Number(r?.['calls'] ?? 0),
+      avgPromptTokens: num(r?.['avg_prompt']),
+      avgOutputTokens: num(r?.['avg_output']),
+      sumPromptTokens: Number(r?.['sum_prompt'] ?? 0),
+      sumOutputTokens: Number(r?.['sum_output'] ?? 0),
+      sumCacheReadTokens: Number(r?.['sum_cache_read'] ?? 0),
+      avgCacheHitRate: num(r?.['avg_cache_hit']),
+      failedCalls: Number(r?.['failed'] ?? 0),
+      callsWithoutPromptDetail: Number(r?.['no_prompt'] ?? 0),
+    };
+  }
 
   /**
    * C8-P2：收口「僵尸活动」——`ended_at` 仍为空、但**触发它的 mailbox 行已终态**的行。
@@ -5616,6 +5758,47 @@ export class SqliteMailboxRepo {
    * 却被当成「这个 agent 的邮箱状态」来回答。于是同一条事实按你点哪个实体给出不同答案。
    * 归口到服务端后，答案与「清理」按钮的作用域完全一致（清理的就是这些行）。
    */
+  /**
+   * 窗口内的邮箱台账计数（`[since, until)` 左闭右开，按 `queued_at`）。
+   *
+   * 存在理由：`mailbox_items` 是**有保留期**的表（`db-maintenance.ts` 会清终态行），
+   * 所以它的全量行数天然比 `agent_decisions` / `agent_activities` 小一个量级。
+   * 读数必须带上"这是被清理过的窗口计数"这一事实，否则会被误读成"少了 53 倍回合"。
+   * 口径见 `docs/architecture/mailbox-system.md` §「一个回合」。
+   */
+  windowCounts(opts: { since: string; until: string }): {
+    total: number;
+    bySourceType: Array<{ sourceType: string; n: number }>;
+    byStatus: Array<{ status: string; n: number }>;
+    distinctWorkUnits: number;
+  } {
+    const total = Number(
+      (this.db.prepare('SELECT COUNT(*) AS n FROM mailbox_items WHERE queued_at >= ? AND queued_at < ?')
+        .get(opts.since, opts.until) as Record<string, unknown> | undefined)?.['n'] ?? 0,
+    );
+    const bySourceType = (
+      this.db.prepare(
+        `SELECT source_type AS k, COUNT(*) AS n FROM mailbox_items
+          WHERE queued_at >= ? AND queued_at < ?
+          GROUP BY source_type ORDER BY n DESC, k ASC`,
+      ).all(opts.since, opts.until) as Record<string, unknown>[]
+    ).map(r => ({ sourceType: String(r['k']), n: Number(r['n'] ?? 0) }));
+    const byStatus = (
+      this.db.prepare(
+        `SELECT status AS k, COUNT(*) AS n FROM mailbox_items
+          WHERE queued_at >= ? AND queued_at < ?
+          GROUP BY status ORDER BY n DESC, k ASC`,
+      ).all(opts.since, opts.until) as Record<string, unknown>[]
+    ).map(r => ({ status: String(r['k']), n: Number(r['n'] ?? 0) }));
+    const distinctWorkUnits = Number(
+      (this.db.prepare(
+        `SELECT COUNT(DISTINCT work_unit_ref) AS n FROM mailbox_items
+          WHERE queued_at >= ? AND queued_at < ? AND work_unit_ref IS NOT NULL`,
+      ).get(opts.since, opts.until) as Record<string, unknown> | undefined)?.['n'] ?? 0,
+    );
+    return { total, bySourceType, byStatus, distinctWorkUnits };
+  }
+
   countStaleProcessing(agentId: string, currentOwnerId?: string): number {
     const { where, params } = this.staleProcessingWhere(currentOwnerId);
     const row = this.db
@@ -6045,6 +6228,45 @@ export class SqliteDecisionRepo {
         decision.outcome ?? null, decision.workUnitRef ?? null,
         decision.source ?? null, decision.overrode ?? null, decision.createdAt,
       );
+  }
+
+  /**
+   * 窗口内的决策计数（走 `created_at`；`[since, until)` 左闭右开）。
+   *
+   * `pick` 与 `mailbox_items` 行数不能互相校验，原因有两条、都必须报出来：
+   *   1. `mailbox_items` 有保留期（终态行会被 `db-maintenance.ts` 清掉），本表不清；
+   *   2. 同一条 item 可以因 requeue/preempt 被 **pick 多次**（`overrode` 记录被推翻的那次）。
+   *     `countDistinctPickedItems` 就是为这条准备的：pick 次数 − 去重项数 = 重复 pick 数。
+   */
+  windowCounts(opts: { since: string; until: string }): {
+    total: number;
+    byType: Array<{ decisionType: string; n: number }>;
+    /** `pick` 涉及的**去重** mailbox_item_id 数（0 表示没有 pick） */
+    countDistinctPickedItems: number;
+    bySource: Array<{ source: string; n: number }>;
+  } {
+    const byType = (
+      this.db.prepare(
+        `SELECT decision_type AS k, COUNT(*) AS n FROM agent_decisions
+          WHERE created_at >= ? AND created_at < ?
+          GROUP BY decision_type ORDER BY n DESC, k ASC`,
+      ).all(opts.since, opts.until) as Record<string, unknown>[]
+    ).map(r => ({ decisionType: String(r['k']), n: Number(r['n'] ?? 0) }));
+    const total = byType.reduce((a, r) => a + r.n, 0);
+    const countDistinctPickedItems = Number(
+      (this.db.prepare(
+        `SELECT COUNT(DISTINCT mailbox_item_id) AS n FROM agent_decisions
+          WHERE decision_type = 'pick' AND created_at >= ? AND created_at < ?`,
+      ).get(opts.since, opts.until) as Record<string, unknown> | undefined)?.['n'] ?? 0,
+    );
+    const bySource = (
+      this.db.prepare(
+        `SELECT COALESCE(source, '(unattributed)') AS k, COUNT(*) AS n FROM agent_decisions
+          WHERE created_at >= ? AND created_at < ?
+          GROUP BY k ORDER BY n DESC, k ASC`,
+      ).all(opts.since, opts.until) as Record<string, unknown>[]
+    ).map(r => ({ source: String(r['k']), n: Number(r['n'] ?? 0) }));
+    return { total, byType, countDistinctPickedItems, bySource };
   }
 
   getByAgent(agentId: string, limit = 50, offset = 0): DecisionRow[] {

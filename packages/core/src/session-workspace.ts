@@ -71,6 +71,64 @@ export const SCENARIO_ACTIVITY_TYPE: Record<AgentScenario, AgentActivityType> = 
   loop: 'internal',
 };
 
+/**
+ * 一次回合的 label 上下文。
+ *
+ * 为什么 label 需要 `userMessage` 而不只是 scenario：`heartbeat` 的标签由**消息内容**
+ * 三态决定（DAILY REPORT / MEMORY FLUSH / 兜底），与 scenario 无关。如果签名只给
+ * scenario，实现时必然有人往表外塞回一个 `if (userMessage.includes(...))`，
+ * 穷举表白立 —— 而且 `never` 兜底拦不住（漏的是**内容分支**，不是 scenario 分支）。
+ */
+export interface ActivityLabelContext {
+  /** 对方名字（DM / A2A / 评论 / 评审等场景才有，来自入站数据）。 */
+  peerName?: string;
+  /** 本回合的入站消息原文，供按内容区分的场景（当前只有 heartbeat）使用。 */
+  userMessage: string;
+}
+
+/**
+ * Which label a turn produces — the **single** mapping, exhaustive over scenarios.
+ *
+ * 与 {@link SCENARIO_ACTIVITY_TYPE} 同一处、同一条纪律、同样用 `Record<AgentScenario, …>`
+ * 锁死：给 `AgentScenario` 加成员而不在这里表态 ⇒ 编译失败。
+ *
+ * 为什么从 `agent.ts` 的 switch 搬到这张表（2026-12-10 T2 事故）：
+ * `type` 早就有 `Record` 锁，而**同一处的 label switch 只留了 `default` 桶** ——
+ * 半个锁比没有锁更危险：新增的 `loop` 场景静默落进 default，于是永久 Loop 回合的
+ * 标签变成 `'Human Chat'`，而 type 正确记为 `'internal'`。真实库因此积了
+ * `internal` + `'Human Chat'` 1978 行（7 天窗口 404 行），而同期真正的人类对话只有
+ * 21 行。**没有 default 桶，这个 bug 在编译期就不存在。**
+ *
+ * 已知债务（本次不动，触发条件见括号）：
+ * - `chat` / `group_chat` / `peer_query` / `task_execution` 四条共用人类 DM 的标签，
+ *   账本里不可分。下一次要按 scenario 出成本报表时，与本表同批拆开。
+ * - `heartbeat` 的三态靠 `userMessage.includes(...)` 魔法串（唯一产出点
+ *   `agent.ts` 的 DAILY REPORT / MEMORY FLUSH 构造处）—— 本次逐字保持，不动行为。
+ *   要按 obligation 类拆 heartbeat 成本时，改生产者写结构化字段、消费侧不再 includes。
+ */
+export const SCENARIO_ACTIVITY_LABEL: Record<AgentScenario, (ctx: ActivityLabelContext) => string> = {
+  a2a: ({ peerName }) => (peerName ? `Chat from ${peerName}` : 'Agent Message'),
+  heartbeat: ({ userMessage }) =>
+    userMessage.includes('DAILY REPORT') ? 'Daily Report'
+      : userMessage.includes('MEMORY FLUSH') ? 'Memory Flush'
+        : 'Internal Operation',
+  comment_response: ({ peerName }) => (peerName ? `Comment reply to ${peerName}` : 'Comment Reply'),
+  review: ({ peerName }) => (peerName ? `Reviewing task from ${peerName}` : 'Task Review'),
+  memory_consolidation: () => 'Memory Consolidation',
+  distillation: () => 'Post-Task Distillation',
+  requirement_action: ({ peerName }) => (peerName ? `Requirement action from ${peerName}` : 'Requirement Action'),
+  workflow_action: () => 'Workflow Action',
+  // 永久 Loop 回合（forever-loop M2）：agent 自己在决策。
+  // 刻意**不复用** heartbeat 的 'Internal Operation'：`agent_activities` 没有 scenario 列，
+  // label 是行内唯一的场景痕迹；复用会让 loop 成本与 heartbeat 成本在账本里不可分，
+  // 正好否掉 T2 的目的。
+  loop: () => 'Autonomous Loop',
+  chat: ({ peerName }) => (peerName ? `Chat with ${peerName}` : 'Human Chat'),
+  group_chat: ({ peerName }) => (peerName ? `Chat with ${peerName}` : 'Human Chat'),
+  peer_query: ({ peerName }) => (peerName ? `Chat with ${peerName}` : 'Human Chat'),
+  task_execution: ({ peerName }) => (peerName ? `Chat with ${peerName}` : 'Human Chat'),
+};
+
 /** Narrow an untrusted value to an `AgentScenario`, or `undefined`.
  *  Unknown/legacy values must never silently become a scenario. */
 export function asAgentScenario(v: unknown): AgentScenario | undefined {

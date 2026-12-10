@@ -2061,3 +2061,90 @@ render sources under a policy that has already changed. The URL is joined agains
 tunnel's `publicUrl`; with no tunnel it is shown as a local-only path with a warning, because
 a copyable `localhost` URL is indistinguishable from a working one until the first delivery
 fails.
+
+---
+
+## 6. "One turn" — the single definition, and why the other three numbers differ
+
+> Written 2026-12-10 (T2). Every claim below is a reading from the same closed window
+> `2026-12-03T07:00:00Z ≤ t < 2026-12-10T07:00:00Z` on a real 13 GB database, read
+> `sqlite3 -readonly` with `PRAGMA query_only = 1`. Numbers are dated on purpose: they are
+> the reference the next refactor is measured against.
+
+### 6.1 Why this section exists
+
+Before this definition, four sources answered "how many turns did this machine run last
+week" with four different numbers — and none of them was wrong, which is exactly the problem:
+
+| source | window | all-time | what it actually counts |
+|---|---|---|---|
+| `agent_decisions` where `decision_type='pick'` | 740 | 212,782 | attention-controller selections |
+| `mailbox_items` (`queued_at`) | 938 | 4,065 | delivered signals |
+| `agent_activities` (`started_at`) | **1017** | 254,153 | **units of work started** |
+| `agent_activity_logs` where `type='activity_end'` | 1000 | — | units of work closed |
+
+A panel that picks one of these and calls it "turns" cannot be checked against anything, and
+two panels picking different ones is how a report ends up disagreeing with itself.
+
+### 6.2 The definition
+
+**One turn = one `agent_activities` row** (start ⇒ optionally one `activity_end` event).
+
+Why this carrier and not the other three:
+
+- **Durable.** `agent_activities` and `agent_activity_logs` have no retention policy;
+  `mailbox_items` does — `db-maintenance.ts` deletes terminal rows (`completed` 3,251 /
+  `catch_all` 668 / `bounced` 93 / … in the same database). All-time `pick` (212,782) is
+  therefore ~53× all-time `mailbox_items` (4,065): **a retention asymmetry, not 53× missing
+  turns.** Any cross-window comparison of `mailbox_items` is meaningless by construction.
+- **It is what the agent was doing.** `type` on that row is the turn's scenario, produced by
+  the single exhaustive mapping `SCENARIO_ACTIVITY_TYPE` (@markus/core,
+  `session-workspace.ts`) — see §3.1 for why the mailbox type is *not* a valid proxy.
+- **Ended ≠ running.** `ended` (1,000) < `activities` (1,017). The 17-row gap is "not closed",
+  which is *not* evidence that a turn is alive — liveness is answered only by `work_units`
+  (`docs/architecture/derived-views.md`).
+
+### 6.3 Why the other numbers differ (each delta has a cause, none is "wrong")
+
+- **`pick` − turns.** A pick is a decision, not work. (a) One `mailbox_item` can be picked
+  several times after `requeue`/`preempt`; all-time picks reference 192,901 distinct items
+  for 212,782 picks ⇒ ~9% re-picks. (b) Contention-free clock/heartbeat patrols and the
+  permanent loop turn run without a pick at all. So `pick` is neither a turn count nor a
+  delivery count.
+- **`mailbox_items` − turns.** (a) Retention, above. (b) A turn may consume several
+  deliveries (`merged`), and a delivery may produce no turn at all (`dropped`, `bounced`).
+- **`activity_end` − turns.** Exactly the still-open activity rows.
+- **`drop` + `cancel`** (18 in the window) are deliveries that consumed a decision but never
+  became work.
+
+### 6.4 Tokens: the ledger column is a tombstone, the event is the truth
+
+`agent_activities.total_tokens` reads **0 for 1,017 of 1,017 rows** (Σ = 0) in that window,
+which was reported on 2026-12-10 as "the ledger is broken". It is not. Since C10-0E the
+column has **no writer at all** — the whole repo contains zero
+`UPDATE agent_activities SET … total_tokens`; the only writer is
+`SqliteActivityRepo.appendActivityEnd`, which appends an `activity_end` event carrying
+`totalTokens` in `metadata`. Summing that event yields **1,205,375,203** in the same window.
+
+Therefore:
+
+- **Never** `SUM(agent_activities.total_tokens)`. The current state of an activity is a
+  derived value (`ACTIVITY_DERIVED_COLS` in `sqlite-storage.ts`): latest `activity_end`
+  first, falling back to the base column only for pre-C10-0E rows.
+- The single place that computes window totals is `SqliteActivityRepo.windowTotals()`; the
+  single place that turns them into a report is `MetricsService.costReport()`
+  (`GET /api/metrics/cost?days=7`, which ships its own `definitions` block so callers do not
+  have to guess).
+- Regression lock: `packages/storage/test/activity-totals.test.ts` asserts that the raw
+  column is 0 **while** the derived view returns the event value, and that
+  `windowTotals()` equals the row-by-row sum over `queryActivities()`.
+
+### 6.5 The check that has to keep passing
+
+`MetricsService.costReport()` returns `checks.tokenReconciliation`: the ledger's derived
+Σ tokens vs the Σ prompt+output of the `llm_request` detail rows, and `within1Pct`. A
+deviation is **under-reporting, not over-spend**, and the two known causes are named in the
+response: an activity that never closed (its tokens are not in the derived sum) or activity
+logs trimmed by `MAX_ACTIVITY_LOG_ENTRIES` (end-of-activity sums only what is still in
+memory). Both are ledger defects; neither is a real cost regression.
+

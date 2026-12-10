@@ -424,7 +424,7 @@ export interface AgentOptions {
   handbookPath?: string;
 }
 
-import { createSessionWorkspace, sessionWorkspaceStore, asAgentScenario, SCENARIO_ACTIVITY_TYPE, type AgentScenario, type SessionWorkspace } from './session-workspace.js';
+import { createSessionWorkspace, sessionWorkspaceStore, asAgentScenario, SCENARIO_ACTIVITY_TYPE, SCENARIO_ACTIVITY_LABEL, type AgentScenario, type SessionWorkspace } from './session-workspace.js';
 // re-export 保持 agent.js 的既有导出契约（attention.ts 等从 agent.js 引用类型的地方无需改动）。
 export { createSessionWorkspace, sessionWorkspaceStore, type AgentScenario, type SessionWorkspace } from './session-workspace.js';
 import { resolveTarget, loopSessionId, isLoopSession, type SignalTargetInput, type SessionTarget } from './session-target.js';
@@ -5997,39 +5997,13 @@ export class Agent {
       // SCENARIO_ACTIVITY_TYPE). Labels stay here because they depend on the
       // peer's name — i.e. on data, not on the scenario alone.
       const actType: AgentActivity['type'] = SCENARIO_ACTIVITY_TYPE[scenario];
-      let actLabel: string;
-      const peerName = senderInfo?.name || senderId || undefined;
-      switch (scenario) {
-        case 'a2a':
-          actLabel = peerName ? `Chat from ${peerName}` : 'Agent Message';
-          break;
-        case 'heartbeat':
-          actLabel = userMessage.includes('DAILY REPORT') ? 'Daily Report'
-            : userMessage.includes('MEMORY FLUSH') ? 'Memory Flush'
-            : 'Internal Operation';
-          break;
-        case 'comment_response':
-          actLabel = peerName ? `Comment reply to ${peerName}` : 'Comment Reply';
-          break;
-        case 'review':
-          actLabel = peerName ? `Reviewing task from ${peerName}` : 'Task Review';
-          break;
-        case 'memory_consolidation':
-          actLabel = 'Memory Consolidation';
-          break;
-        case 'distillation':
-          actLabel = 'Post-Task Distillation';
-          break;
-        case 'requirement_action':
-          actLabel = peerName ? `Requirement action from ${peerName}` : 'Requirement Action';
-          break;
-        case 'workflow_action':
-          actLabel = 'Workflow Action';
-          break;
-        default:
-          actLabel = peerName ? `Chat with ${peerName}` : 'Human Chat';
-          break;
-      }
+      // Label 也走**一张穷举表**（SCENARIO_ACTIVITY_LABEL），不在这里 switch：
+      // 这个 switch 以前留了 `default` 桶，于是新增的 `loop` 场景静默继承了
+      // 'Human Chat'（type 却正确是 'internal'）。见 session-workspace.ts 的表头注释。
+      const actLabel: string = SCENARIO_ACTIVITY_LABEL[scenario]({
+        peerName: senderInfo?.name || senderId || undefined,
+        userMessage,
+      });
       // taskId 来自**回合作用域**（taskAsyncContext），不是 agent 实例字段：
       // 同一 agent 的并发回合各自读到自己的 taskId，不会互相污染；
       // 评审回合、任务执行回合走同一个机制，不再为前端关掉关联能力。
