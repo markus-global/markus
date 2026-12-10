@@ -274,7 +274,10 @@ function createMockAgent(id: string, overrides: Record<string, unknown> = {}) {
       totalInteractions: 10,
     })),
     getMemory: vi.fn(() => ({
-      getEntries: () => [],
+      // T10b：`getEntries` / `getObservations` / `search` 三个同池读口已收敛为唯读口
+      // `readMemory()`（core `MemoryStore`）。这个假对象的职责是「长得像 MemoryStore」，
+      // 所以跟着契约改名；仍留 `getEntries` 只会让下一处调用方以为旧读口还在。
+      readMemory: () => [],
       listSessions: () => [],
       getDailyLog: () => null,
       getRecentDailyLogs: () => [],
