@@ -108,7 +108,9 @@ describe('memory_search tool', () => {
     (memory.readMemory as ReturnType<typeof vi.fn>).mockImplementation((q?: { text?: string; limit?: number }) => {
       const rows = [
         { id: 'obs1', provenance: 'observation' as const, content: 'standup notes', timestamp: '2024-01-01' },
-        { id: 'curated_crypto', provenance: 'curated' as const, content: '## Crypto\nBIP-39 entropy_check lessons', timestamp: '' },
+        // 《要求 10》：`timestamp` 现在是 `string | null` —— curated 段没有单一时间，
+        // 诚实值是 `null`（夹具此前把空串写进了期望）。
+        { id: 'curated_crypto', provenance: 'curated' as const, content: '## Crypto\nBIP-39 entropy_check lessons', timestamp: null },
       ];
       return rows.filter((r) => scoreKeywordHaystack(r.content, tokenizeSearchQuery(q?.text ?? ''), (q?.text ?? '').toLowerCase()) > 0);
     });

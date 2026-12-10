@@ -42,8 +42,16 @@ export interface MemoryReadEntry {
   provenance: MemoryProvenance;
   /** 读给模型看的那段文本（claims 行 = value 的字符串/JSON 渲染）。 */
   content: string;
-  /** 断言/写入时间（ISO）。curated 段为空串（段没有单一时间）。 */
-  timestamp: string;
+  /**
+   * 断言/写入时间（ISO）。`null` = 该来源**没有单一时间**（curated 段等）——
+   * 诚实缺席，不是空串（空串会被 UI 读成 `Invalid Date`）。
+   */
+  timestamp: string | null;
+  /**
+   * 行状态。闭集三值：claims 行 = `active` | `draft`；非 claims 行（curated 段 /
+   * 观察归档 / 遗留池）= `null`（这个概念不适用，不是「未知」、不是「已过期」）。
+   */
+  state: 'active' | 'draft' | null;
   tags?: string[];
   /** claims 行才有：谓词（`agent.focus.obs-…` 等）。 */
   predicate?: string;
@@ -149,11 +157,16 @@ function rankClaimsRows(rows: FactRecord[], query: MemoryReadQuery): MemoryReadE
   for (const row of rows) {
     const provenance = provenanceOfPredicate(row.predicate);
     if (query.provenance && query.provenance.length > 0 && !query.provenance.includes(provenance)) continue;
+    // 本读源只向端口索取 active|draft（`MemoryReadQuery.states` 缺省 `['active']`）。
+    // 到达映射的其它值只可能是「toRecord 漏映射」或「调用方放宽了值域」⇒ 必须响，
+    // 不得静默压成 null（null 的语义是「不是 claims 行」，不是「未知 / 已过期」）。
+    const state = claimsRowState(row);
     entries.push({
       id: row.id,
       provenance,
       content: contentOfFact(row),
       timestamp: row.createdAt,
+      state,
       predicate: row.predicate,
     });
   }
@@ -166,7 +179,7 @@ function rankClaimsRows(rows: FactRecord[], query: MemoryReadQuery): MemoryReadE
  * 关键词排序（唯一实现）。`text` 为空 = 按时间倒序取最近 `limit` 条。
  * 打分函数来自 `@markus/shared` 的 taxonomy，与遗留池同源。
  */
-export function rankByText<T extends { content: string; timestamp: string; score?: number }>(
+export function rankByText<T extends { content: string; timestamp: string | null; score?: number }>(
   entries: T[],
   text: string | undefined,
   limit: number,
@@ -183,13 +196,35 @@ export function rankByText<T extends { content: string; timestamp: string; score
   const scored = entries
     .map((entry) => ({ entry, score: scoreKeywordHaystack(entry.content, tokens, fullLower) }))
     .filter((row) => row.score > 0)
-    .sort((a, b) => b.score - a.score || a.entry.timestamp.localeCompare(b.entry.timestamp));
+    // 排序兜底：`?? ''` **只用于比较内部，不进入输出载荷**（输出里的空串是另一层的事）。
+    // `null.localeCompare` 会抛 TypeError ⇒ 两侧都归一成空串再比较。
+    .sort((a, b) => b.score - a.score || (a.entry.timestamp ?? '').localeCompare(b.entry.timestamp ?? ''));
   return scored.slice(0, limit).map((row) => ({ ...row.entry, score: row.score }));
 }
 
 function normalizeLimit(limit: number | undefined): number {
   if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0) return 10;
   return Math.min(Math.floor(limit), 200);
+}
+
+/**
+ * claims 行的 `state` → 读契约三值里的两值。
+ *
+ * 本读源只索取 `active` | `draft`（见 `MemoryReadQuery.states`）；到达映射的其它值
+ * 只可能是两种事故：`toRecord` 漏映射（`FactRecord.state` 是可选字段）或调用方把
+ * `states` 放宽到了 superseded/expired。**两种都必须响** —— 静默压成 `null` 会把
+ * 「概念不适用」这个语义借给一个「未知 / 已过期」的行，消费方再也分不出。
+ */
+function claimsRowState(row: FactRecord): 'active' | 'draft' {
+  const state = row.state;
+  if (state !== 'active' && state !== 'draft') {
+    throw new Error(
+      `ClaimsMemoryReadSource: fact ${row.id} has state=${String(state)}; ` +
+      "claims rows may only carry 'active' | 'draft' on the memory read contract " +
+      '(null means "not a claims row", never "unknown")',
+    );
+  }
+  return state;
 }
 
 /** 遗留池条目 → 读结果。curated 段与归档条目由 `MemoryStore` 打来源后传入。 */
@@ -202,7 +237,12 @@ export function toReadEntry(
     id: entry.id,
     provenance,
     content: entry.content ?? '',
-    timestamp: entry.timestamp ?? '',
+    // 唯一归一点：`MemoryEntry.timestamp` 是 required `string`，空串是**值**不是缺失
+    // （`'' ?? null === ''`）⇒ 用显式判定把「无单一时间」表达成 `null`，不是空串；
+    // 也不写 `||`（结果等价但把判断藏进真值表）。
+    timestamp: entry.timestamp === '' ? null : entry.timestamp,
+    // 非 claims 行（curated 段 / 观察归档 / 遗留池）：行状态这个概念不适用。
+    state: null,
     ...(tags ? { tags } : {}),
   };
 }

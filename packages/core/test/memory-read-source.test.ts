@@ -20,6 +20,8 @@ import {
   ClaimsMemoryReadSource,
   contentOfFact,
   provenanceOfPredicate,
+  rankByText,
+  toReadEntry,
 } from '../src/memory/read-source.js';
 import type { FactQuery, FactRecord, FactService } from '../src/facts/fact-service.js';
 import type { MemoryEntry } from '../src/memory/types.js';
@@ -200,5 +202,73 @@ describe('(b) 反向不变量 —— 观察池写 N 条 type=fact 后，常规�
     expect(rows.every((r) => r.provenance === 'observation')).toBe(true);
     expect(rows[0]!.id).toMatch(/^obs_rev_/);
     expect(written.some((w) => w.id === rows[0]!.id)).toBe(true);
+  });
+});
+
+// ─── tsk_6f1f9d A 腿：读契约的三值形状（单一归一点 + 可测实参） ─────────────
+describe('toReadEntry —— 空串时间归一到 null（唯一归一点）', () => {
+  it('curated 形状条目 timestamp: "" ⇒ null；非 claims 行 state 恒 null', () => {
+    const entry = {
+      id: 'curated_x',
+      timestamp: '',
+      type: 'note' as const,
+      content: '## section',
+    } as unknown as MemoryEntry;
+    const row = toReadEntry(entry, 'curated');
+    expect(row.timestamp).toBeNull();
+    expect(row.state).toBeNull();
+  });
+
+  it('真实时间逐字保留，不被归一改写（非 Z 偏移带上）', () => {
+    const entry = {
+      id: 'obs1',
+      timestamp: '2026-01-02T11:04:05+08:00',
+      type: 'note' as const,
+      content: 'x',
+    } as unknown as MemoryEntry;
+    expect(toReadEntry(entry, 'observation').timestamp).toBe('2026-01-02T11:04:05+08:00');
+  });
+});
+
+describe('ClaimsMemoryReadSource.read —— states 实参可测 + state 映射', () => {
+  it('states 原样下传端口（断言实参，不靠返回值倒推）', () => {
+    const { facts, calls } = makeFactsStub([]);
+    const source = new ClaimsMemoryReadSource({
+      facts,
+      agentId: 'agt_self',
+      viewer: () => ({ agentId: 'agt_self', teamIds: [] }),
+    });
+    source.read({ limit: 50, states: ['active', 'draft'] });
+    expect(calls).toHaveLength(1);
+    // 端口 limit 恒为 CLAIMS_MEMORY_READ_WINDOW（读窗口，不是调用方 limit）——
+    // 调用方 limit 只作用于 rankClaimsRows 的裁剪。这里只锁 states 实参。
+    expect(calls[0]).toMatchObject({ states: ['active', 'draft'] });
+  });
+
+  it('claims 行 state 进读契约（active / draft 都可见）', () => {
+    const { facts } = makeFactsStub([
+      fact({ id: 'f_active', predicate: 'agent.focus.a', state: 'active' }),
+      fact({ id: 'f_draft', predicate: 'agent.focus.b', state: 'draft' }),
+    ]);
+    const source = new ClaimsMemoryReadSource({
+      facts,
+      agentId: 'agt_self',
+      viewer: () => ({ agentId: 'agt_self', teamIds: [] }),
+    });
+    const rows = source.read({ limit: 10, states: ['active', 'draft'] });
+    expect(rows.map((r) => r.state).sort()).toEqual(['active', 'draft']);
+  });
+});
+
+describe('rankByText —— null 时间不炸排序（兜底只在比较内部）', () => {
+  it('混合 null 与字符串时间：不抛 TypeError，且 null 不被 String(null) 变成 "null"', () => {
+    const rows = [
+      { id: 'a', content: 'alpha topic', timestamp: '2026-01-01T00:00:00Z' },
+      { id: 'b', content: 'beta topic', timestamp: null },
+    ];
+    expect(() => rankByText(rows, undefined, 10)).not.toThrow();
+    const ranked = rankByText(rows, 'alpha', 10);
+    expect(ranked[0]!.id).toBe('a');
+    expect(ranked.every((r) => r.timestamp === null || typeof r.timestamp === 'string')).toBe(true);
   });
 });
