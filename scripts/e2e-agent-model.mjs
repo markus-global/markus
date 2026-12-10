@@ -42,6 +42,25 @@ import {
 import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// 消枝参数从 **构建产物** 取，不在 harness 里再写字面量：
+// 重复一份常量就是第二个事实源，卡面一改，harness 会静默地验错阈值。
+import {
+  CONTEXT_TOOL_RESULT_KEEP_RECENT,
+  CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+} from '../packages/shared/dist/limits.js';
+import {
+  LONG_SESSION_CALLS_PER_ROUND,
+  LONG_SESSION_ROUNDS,
+  LONG_SESSION_TOOL,
+  LONG_SESSION_TOOL_ARGS,
+  longSessionPrompts,
+  estimatePromptTokens,
+  seriesShape,
+  verboseToolResults,
+  elidedToolResults,
+  toolCallPairs,
+  ELIDED_MARKER,
+} from './fixtures/long-session.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // 注意：**不能用 homedir()** 判断「线上目录」——本脚本会把 HOME 指向 /tmp，homedir() 会跟着变，
@@ -182,8 +201,15 @@ const LIVE_HOT = [
   join(LIVE_HOME, 'data.db-wal'),
   join(LIVE_HOME, 'data.db-shm'),
   join(LIVE_HOME, 'logs') + '/',
+  // 线上实例（8056）自己的逐次 LLM 日志与每个 agent 的指标文件。
+  // 2026-12-10 实测踩到：harness 由**一个在跑的 agent 进程**驱动时，这个 agent 自己就会写
+  // 这两处，于是零新增断言假红（读数：llm-logs/2026-12-10.jsonl + agents/agt_*/metrics.json）。
+  // 白名单是安全的：scratch 实例的 HOME 指向 /tmp，它写不进这里。
+  join(LIVE_HOME, 'llm-logs') + '/',
 ];
-const isLiveHot = (p) => LIVE_HOT.some(h => p === h || (h.endsWith('/') && p.startsWith(h)));
+const LIVE_HOT_RE = [/\/agents\/[^/]+\/metrics\.json$/, /\/agents\/[^/]+\/llm-logs\//];
+const isLiveHot = (p) => LIVE_HOT.some(h => p === h || (h.endsWith('/') && p.startsWith(h)))
+  || LIVE_HOT_RE.some(re => re.test(p));
 
 // ════════════════════════════════════════════════════════════════════════════
 // §4 Stub LLM provider（OpenAI 兼容；记录每个请求体，供提示词断言）
@@ -194,7 +220,7 @@ const isLiveHot = (p) => LIVE_HOT.some(h => p === h || (h.endsWith('/') && p.sta
  * 用来验证「模型主动拉取结论（claim_get）」这条路径是否真的存在。
  */
 function startStubProvider({ recordPath }) {
-  const state = { requests: 0, toolCallsIssued: 0, toolScript: null };
+  const state = { requests: 0, toolCallsIssued: 0, toolScript: null, toolArgs: {}, toolCallsMax: 1 };
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -212,7 +238,10 @@ function startStubProvider({ recordPath }) {
       // 逐条落盘：这是「提示词里到底有什么」的唯一证据源。
       appendFileSync(recordPath, JSON.stringify({ idx, url, body }) + '\n', 'utf8');
 
-      const wantsTool = state.toolScript && state.toolCallsIssued === 0;
+      const wantsTool = state.toolScript && state.toolCallsIssued < state.toolCallsMax;
+      // T3：prompt_tokens 由请求体字符数确定性折算（chars/4），不是厂商分词。
+      // 常量 1000 会把「提示词到底长了多少」这件事完全掩掉，消枝曲线就无从观测。
+      const promptTokens = estimatePromptTokens(body);
       if (wantsTool) {
         state.toolCallsIssued += 1;
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -224,11 +253,11 @@ function startStubProvider({ recordPath }) {
               role: 'assistant', content: null,
               tool_calls: [{
                 id: `call_stub_${idx}`, type: 'function',
-                function: { name: state.toolScript, arguments: '{}' },
+                function: { name: state.toolScript, arguments: JSON.stringify(state.toolArgs) },
               }],
             },
           }],
-          usage: { prompt_tokens: 1000, completion_tokens: 20, total_tokens: 1020 },
+          usage: { prompt_tokens: promptTokens, completion_tokens: 20, total_tokens: promptTokens + 20 },
         }));
         return;
       }
@@ -239,7 +268,7 @@ function startStubProvider({ recordPath }) {
           index: 0, finish_reason: 'stop',
           message: { role: 'assistant', content: 'E2E-STUB-OK' },
         }],
-        usage: { prompt_tokens: 1000, completion_tokens: 8, total_tokens: 1008 },
+        usage: { prompt_tokens: promptTokens, completion_tokens: 8, total_tokens: promptTokens + 8 },
       }));
     });
   });
@@ -256,7 +285,12 @@ function startStubProvider({ recordPath }) {
       res({
         port: server.address().port,
         state,
-        setToolScript(name) { state.toolScript = name; state.toolCallsIssued = 0; },
+        setToolScript(name, args = {}, maxCalls = 1) {
+          state.toolScript = name;
+          state.toolArgs = args;
+          state.toolCallsMax = maxCalls;
+          state.toolCallsIssued = 0;
+        },
         /** 同步关闭：destroy socket，不再 await server.close 的回调。 */
         closeNow: () => { for (const sock of sockets) sock.destroy(); try { server.close(); } catch { /* */ } },
         close: () => new Promise((r) => {
@@ -658,6 +692,111 @@ async function scenarioInjection(inst, stub) {
   return { id: 's5', label: '目录注入+claim_get', checks, observations };
 }
 
+/**
+ * s6 长会话消枝（T3 · L2）
+ *
+ * 同一会话连跑 6 轮、每轮 4 次大输出工具调用（夹具：scripts/fixtures/long-session.mjs），
+ * 然后读 **scratch 库**里的 promptTokens 序列。判据：
+ *   - 后半程每轮增量下降（斜率，不是绝对值——绝对值含固定前缀，永远不会降）；
+ *   - 请求里未消枝的工具结果收敛到 keepRecent；
+ *   - tool_call_id 一个不少（少一个就是 provider 400）。
+ *
+ * 读数来源分两层，报告里两个都写：
+ *   ① scratch 库 `agent_activity_logs.metadata.promptTokens`（逐次 LLM 调用的真实持久化读数）；
+ *   ② stub 按请求体字符数折算的代理值（DB 行数不够时兵底）。
+ * `execution_stream_logs` 同期一并计数：卡面写的是这张表，若它没有 promptTokens 行，
+ * 这里就是证据，而不是口头断言。
+ */
+async function scenarioLongSession(inst, stub) {
+  const checks = [];
+  const agents = await ensureTwoAgents(inst);
+  const a = agents[0];
+  const recordBefore = readStubRecords(inst.stubRecordPath).length;
+
+  const prompts = longSessionPrompts();
+  const sendStatuses = [];
+  const roundEnds = [];
+  for (const text of prompts) {
+    // 每一轮重新装弹：本轮发 CALLS_PER_ROUND 个 tool_call，然后回文本结束该轮。
+    stub.setToolScript(LONG_SESSION_TOOL, LONG_SESSION_TOOL_ARGS, LONG_SESSION_CALLS_PER_ROUND);
+    const sent = await http(inst.base, 'POST', '/api/message', {
+      orgId: 'default', targetAgentId: agentId(a), text, stream: false,
+    });
+    sendStatuses.push(sent.status);
+    // 回合边界 = 本轮结束时 stub 收到的请求总数。没有它，“一轮 4 次调用”会被当成 4 个
+    // 读数混入序列，量到的是「轮内当场增长」而不是「回合间历史膨胀」。
+    roundEnds.push(readStubRecords(inst.stubRecordPath).length - recordBefore);
+  }
+  check(checks, 'six-rounds-completed', sendStatuses.every(s => s >= 200 && s < 300), 'all 2xx', sendStatuses);
+
+  // ── ① DB 读数 ──────────────────────────────────────────────────────────
+  const actRows = scratchQuery(inst.dbPath, `
+    SELECT rowid AS rid, json_extract(metadata,'$.promptTokens') AS pt
+    FROM agent_activity_logs WHERE type='llm_request' ORDER BY rowid ASC;`);
+  const streamRows = scratchQuery(inst.dbPath, `
+    SELECT rowid AS rid, json_extract(metadata,'$.promptTokens') AS pt
+    FROM execution_stream_logs WHERE type='llm_request' ORDER BY rowid ASC;`);
+  const fromDb = actRows.map(r => Number(r.pt)).filter(n => Number.isFinite(n) && n > 0);
+
+  // ── ② 每个回合一个读数：取该轮「最后一次带工具结果的调用」 ─────────────
+  const records = readStubRecords(inst.stubRecordPath).slice(recordBefore);
+  const perRoundIdx = [];
+  let prev = 0;
+  for (const end of roundEnds) {
+    let picked = null;
+    for (let i = prev; i < Math.min(end, records.length); i++) {
+      if ((records[i]?.body?.messages ?? []).some(m => m.role === 'tool')) picked = i;
+    }
+    perRoundIdx.push(picked);
+    prev = end;
+  }
+  const pickedIdx = perRoundIdx.filter(i => i !== null);
+  const useDb = fromDb.length >= records.length;
+  const series = pickedIdx.map(i => (useDb ? fromDb[i] : estimatePromptTokens(records[i]?.body))).filter(n => Number.isFinite(n));
+  const provenance = useDb ? 'agent_activity_logs.metadata.promptTokens' : 'stub-estimate(chars/4)';
+  const shape = seriesShape(series);
+  // DB 自身能不能独立支撑斜率：行数够就是旁证，不够就如实写不够（不拿代理值冒充库读数）。
+  const dbShape = fromDb.length >= 4 ? seriesShape(fromDb) : null;
+
+  check(checks, 'prompt-series-observed', series.length >= 4, '>=4 rounds', series.length);
+  check(checks, 'slope-dropped', shape.slopeDropped,
+    'lateDeltaMean < earlyDeltaMean * 0.5', {
+      earlyDeltaMean: Math.round(shape.earlyDeltaMean), lateDeltaMean: Math.round(shape.lateDeltaMean),
+    });
+
+  // ── ③ 最后一个请求的形态：消枝生效 + 收敛 + id 成对 ────────────────
+  const lastMessages = records[records.length - 1]?.body?.messages ?? [];
+  const elided = elidedToolResults(lastMessages, ELIDED_MARKER);
+  const verbose = verboseToolResults(lastMessages, ELIDED_MARKER);
+  const pairs = toolCallPairs(lastMessages);
+  check(checks, 'elision-active', elided > 0, '>0 elided tool results', elided);
+  check(checks, 'tool-results-converged', verbose <= CONTEXT_TOOL_RESULT_KEEP_RECENT + LONG_SESSION_CALLS_PER_ROUND,
+    `<= ${CONTEXT_TOOL_RESULT_KEEP_RECENT + LONG_SESSION_CALLS_PER_ROUND}`, verbose);
+  check(checks, 'no-orphan-tool-calls', pairs.orphans.length === 0, '0 orphans', pairs.orphans.slice(0, 3));
+
+  return {
+    id: 's6', label: '长会话消枝', checks,
+    observations: {
+      rounds: prompts.length,
+      toolCallsPerRound: LONG_SESSION_CALLS_PER_ROUND,
+      capturedRequests: records.length,
+      provenance,
+      promptTokensByRound: series,
+      perRoundRecordIndex: pickedIdx,
+      shape,
+      dbShape,
+      dbSeries: fromDb,
+      elidedToolResults: elided,
+      verboseToolResults: verbose,
+      toolMessagesTotal: lastMessages.filter(m => m.role === 'tool').length,
+      // 卡面写的是 execution_stream_logs：两个表各几条 promptTokens 行，实测定。
+      dbRowsWithPromptTokens: { agent_activity_logs: fromDb.length, execution_stream_logs: streamRows.length },
+      keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+      minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+    },
+  };
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // §7 主流程
 // ════════════════════════════════════════════════════════════════════════════
@@ -763,6 +902,7 @@ async function main() {
     const createdTaskId = report.scenarios.find(s => s.id === 's3')?.observations?.taskId ?? null;
     if (want('s4')) await runScenario(report, 's4', '提交评审', () => scenarioSubmitReview(inst, createdTaskId));
     if (want('s5')) await runScenario(report, 's5', '目录注入+claim_get', () => scenarioInjection(inst, stub));
+    if (want('s6')) await runScenario(report, 's6', '长会话消枝', () => scenarioLongSession(inst, stub), 180_000);
 
     // scratch 库自身的结构读数（证明断言真的读的是第二实例的库）
     report.scratchDb = {
