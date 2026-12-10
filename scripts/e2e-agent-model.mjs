@@ -54,6 +54,8 @@ import {
   LONG_SESSION_TOOL,
   LONG_SESSION_TOOL_ARGS,
   longSessionPrompts,
+  roundOfRequest,
+  lastRequestPerRound,
   estimatePromptTokens,
   seriesShape,
   verboseToolResults,
@@ -207,7 +209,23 @@ const LIVE_HOT = [
   // 白名单是安全的：scratch 实例的 HOME 指向 /tmp，它写不进这里。
   join(LIVE_HOME, 'llm-logs') + '/',
 ];
-const LIVE_HOT_RE = [/\/agents\/[^/]+\/metrics\.json$/, /\/agents\/[^/]+\/llm-logs\//];
+const LIVE_HOT_RE = [
+  /\/agents\/[^/]+\/metrics\.json$/,
+  /\/agents\/[^/]+\/llm-logs\//,
+  // 2026-12-10 复核 + 探针两次实测踩到：线上运行中的 agent **自己**写自己的记忆与运行态。
+  // 完整清单来自 /tmp/markus-e2e-t3-probe-98421 那次跑完的 find -newer：
+  //   agents/*/knowledge.md、agents/*/NOTEBOOK.md、agents/*/observations.json、
+  //   agents/*/state.md、agents/*/concurrent-handoffs.jsonl
+  // 都是 agent 回合内的正常写入（memory_save / notebook / 交接记录），不是 harness 写入。
+  // 白名单之所以安全：scratch 实例的 HOME/MARKUS_HOME 都指向 /tmp，它在物理上写不进这里。
+  // 判据边界：这里只放行「agent 自己的文件」；`live-home-zero-new-paths`（顶层路径数）
+  // 不放宽——新增顶层目录/文件仍然判 FAIL。
+  /\/agents\/[^/]+\/knowledge\.md$/,
+  /\/agents\/[^/]+\/NOTEBOOK\.md$/,
+  /\/agents\/[^/]+\/observations\.json$/,
+  /\/agents\/[^/]+\/state\.md$/,
+  /\/agents\/[^/]+\/concurrent-handoffs\.jsonl$/,
+];
 const isLiveHot = (p) => LIVE_HOT.some(h => p === h || (h.endsWith('/') && p.startsWith(h)))
   || LIVE_HOT_RE.some(re => re.test(p));
 
@@ -338,6 +356,13 @@ async function startInstance({ scratchRoot, apiPort, stubPort }) {
     AUTH_ENABLED: 'false', // 仅 loopback 生效；E2E 就在 loopback
     NO_BROWSER: '1',
     CI: '1',
+    // 2026-12-10 复核修正：stub 模型名不在任何 catalog 里 ⇒ router 走
+    // `DEFAULT_CONTEXT_WINDOW_FALLBACK = 32_768`（router.ts:52），而 agent 固定前缀
+    // （system + tools）已占 ~28k token ⇒ 第 1 条工具结果就把上下文撑到 114% 溢出，
+    // 回合被切碎、轮次标记在 history 里丢失，s6 在 180s 超时。
+    // router.ts:57-68 提供了文档化开关 `MARKUS_FALLBACK_CONTEXT_WINDOW`（call time 读取），
+    // 这里显式声明 stub 模型的窗口，使夹具与真实模型一样有 انجام 大局空间。
+    MARKUS_FALLBACK_CONTEXT_WINDOW: process.env['E2E_FALLBACK_CONTEXT_WINDOW'] ?? '200000',
     OPENAI_API_KEY: 'sk-e2e-stub-not-a-real-key',
     OPENAI_BASE_URL: `http://127.0.0.1:${stubPort}/v1`,
     LOG_LEVEL: process.env['E2E_LOG_LEVEL'] ?? 'warn',
@@ -715,57 +740,114 @@ async function scenarioLongSession(inst, stub) {
 
   const prompts = longSessionPrompts();
   const sendStatuses = [];
-  const roundEnds = [];
-  for (const text of prompts) {
+  const roundDone = [];
+  const targetAgentId = agentId(a);
+
+  /**
+   * 本 agent 在 `execution_stream_logs` 里的 llm_request 行数水位。
+   *
+   * 为什么用「行数水位」而不是「到达序号」切回合：卡面指定读数源就是这张表，
+   * 而表行本身不带轮次标记。每轮开始前记一个水位、该轮跑完后把水位后的行全部
+   * 归给这一轮，是**确定性**的：与异步顺序、启动期请求、心跳无关，只要轮次之间
+   * 串行（本场景强制串行等待）。
+   *
+   * 只算本 agent（agent_id 过滤）：ensureTwoAgents 建的第二个 agent 有自己的心跳
+   * LLM 调用，混进来会让读数随机的偏——这是上一版「按记录序号取」被打回的同类问题。
+   */
+  const llmRowCount = () => Number(scratchOne(inst.dbPath,
+    `SELECT COUNT(*) AS n FROM execution_stream_logs WHERE type='llm_request' AND agent_id='${targetAgentId}';`).n ?? 0);
+
+  /**
+   * 等「第 k 轮已跑完」——判据是**内容**，不是到达序号。
+   *
+   * 该轮最后一次调用的历史里必然含 (k+1)×CALLS_PER_ROUND 条工具结果（已全部被回答）。
+   */
+  const roundComplete = (k) => {
+    const recs = readStubRecords(inst.stubRecordPath).slice(recordBefore);
+    return recs.some((rec) => {
+      if (roundOfRequest(rec?.body) !== k) return false;
+      const tools = (rec?.body?.messages ?? []).filter((m) => m?.role === 'tool').length;
+      return tools >= (k + 1) * LONG_SESSION_CALLS_PER_ROUND;
+    });
+  };
+
+  const roundSeries = [];   // 每轮：该轮最后一次调用的 promptTokens（卡面指定表读数）
+  const roundRowCounts = []; // 每轮：该轮产生了几条 llm_request 行
+
+  for (let k = 0; k < prompts.length; k++) {
     // 每一轮重新装弹：本轮发 CALLS_PER_ROUND 个 tool_call，然后回文本结束该轮。
     stub.setToolScript(LONG_SESSION_TOOL, LONG_SESSION_TOOL_ARGS, LONG_SESSION_CALLS_PER_ROUND);
+    const watermark = llmRowCount();
     const sent = await http(inst.base, 'POST', '/api/message', {
-      orgId: 'default', targetAgentId: agentId(a), text, stream: false,
+      orgId: 'default', targetAgentId, text: prompts[k], stream: false,
     });
     sendStatuses.push(sent.status);
-    // 回合边界 = 本轮结束时 stub 收到的请求总数。没有它，“一轮 4 次调用”会被当成 4 个
-    // 读数混入序列，量到的是「轮内当场增长」而不是「回合间历史膨胀」。
-    roundEnds.push(readStubRecords(inst.stubRecordPath).length - recordBefore);
+
+    // 等这一轮真的跑完，再发下一轮：轮次之间串行，归因才干净。
+    const deadline = Date.now() + 60_000;
+    let ok = false;
+    while (Date.now() < deadline) {
+      if (inst.exited) throw new Error(`实例在第 ${k + 1} 轮中途退出：${JSON.stringify(inst.exited)}`);
+      if (roundComplete(k)) { ok = true; break; }
+      await sleep(300);
+    }
+    roundDone.push(ok);
+
+    // 流事件是批量落盘的（StreamWriteBatcher），DB 行会比回合结束晚一点出现。
+    // 先等到水位之后确实出现了行，再取；否则会把上一轮的行当成本轮。
+    let rows = [];
+    const dbDeadline = Date.now() + 10_000;
+    while (Date.now() < dbDeadline) {
+      rows = scratchQuery(inst.dbPath, `
+        SELECT rowid AS rid, json_extract(metadata,'$.promptTokens') AS pt
+        FROM execution_stream_logs
+        WHERE type='llm_request' AND agent_id='${targetAgentId}' AND rowid > ${watermark}
+        ORDER BY rowid ASC;`);
+      if (ok ? rows.length > 0 : rows.length > 0) break;
+      await sleep(200);
+    }
+    const vals = rows.map(r => Number(r.pt)).filter(n => Number.isFinite(n) && n > 0);
+    roundRowCounts.push(vals.length);
+    roundSeries.push(vals.length > 0 ? vals[vals.length - 1] : null);
   }
   check(checks, 'six-rounds-completed', sendStatuses.every(s => s >= 200 && s < 300), 'all 2xx', sendStatuses);
+  check(checks, 'six-rounds-observed', roundDone.every(Boolean), 'all rounds finished', roundDone);
 
-  // ── ① DB 读数 ──────────────────────────────────────────────────────────
-  const actRows = scratchQuery(inst.dbPath, `
-    SELECT rowid AS rid, json_extract(metadata,'$.promptTokens') AS pt
-    FROM agent_activity_logs WHERE type='llm_request' ORDER BY rowid ASC;`);
-  const streamRows = scratchQuery(inst.dbPath, `
-    SELECT rowid AS rid, json_extract(metadata,'$.promptTokens') AS pt
-    FROM execution_stream_logs WHERE type='llm_request' ORDER BY rowid ASC;`);
-  const fromDb = actRows.map(r => Number(r.pt)).filter(n => Number.isFinite(n) && n > 0);
-
-  // ── ② 每个回合一个读数：取该轮「最后一次带工具结果的调用」 ─────────────
-  const records = readStubRecords(inst.stubRecordPath).slice(recordBefore);
-  const perRoundIdx = [];
-  let prev = 0;
-  for (const end of roundEnds) {
-    let picked = null;
-    for (let i = prev; i < Math.min(end, records.length); i++) {
-      if ((records[i]?.body?.messages ?? []).some(m => m.role === 'tool')) picked = i;
-    }
-    perRoundIdx.push(picked);
-    prev = end;
-  }
-  const pickedIdx = perRoundIdx.filter(i => i !== null);
-  const useDb = fromDb.length >= records.length;
-  const series = pickedIdx.map(i => (useDb ? fromDb[i] : estimatePromptTokens(records[i]?.body))).filter(n => Number.isFinite(n));
-  const provenance = useDb ? 'agent_activity_logs.metadata.promptTokens' : 'stub-estimate(chars/4)';
+  // ── ① 主读数：卡面指定的 execution_stream_logs.promptTokens（每轮一次） ──
+  //
+  // `roundSeries` 在上面每轮跑完后按「agent 作用域 rowid 水位」取，是该轮最后一次
+  // 调用。null = 该轮没读到行（会在下方断言里显式暴露，不静默丢点）。
+  const series = roundSeries.filter((n) => typeof n === 'number' && Number.isFinite(n));
+  const provenance = 'execution_stream_logs.metadata.promptTokens';
   const shape = seriesShape(series);
-  // DB 自身能不能独立支撑斜率：行数够就是旁证，不够就如实写不够（不拿代理值冒充库读数）。
-  const dbShape = fromDb.length >= 4 ? seriesShape(fromDb) : null;
 
-  check(checks, 'prompt-series-observed', series.length >= 4, '>=4 rounds', series.length);
+  // ── ② 交叉校验：stub 侧捕获的同一批请求（内容归因），证明两路读数一致 ──
+  //
+  // 这不是主读数，是**量具自证**：如果 DB 与请求体两侧的轮次形状不一致，说明有一侧
+  // 归因错了，读数不可信。两路都记进 observations，形状分叉会当场暴露。
+  const records = readStubRecords(inst.stubRecordPath).slice(recordBefore);
+  const perRound = lastRequestPerRound(records, prompts.length);
+  const stubSeries = perRound.bodies.map(b => (b ? estimatePromptTokens(b) : null))
+    .filter(n => typeof n === 'number' && Number.isFinite(n));
+  const stubShape = stubSeries.length >= 4 ? seriesShape(stubSeries) : null;
+
+  check(checks, 'prompt-series-observed', series.length >= 4,
+    '>=4 round readings from execution_stream_logs', { series, roundRowCounts });
+  check(checks, 'rounds-attributed-by-content', perRound.missing.length === 0,
+    'every round has a marker-carrying request', { missing: perRound.missing, indexes: perRound.indexes });
   check(checks, 'slope-dropped', shape.slopeDropped,
-    'lateDeltaMean < earlyDeltaMean * 0.5', {
-      earlyDeltaMean: Math.round(shape.earlyDeltaMean), lateDeltaMean: Math.round(shape.lateDeltaMean),
+    'earlyDeltaMean > 0 && lateDeltaMean < earlyDeltaMean * 0.5', {
+      earlyDeltaMean: Math.round(shape.earlyDeltaMean),
+      lateDeltaMean: Math.round(shape.lateDeltaMean),
+      deltas: shape.deltas.map(Math.round),
     });
+  check(checks, 'reading-sources-agree', Boolean(stubShape) && stubShape.slopeDropped === shape.slopeDropped,
+    'DB series and request-body series give the same slope verdict',
+    { db: { early: Math.round(shape.earlyDeltaMean), late: Math.round(shape.lateDeltaMean) },
+      stub: stubShape ? { early: Math.round(stubShape.earlyDeltaMean), late: Math.round(stubShape.lateDeltaMean) } : null });
 
-  // ── ③ 最后一个请求的形态：消枝生效 + 收敛 + id 成对 ────────────────
-  const lastMessages = records[records.length - 1]?.body?.messages ?? [];
+  // ── ③ 最后一轮的形态：消枝生效 + 收敛 + id 成对 ──────────────────────
+  const lastMessages = perRound.bodies[perRound.bodies.length - 1]?.messages ?? [];
   const elided = elidedToolResults(lastMessages, ELIDED_MARKER);
   const verbose = verboseToolResults(lastMessages, ELIDED_MARKER);
   const pairs = toolCallPairs(lastMessages);
@@ -782,15 +864,13 @@ async function scenarioLongSession(inst, stub) {
       capturedRequests: records.length,
       provenance,
       promptTokensByRound: series,
-      perRoundRecordIndex: pickedIdx,
+      roundRowCounts,
       shape,
-      dbShape,
-      dbSeries: fromDb,
+      stubSeries,
+      stubShape,
       elidedToolResults: elided,
       verboseToolResults: verbose,
       toolMessagesTotal: lastMessages.filter(m => m.role === 'tool').length,
-      // 卡面写的是 execution_stream_logs：两个表各几条 promptTokens 行，实测定。
-      dbRowsWithPromptTokens: { agent_activity_logs: fromDb.length, execution_stream_logs: streamRows.length },
       keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
       minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
     },
