@@ -95,13 +95,16 @@ describe('④ 模型面 fact_query：键集合冻结（白名单六键 + 唯一�
   });
 });
 
-describe('⑤ queryActive 消费点 = 冻结集合（20 点：packages 10 + scripts 10）', () => {
+describe('⑤ queryActive 消费点 = 冻结集合（21 点：packages 11 + scripts 10）', () => {
   /** 写死期望集合，不按「跑出来是多少就期望多少」的方式同义反复。 */
   const EXPECTED: Record<string, number> = {
     // 任务块 1（目录的 T1/T2 已抽到 claims-directory.ts，不再在这里）
     'packages/core/src/agent-manager.ts': 1,
     // 目录 T1 + T2
     'packages/core/src/facts/claims-directory.ts': 2,
+    // T10b：记忆读源读结论表（`agent.*` 主体的 procedure/conclusion/focus 行）——
+    // 这条新增是**有意**的：记忆与目录现在同一个事实源，不是消费者数量漂移。
+    'packages/core/src/memory/read-source.ts': 1,
     // fact_query 1 + claim_get 2（按 id 取行 + 同 subject/predicate 的取代链）
     'packages/core/src/tools/fact-tools.ts': 3,
     'packages/org-manager/src/api-server.ts': 1,
@@ -171,7 +174,8 @@ describe('⑤ queryActive 消费点 = 冻结集合（20 点：packages 10 + scri
     const inScripts = Object.entries(counts).filter(([f]) => f.startsWith('scripts/')).reduce((s, [, n]) => s + n, 0);
     // T10 抬四处：fact-tools.ts 1→3（claim_get 两次查询）、claims-directory.ts 0→2
     // （目录 T1/T2 抽成纯函数，agent-manager 3→1）、L2 harness 0→7（验收脚本直接调端口）。
-    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 10, inScripts: 10, total: 20 });
+    // T10b：记忆读源新增 1 点（packages 10 → 11，总 20 → 21）。
+    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 11, inScripts: 10, total: 21 });
   });
 
   it('port 声明与唯一实现本体不在调用点集合里（AST 语义：声明/实现 ≠ 调用）', () => {

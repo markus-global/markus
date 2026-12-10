@@ -164,6 +164,8 @@ export interface CompactResult {
   found: boolean;
 }
 
+import type { MemoryReadEntry, MemoryReadQuery, MemoryReadSource } from './read-source.js';
+
 /**
  * Unified memory interface for Agent and ContextEngine.
  * MemoryStore is the primary implementation.
@@ -176,13 +178,29 @@ export interface IMemoryStore {
    * agent to make room. The platform never evicts/archives on the agent's behalf.
    */
   addEntry(entry: MemoryEntry): { ok: boolean; reason?: string };
-  getEntries(type?: MemoryEntry['type'], limit?: number): MemoryEntry[];
-  getEntriesByTag(tag: string, limit?: number): MemoryEntry[];
-  search(query: string): MemoryEntry[];
+  /**
+   * 记忆检索的**唯一**入口（T10b）。返回的每条都带 `provenance`。
+   *
+   * 曾经的三个同池读口（`getEntries` / `getObservations` / `search`）已删除：
+   * 三者读同一个 `this.entries`，过滤/排序各不相同，`search` 还把策展段、两个归档
+   * 混进同一结果集 —— 同一批记忆三种读法 = R2。现在只有一个口，读源由
+   * `setReadSource` 决定（claims 结论表 / 遗留池），来源在数据里标明。
+   */
+  readMemory(query?: MemoryReadQuery): MemoryReadEntry[];
+  /** 挂接唯一读源（生产形态 = `ClaimsMemoryReadSource`）；未挂接 = 读遗留池。 */
+  setReadSource(source: MemoryReadSource | undefined): void;
+  /** 当前读源种类 —— 供 `memory_stats` 如实报告，不猜。 */
+  getReadSourceKind(): 'claims' | 'legacy-observations';
+  /**
+   * 观察池原文（`observations.json` 载入的条目）。**写路径专用**：
+   * dream 循环 / `memory_organize` / `memory_delete` 的「移动源」，以及
+   * `memory_stats` 的缓冲度量。它不是检索口 —— 提示词组装与 `memory_search`
+   * 一律走 `readMemory`（写路径切 claims 是后续卡，本卡不动写入语义）。
+   */
+  observationPool(): MemoryEntry[];
   removeEntries(ids: string[]): number;
   replaceEntries(removedIds: string[], newEntry: MemoryEntry): void;
   removeEntriesByTag(tag: string): number;
-  getObservations(): MemoryEntry[];
 
   // -- Semantic Memory: curated knowledge (knowledge.md SSOT) --
   /** Basename of the on-disk semantic store (normally "knowledge.md"). */

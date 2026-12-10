@@ -10819,7 +10819,7 @@ export class Agent {
   private hasTodayDailyReport(): boolean {
     const todayTag = `daily-report:${new Date().toISOString().slice(0, 10)}`;
     try {
-      const results = this.memory.search(todayTag);
+      const results = this.memory.readMemory({ text: todayTag, limit: 5 });
       return results.length > 0;
     } catch { return false; }
   }
@@ -11007,7 +11007,9 @@ export class Agent {
 
     let lastHeartbeatSummary = '';
     try {
-      const results = this.memory.search('heartbeat:summary');
+      // 标签检索仍只对遗留池有意义（claims 行没有 metadata.tags）；写入侧切 claims
+      // 是 T15/T16 的卡，本卡不改写路径 —— 未命中就是未命中，不伪造。
+      const results = this.memory.readMemory({ text: 'heartbeat:summary', limit: 5 });
       if (results.length > 0) {
         const latest = results[results.length - 1];
         if (latest) {
@@ -11323,7 +11325,8 @@ export class Agent {
       const now = new Date();
       // Memory dream: prune, deduplicate, merge.
       // Runs once per day normally, but up to 4x/day when memory is heavily bloated.
-      const entries = this.memory.getObservations();
+      // dream 是**写路径**循环（执整理工具），读的是「移动源」不是检索口。
+      const entries = this.memory.observationPool();
       // Trigger on the SAME measure the health banner uses — buffer pressure by CHARS —
       // not the entry COUNT. See shouldRunDreamCycle / docs §11 (H14): counting entries
       // made the dream structurally dead for buffers of a few LARGE entries (≈31 real
@@ -11495,7 +11498,7 @@ export class Agent {
         agentId: this.id,
         windowKey,
         entriesBefore: entries.length,
-        entriesAfter: this.memory.getEntries().length,
+        entriesAfter: this.memory.observationPool().length,
         // 纯文本回复不做任何解析：它不携带结构（这正是本回合改成工具驱动的原因）。
         replyPreview: response.slice(0, 200),
       });
