@@ -79,8 +79,8 @@ describe('SCENARIO_ACTIVITY_LABEL — 变体冻结（字面量期望）', () => 
     expect(label('loop', { peerName: PEER })).toBe('Autonomous Loop');
   });
 
-  it('chat / group_chat / peer_query / task_execution：逐字保持人类 DM 标签（本次不改）', () => {
-    for (const s of ['chat', 'group_chat', 'peer_query', 'task_execution'] as const) {
+  it('chat / group_chat / task_execution：逐字保持人类 DM 标签（本次不改）', () => {
+    for (const s of ['chat', 'group_chat', 'task_execution'] as const) {
       expect(label(s, { peerName: PEER })).toBe('Chat with Bob');
       expect(label(s)).toBe('Human Chat');
     }

@@ -100,7 +100,7 @@ export interface ActivityLabelContext {
  * 21 行。**没有 default 桶，这个 bug 在编译期就不存在。**
  *
  * 已知债务（本次不动，触发条件见括号）：
- * - `chat` / `group_chat` / `peer_query` / `task_execution` 四条共用人类 DM 的标签，
+ * - `chat` / `group_chat` / `task_execution` 三条共用人类 DM 的标签，
  *   账本里不可分。下一次要按 scenario 出成本报表时，与本表同批拆开。
  * - `heartbeat` 的三态靠 `userMessage.includes(...)` 魔法串（唯一产出点
  *   `agent.ts` 的 DAILY REPORT / MEMORY FLUSH 构造处）—— 本次逐字保持，不动行为。
@@ -125,7 +125,6 @@ export const SCENARIO_ACTIVITY_LABEL: Record<AgentScenario, (ctx: ActivityLabelC
   loop: () => 'Autonomous Loop',
   chat: ({ peerName }) => (peerName ? `Chat with ${peerName}` : 'Human Chat'),
   group_chat: ({ peerName }) => (peerName ? `Chat with ${peerName}` : 'Human Chat'),
-  peer_query: ({ peerName }) => (peerName ? `Chat with ${peerName}` : 'Human Chat'),
   task_execution: ({ peerName }) => (peerName ? `Chat with ${peerName}` : 'Human Chat'),
 };
 
