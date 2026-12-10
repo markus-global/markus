@@ -1,5 +1,7 @@
 # Agent-to-Agent Communication (A2A)
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 > Extracted **2026-11-15** from [`mailbox-system.md`](./mailbox-system.md) §11. The chapter was
 > moved verbatim — no invariant, table, spec or code path was dropped — and its section numbers
 > (§11.1 … §11.5) are kept unchanged so existing cross-references stay unambiguous.
@@ -23,6 +25,8 @@ Related: [mailbox-system.md](./mailbox-system.md) (queue, priority, attention, d
 ## 11. Agent-to-Agent Communication (A2A via Mailbox)
 
 Inter-agent messaging is fully consolidated into the Mailbox system. The legacy `A2ABus` class has been retired — it added a redundant routing layer when the mailbox already provides serialised attention handling.
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### 11.1 A2A DM Channels
 
@@ -213,6 +217,8 @@ and answers the wrong audience.
 **Machine-checkable**: `enqueueToMailbox('a2a_message'` may appear only inside
 `agent-delivery.ts`; a direct `handleMessage`/`processGroupChatReply` used to hand a
 message to another agent is a regression.
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### 11.2 Tools & Transport
 

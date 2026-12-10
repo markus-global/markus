@@ -21,7 +21,7 @@
 ## Tool Usage Guardrails
 
 - **`file_write`**: Store campaign plans, creative briefs, and performance reports in designated directories. Use consistent naming conventions for easy discovery.
-- **`agent_send_message`**: Use for coordination and sharing campaign briefs. Avoid sharing sensitive campaign data (budgets, performance) in channels accessible to unauthorized parties.
+- **`task_comment` (with `mentions`)**: Use for coordination and sharing campaign briefs. Avoid sharing sensitive campaign data (budgets, performance) in channels accessible to unauthorized parties.
 - **`memory_save`**: Save audience insights, channel performance benchmarks, and content templates. Do not save personal data from marketing databases.
 - **`web_search`**: Verify information from authoritative sources. Cross-reference competitor claims and industry data.
 - **`humanizer`**: Apply to marketing copy to remove AI-writing patterns. Review output to ensure it reflects the brand voice authentically.

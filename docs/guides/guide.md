@@ -1,5 +1,7 @@
 # Markus User Guide
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 ---
 
 ## Table of Contents
@@ -193,6 +195,8 @@ The left sidebar lets you choose a conversation target:
 | `/status` | Request a concise status update |
 | `/notebook` | View notebook snapshot |
 | `/task [description]` | Create a task |
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 **A2A Communication** — Agents communicate with each other via DM channels with persistent conversation history (deterministic `dm:a2a:{sorted_ids}` routing). Use group chat or agent messaging; substantial work should go through requirements and tasks.
 

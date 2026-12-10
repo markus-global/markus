@@ -24,7 +24,6 @@ export const REFLEX_CORE_TOOLS = [
   'discover_tools',
   'check_mailbox',
   'file_read',
-  'agent_send_message',
   'notebook_upsert',
 ] as const;
 
@@ -180,7 +179,6 @@ export const TOOL_DEF_CORE_KEEP = new Set([
   'memory_search',
   'spawn_subagent',
   'spawn_subagents',
-  'agent_send_message',
   'agent_list_colleagues',
   'deliverable_search',
   'requirement_comment',
@@ -498,7 +496,7 @@ export const COMMENT_RESPONSE_ALLOWED_TOOLS: readonly string[] = [
   'file_read', 'grep_search', 'glob_find', 'list_directory',
   'deliverable_search', 'deliverable_create',
   'memory_search', 'memory_save',
-  'notify_user', 'agent_send_message',
+  'notify_user',
   // The prompt tells the agent to ask the human with `request_user_input` when
   // it disagrees about a frozen fact. The allow-list is authoritative, so
   // omitting it made that instruction impossible to follow (the agent would
@@ -518,7 +516,7 @@ export const REQUIREMENT_ACTION_ALLOWED_TOOLS: readonly string[] = [
   'deliverable_search', 'deliverable_create',
   'file_read', 'grep_search',
   'memory_search', 'memory_save', 'notebook_upsert',
-  'notify_user', 'agent_send_message',
+  'notify_user',
   // Same as comment_response: "nothing needs to change" must be expressible.
   'end_turn',
 ];
@@ -531,7 +529,7 @@ export const WORKFLOW_ACTION_ALLOWED_TOOLS: readonly string[] = [
   'deliverable_search', 'deliverable_list',
   'file_read', 'grep_search',
   'memory_search', 'memory_save',
-  'notify_user', 'agent_send_message',
+  'notify_user',
   // Same principle: a workflow that needs no action still has to be closed out.
   'end_turn',
 ];

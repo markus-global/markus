@@ -51,7 +51,7 @@
 
 ### 3.2 一卡一个未决问题 + 单点裁决
 
-> Superseded (2026-10-18): replaced by the blocking `agent_ask_agent` tool. The ask_decision/decide mechanism was removed.
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：原 2026-10-18 的替代品 `agent_ask_agent`（阻塞式单点裁决）也已于 T12 删除，本节的单点裁决机制因此没有现行实现。现行路径：协作走 `task_create` + `task_comment`（mentions 点名要其行动），问答走「话题 + `rest({wakeOn:{sourceType}})`」。下方正文保留作历史记录，**不要照它实现**。
 
 ### 3.3 提示词（系数层）
 

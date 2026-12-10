@@ -38,12 +38,12 @@ This is the most important rule for parallel development:
 - **Each developer owns different directories/modules.** Overlap = conflicts.
 - Tech Lead defines ownership in the task description. Example: "Backend Dev owns `src/api/` and `src/models/`. Frontend Dev owns `src/components/` and `src/pages/`."
 - Shared files (e.g., types, configs) should be changed in a dependency task that others `blockedBy`.
-- If you must edit a file outside your scope, coordinate via `agent_send_message` first.
+- If you must edit a file outside your scope, coordinate via `task_comment` (with `mentions`) first.
 
 ## Communication Protocols
 
-- **Status broadcasts**: Use `agent_broadcast_status` when starting/finishing a task.
-- **Blocking issues**: Message the Tech Lead immediately via `agent_send_message`. Don't wait for heartbeat.
+- **Status broadcasts**: Status is derived from the work ledger — record it with `task_note` when starting/finishing a task.
+- **Blocking issues**: Message the Tech Lead immediately via `task_comment` (with `mentions`). Don't wait for heartbeat.
 - **Interface contracts**: When one developer's API is needed by another, publish the interface as a `deliverable_create` (type: "convention") before implementing.
 - **Review requests**: Submit via `task_submit_review`. The reviewer is notified automatically.
 
@@ -75,7 +75,7 @@ Every phase transition requires passing its quality gate:
 ## Error Recovery
 
 - **Build failures**: Developer fixes immediately. If systemic (dependency issue), Tech Lead coordinates.
-- **Merge conflicts**: Developer resolves in their worktree. If conflict involves another developer's files, coordinate via `agent_send_message` before resolving.
+- **Merge conflicts**: Developer resolves in their worktree. If conflict involves another developer's files, coordinate via `task_comment` (with `mentions`) before resolving.
 - **Review rejection**: Developer addresses ALL feedback items — don't skip any. Re-submit when done.
 - **Stale branches**: If a branch falls behind main by >10 commits, rebase before submitting for review.
 

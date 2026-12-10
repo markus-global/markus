@@ -1122,11 +1122,15 @@ export class TaskService implements ApprovalTargetPort {
    */
   private assertCompletionEvidence(task: Task): void {
     if (!this.factsActive()) return;
+    // 闸门问的是「证据行**写了没有**」，不是「被核验了没有」：核验是提交之后
+    // 评审方做的下一步，所以 draft 也算「已写」。`queryActive` 的缺省已改为
+    // fail-closed（只读 active），此处必须显式要回 draft。
     const facts = this.factService!.queryActive({
       subjectKind: 'task',
       subjectId: task.id,
       predicate: 'task.completion_evidence',
       activeOnly: true,
+      states: ['active', 'draft'],
       limit: 1,
     });
     if (facts.length > 0) return;
@@ -1151,11 +1155,13 @@ export class TaskService implements ApprovalTargetPort {
   private assertRejectionReason(task: Task, author: string | undefined): void {
     if (!this.factsActive()) return;
     if (!author || !author.startsWith('agt_')) return;
+    // 同终态钩子 1：驳回理由行写了就算（核验是之后的动作），故显式要回 draft。
     const facts = this.factService!.queryActive({
       subjectKind: 'task',
       subjectId: task.id,
       predicate: 'task.rejection_reason',
       activeOnly: true,
+      states: ['active', 'draft'],
       limit: 1,
     });
     if (facts.length > 0) return;

@@ -14,12 +14,14 @@ import {
 } from '../src/facts/predicates.js';
 
 describe('predicate closed set', () => {
-  it('ships exactly the five agreed predicates, in dictionary order', () => {
+  it('ships the agreed predicates, in dictionary order (T9 6a 新增 task.acceptance / team.canonical_ids)', () => {
     expect([...FACT_PREDICATE_NAMES].sort()).toEqual([
       'agent.capability_claim',
       'requirement.acceptance_met',
+      'task.acceptance',
       'task.completion_evidence',
       'task.rejection_reason',
+      'team.canonical_ids',
       'work.defect_class',
     ]);
     expect(FACT_PREDICATE_NAMES).toEqual([...FACT_PREDICATE_NAMES].sort());

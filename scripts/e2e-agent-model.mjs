@@ -42,6 +42,27 @@ import {
 import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// 消枝参数从 **构建产物** 取，不在 harness 里再写字面量：
+// 重复一份常量就是第二个事实源，卡面一改，harness 会静默地验错阈值。
+import {
+  CONTEXT_TOOL_RESULT_KEEP_RECENT,
+  CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+} from '../packages/shared/dist/limits.js';
+import {
+  LONG_SESSION_CALLS_PER_ROUND,
+  LONG_SESSION_ROUNDS,
+  LONG_SESSION_TOOL,
+  LONG_SESSION_TOOL_ARGS,
+  longSessionPrompts,
+  roundOfRequest,
+  lastRequestPerRound,
+  estimatePromptTokens,
+  seriesShape,
+  verboseToolResults,
+  elidedToolResults,
+  toolCallPairs,
+  ELIDED_MARKER,
+} from './fixtures/long-session.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // 注意：**不能用 homedir()** 判断「线上目录」——本脚本会把 HOME 指向 /tmp，homedir() 会跟着变，
@@ -220,7 +241,7 @@ function mtimeOf(path) {
  * 用来验证「模型主动拉取结论（claim_get）」这条路径是否真的存在。
  */
 function startStubProvider({ recordPath }) {
-  const state = { requests: 0, toolCallsIssued: 0, toolScript: null };
+  const state = { requests: 0, toolCallsIssued: 0, toolScript: null, toolArgs: {}, toolCallsMax: 1 };
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
@@ -238,7 +259,10 @@ function startStubProvider({ recordPath }) {
       // 逐条落盘：这是「提示词里到底有什么」的唯一证据源。
       appendFileSync(recordPath, JSON.stringify({ idx, url, body }) + '\n', 'utf8');
 
-      const wantsTool = state.toolScript && state.toolCallsIssued === 0;
+      const wantsTool = state.toolScript && state.toolCallsIssued < state.toolCallsMax;
+      // T3：prompt_tokens 由请求体字符数确定性折算（chars/4），不是厂商分词。
+      // 常量 1000 会把「提示词到底长了多少」这件事完全掩掉，消枝曲线就无从观测。
+      const promptTokens = estimatePromptTokens(body);
       if (wantsTool) {
         state.toolCallsIssued += 1;
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -250,11 +274,11 @@ function startStubProvider({ recordPath }) {
               role: 'assistant', content: null,
               tool_calls: [{
                 id: `call_stub_${idx}`, type: 'function',
-                function: { name: state.toolScript, arguments: '{}' },
+                function: { name: state.toolScript, arguments: JSON.stringify(state.toolArgs) },
               }],
             },
           }],
-          usage: { prompt_tokens: 1000, completion_tokens: 20, total_tokens: 1020 },
+          usage: { prompt_tokens: promptTokens, completion_tokens: 20, total_tokens: promptTokens + 20 },
         }));
         return;
       }
@@ -265,7 +289,7 @@ function startStubProvider({ recordPath }) {
           index: 0, finish_reason: 'stop',
           message: { role: 'assistant', content: 'E2E-STUB-OK' },
         }],
-        usage: { prompt_tokens: 1000, completion_tokens: 8, total_tokens: 1008 },
+        usage: { prompt_tokens: promptTokens, completion_tokens: 8, total_tokens: promptTokens + 8 },
       }));
     });
   });
@@ -282,7 +306,12 @@ function startStubProvider({ recordPath }) {
       res({
         port: server.address().port,
         state,
-        setToolScript(name) { state.toolScript = name; state.toolCallsIssued = 0; },
+        setToolScript(name, args = {}, maxCalls = 1) {
+          state.toolScript = name;
+          state.toolArgs = args;
+          state.toolCallsMax = maxCalls;
+          state.toolCallsIssued = 0;
+        },
         /** 同步关闭：destroy socket，不再 await server.close 的回调。 */
         closeNow: () => { for (const sock of sockets) sock.destroy(); try { server.close(); } catch { /* */ } },
         close: () => new Promise((r) => {
@@ -330,6 +359,13 @@ async function startInstance({ scratchRoot, apiPort, stubPort }) {
     AUTH_ENABLED: 'false', // 仅 loopback 生效；E2E 就在 loopback
     NO_BROWSER: '1',
     CI: '1',
+    // 2026-12-10 复核修正：stub 模型名不在任何 catalog 里 ⇒ router 走
+    // `DEFAULT_CONTEXT_WINDOW_FALLBACK = 32_768`（router.ts:52），而 agent 固定前缀
+    // （system + tools）已占 ~28k token ⇒ 第 1 条工具结果就把上下文撑到 114% 溢出，
+    // 回合被切碎、轮次标记在 history 里丢失，s6 在 180s 超时。
+    // router.ts:57-68 提供了文档化开关 `MARKUS_FALLBACK_CONTEXT_WINDOW`（call time 读取），
+    // 这里显式声明 stub 模型的窗口，使夹具与真实模型一样有 انجام 大局空间。
+    MARKUS_FALLBACK_CONTEXT_WINDOW: process.env['E2E_FALLBACK_CONTEXT_WINDOW'] ?? '200000',
     OPENAI_API_KEY: 'sk-e2e-stub-not-a-real-key',
     OPENAI_BASE_URL: `http://127.0.0.1:${stubPort}/v1`,
     LOG_LEVEL: process.env['E2E_LOG_LEVEL'] ?? 'warn',
@@ -684,6 +720,182 @@ async function scenarioInjection(inst, stub) {
   return { id: 's5', label: '目录注入+claim_get', checks, observations };
 }
 
+/**
+ * s6 长会话消枝（T3 · L2）
+ *
+ * 同一会话连跑 6 轮、每轮 4 次大输出工具调用（夹具：scripts/fixtures/long-session.mjs），
+ * 然后读 **scratch 库**里的 promptTokens 序列。判据：
+ *   - 后半程每轮增量下降（斜率，不是绝对值——绝对值含固定前缀，永远不会降）；
+ *   - 请求里未消枝的工具结果收敛到 keepRecent；
+ *   - tool_call_id 一个不少（少一个就是 provider 400）。
+ *
+ * 读数来源分两层，报告里两个都写：
+ *   ① scratch 库 `agent_activity_logs.metadata.promptTokens`（逐次 LLM 调用的真实持久化读数）；
+ *   ② stub 按请求体字符数折算的代理值（DB 行数不够时兵底）。
+ * `execution_stream_logs` 同期一并计数：卡面写的是这张表，若它没有 promptTokens 行，
+ * 这里就是证据，而不是口头断言。
+ */
+async function scenarioLongSession(inst, stub) {
+  const checks = [];
+  const agents = await ensureTwoAgents(inst);
+  const a = agents[0];
+  const recordBefore = readStubRecords(inst.stubRecordPath).length;
+
+  const prompts = longSessionPrompts();
+  const sendStatuses = [];
+  const roundDone = [];
+  const targetAgentId = agentId(a);
+
+  /**
+   * 本 agent 在 `execution_stream_logs` 里的**最大 rowid** 水位（无行时 0）。
+   *
+   * 必须是 rowid，不能是 COUNT(*)：切片条件是 `rowid > watermark`，单位不匹配时
+   * `COUNT` 会小于真实 rowid、把前面轮的尾行也拉进来。尾行碰巧是最后一条时序列仍对，
+   * 但 `roundRowCounts` 会虚高——**读数正确性不能靠巧合**。
+   */
+  const maxLlmRowid = () => Number(scratchOne(inst.dbPath,
+    `SELECT COALESCE(MAX(rowid),0) AS m FROM execution_stream_logs WHERE type='llm_request' AND agent_id='${targetAgentId}';`).m ?? 0);
+
+  // 只留 rowid 水位这一个量具。删掉 COUNT(*) 版本（2026-12-10 实测）：
+  // `waitQuiet` 本该用「水位 + 是否还在长」，上一版却把水位换成 MAX(rowid)、
+  // 判据仍比 COUNT(*) ⇒ 第 2 轮起 `COUNT(8..19) > rowid(24..)` 永假，
+  // 每轮等满 60s，场景 306s 红在 `six-rounds-observed`（但主读数是对的：
+  // 序列 [30976,36741,42560,44653,44894,45378]、slope-dropped 绿）。
+  // 判据：**同一个量具的「读数」与「阈值比较」必须同单位**；两套单位各留一个
+  // helper，就是把单位错配留成了可选项。
+
+  /**
+   * 回合完成 = **本 agent 的 llm_request 最大 rowid 不再增长**（静默 4s），而不是任何历史内容。
+   *
+   * 为什么不按提示词里的轮次标记：2026-12-10 探针 2 实测，标记会在历史里**消失**
+   * （idx=8/9 有 tool 消息但一个标记都没有，idx=13 已出现第 2 轮标记）——因为
+   * `dedupeTransientPrompts` / 历史改写会重写早期 user 消息。用「标记存在」当回合
+   * 完成条件就是循环依赖：**我们在测的机制本身会改写历史**，拿历史内容当尺子必然失败。
+   *
+   * 【单位必须与水位一致 —— 2026-12-10 交付树实测踩到】
+   * 这里曾经是 `llmRowCount()`（COUNT(*)）与 `MAX(rowid)` 水位相比。第 1 轮
+   * watermark=0 侥幸成立，第 2 轮起 COUNT(8..19) 恒小于 rowid(24..)，
+   * `n > watermark` 永不成立 ⇒ 每轮空等 60s，6 轮 306s，
+   * `six-rounds-observed` = [true,false,false,false,false,false]。
+   * 判据：**读数的分子和分母必须来自同一个函数**；跨单位比较只会靠第一轮的
+   * 特殊值（0）通过，那是巧合不是正确性。
+   */
+  const waitQuiet = async (watermark, maxMs) => {
+    const deadline = Date.now() + maxMs;
+    let last = -1;
+    let quietSince = 0;
+    while (Date.now() < deadline) {
+      if (inst.exited) throw new Error(`实例提前退出：${JSON.stringify(inst.exited)}`);
+      const m = maxLlmRowid();
+      if (m !== last) { last = m; quietSince = Date.now(); }
+      // 必须满足两个条件：(a) 水位之后至少出现过 1 行（否则是本轮尚未开始，而不是已结束）；
+      // (b) 之后 4s 无新行。只判静默会让「刚 POST 完还没开始」被当成「已完成」。
+      else if (m > watermark && Date.now() - quietSince >= 4_000) return { rowid: m, quiet: true };
+      await sleep(400);
+    }
+    return { rowid: last, quiet: false };
+  };
+
+  const roundSeries = [];    // 每轮：该轮最后一次调用的 promptTokens（卡面指定表读数）
+  const roundRowCounts = []; // 每轮：该轮产生了几条 llm_request 行
+
+  for (let k = 0; k < prompts.length; k++) {
+    // 每一轮重新装弹：本轮发 CALLS_PER_ROUND 个 tool_call，然后回文本结束该轮。
+    stub.setToolScript(LONG_SESSION_TOOL, LONG_SESSION_TOOL_ARGS, LONG_SESSION_CALLS_PER_ROUND);
+    const watermark = maxLlmRowid();
+    const sent = await http(inst.base, 'POST', '/api/message', {
+      orgId: 'default', targetAgentId, text: prompts[k], stream: false,
+    });
+    sendStatuses.push(sent.status);
+
+    // 等这一轮真的安静下来（没有新的 LLM 调用），再发下一轮：串行是归因的前提。
+    const quiet = await waitQuiet(watermark, 60_000);
+    roundDone.push(quiet.quiet);
+
+    // 流事件是批量落盘的（StreamWriteBatcher），DB 行会比回合结束晚一点出现。
+    // 水位之后的行全部属于本轮；取最后一条 = 该轮最后一次调用。
+    let rows = [];
+    const dbDeadline = Date.now() + 8_000;
+    while (Date.now() < dbDeadline) {
+      rows = scratchQuery(inst.dbPath, `
+        SELECT rowid AS rid, json_extract(metadata,'$.promptTokens') AS pt
+        FROM execution_stream_logs
+        WHERE type='llm_request' AND agent_id='${targetAgentId}' AND rowid > ${watermark}
+        ORDER BY rowid ASC;`);
+      if (rows.length > 0) break;
+      await sleep(200);
+    }
+    const vals = rows.map(r => Number(r.pt)).filter(n => Number.isFinite(n) && n > 0);
+    roundRowCounts.push(vals.length);
+    roundSeries.push(vals.length > 0 ? vals[vals.length - 1] : null);
+  }
+  check(checks, 'six-rounds-completed', sendStatuses.every(s => s >= 200 && s < 300), 'all 2xx', sendStatuses);
+  check(checks, 'six-rounds-observed', roundDone.every(Boolean), 'every round went quiet (no new LLM calls for 3s)', roundDone);
+
+  // ── ① 主读数：卡面指定的 execution_stream_logs.promptTokens（每轮一次） ──
+  //
+  // `roundSeries` 在上面每轮跑完后按「agent 作用域 rowid 水位」取，是该轮最后一次
+  // 调用。null = 该轮没读到行（会在下方断言里显式暴露，不静默丢点）。
+  const series = roundSeries.filter((n) => typeof n === 'number' && Number.isFinite(n));
+  const provenance = 'execution_stream_logs.metadata.promptTokens';
+  const shape = seriesShape(series);
+
+  // ── ② 交叉校验：stub 侧捕获的同一批请求（内容归因），证明两路读数一致 ──
+  //
+  // 这不是主读数，是**量具自证**：如果 DB 与请求体两侧的轮次形状不一致，说明有一侧
+  // 归因错了，读数不可信。两路都记进 observations，形状分叉会当场暴露。
+  const records = readStubRecords(inst.stubRecordPath).slice(recordBefore);
+  const perRound = lastRequestPerRound(records, prompts.length);
+  const stubSeries = perRound.bodies.map(b => (b ? estimatePromptTokens(b) : null))
+    .filter(n => typeof n === 'number' && Number.isFinite(n));
+  const stubShape = stubSeries.length >= 4 ? seriesShape(stubSeries) : null;
+
+  check(checks, 'prompt-series-observed', series.length >= 4,
+    '>=4 round readings from execution_stream_logs', { series, roundRowCounts });
+  check(checks, 'rounds-attributed-by-content', perRound.missing.length === 0,
+    'every round has a marker-carrying request', { missing: perRound.missing, indexes: perRound.indexes });
+  check(checks, 'slope-dropped', shape.slopeDropped,
+    'earlyDeltaMean > 0 && lateDeltaMean < earlyDeltaMean * 0.5', {
+      earlyDeltaMean: Math.round(shape.earlyDeltaMean),
+      lateDeltaMean: Math.round(shape.lateDeltaMean),
+      deltas: shape.deltas.map(Math.round),
+    });
+  check(checks, 'reading-sources-agree', Boolean(stubShape) && stubShape.slopeDropped === shape.slopeDropped,
+    'DB series and request-body series give the same slope verdict',
+    { db: { early: Math.round(shape.earlyDeltaMean), late: Math.round(shape.lateDeltaMean) },
+      stub: stubShape ? { early: Math.round(stubShape.earlyDeltaMean), late: Math.round(stubShape.lateDeltaMean) } : null });
+
+  // ── ③ 最后一轮的形态：消枝生效 + 收敛 + id 成对 ──────────────────────
+  const lastMessages = perRound.bodies[perRound.bodies.length - 1]?.messages ?? [];
+  const elided = elidedToolResults(lastMessages, ELIDED_MARKER);
+  const verbose = verboseToolResults(lastMessages, ELIDED_MARKER);
+  const pairs = toolCallPairs(lastMessages);
+  check(checks, 'elision-active', elided > 0, '>0 elided tool results', elided);
+  check(checks, 'tool-results-converged', verbose <= CONTEXT_TOOL_RESULT_KEEP_RECENT + LONG_SESSION_CALLS_PER_ROUND,
+    `<= ${CONTEXT_TOOL_RESULT_KEEP_RECENT + LONG_SESSION_CALLS_PER_ROUND}`, verbose);
+  check(checks, 'no-orphan-tool-calls', pairs.orphans.length === 0, '0 orphans', pairs.orphans.slice(0, 3));
+
+  return {
+    id: 's6', label: '长会话消枝', checks,
+    observations: {
+      rounds: prompts.length,
+      toolCallsPerRound: LONG_SESSION_CALLS_PER_ROUND,
+      capturedRequests: records.length,
+      provenance,
+      promptTokensByRound: series,
+      roundRowCounts,
+      shape,
+      stubSeries,
+      stubShape,
+      elidedToolResults: elided,
+      verboseToolResults: verbose,
+      toolMessagesTotal: lastMessages.filter(m => m.role === 'tool').length,
+      keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+      minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+    },
+  };
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // §7 主流程
 // ════════════════════════════════════════════════════════════════════════════
@@ -792,6 +1004,12 @@ async function main() {
     const createdTaskId = report.scenarios.find(s => s.id === 's3')?.observations?.taskId ?? null;
     if (want('s4')) await runScenario(report, 's4', '提交评审', () => scenarioSubmitReview(inst, createdTaskId));
     if (want('s5')) await runScenario(report, 's5', '目录注入+claim_get', () => scenarioInjection(inst, stub));
+    // s6 超时必须大于 6 轮串行等待的上限：每轮 45s 回合等待 + 8s DB 落盘等待
+    // ⇒ 6×53s ≈ 318s，再留余量。上一版卡 180s，而我改取样后每轮串行等待上限已
+    // 超 180s ⇒ 场景必然超时（2026-12-10 实测两次）。这里显式从轮次参数派生，
+    // 不再写一个与内部等待无关的魔法数。
+    if (want('s6')) await runScenario(report, 's6', '长会话消枝', () => scenarioLongSession(inst, stub),
+      (LONG_SESSION_ROUNDS * 53 + 60) * 1000);
 
     // scratch 库自身的结构读数（证明断言真的读的是第二实例的库）
     report.scratchDb = {

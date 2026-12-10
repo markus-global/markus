@@ -448,7 +448,6 @@
       "timesOut": "times out",
       "callbackType": {
         "background_exec": "Background process",
-        "a2a_reply": "Awaiting agent reply",
         "wakeup": "Wakeup"
       },
       "lastSummary": "Last Heartbeat Summary",

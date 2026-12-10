@@ -349,21 +349,6 @@ describe('AgentManager workflow, delegation, and A2A paths', () => {
     await manager.stopAgent(toAgent.id);
   });
 
-  it('A2A status_broadcast uses lightweight daily log path', async () => {
-    const manager = createManager();
-    const sender = await manager.createAgent({ name: 'Sender', roleName: 'custom', orgId: 'org_a2a', tools: [] });
-    const receiver = await manager.createAgent({ name: 'Receiver', roleName: 'custom', orgId: 'org_a2a', tools: [] });
-
-    const sendTool = sender.getTools().get('agent_send_message')!;
-    const payload = JSON.stringify({
-      type: 'status_broadcast',
-      sender: { name: 'Sender' },
-      payload: { status: 'working', currentTask: { title: 'Build feature' } },
-    });
-    const raw = await sendTool.execute({ agent_id: receiver.id, message: payload });
-    expect(JSON.parse(raw).status).toBe('dispatched');
-  });
-
   it('group chat handlers wire into A2A tools', async () => {
     const manager = createManager();
     manager.setGroupChatHandlers({
@@ -378,34 +363,6 @@ describe('AgentManager workflow, delegation, and A2A paths', () => {
     expect(agent.getTools().has('agent_create_group_chat')).toBe(true);
   });
 
-  it('outbound A2A inherits the sender\'s current chain (trace-style propagation)', async () => {
-    const manager = createManager();
-    const groupSend = vi.fn(async () => 'msg_1');
-    manager.setGroupChatHandlers({
-      ensureDmChannel: vi.fn(async () => undefined),
-      sendGroupMessage: groupSend,
-      createGroupChat: vi.fn(async () => ({ id: 'gc_1', name: 'Team Chat' })),
-      listGroupChats: vi.fn(async () => []),
-      getChannelMessages: vi.fn(async () => ({ messages: [], hasMore: false })),
-    } as never);
-
-    const sender = await manager.createAgent({ name: 'Sender', roleName: 'custom', orgId: 'org_chain', tools: [] });
-    const receiver = await manager.createAgent({ name: 'Receiver', roleName: 'custom', orgId: 'org_chain', tools: [] });
-
-    // This send happens while answering the 3rd hop of an existing exchange.
-    vi.spyOn(sender, 'currentChain').mockReturnValue({ chainId: 'chain_x', depth: 2 });
-
-    const tool = sender.getTools().get('agent_send_message')!;
-    await tool.execute({ agent_id: receiver.id, message: 'status please' });
-    // The tool dispatches fire-and-forget; let the microtask queue drain.
-    await new Promise<void>(resolve => setImmediate(resolve));
-
-    expect(groupSend).toHaveBeenCalled();
-    const args = groupSend.mock.calls[0] as unknown as unknown[];
-    // 6th argument = parent exchange. If this is undefined, the delivery layer
-    // mints a fresh chainId and the "chain" can never exceed one hop.
-    expect(args[5]).toEqual({ chainId: 'chain_x', depth: 2 });
-  });
 });
 
 describe('AgentManager lifecycle and role utilities', () => {
@@ -666,20 +623,6 @@ describe('AgentManager comprehensive tool execution', () => {
     await manager.removeAgent(agent.id);
     expect(manager.hasAgent(agent.id)).toBe(false);
     expect(manager.getDelegationManager().getAgentCards().length).toBeLessThanOrEqual(cardsBefore);
-  });
-
-  it('A2A sendMessage between agents exercises full path', async () => {
-    const { manager } = await createWiredManager();
-    const a = await manager.createAgent({ name: 'Sender A', roleName: 'custom', orgId: 'org_a2a_full', tools: [] });
-    const b = await manager.createAgent({ name: 'Receiver B', roleName: 'custom', orgId: 'org_a2a_full', tools: [] });
-    await manager.startAgent(b.id);
-
-    const raw = await a.getTools().get('agent_send_message')!.execute({
-      agent_id: b.id,
-      message: 'Hello colleague',
-    });
-    expect(JSON.parse(raw).status).toBe('dispatched');
-    await manager.stopAgent(b.id);
   });
 
   it('createAgent with skill registry catalogs skills; instructions load via discover_tools', async () => {

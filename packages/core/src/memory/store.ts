@@ -43,6 +43,8 @@ import {
   NOTEBOOK_TTL_MS_AGENT,
   NOTEBOOK_TTL_MS_SYSTEM,
   SESSION_STORAGE_COMPACT_TRIGGER,
+  CONTEXT_TOOL_RESULT_KEEP_RECENT,
+  CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
   CONTEXT_SLOT_MAX_CHARS,
   DEFAULT_KNOWLEDGE_INJECTION_CAP_CHARS,
 } from '@markus/shared';
@@ -53,6 +55,7 @@ import { dayWindowKey } from './dream-trigger.js';
 import { ensureKnowledgeFile, knowledgePath, retiredStatePath } from './taxonomy.js';
 import { indexArchiveBodies, healStubLines, accumulateResidue } from './residue-repair.js';
 import { writeFileAtomic } from '../atomic-write.js';
+import { elideForStorage } from '../tool-result-elision.js';
 import { buildSlotSegment, buildSummarySegment, sanitizeSlotKey, type SlotEntry } from '../context-slot.js';
 import { DEFAULT_COMPACT_KEEP_LAST } from '../context-budget.js';
 // DR5 — the injection measurement must be the injector's own, so the store imports the
@@ -1909,26 +1912,82 @@ export class MemoryStore implements IMemoryStore {
   // --- Disk persistence ---
 
   private checkAndCompact(session: ConversationSession): void {
-    // Cache-safety: do NOT rewrite already-archived history in place. In-place
-    // mutation of a middle tool message breaks the implicit prefix-cache (the
-    // whole replayed prefix) for every subsequent turn until it ages out.
-    // Per-request packing (`shrinkOversizedMessages`) already bounds each tool
-    // result transiently, so storage stays a byte-stable full transcript until
-    // the deliberate safety compact below (which archives with a summary).
-    if (session.messages.length <= SESSION_STORAGE_COMPACT_TRIGGER) return;
+    // ── Lever 1 (cheap, keeps every message): elide stale tool results ──────
+    //
+    // R6 (design review, 2026-12-10): a stored transcript was append-only with a
+    // SINGLE control — compact at 2 000 messages, keep 1 000 — so the 40–1 000 band
+    // had no constraint whatsoever, while every appended message is replayed on
+    // EVERY later LLM request (`requestHistory` returns the whole transcript).
+    //
+    // Ordered BEFORE compaction on purpose: elision keeps every message, every
+    // assistant reasoning step and every `toolCallId`, and the stub names its own
+    // size and how to get the data back. Compaction archives turns into a summary
+    // and is strictly lossier, so it must be the LAST lever, never the first.
+    //
+    // This DOES rewrite already-stored history, which the previous version of this
+    // method called forbidden. The rule still holds where the cache is actually
+    // measured — the live request path, which is byte-stable per turn and elides
+    // separately (`elideForRequest`). For DURABLE history the trade-off flips: one
+    // task turn can issue 250+ tool calls, and the 240 results before the newest 8
+    // were being replayed verbatim forever. Past this size a stable byte prefix is
+    // worth less than the payload it keeps alive.
+    if (session.messages.length > MemoryStore.SESSION_ELIDE_AT) {
+      const { messages, elided, freedChars } = elideForStorage(session.messages, {
+        keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+        minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+      });
+      if (elided > 0) {
+        // Same array identity is kept (`elideStaleToolResults` copies once), so a
+        // reader holding the session sees the elided form too — one writer, one
+        // stored truth. `toolCallId` survives by construction (spread).
+        session.messages = messages;
+        this.debouncedSaveSession(session);
+        log.info('Elided stale tool results from stored session', {
+          sessionId: session.id,
+          elided,
+          freedChars,
+          keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+          minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+          messageCount: messages.length,
+        });
+      }
+    }
 
-    // Keep half the trigger, DERIVED rather than a second constant: two
-    // independent numbers made it possible to set keep >= trigger, which would
-    // compact forever without shrinking. One number cannot disagree with itself.
-    const keepLast = Math.floor(SESSION_STORAGE_COMPACT_TRIGGER / 2);
+    // ── Lever 2 (lossy, deliberate): compact a transcript that outgrew the cap ──
+    if (session.messages.length <= MemoryStore.SESSION_MESSAGE_CAP) return;
+
+    // Keep half the cap, DERIVED rather than a second constant: two independent
+    // numbers made it possible to set keep >= cap, which would compact forever
+    // without shrinking. One number cannot disagree with itself.
+    const keepLast = Math.floor(MemoryStore.SESSION_MESSAGE_CAP / 2);
     log.info('Auto-compacting session by safety count threshold', {
       sessionId: session.id,
       messageCount: session.messages.length,
       keepLast,
-      trigger: SESSION_STORAGE_COMPACT_TRIGGER,
+      cap: MemoryStore.SESSION_MESSAGE_CAP,
     });
     this.compactSession(session.id, keepLast);
   }
+
+  /**
+   * Message-count ceiling for ONE stored session.
+   *
+   * Derived from the platform's single shared ceiling instead of a second number:
+   * `SESSION_STORAGE_COMPACT_TRIGGER` (2 000) is the absolute trigger, the cap is
+   * half of it (1 000) and `keepLast` half of the cap (500). Editing one constant
+   * can therefore never produce keep >= cap >= trigger.
+   */
+  private static readonly SESSION_MESSAGE_CAP = Math.floor(SESSION_STORAGE_COMPACT_TRIGGER / 2);
+
+  /**
+   * From this message count on, every append re-runs the stale-tool-result pass.
+   *
+   * 40 = the band R6 named as unconstrained. Below it a session is working memory
+   * and is left completely alone; above it, the newest `CONTEXT_TOOL_RESULT_KEEP_RECENT`
+   * results stay verbatim and only ≥ `CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS` blobs older
+   * than that window are replaced by their visible stub.
+   */
+  private static readonly SESSION_ELIDE_AT = 40;
 
   private static readonly MAX_MEMORY_ENTRIES = 500;
 

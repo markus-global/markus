@@ -1,5 +1,7 @@
 # Cognitive Architecture: Unified Agent Cognition
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 This document describes the unified cognitive architecture that governs how Markus agents perceive stimuli, prepare context, deliberate, act, and learn. It is a **continuous cognitive cycle** backed by persistent stores (`NOTEBOOK.md`, `knowledge.md`). Context preparation is **deterministic** — the former optional **Cognitive Preparation Pipeline (CPP)** was removed (see §3).
 
 > **Memory SSOT**: Prefer [`memory-system.md`](./memory-system.md) — durable knowledge is `knowledge.md`, working (short-lived) state is `NOTEBOOK.md` (`system` tier). Writing is **single-writer**: `knowledge.md` / `NOTEBOOK.md` are written only through memory tools. `MEMORY.md` / `memories.json` / `state.md` are **legacy read-only sources**, read and migrated on load (see memory-system.md → “Migration-read”). Below, historical “MEMORY.md” references mean the older dual-store model.
@@ -404,6 +406,8 @@ Goal state is fetched via `goalFetcher` (wired from org-manager requirement serv
 
 ---
 
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
+
 ## 7. A2A Communication
 
 Agent-to-agent messaging is unified under **DM Channels** — deterministic keys derived from sorted agent IDs:
@@ -474,6 +478,8 @@ Types: `requirement.ts` (`GoalConfig`). (The former `packages/shared/src/types/c
 ---
 
 ## 10. Implementation Status
+
+> **SUPERSEDED（2026-12-10，T12）**：下列已完成项中涉及 A2A 的条目（dm:a2a 频道、a2a_reply 回调）已随 T12 删除，见文首横幅。
 
 ### Completed
 

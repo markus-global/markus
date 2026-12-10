@@ -102,7 +102,7 @@ describe('verify() — producer != confirmer', () => {
     expect(res.code).toBe('self_verification_forbidden');
     expect(res.message).toContain('producer != confirmer');
     // and nothing was written
-    expect(svc.queryActive({ factId: asserted.fact.id })[0]?.verification).toBeUndefined();
+    expect(svc.queryActive({ factId: asserted.fact.id, states: ['active', 'draft'] })[0]?.verification).toBeUndefined();
   });
 
   it('refuses a verdict with no evidence pointer (pass and fail alike)', () => {
@@ -141,7 +141,7 @@ describe('verify() — producer != confirmer', () => {
       expect(second.message).toContain('supersede');
     }
     // the first verdict is still the only one
-    expect(svc.queryActive({ factId: asserted.fact.id })[0]?.verification?.result).toBe('fail');
+    expect(svc.queryActive({ factId: asserted.fact.id, states: ['active', 'draft'] })[0]?.verification?.result).toBe('fail');
   });
 
   it('refuses to judge history (a superseded claim keeps the verdict it had)', () => {
@@ -183,14 +183,14 @@ describe('deriveStage consumes the verdict (one derivation, AC-2)', () => {
     const asserted = assertEvidence();
     if (asserted.status !== 'asserted') throw new Error('setup');
 
-    const before = deriveStage({ fsm, facts: svc.queryActive({ subjectId: 'tsk_1' }), approvals: [] });
+    const before = deriveStage({ fsm, facts: svc.queryActive({ subjectId: 'tsk_1', states: ['active', 'draft'] }), approvals: [] });
     expect(before).toBe('in_verification');
 
     svc.verify({
       factId: asserted.fact.id, result: 'pass', verifiedBy: REVIEWER,
       evidenceRefs: ['cmt_42'], workUnitRef: 'task:tsk_1:r1:review',
     });
-    const after = deriveStage({ fsm, facts: svc.queryActive({ subjectId: 'tsk_1' }), approvals: [] });
+    const after = deriveStage({ fsm, facts: svc.queryActive({ subjectId: 'tsk_1', states: ['active', 'draft'] }), approvals: [] });
     expect(after).toBe('done');
   });
 
@@ -201,7 +201,7 @@ describe('deriveStage consumes the verdict (one derivation, AC-2)', () => {
       factId: asserted.fact.id, result: 'pass', verifiedBy: REVIEWER,
       evidenceRefs: ['cmt_42'], workUnitRef: 'task:tsk_1:r1:review',
     });
-    const passed = svc.queryActive({ subjectId: 'tsk_1' }) as Array<Record<string, unknown>>;
+    const passed = svc.queryActive({ subjectId: 'tsk_1', states: ['active', 'draft'] }) as Array<Record<string, unknown>>;
     expect(deriveStage({ fsm, facts: passed as never, approvals: [] })).toBe('done');
 
     // Drop the verdict from the read model — exactly what "去掉验证事实" means.
@@ -216,7 +216,7 @@ describe('deriveStage consumes the verdict (one derivation, AC-2)', () => {
       factId: asserted.fact.id, result: 'fail', verifiedBy: REVIEWER,
       evidenceRefs: ['cmt_43'], workUnitRef: 'task:tsk_1:r1:review',
     });
-    expect(deriveStage({ fsm, facts: svc.queryActive({ subjectId: 'tsk_1' }), approvals: [] }))
+    expect(deriveStage({ fsm, facts: svc.queryActive({ subjectId: 'tsk_1', states: ['active', 'draft'] }), approvals: [] }))
       .toBe('in_verification');
   });
 });
@@ -329,8 +329,8 @@ describe('terminal hook 2 — an agent rejection needs task.rejection_reason', (
 describe('queryActive time bounds (audit page filter)', () => {
   it('filters by created_at inclusively', () => {
     assertEvidence();
-    expect(svc.queryActive({ createdAfter: NOW })).toHaveLength(1);
-    expect(svc.queryActive({ createdBefore: '2000-01-01T00:00:00.000Z' })).toHaveLength(0);
+    expect(svc.queryActive({ createdAfter: NOW, states: ['active', 'draft'] })).toHaveLength(1);
+    expect(svc.queryActive({ createdBefore: '2000-01-01T00:00:00.000Z', states: ['active', 'draft'] })).toHaveLength(0);
   });
 });
 

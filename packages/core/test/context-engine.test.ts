@@ -151,7 +151,7 @@ describe('buildSystemPrompt', () => {
     expect(result.text).not.toContain('## Task & Requirement Workflow');
   });
 
-  it('includes semantic search results when configured', async () => {
+  it('no longer injects a `## Relevant Memories` block (T10 item 4)', async () => {
     const memory = new MemoryStore(tempDir);
     memory.addEntry({
       id: 'mem_1',
@@ -177,7 +177,12 @@ describe('buildSystemPrompt', () => {
       currentQuery: 'deployment infrastructure',
     });
 
-    expect(result.volatile).toContain('Kubernetes');
+    // The observation buffer used to be dumped here EVERY turn — `getEntries('fact')` is
+    // `slice(-limit)` by insertion order, not relevance, and semantic hits rode the same
+    // block. T10 item 4 deleted the block: observations are now reachable only on demand
+    // via `memory_search`, and the per-turn directory is `[CLAIMS:]`.
+    expect(result.volatile ?? '').not.toContain('Kubernetes');
+    expect(result.volatile ?? '').not.toContain('## Relevant Memories');
   });
 
   it('appends viewer language and timezone guidance after the timestamp', async () => {

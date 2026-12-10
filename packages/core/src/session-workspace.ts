@@ -19,9 +19,7 @@ export type AgentScenario =
   | 'requirement_action'
   | 'workflow_action'
   /** The agent's single permanent Loop turn (forever-loop M2): it only decides. */
-  | 'loop'
-  /** Answering another agent's blocking question (`agent_ask_agent`). */
-  | 'peer_query';
+  | 'loop';
 
 /** Runtime mirror of {@link AgentScenario} — the single authoritative list.
  *  Used to validate scenario strings that cross a serialization boundary
@@ -39,7 +37,6 @@ export const AGENT_SCENARIOS: readonly AgentScenario[] = [
   'requirement_action',
   'workflow_action',
   'loop',
-  'peer_query',
 ];
 
 /**
@@ -72,7 +69,6 @@ export const SCENARIO_ACTIVITY_TYPE: Record<AgentScenario, AgentActivityType> = 
   requirement_action: 'internal',
   workflow_action: 'internal',
   loop: 'internal',
-  peer_query: 'chat',
 };
 
 /** Narrow an untrusted value to an `AgentScenario`, or `undefined`.

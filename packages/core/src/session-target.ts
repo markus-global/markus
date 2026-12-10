@@ -89,8 +89,6 @@ export interface SignalTargetInput {
    */
   /** 正在跑的任务回合的会话 id（来自在飞登记，不是在飞的就没有）。 */
   liveTaskSessionId?: string;
-  /** a2a 回复应落回的原会话（`reply_in_session` 的发起线程）。 */
-  a2aOriginSessionId?: string;
   /** 频道会话 id（群聊/DM 的稳定频道键派生）。 */
   channelSessionId?: string;
   /** `session_reply` 的来处会话。 */
@@ -297,15 +295,8 @@ export function resolveTarget(input: SignalTargetInput): SessionTarget | null {
 
     // ── agent 间 ────────────────────────────────────────────────────────────
     case 'a2a_message': {
-      // 优先级：回复原会话 > 频道 > 对话身份 > 无归属。
+      // 优先级：频道 > 对话身份 > 无归属。
       // 对话身份必须优先于时间戳兜底 —— 否则多轮协作彼此失忆（历史事故）。
-      if (input.a2aOriginSessionId) {
-        return {
-          kind: 'a2a',
-          sessionId: input.a2aOriginSessionId,
-          entityId: input.conversationId ? `a2a:${input.conversationId}` : undefined,
-        };
-      }
       if (input.channelSessionId) {
         return {
           kind: 'a2a',

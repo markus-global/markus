@@ -14,6 +14,7 @@ import {
   pickOrgSecretary, toStringArray,
   assertWorkUnitTransition,
   checkOrgSlug, MARKUS_MAIL_DOMAIN,
+  resolveFactPredicate,
   type AddressBindOutcome, type AddressResolution, type AddressRevokeOutcome,
   type MailAddressRef,
   type MailboxItemType, type MailboxPayload, type UserInputQuestion, type UserInputAnswer,
@@ -144,7 +145,6 @@ CREATE TABLE IF NOT EXISTS teams (
   org_id TEXT NOT NULL REFERENCES organizations(id),
   name TEXT NOT NULL,
   description TEXT,
-  lead_agent_id TEXT,
   manager_id TEXT,
   manager_type TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -160,8 +160,6 @@ CREATE TABLE IF NOT EXISTS agents (
   status TEXT NOT NULL DEFAULT 'offline',
   skills TEXT DEFAULT '[]',
   llm_config TEXT DEFAULT '{}',
-  compute_config TEXT DEFAULT '{}',
-  channels TEXT DEFAULT '[]',
   agent_role TEXT NOT NULL DEFAULT 'worker',
   heartbeat_interval_ms INTEGER NOT NULL DEFAULT 1800000,
   -- A5: 自主档位 'observe' | 'act'。DEFAULT 'act' 就是关键：加这列之前每个 agent
@@ -170,7 +168,6 @@ CREATE TABLE IF NOT EXISTS agents (
   autonomy TEXT NOT NULL DEFAULT 'act',
   container_id TEXT,
   tokens_used_today INTEGER NOT NULL DEFAULT 0,
-  active_task_ids TEXT DEFAULT '[]',
   profile TEXT,
   last_heartbeat TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -738,7 +735,17 @@ CREATE TABLE IF NOT EXISTS facts (
   confidence       REAL NOT NULL DEFAULT 1.0,
   created_at       TEXT NOT NULL,
   superseded_by    TEXT REFERENCES facts(id),
-  superseded_at    TEXT
+  superseded_at    TEXT,
+  -- T9 6a：结论表的五组策略列（scope_kind/scope_id 算一组）。
+  -- 可空是**迁移形状**，不是写入形状：旧库靠 ALTER 补列，不可能在新 DDL 里用
+  -- NOT NULL + DEFAULT 伪造语义（DEFAULT 'team' 会让忘填的写者静默变成 team）。
+  -- 旧行由一次性回填写满；新行由插入守卫 facts_require_claim_columns 拒绝空值。
+  scope_kind       TEXT CHECK (scope_kind IS NULL OR scope_kind IN ('agent','team','org')),
+  scope_id         TEXT,
+  visibility       TEXT CHECK (visibility IS NULL OR visibility IN ('private','team','org')),
+  state            TEXT CHECK (state IS NULL OR state IN ('draft','active','superseded','expired')),
+  ttl_ms           INTEGER CHECK (ttl_ms IS NULL OR ttl_ms >= 0),
+  injection        TEXT CHECK (injection IS NULL OR injection IN ('index','pull','prereq','audit_only'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_facts_active
   ON facts(subject_kind, subject_id, predicate) WHERE superseded_by IS NULL;
@@ -940,9 +947,53 @@ BEFORE INSERT ON facts
 WHEN NEW.work_unit_ref IS NULL OR TRIM(NEW.work_unit_ref) = ''
   OR NEW.asserted_by IS NULL OR TRIM(NEW.asserted_by) = ''
   OR NEW.source_refs_json IS NULL OR TRIM(NEW.source_refs_json) = ''
+  -- T9 6a：证据的**形状**由库守（必须是 JSON 数组），证据的**最低条数**由
+  -- 谓词族策略守（agent.focus / agent.procedure 允许空数组）。族名不写进触发器 ——
+  -- 否则库里就多了一份策略副本，改族时要同时改两处。
+  OR SUBSTR(TRIM(NEW.source_refs_json), 1, 1) <> '['
 BEGIN
-  SELECT RAISE(ABORT, 'facts require provenance: work_unit_ref, asserted_by, source_refs_json');
+  SELECT RAISE(ABORT, 'facts require provenance: work_unit_ref, asserted_by, source_refs_json (JSON array)');
 END;
+`;
+
+/**
+ * T9 6a：结论表策略列与状态机。
+ *
+ * 为什么单独一段、且必须在**列迁移之后**执行：旧库在 SCHEMA_SQL 阶段还没有
+ * scope_kind/state 等列，此时 CREATE TRIGGER 里出现 NEW.scope_kind，SQLite 会
+ * 在**创建触发器时**就报 no such column（不是运行时才报），openSqlite 于是整体
+ * 失败。实测过：触发器对列名的解析是建的时候就做的，所以引用“迁移后才存在的
+ * 列”的触发器，只能排在 ALTER 之后。
+ */
+const FACTS_CLAIMS_GUARDS_SQL = `
+CREATE TRIGGER IF NOT EXISTS facts_require_claim_columns
+BEFORE INSERT ON facts
+WHEN NEW.scope_kind IS NULL OR NEW.scope_id IS NULL
+  OR NEW.visibility IS NULL OR NEW.state IS NULL
+  OR NEW.injection IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'facts require claim columns: scope_kind, scope_id, visibility, state, injection (ttl_ms may be NULL)');
+END;
+
+-- 状态只能沿一个方向走：draft -> active -> superseded/expired，或 draft -> superseded。
+-- 旧行回填是一次 OLD.state IS NULL 的一次性例外。非法转移在库里被拒，不靠代码纪律。
+CREATE TRIGGER IF NOT EXISTS facts_state_transition
+BEFORE UPDATE OF state ON facts
+WHEN NOT (
+  OLD.state IS NEW.state  -- 写其它列时不带状态变化（如 verify 的 fail），不是转移
+  OR (OLD.state IS NULL AND NEW.state IS NOT NULL)
+  OR (OLD.state = 'draft'  AND NEW.state IN ('active','superseded','expired'))
+  OR (OLD.state = 'active' AND NEW.state IN ('superseded','expired'))
+)
+BEGIN
+  SELECT RAISE(ABORT, 'illegal facts.state transition (draft -> active -> superseded|expired)');
+END;
+`;
+
+/** 迁移之后的索引：依赖 scope/state 列，旧库上必须等 ALTER 补完。 */
+const FACTS_CLAIM_INDEX_SQL = `
+CREATE INDEX IF NOT EXISTS idx_facts_claim_scope
+  ON facts(visibility, state, injection) WHERE superseded_by IS NULL;
 `;
 
 // ─── Open / close ────────────────────────────────────────────────────────────
@@ -1156,6 +1207,15 @@ export function openSqlite(dbPath: string): DatabaseSync {
     { table: 'agent_activity_logs', column: 'work_unit_ref', sql: 'ALTER TABLE agent_activity_logs ADD COLUMN work_unit_ref TEXT' },
     { table: 'execution_stream_logs', column: 'work_unit_ref', sql: 'ALTER TABLE execution_stream_logs ADD COLUMN work_unit_ref TEXT' },
     { table: 'task_logs', column: 'work_unit_ref', sql: 'ALTER TABLE task_logs ADD COLUMN work_unit_ref TEXT' },
+    // T9 6a：结论表五组策略列。列可空（迁移形状），旧行由下面的一次性回填写满；
+    // 新行由插入守卫 facts_require_claim_columns 拒绝空值 —— 不用 DEFAULT 伪造语义。
+    // CHECK 枚举就是拒绝非法值的唯一执行点（不依赖代码 Discipline）。
+    { table: 'facts', column: 'scope_kind', sql: "ALTER TABLE facts ADD COLUMN scope_kind TEXT CHECK (scope_kind IS NULL OR scope_kind IN ('agent','team','org'))" },
+    { table: 'facts', column: 'scope_id', sql: 'ALTER TABLE facts ADD COLUMN scope_id TEXT' },
+    { table: 'facts', column: 'visibility', sql: "ALTER TABLE facts ADD COLUMN visibility TEXT CHECK (visibility IS NULL OR visibility IN ('private','team','org'))" },
+    { table: 'facts', column: 'state', sql: "ALTER TABLE facts ADD COLUMN state TEXT CHECK (state IS NULL OR state IN ('draft','active','superseded','expired'))" },
+    { table: 'facts', column: 'ttl_ms', sql: 'ALTER TABLE facts ADD COLUMN ttl_ms INTEGER CHECK (ttl_ms IS NULL OR ttl_ms >= 0)' },
+    { table: 'facts', column: 'injection', sql: "ALTER TABLE facts ADD COLUMN injection TEXT CHECK (injection IS NULL OR injection IN ('index','pull','prereq','audit_only'))" },
   ];
     const addedColumns: string[] = [];
     for (const m of migrations) {
@@ -1164,6 +1224,139 @@ export function openSqlite(dbPath: string): DatabaseSync {
         _db.exec(m.sql);
         addedColumns.push(`${m.table}.${m.column}`);
         log.info(`Migration: added column ${m.column} to ${m.table}`);      }
+    }
+
+    // T13 死字段清理：只在「老库仍存在该列」时 DROP。新库的 SCHEMA_SQL 已不含这些列，
+    // PRAGMA 查不到 ⇒ 跳过（幂等）。老库升级后列消失 ⇒ 与 fresh 库的全列形状比对一致
+    // （见 packages/storage/test/c10-a-identity-columns.test.ts:100 的 fresh-vs-upgraded）。
+    // 这些列全仓零 reader/writer（删列前的实证见 T13 卡面），无索引/视图引用 ⇒ DROP 安全。
+    const dropColumns: Array<{ table: string; column: string }> = [
+      { table: 'agents', column: 'compute_config' },
+      { table: 'agents', column: 'channels' },
+      { table: 'agents', column: 'active_task_ids' },
+      { table: 'teams', column: 'lead_agent_id' },
+    ];
+    for (const d of dropColumns) {
+      const cols = _db.prepare(`PRAGMA table_info(${d.table})`).all() as Array<{ name: string }>;
+      if (cols.some(c => c.name === d.column)) {
+        _db.exec(`ALTER TABLE ${d.table} DROP COLUMN ${d.column}`);
+        log.info(`Migration: dropped dead column ${d.column} from ${d.table}`);
+      }
+    }
+
+    // T9 6a：结论表五列的一次性回填（只在「这一次升级刚好补上 facts.state」时执行）。
+    //
+    // 回填写在手边的判据：
+    //   scope_kind/scope_id —— agent 主体的结论属于该 agent（scope=agent:subject_id）；
+    //     其余主体（task/requirement/work_unit/deliverable）没有记录归属团队，
+    //     旧行 scope=team, scope_id=''（如实说「不知道属于哪个 team」，不编一个）。
+    //   visibility —— 旧行全部 team（卡面口径），新行按谓词族取 private/org。
+    //   state —— **登记在闭集里**的谓词（含开放族形状）→ active；未登记的遗留谓词
+    //     （实测 memory.consolidation_suggestion 82 行，是 dream 产物）→ draft。
+    //     这是设计稿 D1「梦的整理建议不占结论表」的落实：数据不删，但不进目录。
+    //   injection —— 登记谓词取**族策略的默认值**（task.* → prereq，T9b ⑥；
+    //     不在这里重复定义）；未登记谓词 → audit_only（draft 行只给审计页看）。
+    //   ttl_ms —— 旧行保持 NULL（不过期）：给历史行补一个开始计时的时刻就是伪造时间。
+    if (addedColumns.includes('facts.state')) {
+      _db
+        .prepare(
+          `UPDATE facts SET
+             scope_kind = CASE WHEN subject_kind = 'agent' THEN 'agent' ELSE 'team' END,
+             scope_id   = CASE WHEN subject_kind = 'agent' THEN subject_id ELSE '' END,
+             visibility = 'team'
+           WHERE state IS NULL`,
+        )
+        .run();
+      const legacyPredicates = _db
+        .prepare('SELECT DISTINCT predicate FROM facts WHERE state IS NULL')
+        .all() as Array<{ predicate: string }>;
+      const setClaim = _db.prepare(
+        'UPDATE facts SET state = ?, injection = ? WHERE state IS NULL AND predicate = ?',
+      );
+      let backfilled = 0;
+      let leftAsDraft = 0;
+      for (const { predicate } of legacyPredicates) {
+        const resolved = resolveFactPredicate(predicate);
+        const state = resolved ? 'active' : 'draft';
+        const injection = resolved ? resolved.injection : 'audit_only';
+        const r = setClaim.run(state, injection, predicate);
+        backfilled += Number(r.changes ?? 0);
+        if (!resolved) leftAsDraft += Number(r.changes ?? 0);
+      }
+      log.info(
+        `Migration: facts claim columns backfilled (${backfilled} rows; ${leftAsDraft} unregistered legacy predicates left draft + audit_only)`,
+      );
+    }
+
+    // ─── T9b ⑧：`facts.injection` 策略对账（一次性、marker 守卫） ──────────────
+    //
+    // 风险形态：`facts.state`/`injection` 的一次性回填只在「补列那一次」跑，取值取的是
+    // **当时代码里的族策略**。如果旧版先部署并重启过，`task.*` 会被写成当时的
+    // `audit_only`；而族策略改成 `prereq` 之后，评审前置按 prereq 读 ⇒ reviewer
+    // 静默看不到升级前的卡证据（台账不报错，只是少了几行）。回填不可重跑（列已存在），
+    // 所以纠正必须是另一次按**当前策略**重算的幂等迁移。
+    //
+    // 只有一个执行点（就是这里）：策略只在 TS（`resolveFactPredicate`），SQL 不写族名
+    // 前缀。marker 写在 `data_migrations`（按 id 命名空间隔离 —— runner 只读写它自己
+    // 注册的 id，不共享行）。marker 存在 = 已对账，**不再重算**：此后 `injection` 只有
+    // 唯一写者（FactService 的 insert / backfill / reconcile），迁移后不可能自己漂移；
+    // 每次启动重扫只是把「跑过迁移没有」换个说法，还要付一次全表扫描。
+    // 失败路径：对账后仍不一致 ⇒ 抛错（启动失败要显式，不要带着半对账的库继续跑），
+    // 修复方式 = 修好策略/数据后重跑迁移。
+    {
+      const markerId = 'facts-injection-policy-reconcile-2026-12-10';
+      const marker = _db
+        .prepare('SELECT status, processed, total FROM data_migrations WHERE id = ?')
+        .get(markerId) as { status?: string; processed?: number; total?: number } | undefined;
+
+      if (!marker) {
+        const rows = _db.prepare('SELECT id, predicate, injection FROM facts').all() as Array<{
+          id: string;
+          predicate: string;
+          injection: string | null;
+        }>;
+        const setInjection = _db.prepare('UPDATE facts SET injection = ? WHERE id = ?');
+        const expectedOf = (predicate: string): string => {
+          const resolved = resolveFactPredicate(predicate);
+          // 未登记遗留谓词（dream 产物）的兜底不变：draft + audit_only，只给审计页。
+          return resolved ? resolved.injection : 'audit_only';
+        };
+        let mismatched = 0;
+        for (const row of rows) {
+          const expected = expectedOf(row.predicate);
+          if (row.injection !== expected) {
+            setInjection.run(expected, row.id);
+            mismatched += 1;
+          }
+        }
+        // 断言：对账后不一致数必须为 0。非 0 = 迁移没成功（不是「下次再说」），抛错。
+        const drift = (_db.prepare('SELECT id, predicate, injection FROM facts').all() as Array<{
+          id: string;
+          predicate: string;
+          injection: string | null;
+        }>).filter(r => r.injection !== expectedOf(r.predicate));
+        if (drift.length > 0) {
+          throw new Error(
+            `facts injection policy reconcile failed: ${drift.length} row(s) still disagree with the predicate policy ` +
+              `(first: ${drift[0]!.id} ${drift[0]!.predicate} = ${String(drift[0]!.injection)}). Fix the policy/data and re-run the migration.`,
+          );
+        }
+        _db
+          .prepare(
+            "INSERT INTO data_migrations (id, status, cursor, processed, total, updated_at) " +
+              "VALUES (?, 'done', 0, ?, ?, datetime('now'))",
+          )
+          .run(markerId, mismatched, rows.length);
+        log.info(
+          `Migration: facts injection policy reconciled (${mismatched} of ${rows.length} row(s) corrected)`,
+        );
+      } else if (marker.status !== 'done') {
+        // 启动侧只读 marker，**不重算**：重算就是第二个写者（还要付全表扫描）。
+        log.warn(
+          `Migration: facts injection reconcile marker is '${String(marker.status)}' (expected 'done'); ` +
+            'this startup does NOT recalculate facts.injection — re-run the migration to repair it.',
+        );
+      }
     }
 
     // 补列后的回填：`status_changed_at` 没有历史来源，updated_at 是最接近的诚实代理
@@ -1216,6 +1409,11 @@ export function openSqlite(dbPath: string): DatabaseSync {
         log.info(`Migration: labelled legacy dropped rows without a reason (${labelled.changes} rows)`);
       }
     }
+
+    // T9 6a：结论表的守卫与索引 —— 两者都引用 scope_kind/state 列，必须等上面的
+    // ALTER 补完；放在 SCHEMA_SQL 阶段会让旧库直接 no such column。
+    _db.exec(FACTS_CLAIMS_GUARDS_SQL);
+    _db.exec(FACTS_CLAIM_INDEX_SQL);
 
     // Indexes that depend on migrated columns (must run AFTER column migrations)
     _db.exec('CREATE INDEX IF NOT EXISTS idx_agent_activities_mailbox ON agent_activities(mailbox_item_id)');
@@ -1820,7 +2018,6 @@ export class SqliteAgentRepo {
     agentRole?: string;
     skills?: string[];
     llmConfig?: unknown;
-    computeConfig?: unknown;
     heartbeatIntervalMs?: number;
     /** A5: 自主档位。缺省由 DB DEFAULT 'act' 决定。 */
     autonomy?: 'observe' | 'act';
@@ -1830,8 +2027,8 @@ export class SqliteAgentRepo {
     const ts = now();
     this.db
       .prepare(
-        `INSERT INTO agents (id, name, org_id, team_id, role_id, role_name, agent_role, skills, llm_config, compute_config, heartbeat_interval_ms, autonomy, trust_level, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO agents (id, name, org_id, team_id, role_id, role_name, agent_role, skills, llm_config, heartbeat_interval_ms, autonomy, trust_level, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         data.id,
@@ -1843,7 +2040,6 @@ export class SqliteAgentRepo {
         data.agentRole ?? 'worker',
         arrayToJson(data.skills),
         toJson(data.llmConfig ?? {}),
-        toJson(data.computeConfig ?? {}),
         data.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
         data.autonomy ?? 'act',
         data.trustLevel ?? 'probation',
@@ -1919,14 +2115,13 @@ export class SqliteAgentRepo {
     this.db.prepare('UPDATE agents SET avatar_url = ?, updated_at = ? WHERE id = ?').run(avatarUrl, now(), id);
   }
 
-  updateConfig(id: string, data: { name?: string; agentRole?: string; skills?: unknown; llmConfig?: unknown; computeConfig?: unknown; heartbeatIntervalMs?: number; autonomy?: 'observe' | 'act'; profile?: unknown }) {
+  updateConfig(id: string, data: { name?: string; agentRole?: string; skills?: unknown; llmConfig?: unknown; heartbeatIntervalMs?: number; autonomy?: 'observe' | 'act'; profile?: unknown }) {
     const sets: string[] = ['updated_at = ?'];
     const vals: SqlParams = [now()];
     if (data.name !== undefined) { sets.push('name = ?'); vals.push(data.name); }
     if (data.agentRole !== undefined) { sets.push('agent_role = ?'); vals.push(data.agentRole); }
     if (data.skills !== undefined) { sets.push('skills = ?'); vals.push(arrayToJson(data.skills)); }
     if (data.llmConfig !== undefined) { sets.push('llm_config = ?'); vals.push(toJson(data.llmConfig)); }
-    if (data.computeConfig !== undefined) { sets.push('compute_config = ?'); vals.push(toJson(data.computeConfig)); }
     if (data.heartbeatIntervalMs !== undefined) { sets.push('heartbeat_interval_ms = ?'); vals.push(data.heartbeatIntervalMs); }
     if (data.autonomy !== undefined) { sets.push('autonomy = ?'); vals.push(data.autonomy); }
     if (data.profile !== undefined) { sets.push('profile = ?'); vals.push(toJson(data.profile)); }
@@ -1950,12 +2145,9 @@ export class SqliteAgentRepo {
       status: r['status'],
       skills: arrayFromJson(r['skills'] as string),
       llmConfig: fromJson(r['llm_config'] as string),
-      computeConfig: fromJson(r['compute_config'] as string),
-      channels: fromJson(r['channels'] as string),
       heartbeatIntervalMs: r['heartbeat_interval_ms'],
       containerId: r['container_id'],
       tokensUsedToday: r['tokens_used_today'],
-      activeTaskIds: fromJson(r['active_task_ids'] as string),
       profile: fromJson(r['profile'] as string),
       avatarUrl: r['avatar_url'] as string | null,
       disabled: !!(r['disabled'] as number | undefined),

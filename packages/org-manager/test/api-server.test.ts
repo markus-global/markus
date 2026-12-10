@@ -1048,17 +1048,6 @@ describe('APIServer route handlers', () => {
       expect(res.status).toBe(200);
     });
 
-    it('POST /api/agents/:id/a2a', async () => {
-      const res = await request(ctx.server, 'POST', `/api/agents/${AGENT_A}/a2a`, {
-        fromAgentId: AGENT_B, message: 'hello',
-      });
-      // A2A 永远异步（a2a-communication.md §11.2）：投递即返回 deliveryId，
-      // 不等对端回复。否则「对端不回」与「对端在思考」在调用方看来无法区分。
-      expect(res.status).toBe(200);
-      expect(res.json.state).toBe('queued');
-      expect(res.json.deliveryId).toBeDefined();
-    });
-
     it('POST /api/agents/:id/message non-stream', async () => {
       const res = await request(ctx.server, 'POST', `/api/agents/${AGENT_A}/message`, { text: 'Hi' });
       expect(res.status).toBe(200);
@@ -2073,9 +2062,9 @@ describe('APIServer route handlers', () => {
         expect(res.status).toBe(200);
       });
 
-      it('PUT /api/agents/:id/memory/longterm', async () => {
+      it('PUT /api/agents/:id/memory/longterm is SEALED (T9 6a: knowledge.md is a derived export)', async () => {
         const res = await request(ctx.server, 'PUT', `/api/agents/${AGENT_A}/memory/longterm`, { key: 'fact', content: 'x' });
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(410);
       });
 
       it('DELETE /api/agents/:id/skills/:skill', async () => {

@@ -445,7 +445,6 @@
       "timesOut": "veces fuera",
       "callbackType": {
         "background_exec": "Proceso de antecedentes",
-        "a2a_reply": "Esperando la respuesta del agente",
         "wakeup": "Despierta."
       },
       "lastSummary": "Último resumen del heartbeat",

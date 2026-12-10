@@ -197,8 +197,6 @@ export {
   type PackageToolsContext,
   createA2ATools,
   type A2AContext,
-  createStructuredA2ATools,
-  type StructuredA2AContext,
   createSubagentTool,
   createParallelSubagentTool,
   runSubagentLoop,
@@ -218,13 +216,6 @@ export {
   type LoopDetectionConfig,
   type LoopDetectionResult,
 } from './tool-loop-detector.js';
-export {
-  applyToolPolicy,
-  getToolGroups,
-  getAvailableProfiles,
-  type ToolProfile,
-  type ToolPolicyConfig,
-} from './tool-profiles.js';
 export {
   type SkillManifest,
   type SkillInstance,

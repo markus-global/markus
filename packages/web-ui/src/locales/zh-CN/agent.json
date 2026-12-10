@@ -447,7 +447,6 @@
       "timesOut": "超时于",
       "callbackType": {
         "background_exec": "后台进程",
-        "a2a_reply": "等待智能体回复",
         "wakeup": "唤醒"
       },
       "lastSummary": "上次心跳摘要",

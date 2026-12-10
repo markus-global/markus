@@ -1,5 +1,7 @@
 # Mailbox & Attention System
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 > Last updated: 2026-11-15 — the A2A chapter (§11) and the user-notification chapters
 > (§12/§13) were extracted to [a2a-communication.md](./a2a-communication.md) and
 > [notification-delivery.md](./notification-delivery.md). Only pointers remain here.
@@ -293,6 +295,8 @@ verdict. What gets suppressed is the **creator** and the wider watcher set.
 3. Reviewer processes A2A message → posts redundant second review
 
 The review outcome is properly communicated through the status transition (`completed` or `in_progress` revision), not intermediate comments.
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 **`callback_result` — Async Operation Completions**
 
@@ -896,6 +900,8 @@ No LLM call is made outside this architecture.
 
 ---
 
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
+
 ## 11. Agent-to-Agent Communication (A2A) — moved
 
 A2A messages reach another agent as `a2a_message` **mailbox items** and nothing else;
@@ -936,6 +942,8 @@ approval the attention controller uses `APPROVAL_WAIT_TIMEOUT_MS` (24 h) instead
 ## 14. Enqueue-Time Deduplication
 
 When multiple messages for the same entity arrive before the agent can process them, the mailbox merges them at enqueue time to prevent redundant processing:
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### Dedup Groups
 
@@ -1547,6 +1555,8 @@ Agent calls notify_user(title, body, target_user_id?)
 | Message visible to all channel members | **Yes** — persisted + WebSocket broadcast |
 | Triggers other agents in channel | **Yes** — enqueues `a2a_message` to peer agents |
 | Create new group chat | **Yes** — `agent_create_group_chat` tool |
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### 25.3 Agent-to-Agent (A2A)
 

@@ -137,9 +137,6 @@ importers:
       '@markus/comms':
         specifier: workspace:*
         version: link:../comms
-      '@markus/gui':
-        specifier: workspace:*
-        version: link:../gui
       '@markus/shared':
         specifier: workspace:*
         version: link:../shared
@@ -220,22 +217,6 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
-
-  packages/gui:
-    dependencies:
-      '@markus/shared':
-        specifier: workspace:*
-        version: link:../shared
-      rfb2:
-        specifier: ^0.2.2
-        version: 0.2.2
-      sharp:
-        specifier: ^0.34.5
-        version: 0.34.5
-    devDependencies:
-      '@types/sharp':
-        specifier: ^0.32.0
-        version: 0.32.0
 
   packages/org-manager:
     dependencies:

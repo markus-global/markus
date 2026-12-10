@@ -1,5 +1,7 @@
 # State Machines
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 This document defines the Finite State Machine (FSM) specifications for tasks, requirements, and related subsystems in Markus (goals, callbacks, mailbox items, A2A channels, notebook).
 
 ## 1. Unified Status Vocabulary
@@ -600,6 +602,8 @@ After `processFocusedItem` runs, exactly one terminal outcome is chosen (impleme
 Unlike informational `task_status_update` items, `callback_result` always invokes an LLM call — the agent must act on async operation outcomes.
 
 ---
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ## 14. A2A DM Channel States
 

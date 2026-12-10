@@ -52,7 +52,6 @@ function seed(db: ReturnType<typeof openSqlite>) {
     agentRole: 'worker',
     skills: ['code'],
     llmConfig: { model: 'gpt-4' },
-    computeConfig: { cpu: 2 },
     heartbeatIntervalMs: 30000,
   });
 }

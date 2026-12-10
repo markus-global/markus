@@ -1,5 +1,7 @@
 # Concurrent Processing
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 > Status: **implemented** · Last updated: 2026-11-22 (sticky entity→worker routing, §3.4)
 > Scope: how a single agent processes **multiple mailbox items / sessions at once**
 > through a pool of isolated workers, while preserving factual consistency.
@@ -468,6 +470,8 @@ argument so that *different* resources run in parallel:
 > Invariant pinned by `packages/core/test/lock-resource-keys.test.ts`: **same resource ⇒ same lock key**
 > (incl. aliases and the `file_write` route), while distinct
 > resources still run in parallel.
+
+> **SUPERSEDED（2026-12-10，T12）**：下表中的 `a2a-out` 锁域已随 agent_send_message 一同删除，见文首横幅。
 
 | Domain | Keyed by | Examples |
 |---|---|---|

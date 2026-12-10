@@ -95,8 +95,7 @@ const TOOL_GROUPS: ToolGroup[] = [
     name: 'a2a-extended',
     keywords: ['delegate', 'broadcast', 'group', 'channel', 'chat',
       '委派', '广播', '群聊', '频道', '群组'],
-    toolNames: ['agent_broadcast_status', 'agent_delegate_task',
-      'agent_send_group_message', 'agent_create_group_chat', 'agent_list_group_chats',
+    toolNames: ['agent_send_group_message', 'agent_create_group_chat', 'agent_list_group_chats',
       'recall_context'],
   },
   {
@@ -173,7 +172,6 @@ const TOOL_GROUPS: ToolGroup[] = [
  * discover-only per AGENT-RUNTIME §2.3 — not in the default set).
  */
 const BASE_TOOL_NAMES = new Set([
-  'agent_send_message',
   'agent_list_colleagues',
   'task_create',
   'task_list',

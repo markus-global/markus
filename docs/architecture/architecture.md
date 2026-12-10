@@ -1,5 +1,7 @@
 # Markus -- Technical Architecture
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 > Last updated: 2026-07
 
 This is the **entry point** for Markus technical documentation. Each domain has one
@@ -302,6 +304,8 @@ See [memory-system.md](./memory-system.md) for the complete architecture.
 | `org` | Org-level shared knowledge | `kb_search` (scope=org) |
 
 Knowledge categories: `architecture`, `convention`, `api`, `decision`, `gotcha`, `troubleshooting`, `dependency`, `process`, `reference`
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### 3.5 Tool System
 
@@ -768,6 +772,8 @@ Connection: `ws://localhost:8056`
 
 ---
 
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
+
 ## 8. Channel System
 
 | Channel format | Purpose |
@@ -779,9 +785,13 @@ Connection: `ws://localhost:8056`
 | `dm:{id1}:{id2}` | Direct message between two humans (not routed to any Agent) |
 | `dm:a2a:{sorted_id_1}:{sorted_id_2}` | Agent-to-agent DM channel (deterministic key from sorted agent IDs) |
 
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
+
 ### 8.1 A2A Communication
 
 Agent-to-agent messaging uses **DM Channels** with deterministic keys (`dm:a2a:{sorted_ids}`), leveraging existing group-chat infrastructure. This provides persistent message history, stable routing, and mailbox integration — eliminating custom A2A session management. `agent_send_message` is fire-and-forget; substantial work should use requirements + tasks.
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### 8.2 Multi-User Communication Model
 

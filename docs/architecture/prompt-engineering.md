@@ -1,5 +1,7 @@
 # Prompt Engineering & Cache Layout
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 > **Scope (this file)**: how a request is *built and cached* — LLM call taxonomy, the cache-scope layout principle, system-prompt architecture, prefix-cache invariants, ContextOS v2 volatile delivery, prompt profiles, fail-closed packing, and output-token resolution.
 > **Split**: §3 (message assembly & compression) and §4–§5 (tool loop harness, scenario assembly) were split out of this document on **2026-11-15**. Section numbers were kept, so the gap at §3–§5 marks exactly the material that moved.
 > **Siblings**: [context-assembly.md](./context-assembly.md) — how history is packed into the request and compressed; [tool-loop-harness.md](./tool-loop-harness.md) — how one call runs (tool loop) and how each scenario is assembled.
@@ -584,6 +586,8 @@ SEMI-STABLE prefix cache. It injects:
 The data comes from the agent's `ConcurrentHandoffLog`; the injectable subset is bounded
 by `HANDOFF_CONTEXT_LIMIT` (8).
 
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
+
 #### Scenario Section (§15)
 Source: `buildScenarioSection()`.  
 Placed at the **end of Tier 2** so the identity/org prefix remains stable across mode switches (chat ↔ heartbeat ↔ a2a). Twelve distinct instruction sets depending on `scenario` parameter (see [tool-loop-harness.md](./tool-loop-harness.md) §5.9 for the full matrix). Each scenario is slim and references the global Task Workflow and Tool Usage Rules rather than re-explaining them. Each scenario includes a **Communication channel** paragraph that specifies output visibility and appropriate tools:
@@ -621,6 +625,8 @@ Placed in **Tier 1 (Stable)** (`## Referencing Markus Resources`, near the Deliv
 - Agents must NOT paste raw `/api/…` paths or bare `http(s)://` internal URLs — those render as external links, not in-app navigation.
 
 This closes the previous gap where the renderer silently auto-linked IDs but no prompt told agents to emit them.
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 #### Async Work, Callbacks & Timing
 
@@ -781,6 +787,8 @@ Goal tools (`goal_create`, `goal_update`, `goal_status`) are available in every 
 7. **Activated tools**: Tools the agent explicitly activated via `discover_tools`
 8. **Skill-provided tools**: MCP tools from activated skills
 9. **`discover_tools` meta-tool**: Always present, enabling agents to list/activate/install skills at runtime
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### 7.2 Agent/Team Creation & Deployment
 

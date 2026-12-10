@@ -71,10 +71,4 @@ describe('A2A 投递不变量（源码机检）', () => {
 
   // 「群聊限流只降级投递」用例已删除（2026-10-25）：自动链整体移除后，
   // 限流机制本身不再存在——不是"降级投递"，而是根本不产生链。
-
-  it('deliveryState 是工具契约的一部分（发送方必须知道被合并还是排队）', () => {
-    const a2a = readFileSync(resolve(ROOT, 'packages/core/src/tools/a2a.ts'), 'utf-8');
-    expect(a2a).toContain('deliveryState');
-    expect(a2a).toContain("'queued'");
-  });
 });

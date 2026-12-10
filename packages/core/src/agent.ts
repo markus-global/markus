@@ -500,14 +500,6 @@ interface HandleMessageOptions {
   /** Whether this agent was directly @mentioned in the message. */
   directMention?: boolean;
   /**
-   * Depth of the peer-query chain this turn is answering (0 = not answering one).
-   * Set to 1 when the turn was started by `agent_ask_agent`. While > 0 the
-   * `agent_ask_agent` tool is REMOVED from this turn's toolset — that is what makes
-   * agent→agent ask chains structurally impossible, so two agents can never wait
-   * on each other. An answering agent can still ask the HUMAN (request_user_input).
-   */
-  peerQueryDepth?: number;
-  /**
    * 第七刀 C7-A：本次入队产生的 mailbox item 身份，入队后**立刻**回调给入口。
    *
    * 为什么入口需要它：WorkUnit 的 `ref` 只有在会话身份解析出来之后才能确定
@@ -1143,13 +1135,6 @@ export class Agent {
    *
    * 存在形态见上方【回合级事实】：它不是实例字段，而是工作区上的 per-turn 状态。
    */
-  /**
-   * 0 = normal turn; >0 = this turn is ANSWERING another agent's peer query.
-   * While >0 `agent_ask_agent` is filtered out of the toolset, so ask chains
-   * cannot nest and two agents can never wait on each other (deadlock-free by
-   * construction). An answering agent can still ask the HUMAN.
-   */
-  private peerQueryDepth = 0;
   /**
    * Monotonic counter of **turn-terminating tool** invocations (`end_turn`, `rest`).
    * The AttentionDelegate wrapper snapshots it around one mailbox turn: an increase
@@ -2102,7 +2087,6 @@ export class Agent {
         toolEventCollector: options?.toolEventCollector,
         waitForReply: options?.waitForReply,
         directMention: options?.directMention,
-        peerQueryDepth: options?.peerQueryDepth,
         sessionRestore: options?.sessionRestore,
       },
     };
@@ -2996,11 +2980,6 @@ export class Agent {
       if (ex.allowedTools !== undefined) {
         opts.allowedTools = new Set(ex.allowedTools as string[]);
       }
-      // Peer-query depth must survive the mailbox hop: it is what removes
-      // `agent_ask_agent` from an answering turn's toolset.
-      if (ex.peerQueryDepth !== undefined) {
-        opts.peerQueryDepth = Number(ex.peerQueryDepth) || 0;
-      }
       return opts;
     };
 
@@ -3089,11 +3068,6 @@ export class Agent {
           const channelSessionId = channelSessionKey
             ? channelMemorySessionId(this.id, channelSessionKey)
             : undefined;
-          // In-session A2A delegation: if this message replies to a conversation the
-          // agent is awaiting inline (registered via agent_send_message reply_in_session),
-          // route the reply into the ORIGIN session so the delegating thread continues
-          // where it left off, instead of a disconnected a2a_* session.
-          let awaitOriginSessionId: string | undefined;
           // A2A 会话身份按「对话」而不是「消息」绑定：同一条 [conversation:x] 往来的多条
           // 消息必须落在同一个会话里。旧实现把时间戳当默认会话 id，等于每条消息都开一个
           // 新会话 —— 多轮 a2a 协作会彼此失忆（与 human_chat 那个 bug 同源）。
@@ -3102,24 +3076,14 @@ export class Agent {
           if (item.sourceType === 'a2a_message') {
             const convMatch = /\[conversation:([^\]]+)\]/.exec(item.payload.content);
             a2aConversationId = convMatch?.[1];
-            if (convMatch?.[1]) {
-              const cb = pendingCallbackRegistry.findByCorrelation(this.id, convMatch[1]);
-              if (cb && cb.type === 'a2a_reply' && (cb.deliveryMode ?? 'in_session') === 'in_session') {
-                awaitOriginSessionId = cb.originSessionId || undefined;
-                pendingCallbackRegistry.resolve(cb.id);
-                log.info('Resolved in-session A2A await', { agentId: this.id, conversationId: convMatch[1], originSessionId: awaitOriginSessionId });
-              }
-            }
           }
           // 此处位于 `case 'a2a_message'`，回合形状是确定的 'a2a'（查表可得）；
           // 三个分支都必须带上它，否则就会漏给下游的 `?? 'chat'`。
           const defaults: HandleMessageOptions = {
             scenario: mailboxScenario(item.sourceType),
-            ...(awaitOriginSessionId || channelSessionId || a2aConversationId
+            ...(channelSessionId || a2aConversationId
               ? {
-                  sessionId: awaitOriginSessionId
-                    ?? channelSessionId
-                    ?? `a2a_${this.id}_${a2aConversationId}`,
+                  sessionId: channelSessionId ?? `a2a_${this.id}_${a2aConversationId}`,
                 }
               : {}),
           };
@@ -3883,7 +3847,7 @@ export class Agent {
 
     switch (hint.kind) {
       case 'memory':
-        // 回调回到发起轮（background_exec / a2a_reply 的 originSessionId）——正是
+        // 回调回到发起轮（background_exec 的 originSessionId）——正是
         // 2026-10-22 那次「回调与聊天回合并发写同一会话」的入口。
         return this.memory.getSession(hint.memorySessionId)
           ? hint.memorySessionId
@@ -6008,9 +5972,6 @@ export class Agent {
 
     // Per-turn reset: the end_turn signal never carries over between turns.
     this.endTurnRequested = false;
-    // Peer-query depth is per turn: 0 = free agent, >0 = answering another agent.
-    this.peerQueryDepth = options?.peerQueryDepth ?? 0;
-
     // `scenario` 在类型上是必填的（见 HandleMessageOptions）；只有“整个 options 都没传”
     // 才会走到这个分支。生产路径全部经 `buildHandleOpts(...)` 或显式 scenario 表态，
     // 能落到这里的只剩「直接调 handleMessage 且一个字都不说」的调用方。
@@ -8838,8 +8799,6 @@ export class Agent {
    * After a tool executes, register any async callbacks implied by its result so
    * their eventual completion routes back to the agent:
    * - `background_exec` → a background-session callback (origin-session routing + heartbeat timeout surfacing).
-   * - `agent_send_message` with `reply_in_session` → an `a2a_reply` callback so the
-   *   recipient's reply resumes the ORIGIN session (in-session delegation).
    */
   private registerAsyncCallbacksFromToolResult(
     toolName: string,
@@ -8870,31 +8829,7 @@ export class Agent {
       } catch { /* non-JSON tool result — nothing to register */ }
       return;
     }
-
-    if (toolName === 'agent_send_message' && (args['reply_in_session'] === true || args['await_in_session'] === true)) {
-      try {
-        const parsed = JSON.parse(result) as { status?: string; conversation_id?: string };
-        if (parsed.status === 'dispatched' && parsed.conversation_id) {
-          pendingCallbackRegistry.register({
-            id: `a2a_${this.id}_${parsed.conversation_id}`,
-            agentId: this.id,
-            originSessionId,
-            type: 'a2a_reply',
-            deliveryMode: 'in_session',
-            correlationId: parsed.conversation_id,
-            originScenario: this.activeScenario,
-            note: `Awaiting reply from ${String(args['agent_id'] ?? 'peer')}`,
-            registeredAt: Date.now(),
-            // Cap so a never-answered delegate can't wedge the session forever;
-            // heartbeat's getTimedOut/expireTimedOut surfaces it after this.
-            timeoutMs: 30 * 60 * 1000,
-          });
-          log.info('Registered in-session A2A await', { agentId: this.id, conversationId: parsed.conversation_id, originSessionId });
-        }
-      } catch { /* non-JSON tool result — nothing to register */ }
-    }
   }
-
 
   /**
    * Fire any scheduled wakeups that are due for this agent. Each due wakeup is
@@ -9547,13 +9482,6 @@ export class Agent {
       activatedToolNames: context?.ignoreSticky ? undefined : sticky.activated,
     });
 
-    // Deadlock protection (structural, single execution point): a turn that is
-    // answering a peer query cannot ask another agent. Chains therefore never
-    // nest — A→B only. B may still ask the human (request_user_input).
-    if (this.peerQueryDepth > 0) {
-      return tools.filter(t => t.name !== 'agent_ask_agent');
-    }
-
     return tools;
   }
 
@@ -9948,14 +9876,11 @@ export class Agent {
     close_terminal:  { domain: 'terminal', arg: ['terminal_id', 'terminalId', 'id'] },
     select_terminal: { domain: 'terminal' },
     // ── 对外消息 / 通知：按目标细分
-    agent_send_message:       { domain: 'a2a-out', arg: ['agent_id', 'agentId', 'to'] },
     agent_send_group_message: { domain: 'a2a-out', arg: ['channelKey', 'channel_key', 'group_id'] },
-    agent_delegate_task:      { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_stop:               { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_start:              { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_update:             { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_create_group_chat:  { domain: 'a2a-out' },
-    agent_broadcast_status:   { domain: 'a2a-out' },
     delegate_message:         { domain: 'a2a-out', arg: ['agent_id', 'agentId', 'to'] },
     feishu_send_message:      { domain: 'a2a-out', arg: ['chat_id', 'chatId', 'receive_id', 'receiveId'] },
     feishu_send_image:        { domain: 'a2a-out', arg: ['chat_id', 'chatId', 'receive_id', 'receiveId'] },
