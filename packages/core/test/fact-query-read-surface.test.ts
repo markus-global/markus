@@ -114,6 +114,9 @@ describe('⑤ queryActive 消费点 = 冻结集合（22 点：packages 11 + scri
     // L2 验收 harness：可造性腿 / 可见性腿必须直接读端口（测试/harness 也算读者，
     // 新增一个端口读者就得过一次数字复核 —— 这条严格性是有意保留的）
     'scripts/l2-claims-directory-2026-12-10.mjs': 7,
+    // T10b：记忆读源 L2 harness 自己直接调端口（1 处）——新增读者必须显式登记，
+    // 这就是上面「新增一个端口读者就得过一次数字复核」的落地。
+    'scripts/l2-memory-read-source-2026-12-10.mjs': 1,
   };
   /** 声明本体与实现本体：AST 下天然不是调用，这两条是**反向**断言（防止有人把它们改成调用形式）。 */
   const NOT_CALL_SITES = ['packages/core/src/facts/fact-service.ts', 'packages/org-manager/src/fact-service.ts'];

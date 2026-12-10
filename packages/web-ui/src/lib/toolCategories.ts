@@ -39,7 +39,9 @@ export const TOOL_CATEGORY_DEF: Array<{ id: string; prefixes: string[] }> = [
   { id: 'planning', prefixes: ['goal_create', 'goal_update', 'goal_status', 'workflow_'] },
   // 第九刀 C9-A：`fact_assert` / `fact_supersede` / `fact_query` 是「结构化结论」的  // 写/读面，与 `decide`（结构化决策）同族 —— 归入 reasoning，不为展示新建分类
   // （新建桶要在 zh-CN/en/es 三份 locale 各加字串，收益只是分组标题）。
-  { id: 'reasoning', prefixes: ['decide', 'fact_'] },
+  // T10b：`claim_get` 是结论表（claims）的**读面** —— 与 fact_* / decide 同族，
+  // 同入 reasoning；不得落进「其他」（web-ui 不 import @markus/shared，只能镜像字串）。
+  { id: 'reasoning', prefixes: ['decide', 'fact_', 'claim_get'] },
   { id: 'teamManager', prefixes: ['team_list', 'team_status', 'team_update', 'team_start', 'team_stop', 'agent_update', 'agent_start', 'agent_stop', 'list_teams'] },
   { id: 'subagents', prefixes: ['spawn_subagent', 'spawn_subagents', 'invoke_coding_tool', 'coding_tool_apply'] },
   // 第七刀 C7-A：`work_status` 是**运行时自省**（读本 agent 的 WorkUnit 台账），
