@@ -1501,7 +1501,35 @@ type MemorySessionMessage = {
   toolCallId?: string;
 };
 
-function MemoryTab({ agentId }: { agentId: string }) {
+/**
+ * `provenance` 三种来源的展示口径。
+ *
+ * 只有这三键有文案与配色；**未知值不猜** —— 走中性样式并原样显示服务端字符串。
+ * 为什么保留这条兜底：JSON 运行时不认 TS 闭集，闭集扩容时后端会先发新值，
+ * 这里渲染 `undefined` 是最坏结果（用户看到空徽标且无从排查）。
+ */
+const PROVENANCE_CLS: Record<string, string> = {
+  curated: 'bg-blue-500/15 text-blue-600',
+  observation: 'bg-green-500/15 text-green-600',
+  claims: 'bg-brand-500/15 text-brand-500',
+};
+const PROVENANCE_UNKNOWN_CLS = 'bg-surface-overlay text-fg-secondary';
+
+/**
+ * 时间渲染：`null` = 该来源没有单一时间（curated 段），显示 `—`。
+ *
+ * **必须显式判 null**：`new Date(null)` 得到 1970-01-01，它「看起来合法」，
+ * 任何「先 new Date 再看是否 Invalid」的写法都会把缺席渲染成一个假时间。
+ * 也不加空串分支：`timestamp: ''` 在本读口不可达（后端在 `toReadEntry` 归一到 null），
+ * 在 UI 兜空串等于把「后端该守的不变量」搬到前端（第二个事实源）。
+ */
+const entryTime = (ts: string | null, kind: 'time' | 'datetime'): string => {
+  if (ts === null) return '—';
+  return kind === 'time' ? new Date(ts).toLocaleTimeString() : new Date(ts).toLocaleString();
+};
+
+/** 命名导出仅为渲染测试（`test/memoryTabProvenance.test.tsx`）—— 本组件仍只在本文件内使用。 */
+export function MemoryTab({ agentId }: { agentId: string }) {
   const { t } = useTranslation(['agent', 'common']);
   const [data, setData] = useState<AgentMemorySummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1553,6 +1581,19 @@ function MemoryTab({ agentId }: { agentId: string }) {
 
   if (loading) return <div className="text-xs text-fg-tertiary py-8 text-center">{t('agent:profilePage.memoryTab.loading')}</div>;
   if (!data) return <div className="text-xs text-fg-tertiary py-8 text-center">{t('agent:profilePage.memoryTab.loadFailed')}</div>;
+
+  /**
+   * 徽标文案 + 配色。三个分支写**静态字面量键**（不是 `t(变量)`）——`i18n/keys.test.ts`
+   * 只扫字面量，动态键会让「某语种漏翻」静默通过。未知来源回退到服务端原始字符串。
+   */
+  const provenanceMeta = (p: string): { cls: string; label: string } => {
+    const cls = PROVENANCE_CLS[p] ?? PROVENANCE_UNKNOWN_CLS;
+    if (p === 'curated') return { cls, label: t('agent:profilePage.memoryTab.provenance.curated') };
+    if (p === 'observation') return { cls, label: t('agent:profilePage.memoryTab.provenance.observation') };
+    if (p === 'claims') return { cls, label: t('agent:profilePage.memoryTab.provenance.claims') };
+    // 闭集外：原样显示服务端字符串（不猜语义、不渲染 undefined）。
+    return { cls, label: p };
+  };
 
   const sectionTabs = [
     { key: 'longterm' as const, label: 'knowledge.md' },
@@ -1690,15 +1731,15 @@ function MemoryTab({ agentId }: { agentId: string }) {
                       onClick={() => setExpandedEntryIdx(isExpanded ? null : i)}
                       className="w-full flex gap-2 px-3 py-2 rounded-lg bg-surface-elevated/20 text-xs text-left hover:bg-surface-elevated/40 transition-colors cursor-pointer"
                     >
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${e.type === 'fact' ? 'bg-blue-500/15 text-blue-600' : e.type === 'task' ? 'bg-green-500/15 text-green-600' : e.type === 'note' ? 'bg-brand-500/15 text-brand-500' : 'bg-surface-overlay text-fg-secondary'}`}>{e.type}</span>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${provenanceMeta(e.provenance).cls}`}>{provenanceMeta(e.provenance).label}</span>
+                      {/* 只有字面量 'draft' 才标注：'active' 是当前结论不必标；`null` 是「概念不适用」，
+                          不是「未知 / 已过期 / 空」，未知字符串同样不猜语义。 */}
+                      {e.state === 'draft' && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 bg-amber-500/15 text-amber-600">{t('agent:profilePage.memoryTab.stateDraft')}</span>
+                      )}
                       <span className={`text-fg-secondary flex-1 min-w-0 ${isExpanded ? '' : 'line-clamp-2'}`}>{e.content}</span>
                       <div className="flex items-center gap-2 shrink-0">
-                        {e.importance != null && (
-                          <span className={`px-1 py-0.5 rounded text-[9px] font-medium ${e.importance >= 7 ? 'bg-red-500/15 text-red-500' : e.importance >= 4 ? 'bg-amber-500/15 text-amber-600' : 'bg-surface-overlay text-fg-tertiary'}`}>
-                            P{e.importance}
-                          </span>
-                        )}
-                        <span className="text-fg-tertiary text-[10px]">{new Date(e.timestamp).toLocaleTimeString()}</span>
+                        <span className="text-fg-tertiary text-[10px]">{entryTime(e.timestamp, 'time')}</span>
                         <span className="text-fg-tertiary text-[10px]">{isExpanded ? '▲' : '▼'}</span>
                       </div>
                     </button>
@@ -1706,9 +1747,8 @@ function MemoryTab({ agentId }: { agentId: string }) {
                       <div className="mx-3 mt-1 mb-2 p-3 bg-surface-elevated/30 rounded-lg border border-border-default/20">
                         <pre className="text-xs text-fg-secondary whitespace-pre-wrap font-mono leading-relaxed break-words">{e.content}</pre>
                         <div className="flex gap-3 mt-2 pt-2 border-t border-border-default/30 text-[10px] text-fg-tertiary">
-                          <span>{t('agent:profilePage.overview.labels.type')}: {e.type}</span>
-                          {e.importance != null && <span>{t('agent:profilePage.overview.labels.importance')}: {e.importance}</span>}
-                          <span>{new Date(e.timestamp).toLocaleString()}</span>
+                          <span>{t('agent:profilePage.overview.labels.provenance')}: {provenanceMeta(e.provenance).label}</span>
+                          <span>{entryTime(e.timestamp, 'datetime')}</span>
                         </div>
                       </div>
                     )}
