@@ -143,3 +143,80 @@ text first = the text lies.
 | E6 | `work_unit_ref` stays empty on inline rows — registered, not fabricated. |
 | E7 | The prereq example keeps `evidence_refs` and omits the two writer-owned keys. |
 | E8 | Three model-visible descriptions change together; the two keys stay out of `inputSchema.properties`. |
+
+---
+
+## C1-d — rendered ids: assert the SHAPE and the POSITION, plus a reverse leg
+
+Owner ruling (2026-12-10 16:45): "the row contains a full fact id" may **not** be asserted as
+"the field is non-empty" — a truncated id passes a non-empty check just as happily, and
+`claim_get(id)` only accepts a full id, so a truncated id fails *silently*. Assert the shape
+and the position; add a reverse leg so the test cannot simply follow the implementation.
+
+**Measured shape (not guessed).** The only writer of fact ids is `generateId('fact')`
+(`packages/shared/src/utils/id.ts:3-6`): `fact_` + `randomBytes(12).toString('hex')` ⇒
+`^fact_[0-9a-f]{24}$`, always 29 characters. Two traps:
+
+- `packages/storage/src/sqlite-storage.ts:63` is a **second, different** `generateId`
+  (`prefix_` + the first 16 hex chars of a UUID). It does not mint fact ids; anchoring the
+  assertion on it yields a 21-character regex that no real row matches.
+- `insert(input, forcedId?, forcedAt?)` (`packages/org-manager/src/fact-service.ts:420-421`)
+  keeps an escape hatch. `git grep forcedId -- packages/ scripts/` returns only its
+  declaration and the `forcedId ?? generateId('fact')` fallback ⇒ no caller supplies it
+  today. If a future migration ever does, re-anchor this assertion deliberately; do not
+  silently loosen the regex.
+
+**Live-data check (2026-12-10).** `sqlite3 ~/.markus/data.db "select count(*),
+min(length(id)), max(length(id)) from facts"` ⇒ `216|29|29`, and all 216 match
+`fact_[0-9a-f]*` ⇒ the assertion is green on real data, not only on fixtures.
+
+**Assertion (both legs in the same test file):**
+
+1. **Positive** — every rendered line matches `^·?\s?fact_[0-9a-f]{24}\b`: the id is the
+   *first token* of the line, after at most the `· ` bullet. Not "somewhere in the line" — an
+   id-shaped string buried inside a `value` must not satisfy it. The exact separator between
+   id and predicate is pinned by the golden fixture, not by this regex.
+2. **Reverse** — render one view with its id deleted (and once with a truncated id) and the
+   same regex must go red. Otherwise the test only mirrors the implementation.
+3. The structural invariants stay: total characters ≤ cap **including the footer**; priority
+   order (`task.completion_evidence` > `task.rejection_reason` > verified > others) and then
+   dictionary order is stable; truncation always emits a footer — never a silent cut.
+4. **The forbidden way to make this green is raising `FACTS_BLOCK_MAX_CHARS` /
+   `FACTS_BLOCK_MAX_FACTS`.** Ids cost ~29 chars each, so the character cap binds first and
+   the block keeps ~12–14 rows instead of 20; that is a prompt-budget decision outside this
+   card, and no assertion would red after the cap is raised (silent loosening). Replace the
+   frozen-count assertions with the invariants above instead.
+
+**Why all of it together.** A row that renders but cannot be pulled is worse than no row: it
+hands the reviewer a draft evidence line with no way to call `claim_get` / `fact_verify`.
+
+**Two footers, not one.** `[FACTS:]` receives the *whole* fact set of one subject, so its
+`+N more` count is **known** — printing it is not an invented number. The index directory
+only holds a window of L rows, so its footer must never print a count (C2-c). This is why
+the 16:40 ruling's `+N more` and C2-c's "no fabricated numbers" do not contradict: they are
+different blocks.
+
+## Open — the index directory footer has no valid tool pointer yet (needs one ruling)
+
+Two rulings name different texts, and neither works for a **cross-subject** directory:
+
+- C2-c (card, 16:40:16): footer reads 「更多 · claim_get」. Invalid: `claim_get` takes an id
+  only, and the rows dropped by the window have no id printed anywhere ⇒ the pointer is dead
+  for exactly the rows the footer is about.
+- 16:45 ruling: footer reads `use fact_query for this subject (active only)`, "same sentence
+  in both places". Invalid for the directory: the directory spans all subjects, so "this
+  subject" has no referent, and the frozen 6-key `fact_query` cannot enumerate "all
+  subjects" either. (The sentence *does* fit the `[FACTS:]` task block, which is
+  single-subject; for that block it is adopted as written.)
+
+Options for one ruling, in cost order:
+
+1. **Directory footer states only that more exist** (`… more not shown here`), no tool
+   pointer; register "window remainder unreachable this round" as a known limitation.
+2. **Group the directory by subject** so "for this subject" becomes meaningful — changes the
+   block shape, not just the footer.
+3. **Add paging / an unbounded read to `fact_query`** — a new model-facing contract, not this
+   card.
+
+Until the ruling lands, the implementation must not guess: footer text goes to the owner and
+the acceptance test asserts only "no fabricated count" plus "a footer is present".
