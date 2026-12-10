@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 /**
  * T10b 验收守卫 —— 两条进程级 L2 harness 的**唯一**执行点。
@@ -40,18 +40,35 @@ interface Harness {
   label: string;
   /** scripts/ 下的入口。日期是 harness 的 provenance（哪次迁移固化下来的），不是有效期。 */
   script: string;
+  /**
+   * 脚本里 `check(...)` 的**调用点数**（断言点数量）。
+   *
+   * 为什么必须断这个数：退出码 0 只证明「跑过的断言没有失败」，不证明「断言还在」。
+   * 把 29 条 check 重构成 2 条，退出码依然 0 —— 那是一个静默变稀的守卫，比没有守卫更坏。
+   * 计数口径：行首缩进的 `check(` 才算调用点，`function check(` 不计。
+   * 实测（2026-12-10，交付树）：claims-directory = 30 次总出现 / 1 处定义 / 29 调用点；
+   * memory-read-source = 10 次总出现 / 1 处定义 / 9 调用点。
+   */
+  assertionPoints: number;
 }
 
 const HARNESSES: Harness[] = [
   {
     label: 'claims 目录 + FACTS 任务块（[CLAIMS:] / [FACTS:] 端到端）',
     script: 'l2-claims-directory-2026-12-10.mjs',
+    assertionPoints: 29,
   },
   {
     label: '记忆单一读源（ClaimsMemoryReadSource 端到端）',
     script: 'l2-memory-read-source-2026-12-10.mjs',
+    assertionPoints: 9,
   },
 ];
+
+/** 数一个脚本的 `check(...)` 调用点（行首缩进的调用；函数定义不在其中）。 */
+function countAssertionPoints(source: string): number {
+  return (source.match(/^\s+check\(/gm) ?? []).length;
+}
 
 function tail(text: string, max = 3000): string {
   if (!text) return '(空)';
@@ -104,5 +121,11 @@ describe('T10b L2 harness 守卫（进程级 + 真 SQLite）', () => {
       },
       TEST_TIMEOUT_MS,
     );
+
+    it(`${h.label}：断言点数为 ${h.assertionPoints}（少一条即红，不让守卫静默变稀）`, () => {
+      const entry = fileURLToPath(new URL(h.script, SCRIPT_DIR));
+      expect(existsSync(entry), `harness 入口不存在：${entry}`).toBe(true);
+      expect(countAssertionPoints(readFileSync(entry, 'utf-8'))).toBe(h.assertionPoints);
+    });
   }
 });
