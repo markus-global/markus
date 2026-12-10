@@ -200,6 +200,18 @@ failed ──POST /api/deletion-jobs/:id/retry（requeue：attempts 归零）─
 僵尸判定没有丢：僵尸只可能出现在进程死后，而进程死后必然重启，重启必扫 `running`。
 `markDone/markFailed` 的 `AND status='running'` 守卫保留并改为**返回是否落盘**（`boolean`）。
 
+**删列（`attempts` / `lease_until`）的升级路径结论：不需要迁移。** 两种库分别看：
+
+- **没有这张表的库**（main、以及本机生产库 `~/.markus/data.db`，实测 12G）：`deletion_jobs` 表与
+  `idx_deletion%` 索引均不存在 —— 新 `SCHEMA_SQL` 直接建表，无迁移可言。
+- **已按 #534 分支跑过的旧 schema 库**（表里仍有 `attempts` / `lease_until`）：`CREATE TABLE IF NOT EXISTS`
+  是空操作，旧列**惰性残留**；新 repo 的所有 SQL 从不引用这两列（`create` 的 INSERT 列清单已不含它们，
+  两列可空/有默认值），新索引 `idx_deletion_jobs_status_updated` 由 `CREATE INDEX IF NOT EXISTS` 自动建出。
+  本机复现读数（旧 DDL 建库 → 真实 `initStorage` 跑新 SCHEMA_SQL → 走新 repo）：列集合不变、索引两条、
+  `create / claimNext / markDone(守卫) / reclaimOrphaned / pruneDone / list` 全链路正常，残留列对行为零影响。
+- 因此**不进迁移数组**：为「永远不读的列」写 DROP COLUMN 迁移，收益为零、风险非零（老库大表 DDL 重写）。
+  将来若要清掉这两列，单独一条迁移即可，与本次无关。
+
 ### 7.4 done 行裁剪（原 1b）
 `pruneDone(cutoff, limit=500)`：只裁 `status='done'`、**`failed` 永不裁**、有界 `LIMIT 500`、
 索引 `idx_deletion_jobs_status_updated(status, updated_at)`（SCHEMA_SQL 索引块，不动迁移数组）、
@@ -213,21 +225,33 @@ failed ──POST /api/deletion-jobs/:id/retry（requeue：attempts 归零）─
 
 - `tsc -b packages/storage packages/core packages/org-manager`：通过（0 error）。
 - `node scripts/architecture-guard.mjs`：通过，契约不变量 **33/33**。
-- 删除相关测试：4 个文件 **51 条全绿**（DB 15 / 服务 25 / HTTP 10 / 失败可观测 1）。
+- 删除相关测试：**5 个文件 52 条全绿**（DB 15 / 服务 25 / HTTP 10 / 失败可观测 1 / artifact p95 探针 1）。
+- 行数读数（`git diff --numstat 6595390f...HEAD -- packages/storage/src packages/org-manager/src`）：
+  `deletion-job-service.ts +97/-94`（净 +3）、`sqlite-storage.ts +87/-76`（净 +11）、
+  `api-server.ts +35/-12`（净 +23）、`routes/skills.ts +33/-10`（净 +23）；四个 src 文件合计
+  **+252/-192（净 +60）**。**卡面「净减少 ≥100 行」目标未达成**，如实判定：删租约/心跳/attempts 的
+  纯删除被同 commit 内新增的安全与契约代码（`reclaimOrphaned`、返回 boolean 的守卫终态写、`pruneDone`
+  + 索引、org 收口、诚实 202 契约）以及注释抵消，所以是「复杂度下降、行数未降」。
 - 第 4 项并发探针：`DELETE artifacts(6000 files)` 期间并发 20 × `GET /api/teams`
   **p95 = 3.4ms**（判据 < 200ms）。
 - 每条的证伪方式：去 org 校验 ⇒ 跨组织读变 200/409；把 `deletedFs`/`status` 加回 ⇒ 字段不存在断言红；
   去 `AND status='running'` 守卫 ⇒ 回收后老持有者能改写终态；去 `LIMIT 500` ⇒ 1200 条一次删光；
   artifact DELETE 改回 `rmSync` ⇒ p95 探针红。
 
-### 7.7 已知债务（本卡不做，写清触发条件）
+### 7.7 已知债务（**唯一清单**；本卡不做，写清触发条件）
 
-1. `GET/POST /api/deletion-jobs/*` 的 org 维度来自 `authUser.orgId`；多 org 部署下 `setStorage`
-   装配的 `DeletionJobService` 仍是单实例（无 org 分区）—— 出现第二个 drainer 需求时，租约与
-   attempts 必须一并加回来（见 7.3 的反向条件）。
-2. `~/.markus/skills` 在 skills 路由里仍是 `homedir()+'.markus'` 硬拼（不尊重 `MARKUS_HOME`）；
-   `MARKUS_HOME` 安装下技能卸载会被 fail-closed 判越界。修它要动「路径拼法唯一」那条纪律，
-   不在本卡范围。
-3. `scripts/architecture-guard.mjs` 与删除无关（仓库级门禁：禁 `console.*` / 禁空 catch），
-   本卡随 #534 一起来、**可独立回滚**；不拆出去是因为改写已通过 PR 的 history 代价更大。
+> 本节是唯一事实源：PR 描述、deliverable 摘要、提交评审的 known issues **一律引用本节**，不各自计数。
+
+1. **第二个 drainer 会需要租约**：`setStorage` 装配的 `DeletionJobService` 是单实例、无 org 分区；
+   多 org 部署下仍共用一个 drainer。出现「同一 DB 挂第二个 drainer」的需求时，`lease_until` + 心跳 +
+   `attempts` 必须**一并**加回（§7.3 的反向条件），否则第二个进程会把别人的 `running` 行当僵尸抢走。
+   触发条件：新增第二个 APIServer 进程指向同一 `data.db`（当前 `--port` 可绕开端口互斥）。
+2. **`~/.markus/skills` 路径硬拼**：skills 路由里仍是 `homedir()+'.markus'`，不尊重 `MARKUS_HOME`；
+   `MARKUS_HOME` 安装下技能卸载会被 fail-closed 判越界、永久删不掉。修它要动「路径拼法唯一」那条纪律。
+   触发条件：`MARKUS_HOME` 安装下出现技能卸载需求。
+3. **降级路径的删除失败不可查**：未装配 job 服务时走 `purgeDirsInline`，失败只 `log.warn`、不写 job 行
+   ⇒ 无 durable 记录可查（runner 路径已由 `deletion-failure-observable` 锁住 `job.error`，降级路径没有）。
+   触发条件：出现「必须事后审计每一次删除失败」的要求；届时降级路径也要落一条可查记录。
+4. **`architecture-guard.mjs` 与删除无关**：仓库级门禁（禁 `console.*` / 禁空 catch），随 #534 一起来、
+   **可独立回滚**；不拆出去是因为改写已通过 PR 的 history 代价大于收益。触发条件：需要单独回滚门禁时。
 
