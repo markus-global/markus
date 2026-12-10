@@ -16,6 +16,7 @@
 | L1 | `architecture-guard.mjs` | 34 处命中全在白名单，契约不变量 27/27 | ✅ |
 | L1 | `security-guard.mjs` | ok | ✅ |
 | L1 | 新增单测 `tool-result-elision-wiring.test.ts` | **11/11 通过** | ✅ |
+| L1 | `vitest run --project node`（全量） | **649 文件 / 7957 用例 / 1 failed / 7945 passed / 11 skipped** | ⚠ 唯一红是 T1 已记录的 pre-existing（见 §3.1） |
 | L2 | `scripts/e2e-agent-model.mjs --scenarios s6`（scratch 实例 + stub provider） | **8/8 断言通过**（6 s6 + 2 隔离） | ✅ |
 | L3 | Owner 真机一天 avg promptTokens | **未跑（Gate-1，Owner 执行）** | ⏳ |
 
