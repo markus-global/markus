@@ -94,6 +94,7 @@ import type { StorageBridge } from './storage-bridge.js';
 import type { ProjectService } from './project-service.js';
 import type { MilestoneService } from './milestone-service.js';
 import type { ReportService } from './report-service.js';
+import { MetricsService } from './metrics-service.js';
 import type { KnowledgeService } from './knowledge-service.js';
 import type { KnowledgeSyncService } from './knowledge-sync-service.js';
 import type { DeliverableService } from './deliverable-service.js';
@@ -14221,6 +14222,25 @@ EXPLANATION_END`;
       return;
     }
 
+    // 成本 / 回合口径（T2）：唯一口径 + 自带定义说明。
+    // 为什么不是散在各面板自己算：见 metrics-service.ts 头部与 docs/architecture/mailbox-system.md §「一个回合」。
+    if (path === '/api/metrics/cost' && req.method === 'GET') {
+      try {
+        const url = new URL(req.url ?? '', 'http://localhost');
+        const rawDays = url.searchParams.get('days');
+        const days = rawDays === null ? 7 : Number(rawDays);
+        if (!Number.isFinite(days) || days <= 0) {
+          this.json(res, 400, { error: 'days must be a positive number' });
+          return;
+        }
+        const report = new MetricsService(this.storage ?? {}).costReport({ days });
+        this.json(res, 200, report);
+      } catch (err) {
+        this.json(res, 500, { error: String(err) });
+      }
+      return;
+    }
+
     // Evolution metrics (LEARNING-LOOP §6 / C-metrics-api)
     if (path === '/api/evolution/metrics' && req.method === 'GET') {
       try {
@@ -16203,7 +16223,9 @@ EXPLANATION_END`;
 
       // ── System ───────────────────────────────────────────────────────────
       exact('/api/health', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'),
-      exact('/api/evolution/metrics', 'GET'),/** Emergency stop */
+      exact('/api/evolution/metrics', 'GET'),/** 成本/回合口径（T2，唯一口径 + 自带定义） */
+
+      exact('/api/metrics/cost', 'GET'),/** Emergency stop */
 
       exact('/api/system/emergency-stop', 'POST'),/** Global status (paused/emergency mode) */
 
