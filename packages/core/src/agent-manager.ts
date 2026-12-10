@@ -199,6 +199,7 @@ export interface RequirementServiceBridge {
     createdBy: string;
     projectId?: string;
     tags?: string[];
+    completionCriteria?: string;
   }): { id: string; title: string; status: string };
   listRequirements(filters?: {
     orgId?: string;
@@ -221,6 +222,7 @@ export interface RequirementServiceBridge {
     userId?: string,
     actorType?: 'human' | 'agent' | 'system',
   ): { id: string; title: string; status: string };
+  proposeCompletion(id: string, actorId: string, reason?: string): { id: string; title: string; status: string };
   rejectRequirement(
     id: string,
     userId: string,
@@ -2202,6 +2204,7 @@ export class AgentManager {
                 createdBy: id,
                 projectId: params.projectId,
                 tags: params.tags,
+                completionCriteria: params.completionCriteria,
               });
             }
           : undefined,
@@ -2225,6 +2228,9 @@ export class AgentManager {
           : undefined,
         updateRequirementStatus: this.requirementService
           ? async (reqId, status, reason) => {
+              if (status === 'proposed_completion') {
+                return this.requirementService!.proposeCompletion(reqId, id, reason);
+              }
               if (status === 'rejected') {
                 return this.requirementService!.rejectRequirement(reqId, id, reason ?? '');
               }
@@ -3153,6 +3159,7 @@ export class AgentManager {
                 createdBy: id,
                 projectId: params.projectId,
                 tags: params.tags,
+                completionCriteria: params.completionCriteria,
               });
             }
           : undefined,
@@ -3176,6 +3183,9 @@ export class AgentManager {
           : undefined,
         updateRequirementStatus: this.requirementService
           ? async (reqId, status, reason) => {
+              if (status === 'proposed_completion') {
+                return this.requirementService!.proposeCompletion(reqId, id, reason);
+              }
               if (status === 'rejected') {
                 return this.requirementService!.rejectRequirement(reqId, id, reason ?? '');
               }

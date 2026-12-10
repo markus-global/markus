@@ -34,6 +34,8 @@ function create(svc: RequirementService, projectId: string, milestoneId?: string
     milestoneId,
     source: 'user',
     createdBy: 'usr_owner',
+    // D2：判据必填，夹具按生产建模。
+    completionCriteria: 'the milestone reports every linked requirement as terminal',
   });
 }
 

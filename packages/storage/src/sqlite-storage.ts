@@ -175,6 +175,10 @@ CREATE TABLE IF NOT EXISTS agents (
   last_heartbeat TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  -- D5 信任层级（2026-12-10）：probation/standard/trusted/senior。
+  -- DEFAULT 'probation' 即正确语义：新 agent 从未交付过任何东西。历史行读出来等价于
+  -- 加列前的行为，无需数据回填。唯一写者是 TrustService（经 updateTrustLevel），其余只读。
+  trust_level TEXT NOT NULL DEFAULT 'probation',
   -- C10-A：邮件别名（预留列，H3）。可空 = 未设置；UNIQUE(org_id, agent_alias)
   -- 部分索引在迁移之后建。签发/撤销生命周期的写者归后续卡，本卡只建列与约束。
   agent_alias TEXT
@@ -215,7 +219,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- 何时进入「当前状态」。updated_at 会被任何编辑刷新，不能用来衡量「等了多久」；
   -- 这个列只在真实状态转移时推进。NULL 仅出现在本列引入前的旧行（迁移时由 updated_at 回填）。
   status_changed_at TEXT,
-  due_at TEXT
+  due_at TEXT,
+  -- D5（2026-12-10）：建卡时由政策 + 信任层级解析出的审批档位（auto/manager/human）。
+  -- 它是**一个已做出的决定**，不是可重算的派生值：政策与信任层级之后都会变，若在审批时
+  -- 重算，同一张卡的「谁有权批」会随环境漂移。写入点唯一：createTask。
+  approval_tier TEXT
 );
 
 CREATE TABLE IF NOT EXISTS chat_sessions (
@@ -317,6 +325,13 @@ CREATE TABLE IF NOT EXISTS requirements (
   rejected_by TEXT,
   blocked_reason TEXT,
   tags TEXT DEFAULT '[]',
+  -- D2（2026-12-10）：完成判据必须在**创建时**写下 —— 「完成」是对判据的裁决，没有判据
+  -- 就没有可裁决的对象。新库直接拥有该列；旧库由 migrations 补列（历史行 NULL，不回填：
+  -- 给旧需求编一条判据等于伪造事实）。
+  completion_criteria TEXT,
+  -- D2：受理人（人 / agent），必须 ≠ created_by；缺失时由组织 manager 兜底（服务层解析）。
+  -- 旧库由 migrations 补列，历史行 NULL = 尚未指定。
+  acceptor TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -1041,6 +1056,14 @@ export function openSqlite(dbPath: string): DatabaseSync {
     // 里程碑（2026-11-28）：旧库补列，新库已在 DDL 里。没有回填 —— NULL 就是「未归属」，
     // 这正是既有需求的正确语义。
     { table: 'requirements', column: 'milestone_id', sql: 'ALTER TABLE requirements ADD COLUMN milestone_id TEXT' },
+    // ── D2 / D5（2026-12-10）───────────────────────────────────────────────
+    // trust_level：新库在 DDL 里；旧库补列。DEFAULT 'probation' 使历史行无需回填。
+    { table: 'agents', column: 'trust_level', sql: "ALTER TABLE agents ADD COLUMN trust_level TEXT NOT NULL DEFAULT 'probation'" },
+    // approval_tier：建卡时落下的审批档位决定（可空 = 本列引入前建的历史卡）。
+    { table: 'tasks', column: 'approval_tier', sql: 'ALTER TABLE tasks ADD COLUMN approval_tier TEXT' },
+    // completion_criteria / acceptor：旧需求为 NULL（未写判据、未指定受理人），不回填。
+    { table: 'requirements', column: 'completion_criteria', sql: 'ALTER TABLE requirements ADD COLUMN completion_criteria TEXT' },
+    { table: 'requirements', column: 'acceptor', sql: 'ALTER TABLE requirements ADD COLUMN acceptor TEXT' },
     { table: 'projects', column: 'created_by', sql: 'ALTER TABLE projects ADD COLUMN created_by TEXT' },
     { table: 'approvals', column: 'target_user_id', sql: 'ALTER TABLE approvals ADD COLUMN target_user_id TEXT' },
     { table: 'users', column: 'deleted_at', sql: 'ALTER TABLE users ADD COLUMN deleted_at TEXT' },
@@ -1801,12 +1824,14 @@ export class SqliteAgentRepo {
     heartbeatIntervalMs?: number;
     /** A5: 自主档位。缺省由 DB DEFAULT 'act' 决定。 */
     autonomy?: 'observe' | 'act';
+    /** D5: 信任层级。缺省 'probation' —— 新 agent 没交付过任何东西。 */
+    trustLevel?: 'probation' | 'standard' | 'trusted' | 'senior';
   }) {
     const ts = now();
     this.db
       .prepare(
-        `INSERT INTO agents (id, name, org_id, team_id, role_id, role_name, agent_role, skills, llm_config, compute_config, heartbeat_interval_ms, autonomy, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO agents (id, name, org_id, team_id, role_id, role_name, agent_role, skills, llm_config, compute_config, heartbeat_interval_ms, autonomy, trust_level, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         data.id,
@@ -1821,6 +1846,7 @@ export class SqliteAgentRepo {
         toJson(data.computeConfig ?? {}),
         data.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
         data.autonomy ?? 'act',
+        data.trustLevel ?? 'probation',
         ts,
         ts
       );
@@ -1858,6 +1884,17 @@ export class SqliteAgentRepo {
   /** 记录 agent 最近一次心跳完成时间（存活证明的持久化事实源）。 */
   updateLastHeartbeat(id: string, ts: string) {
     this.db.prepare('UPDATE agents SET last_heartbeat = ?, updated_at = ? WHERE id = ?').run(ts, now(), id);
+  }
+
+  /**
+   * **唯一**的 `agents.trust_level` 写者（D5）。
+   *
+   * 只允许 `TrustService` 调用：信任层级是「交付结果」的结论，交付结果的唯一记账点
+   * 在它那三个 record* 方法里。业务层想直接提档（「先把这个 agent 设成 trusted」）
+   * 就是给同一事实加第二个写者 —— 应当改为在这里补一条可审计的交付结果。
+   */
+  updateTrustLevel(id: string, level: string) {
+    this.db.prepare('UPDATE agents SET trust_level = ?, updated_at = ? WHERE id = ?').run(level, now(), id);
   }
 
   updateTokens(id: string, tokensUsed: number) {
@@ -1908,6 +1945,8 @@ export class SqliteAgentRepo {
       agentRole: r['agent_role'],
       // A5: 历史行经 ADD COLUMN DEFAULT 'act' 读出 'act'，与加列前行为一致。
       autonomy: (r['autonomy'] as string | null) ?? 'act',
+      // D5: 历史行经 ADD COLUMN DEFAULT 'probation' 读出 'probation'（从未交付过）。
+      trustLevel: (r['trust_level'] as string | null) ?? 'probation',
       status: r['status'],
       skills: arrayFromJson(r['skills'] as string),
       llmConfig: fromJson(r['llm_config'] as string),
@@ -1957,12 +1996,14 @@ export class SqliteTaskRepo {
     taskType?: string;
     scheduleConfig?: Record<string, unknown>;
     subtasks?: unknown[];
+    /** D5: 建卡时解析出的审批档位（auto/manager/human）。 */
+    approvalTier?: string;
   }) {
     const ts = now();
     this.db
       .prepare(
-        `INSERT INTO tasks (id, org_id, title, description, status, priority, execution_mode, assigned_agent_id, reviewer_agent_id, reviewer_type, execution_round, subtasks, requirement_id, blocked_by, project_id, created_by, due_at, task_type, schedule_config, created_at, updated_at, status_changed_at, workflow_run_id, workflow_step_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO tasks (id, org_id, title, description, status, priority, execution_mode, assigned_agent_id, reviewer_agent_id, reviewer_type, execution_round, subtasks, requirement_id, blocked_by, project_id, created_by, due_at, task_type, schedule_config, approval_tier, created_at, updated_at, status_changed_at, workflow_run_id, workflow_step_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         data.id,
@@ -1984,6 +2025,7 @@ export class SqliteTaskRepo {
         data.dueAt?.toISOString() ?? null,
         data.taskType ?? 'standard',
         data.scheduleConfig ? toJson(data.scheduleConfig) : null,
+        data.approvalTier ?? null,
         ts,
         ts,
         ts,
@@ -2266,6 +2308,8 @@ export class SqliteTaskRepo {
       completedAt: toDate(r['completed_at'] as string),
       taskType: (r['task_type'] as string) ?? 'standard',
       scheduleConfig: fromJson(r['schedule_config'] as string),
+      // D5: 建卡时落下的审批档位决定；本列引入前的历史卡为 NULL。
+      approvalTier: (r['approval_tier'] as string | null) ?? undefined,
       completionSummary: (r['completion_summary'] as string) ?? undefined,
       createdAt: toDate(r['created_at'] as string),
       updatedAt: toDate(r['updated_at'] as string),
@@ -2292,12 +2336,16 @@ export class SqliteRequirementRepo {
     approvedBy?: string;
     approvedAt?: Date;
     tags?: string[];
+    /** D2: 完成判据，创建时必填（服务层校验，DB 层只存）。 */
+    completionCriteria?: string;
+    /** D2: 受理人（人/agent，须 ≠ createdBy）。 */
+    acceptor?: string;
   }) {
     const ts = now();
     this.db
       .prepare(
-        `INSERT INTO requirements (id, org_id, title, description, status, priority, source, created_by, project_id, milestone_id, approved_by, approved_at, rejected_reason, rejected_by, tags, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO requirements (id, org_id, title, description, status, priority, source, created_by, project_id, milestone_id, approved_by, approved_at, rejected_reason, rejected_by, tags, completion_criteria, acceptor, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         data.id,
@@ -2315,6 +2363,8 @@ export class SqliteRequirementRepo {
         null,
         null,
         arrayToJson(data.tags),
+        data.completionCriteria ?? null,
+        data.acceptor ?? null,
         ts,
         ts
       );
@@ -2437,6 +2487,9 @@ export class SqliteRequirementRepo {
       rejectedReason: r['rejected_reason'] as string | null,
       rejectedBy: r['rejected_by'] as string | null,
       tags: arrayFromJson(r['tags'] as string),
+      // D2: 历史需求这两列为 NULL —— 未写判据 / 未指定受理人，按缺省语义（undefined）。
+      completionCriteria: (r['completion_criteria'] as string | null) ?? undefined,
+      acceptor: (r['acceptor'] as string | null) ?? undefined,
       goalConfig: gc ? {
         loopEnabled: gc['loopEnabled'] === true,
         completionCriteria: (gc['completionCriteria'] as string) ?? '',

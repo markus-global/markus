@@ -76,6 +76,7 @@ import type { OrganizationService } from './org-service.js';
 import { isTerminalTaskStatus, resolveCommentAttention, shouldInjectIntoSession, type CommentAuthorType } from './task-attention.js';
 import type { ProjectService } from './project-service.js';
 import type { RequirementService, RequirementCommentKind } from './requirement-service.js';
+import type { TrustService } from './trust-service.js';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, cpSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -406,6 +407,11 @@ export class TaskService implements ApprovalTargetPort {
   private dependencyFailureGraceMs = DEFAULT_DEPENDENCY_FAILURE_GRACE_MS;
   private projectService?: ProjectService;
   private requirementService?: RequirementService;
+  /**
+   * D5：信任层级→审批档的唯一消费者。未装配 = 不按信任层级下放（退化为旧政策行为），
+   * 而不是「默认信所有人」—— 开关未接时行为可预测、可解释。
+   */
+  private trustService?: TrustService;
   private reviewService?: ReviewService;
   private taskCommentRepo?: TaskCommentRepo;
   private requirementCommentRepo?: RequirementCommentRepo;
@@ -604,6 +610,8 @@ export class TaskService implements ApprovalTargetPort {
 
     if (input.intent === 'approve') {
       this.markReviewSettled(current, 'approved', reviewerId);
+      // D5 唯一写者①：验收通过 = 一次交付被接受。
+      this.trustService?.recordDeliveryAccepted(current.assignedAgentId);
       this.updateTaskStatus(current.id, 'completed', reviewerId, false, false, 'human', 'Review approved');
       // 反思不在这里触发：由 `updateTaskStatus()` 在 `review → completed` 迁移处统一发。
       return;
@@ -643,6 +651,8 @@ export class TaskService implements ApprovalTargetPort {
     );
 
     this.markReviewSettled(current, 'revision', reviewerId);
+    // D5 唯一写者②：打回 = 一次修订请求（不计入 totalDeliveries，只清零连续通过）。
+    this.trustService?.recordRevisionRequested(current.assignedAgentId);
     this.updateTaskStatus(
       current.id, 'in_progress', reviewerId, false, false, 'human',
       // reason 只是状态历史的一行标签；打回正文的唯一载体是上面那条评论。
@@ -679,6 +689,11 @@ export class TaskService implements ApprovalTargetPort {
 
   setRequirementService(rs: RequirementService): void {
     this.requirementService = rs;
+  }
+
+  /** D5：接信任层级。装配点唯一（cli/commands/start.ts），与 TrustService 的持久化端口同一处。 */
+  setTrustService(ts: TrustService): void {
+    this.trustService = ts;
   }
 
   setReviewService(rs: ReviewService): void {
@@ -2962,10 +2977,17 @@ export class TaskService implements ApprovalTargetPort {
       ? { ...request.scheduleConfig, currentRuns: 0, nextRunAt: computeInitialNextRun(request.scheduleConfig) }
       : undefined;
 
-    const approvalTier = this.determineApprovalTier(
+    // D5 闸口（唯一一行）：政策档位 × 该 agent 的信任层级。
+    // probation ⇒ human（必人批）；trusted/senior ⇒ human 降为 manager / manager 降为 auto。
+    // 人建卡与人预批的计划卡不经过信任层级（它们已有具名负责人）。
+    const policyTier = this.determineApprovalTier(
       request,
       (request.creatorRole as 'worker' | 'manager') ?? 'worker',
     );
+    const approvalTier =
+      this.trustService && request.creatorRole !== 'human'
+        ? this.trustService.adjustApprovalTier(policyTier, request.assignedAgentId)
+        : policyTier;
 
     // ── Validate blockedBy references and detect cycles at creation time ──
     // Mirrors the updateTask guard: a task must never reference blockers that
@@ -3004,10 +3026,14 @@ export class TaskService implements ApprovalTargetPort {
     // 'blocked' only when blockers are actually unresolved.
     // Auto-tier agent tasks are already approved by policy, so they may start
     // directly ('in_progress') or wait on unresolved blockers ('blocked').
+    // D5：`manager` 与 `auto` 一样直接进入执行 —— 差别只在「谁在验收时负责」：
+    // manager 档的验收责任写在卡的 reviewerId 上（见 approveTask 的 actor 解析），
+    // 而不是多一道人类批准。`human` 档仍然停在 pending。
+    const autoStart = approvalTier === 'auto' || approvalTier === 'manager';
     const initialStatus: TaskStatus =
       request.creatorRole === 'human'
         ? 'pending'
-        : approvalTier === 'auto'
+        : autoStart
           ? (hasUnresolvedBlockers ? 'blocked' : 'in_progress')
           : 'pending';
 
@@ -3033,6 +3059,7 @@ export class TaskService implements ApprovalTargetPort {
       projectId: request.projectId,
       createdBy: request.createdBy,
       approvedVia: request.approvedVia,
+      approvalTier,
       planReportId: request.planReportId,
       taskType: request.taskType ?? 'standard',
       scheduleConfig,
@@ -3080,6 +3107,7 @@ export class TaskService implements ApprovalTargetPort {
           scheduleConfig: task.scheduleConfig as Record<string, unknown> | undefined,
           workflowRunId: task.workflowRunId,
           workflowStepId: task.workflowStepId,
+          approvalTier: task.approvalTier,
         })
         .catch(err => log.warn('Failed to persist task to DB', { error: String(err) }));
     }
@@ -3300,7 +3328,10 @@ export class TaskService implements ApprovalTargetPort {
       if (hitl) this.hitlService.respondToApproval(hitl.id, true, userId ?? 'direct');
     }
 
-    task.approvedVia = 'human';
+    // D5：manager 档的「唯一写者」是该卡的 reviewer —— 台账记的是「谁有权批」，
+    // 不是「谁点了按钮」；审批档位属于已做出的决定（createTask 落下），不在审批时重算。
+    const approverId = task.approvalTier === 'manager' ? task.reviewerId : userId;
+    task.approvedVia = task.approvalTier === 'manager' ? 'manager' : 'human';
 
     // Scheduled tasks: wait for cron trigger unless user explicitly chose "run now"
     if (task.taskType === 'scheduled' && !runNow) {
@@ -3314,12 +3345,12 @@ export class TaskService implements ApprovalTargetPort {
       task.notes.push(
         `[${formatLocalTimestamp(new Date())}] Approved — scheduled, waiting for next trigger (${nextLabel})`,
       );
-      return this.updateTaskStatus(taskIdStr, 'completed', userId, true, true, 'human', 'Approved (scheduled, awaiting trigger)');
+      return this.updateTaskStatus(taskIdStr, 'completed', approverId, true, true, 'human', 'Approved (scheduled, awaiting trigger)');
     }
 
     const hasBlockers = task.blockedBy && task.blockedBy.length > 0 && !this.areBlockersSatisfied(task);
     const targetStatus: TaskStatus = hasBlockers ? 'blocked' : 'in_progress';
-    return this.updateTaskStatus(taskIdStr, targetStatus, userId, true, false, 'human', 'Approved', hasBlockers ? 'deps' : null);
+    return this.updateTaskStatus(taskIdStr, targetStatus, approverId, true, false, 'human', 'Approved', hasBlockers ? 'deps' : null);
   }
 
   /**
@@ -3390,6 +3421,8 @@ export class TaskService implements ApprovalTargetPort {
       if (hitl) this.hitlService.respondToApproval(hitl.id, false, userId ?? 'direct');
     }
 
+    // D5 唯一写者⑤：拒绝建卡（pending → rejected）= 一次交付被拒（记 rejected）。
+    this.trustService?.recordDeliveryRejected(task.assignedAgentId);
     return this.updateTaskStatus(taskIdStr, 'rejected', userId, true, false, 'human', 'Rejected');
   }
 
