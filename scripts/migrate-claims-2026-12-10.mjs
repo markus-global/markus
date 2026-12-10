@@ -106,6 +106,8 @@ const report = {
     filesCosmeticDiff: 0,
     filesStructuralDiff: 0,
     filesContentDiff: 0,
+    // rejected 不再静默：按 code 分桶（must_supersede / unknown_predicate / ...）
+    rejectedByCode: {},
   },
   contentDiffFiles: [],
 };
@@ -135,11 +137,33 @@ function classifyDiff(original, rendered) {
   return 'content';
 }
 
+/**
+ * rejected / 非 asserted 一律记账 + stderr 一行，别让 must_supersede 静默消失。
+ * 计数进 report.totals.rejectedByCode（按 code 分桶），stderr 带 code + predicate 便于复核。
+ */
+function noteRejected(res, predicate) {
+  if (!res || res.status === 'asserted') return;
+  const code = res.code || 'unknown';
+  report.totals.rejectedByCode[code] = (report.totals.rejectedByCode[code] || 0) + 1;
+  process.stderr.write(`rejected ${code} ${predicate}\n`);
+}
+
 const insertKey = new Map();
 function alreadyThere(subjectId, predicate) {
   const key = `${subjectId}\u0000${predicate}`;
   if (insertKey.has(key)) return true;
-  const rows = facts.queryActive({ subjectKind: 'agent', subjectId, predicate, limit: 1 });
+  // 存在性 ≡ findActive（含 draft；含 TTL 已过期但 state 仍 active 的行）——
+  // 幂等检查必须与写入路径的 must_supersede 判定同语义，否则前次部分运行留下的
+  // draft 会被漏判 ⇒ 再 assert 撞 must_supersede ⇒ 幂等性破。故 states 显式含 draft
+  // 且 includeExpired:true（findActive 不做 TTL 过滤）。此处语义 ≠ render 的可见性口径。
+  const rows = facts.queryActive({
+    subjectKind: 'agent',
+    subjectId,
+    predicate,
+    states: ['active', 'draft'],
+    includeExpired: true,
+    limit: 1,
+  });
   const exists = rows.length > 0;
   if (exists) insertKey.set(key, true);
   return exists;
@@ -183,7 +207,7 @@ for (const agentId of readdirSync(absAgents).sort()) {
           createdAt: typeof row.timestamp === 'string' ? row.timestamp : undefined,
         });
         if (res.status === 'asserted') migrated += 1;
-        else skipped += 1;
+        else { skipped += 1; noteRejected(res, predicate); }
       }
       entry.observations = { rows: rows.length, migrated, skipped };
       report.totals.observationsMigrated += migrated;
@@ -226,6 +250,8 @@ for (const agentId of readdirSync(absAgents).sort()) {
             if (res.status === 'asserted') {
               migrated += 1;
               report.totals.bufferRowsMigrated += 1;
+            } else {
+              noteRejected(res, predicate);
             }
           }
         }
@@ -254,6 +280,8 @@ for (const agentId of readdirSync(absAgents).sort()) {
       if (res.status === 'asserted') {
         migrated += 1;
         if (isManual) manual += 1;
+      } else {
+        noteRejected(res, predicate);
       }
     }
     report.totals.sectionsMigrated += migrated;
@@ -261,8 +289,10 @@ for (const agentId of readdirSync(absAgents).sort()) {
     report.totals.sectionsSkippedBuffer += buffer;
 
     const claims = [
-      ...facts.queryActive({ subjectKind: 'agent', subjectId: agentId, predicatePrefix: 'agent.procedure.', limit: 1000 }),
-      ...facts.queryActive({ subjectKind: 'agent', subjectId: agentId, predicatePrefix: 'agent.conclusion.', limit: 1000 }),
+      // 重建 knowledge.md 是「可见性口径」：含 draft（manual 段走 assertDraft），但**不加**
+      // includeExpired（与 alreadyThere 的存在性口径不同，分别写死、不共用常量）。
+      ...facts.queryActive({ subjectKind: 'agent', subjectId: agentId, predicatePrefix: 'agent.procedure.', states: ['active', 'draft'], limit: 1000 }),
+      ...facts.queryActive({ subjectKind: 'agent', subjectId: agentId, predicatePrefix: 'agent.conclusion.', states: ['active', 'draft'], limit: 1000 }),
     ].map(c => ({ predicate: c.predicate, value: typeof c.value === 'string' ? c.value : JSON.stringify(c.value), createdAt: c.createdAt, id: c.id }));
     const rendered = renderKnowledgeMd(claims, parsed.preamble.replace(/^\s+/, '') || '# Knowledge');
     const kind = classifyDiff(original, rendered);
