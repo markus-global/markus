@@ -561,6 +561,9 @@ async function ensureProjectAndRequirement(inst) {
     title: 'E2E 需求：验证建卡与评审闸',
     description: 'T1 harness 场景：建卡必须挂在已批准需求下',
     priority: 'medium',
+    // D2（T6，2026-12-10）：需求创建时 `completion_criteria` 必填 —— 没有判据就没有
+    // 「完成」可被裁决。harness 必须建模这条生产契约（缺它服务端直接 400）。
+    completionCriteria: 'E2E 断言：任务在 scratch 库可被建出并通过评审闸。',
   });
   const requirementId = req.json?.requirement?.id ?? req.json?.id ?? null;
   const reqStatus = req.json?.requirement?.status ?? req.json?.status ?? null;
