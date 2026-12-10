@@ -15,9 +15,15 @@
  *   3. 启动时断言 `PRAGMA query_only` 回读为 1，否则立即退出（防 sqlite 版本差异）。
  *
  * 幂等性
- *   窗口是**闭合区间** `[asOf - days, asOf)`。用同一个 `--as-of` 连跑两次，输出逐字节相同
- *   （不含任何 now()/时间戳）；默认 asOf = 当前时间，因此两次默认调用可能相差新到达的行。
- *   验证「连跑两次一致」时必须显式传同一个 `--as-of`。
+ *   窗口是**闭合区间** `[asOf - days, asOf)`。用同一个 `--as-of` 连跑两次，**窗口类键**
+ *   （`win*`、`turns.*`、`llm.*`、`activities.*`、`channelMessages.*`、`mailbox.*`、`facts.*`）
+ *   逐字节相同（不含任何 now()/时间戳）。
+ *   ⚠ **例外：`all*` 类键（`allActivities` / `allMailboxItems` / `allDecisionsPick` /
+ *   `allActivitiesWithTokens`）的 population 是全表**，而线上库一直在长 —— 实测同一 `--as-of`
+ *   连跑两次，`allMailboxItems` 从 4,185 变成 4,187（期间新到 2 条投递）。
+ *   ⇒ 验证「连跑两次一致」时要么排除 `all*` 键，要么接受它们的漂移并在报告里写明。
+ *   这不是 bug：`all*` 键的定义就是「此刻全表有多少」，它没有窗口可锚。要可复现的全量读数，
+ *   必须显式记录 `--as-of` 与库快照时刻，不能用它做「无变化」证明。
  *
  * 用法
  *   node scripts/baseline-agent-model.mjs                       # 打印 JSON 到 stdout
@@ -170,16 +176,31 @@ const turns = query(`
  * 取每个 activity 的最新一条 activity_end，COALESCE 回原列（仅对无 end 事件的旧行生效）。
  * 键名保持不变，避免破坏既有 baseline JSON 的 --compare 维度。
  */
-const ACTIVITY_DERIVED_JOIN = `
+/**
+ * 派生 JOIN 的**两个**变体，刻意分开命名：
+ *   - `…_ALL`  不带窗口谓词 ⇒ population = 全表（`allXxx` 类键只能用这个）
+ *   - 无后缀   带窗口谓词   ⇒ population = 窗口（`winXxx` 类键只能用这个）
+ *
+ * 【2026-12-10 复核修复：键名 `all…` 曾配上窗口 population】
+ * 上一版把 `allActivitiesWithTokens` 写成 `${ACTIVITY_DERIVED_JOIN} AND tokens>0`，
+ * 而那个 JOIN 里带着窗口 WHERE ⇒ 同一个键名**同时**换了口径（原列→派生）和 population
+ * （全量→窗口）。全量实测 131,291、窗口 771，`--compare` 会把这次口径修正读成
+ * 「token 化活动从 13 万掉到 771」的假回归。**稳定键名下换 population 比换键名更危险**，
+ * 故拆成两个键 + 两个 JOIN：`allActivitiesWithTokens`（全表）+ `winActivitiesWithTokens`（窗口）。
+ */
+const ACTIVITY_DERIVED_JOIN_ALL = `
   FROM agent_activities a
   LEFT JOIN (
     SELECT activity_id, metadata,
            ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY seq DESC, id DESC) AS rn
     FROM agent_activity_logs
     WHERE type = 'activity_end'
-  ) e ON e.activity_id = a.id AND e.rn = 1
+  ) e ON e.activity_id = a.id AND e.rn = 1`;
+const ACTIVITY_DERIVED_JOIN = `${ACTIVITY_DERIVED_JOIN_ALL}
   WHERE a.started_at >= '${startIso}' AND a.started_at < '${asOfIso}'`;
 const DERIVED_TOKENS = `COALESCE(json_extract(e.metadata,'$.totalTokens'), a.total_tokens)`;
+/** 该 activity 是否有过 `activity_end` 事件（无 ⇒ 用量从未记账，不等于「零成本」）。 */
+const HAS_END_EVENT = `e.activity_id IS NOT NULL`;
 
 const ledger = query(`
   SELECT
@@ -188,13 +209,21 @@ const ledger = query(`
     (SELECT COUNT(*) FROM agent_activities)                           AS allActivities,
     (SELECT COUNT(*) FROM agent_activities
        WHERE started_at >= '${startIso}' AND started_at < '${asOfIso}')                       AS winActivities,
-    (SELECT COALESCE(SUM(CASE WHEN ${DERIVED_TOKENS} = 0 THEN 1 ELSE 0 END),0)
+    -- 「真零」只数**有 end 事件**的行；无 end 事件的行走下面独立的 winActivitiesUnclosed。
+    -- 旧版把两类塞进一个键（246 = 17 无事件 + 229 真零），第三方无法复算「246 是什么」。
+    (SELECT COALESCE(SUM(CASE WHEN ${HAS_END_EVENT} AND ${DERIVED_TOKENS} = 0 THEN 1 ELSE 0 END),0)
        ${ACTIVITY_DERIVED_JOIN})                                                              AS winActivitiesZeroTokens,
+    -- 窗口内**根本没有 activity_end 事件**的 activities：用量从未记账，不等于「零成本」。
+    -- （生态工程师提议名为 winActivitiesNoEndEvent，同一量；按研发负责人裁定统一叫 Unclosed。）
+    (SELECT COALESCE(SUM(CASE WHEN ${HAS_END_EVENT} THEN 0 ELSE 1 END),0)
+       ${ACTIVITY_DERIVED_JOIN})                                                              AS winActivitiesUnclosed,
     (SELECT CAST(COALESCE(SUM(${DERIVED_TOKENS}),0) AS INTEGER)
        ${ACTIVITY_DERIVED_JOIN})                                                              AS winSumTotalTokens,
     (SELECT CAST(COALESCE(SUM(COALESCE(json_extract(e.metadata,'$.totalTools'), a.total_tools)),0) AS INTEGER)
        ${ACTIVITY_DERIVED_JOIN})                                                              AS winSumTotalTools,
-    (SELECT COUNT(*) ${ACTIVITY_DERIVED_JOIN} AND ${DERIVED_TOKENS} > 0)                       AS allActivitiesWithTokens;
+    (SELECT COUNT(*) ${ACTIVITY_DERIVED_JOIN} AND ${DERIVED_TOKENS} > 0)                       AS winActivitiesWithTokens,
+    -- 全表 population（**不带**窗口谓词）：键名带 all，population 就必须是全表。
+    (SELECT COUNT(*) ${ACTIVITY_DERIVED_JOIN_ALL} WHERE ${DERIVED_TOKENS} > 0)                AS allActivitiesWithTokens;
 `)[0];
 
 /** 4. channel_messages 命名空间分布（dm / group / notes / …，前缀到第一个冒号）。 */
@@ -256,9 +285,33 @@ const factPredicateRows = query(`
   ORDER BY n DESC, family ASC;
 `);
 
+/**
+ * 口径版本 —— 键名不变而语义变化时，`--compare` 必须能看出「不是回归，是换了尺子」。
+ *
+ * 【为什么必须有这个键（2026-12-10 复核裁定 3）】
+ * 本卡把若干键从「读原列 `agent_activities.total_tokens`（结构性恒 0）」改成
+ * 「读派生（最新 activity_end 的 metadata）」，**键名没变**。于是拿旧 JSON 跑
+ * `--compare` 会把口径修正读成「账本塌了 / 暴涨 12 亿」。版本号 + 逐键语义表是
+ * 唯一能让下一个人（和 T14 的前后对比）在 3 秒内分清「口径变了」与「数据变了」的东西。
+ *
+ * 变更纪律：任何键的**语义**（不是值）变动 ⇒ `BASELINE_VERSION` +1 并在此表写明前后。
+ */
+const BASELINE_VERSION = 2;
+
+const METRIC_SEMANTICS = {
+  'ledger.winSumTotalTokens': '窗口内派生 token 求和（最新 activity_end 的 $.totalTokens，COALESCE 回原列）。v1 读原列，结构性恒 0 ⇒ v1 的 0 不是「没有用量」。',
+  'ledger.winSumTotalTools': '同上，取 $.totalTools。v1 读原列，恒 0。',
+  'ledger.winActivitiesZeroTokens': 'v2 起只数「有 activity_end 事件且派生 token = 0」的行（真零）。v1 读原列 ⇒ 所有行都算零。无 end 事件的行见 winActivitiesUnclosed。',
+  'ledger.winActivitiesUnclosed': 'v2 新增。窗口内没有 activity_end 事件的 activities 数 = 用量从未记账，不等于零成本。winActivities = winActivitiesWithTokens + winActivitiesZeroTokens + winActivitiesUnclosed。',
+  'ledger.winActivitiesWithTokens': 'v2 新增。窗口内派生 token > 0 的行数。',
+  'ledger.allActivitiesWithTokens': 'v2 修正 population：全表（不带窗口谓词）派生 token > 0 的行数，恢复 v1 键名承诺的「全量」语义（v1 读原列 ⇒ 恒 0）。v1→v2 的 0 → 13 万不是暴涨，是原列墓碑被揭开。窗口口径见 winActivitiesWithTokens。',
+};
+
 // ── 汇总（确定性键序）──────────────────────────────────────────────────────
 const report = {
   schema: 'markus.baseline.v1',
+  baselineVersion: BASELINE_VERSION,
+  metricSemantics: METRIC_SEMANTICS,
   window: { days, startIso, asOfIso },
   // 注意：dbSizeBytes 不进正文——线上库每一秒都在变大，会让「同一闭合窗口连跑两次」不相等。
   // 体积作为易变附注打到 stderr。
@@ -286,6 +339,8 @@ const report = {
     allActivities: Number(ledger.allActivities ?? 0),
     winActivities: Number(ledger.winActivities ?? 0),
     winActivitiesZeroTokens: Number(ledger.winActivitiesZeroTokens ?? 0),
+    winActivitiesUnclosed: Number(ledger.winActivitiesUnclosed ?? 0),
+    winActivitiesWithTokens: Number(ledger.winActivitiesWithTokens ?? 0),
     winSumTotalTokens: Number(ledger.winSumTotalTokens ?? 0),
     winSumTotalTools: Number(ledger.winSumTotalTools ?? 0),
     allActivitiesWithTokens: Number(ledger.allActivitiesWithTokens ?? 0),
@@ -322,11 +377,30 @@ if (comparePath && comparePath !== true) {
   const changes = [];
   for (const k of keys) {
     if (k.startsWith('window.')) continue; // 窗口端点天然随 as-of 漂移
+    if (k.startsWith('metricSemantics.')) continue; // 语义表随版本走，不是数据
     if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) {
       changes.push({ key: k, before: a[k] ?? null, after: b[k] ?? null });
     }
   }
-  compareResult = { baseline: resolve(String(comparePath)), changedCount: changes.length, changes };
+  // 口径版本不一致 ⇒ 差异里混着「换了尺子」和「数据真变了」，必须显式警告，
+  // 否则一次口径修正会被读成回归（v1 原列恒 0 → v2 派生 12 亿那次就是这个形态）。
+  const prevVersion = prev.baselineVersion ?? 1;
+  const versionMismatch = prevVersion !== BASELINE_VERSION;
+  if (versionMismatch) {
+    console.error(
+      `[baseline] 口径版本不一致：baseline v${prevVersion} vs 本脚本 v${BASELINE_VERSION}。`
+      + ` 下列差异中凡在 metricSemantics 里登记的键，都是**口径变化**而非回归：\n`
+      + Object.keys(METRIC_SEMANTICS).map(k => `  - ${k}`).join('\n'),
+    );
+  }
+  compareResult = {
+    baseline: resolve(String(comparePath)),
+    baselineVersion: prevVersion,
+    currentVersion: BASELINE_VERSION,
+    versionMismatch,
+    changedCount: changes.length,
+    changes,
+  };
 }
 
 const payload = compareResult ? { ...report, comparison: compareResult } : report;

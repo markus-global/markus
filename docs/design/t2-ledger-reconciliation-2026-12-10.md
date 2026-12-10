@@ -75,10 +75,13 @@ payload 在 `metadata`）。基础行 `insertActivity` 只写 start 列，**不�
   `AgentProfile` 原样渲染、`reviewActivities.ts:46` 用 `/^(Reviewing task from\b|Task Review$)/`
   判定）⇒ loop 行的展示文案由 `'Human Chat'` 变为 `'Autonomous Loop'`，其余 12 条逐字不变。
   本节先前写的「不构成行为变更」是错的，已按此更正。
-- **T1 基线脚本 `scripts/baseline-agent-model.mjs:169-175` 读的是原列** ⇒ 它对
-  `winActivitiesZeroTokens / winSumTotalTokens / winSumTotalTools` 的三个读数**必然是 0**。
-  这不是脚本 bug 的性质问题，而是它的口径错位；已单独告知生态与集成工程师（T14 的前后对比
-  会用到这个脚本，若不改，T14 的报告会把「账本已修」写成「仍然是 0」）。
+- **T1 基线脚本 `scripts/baseline-agent-model.mjs` 的口径错位，本卡已修**（原 `:169-175` 直读
+  `agent_activities.total_tokens` 原列 ⇒ `winActivitiesZeroTokens / winSumTotalTokens /
+  winSumTotalTools` 三个读数**结构上恒 0**）。修法与 storage 同源：改用派生 JOIN（最新
+  `activity_end` 的 `$.totalTokens`，COALESCE 回原列），并按复核裁定拆键（见 §4.1）。
+  **本卡不修它的后果**：T14 的前后对比会把「账本已修」写成「token 仍然是 0」。
+  归属：该文件仍由数据与治理工程师单写者收口（研发负责人 2026-12-10 裁定），生态工程师
+  的改动撤回、需要时 cherry-pick 本卡的笔。
 
 ---
 
@@ -146,10 +149,25 @@ MARKUS_HOME=$ROOT/.markus HOME=$ROOT node scripts/e2e-agent-model.mjs --keep
    且已检查零 API 形状变化、零行为变化（只改标签字符串）。
    若研发负责人裁定 B：`git revert ca145db3` 即可，其余四个文件不受影响，
    L2 表里「internal 不含 Human Chat」一项随之回到「根因已定位、待他卡修复」。
-2. **T1 基线脚本的口径错位未在本卡修复**（`scripts/baseline-agent-model.mjs:169-175` 读原列）。
-   它属于生态与集成工程师的产物；已单独告知，并明确：不改它，T14 的「前后对比」会把
-   「账本已修」写成「token 仍然是 0」。本报告 §4.1 的读数是独立于该脚本取得的。
+2. **T1 基线脚本的口径错位——已在本卡修复**（原 `scripts/baseline-agent-model.mjs:169-175` 读
+   `agent_activities.total_tokens` 原列 ⇒ 三个读数结构性恒 0）。修法：派生 JOIN + 拆键 +
+   `baselineVersion`/`metricSemantics`（见 §4.1 与 §4.2）。
+   **先前这里写「未在本卡修复」，是报告与分支自相矛盾的残留**（同一分支的 `61dafac1` 已改该文件），
+   已按实测更正。剩余未达成项：`scripts/e2e-agent-model.mjs` 的热文件护栏由生态工程师做（他不碰本文件）。
 3. **L3（Owner 真机一天）未执行**——按三层口径，L3 由 Owner 在 Gate-1 做，不属于 agent 自证范围。
+
+4. **两条已登记债务（不本卡修，卡主登记；判断权在运行时工程师）**
+   - `chat` / `group_chat` / `peer_query` / `task_execution` 四条共用人类 DM 的标签 ⇒ 在
+     `agent_activities` 里**不可分**。要按 scenario 出成本报表时，与本表同批拆开（需要先定
+     「这四条各自的用户可见文案」，属产品口径，不是纯技术改动）。
+   - `heartbeat` 的三态（Daily Report / Memory Flush / 兜底）靠 `userMessage.includes(...)`
+     从**提示词正文**反推（R3：语义从文本反解）。正解是让产出点在消息里带一个结构化字段
+     （如 `extra.heartbeatKind`），label 表读字段而不读正文 —— 那要动 core 的构造处，另立卡。
+
+5. **`'Loop Turn'` 残留核查（口径更正）**：全仓 **0 处 label 值残留**；**3 处非值引用**——
+   本报告 §2.2 的负向裁定说明（「不是 `'Internal Operation'`、也不是 `'Loop Turn'`」，应保留）、
+   `metrics-service.test.ts` 夹具注释、`session-workspace.ts:21` 的英文 docstring
+   （`single permanent Loop turn`，自然语言）。先前说「只剩一处」是错的，已按实测更正。
 
 ---
 
@@ -165,7 +183,11 @@ MARKUS_HOME=$ROOT/.markus HOME=$ROOT node scripts/e2e-agent-model.mjs --keep
 
 ## 7 下一步（给后续卡）
 
-1. **T14 收口前必须先修 T1 基线脚本的三个读数**，否则前后对比失真（已通知生态）。
+1. **T1 基线脚本已在本卡同批修好并重跑**（`commit:61dafac1` 起，口径 v2 见 §4.1）。
+   T14 收口时**不要**拿 v1 的旧 baseline JSON 与 v2 直接 `--compare`：v1 的
+   `winSumTotalTokens=0` 是原列墓碑，不是「没有用量」。脚本现在带 `baselineVersion` 与
+   `metricSemantics`，版本不一致时会打警告并列出被重定义的键。
+   `scripts/e2e-agent-model.mjs` 的热文件护栏**仍由生态工程师做**（本卡未碰该文件，零交集）。
 2. `/api/metrics/cost` 目前**只有后端**。界面侧要展示「回合 / 成本」时应直接消费它的
    `definitions` 字段，不要在前端二次定义（那是下一个「三个数打架」的种子）——建议在 T11 里接。
 3. `MAX_ACTIVITY_LOG_ENTRIES` 截断会让长回合的 `total_tokens` 少记（§4.1 的 ±1% 在 8 回合的
@@ -226,12 +248,31 @@ export const SCENARIO_ACTIVITY_LABEL: Record<AgentScenario, (ctx: ActivityLabelC
    （只对无 end 事件的旧行成立；一旦有 end 事件，真值只能是事件值）。
 2. **`scripts/baseline-agent-model.mjs` 的三条读数本卡同批改掉并重跑**（`:169-175` 原直读原列）：
 
-| 键 | 改前 | 改后（派生读） |
+| 键 | 改前（v1） | 改后（v2） |
 |---|---|---|
 | `winSumTotalTokens` | 0 | **1,205,375,203** |
 | `winSumTotalTools` | 0 | **6,405** |
-| `winActivitiesZeroTokens` | 1017（全部） | **246**（1,017 行中） |
-| `allActivitiesWithTokens` | 129,585（旧口径语义） | **771**（派生口径语义） |
+| `winActivitiesZeroTokens` | 1017（原列恒 0 ⇒ 全部算零） | **229**（只数有 end 事件的真零） |
+| `winActivitiesUnclosed` | —（新增） | **17**（窗口内无 `activity_end` 事件：用量从未记账，≠ 零成本） |
+| `winActivitiesWithTokens` | —（新增） | **771**（派生 token > 0） |
+| `allActivitiesWithTokens` | 129,585（原列 > 0，全表） | **131,302**（派生 > 0，**全表**；同一时刻生态工程师独立测得 131,291，差异来自线上库持续增长） |
+
+**复核修正（研发负责人裁定 1/2 + 生态工程师冲突 2）**：上一版把 `allActivitiesWithTokens` 写成
+`${ACTIVITY_DERIVED_JOIN} AND tokens>0`，而该 JOIN 里带窗口 WHERE ⇒ 同一键名**同时**换了口径
+（原列→派生）与 population（全量→窗口），输出 771。稳定键名下换 population 会让 `--compare`
+把口径修正读成「token 化活动从 13 万掉到 771」的假回归。现拆为 `allActivitiesWithTokens`（全表）
++ `winActivitiesWithTokens`（窗口）两个键、两个 JOIN 常量。
+
+### 4.2 口径版本与自校验
+
+- **恒等式自校验（可被第三方复算）**：`winActivities(1017) = winActivitiesWithTokens(771) +
+  winActivitiesZeroTokens(229) + winActivitiesUnclosed(17)` ⇒ 1017 = 1017。旧版那个 246 就是
+  229 + 17，现在两个分量各自可见，不需要读脚本猜「246 是什么」。
+- **`baselineVersion = 2` + `metricSemantics`（逐键写清重定义前后）**：键名不变而语义从原列改派生，
+  旧 JSON 与 v2 直接 `--compare` 会把口径差读成回归。脚本在版本不一致时打警告并列出被重定义的键。
+- **幂等性边界（实测，写进脚本 docstring）**：同一 `--as-of` 连跑两次，`win*` 等窗口类键逐字节相同；
+  **`all*` 类键的 population 是全表，线上库在长，实测 `allMailboxItems` 4,185 → 4,187（两次调用之间新到 2 条）**。
+  `all*` 键不能用来证明「无变化」，也不能作为幂等性证据。
 
 键名保持不变，避免破坏既有 baseline JSON 的 `--compare` 维度；脚本内加了改因注释。
 

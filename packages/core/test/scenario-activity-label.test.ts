@@ -11,6 +11,15 @@
  *   2. 覆盖 peerName 有/无 × heartbeat 消息三态 —— 变体来自数据，不是来自 scenario。
  *   3. 反向不变量：凡 type='internal' 的场景，label 不得是人类对话串。
  *      这条不变量就是 2026-12-10 事故（internal + 'Human Chat' 1978 行）的拦截器。
+ *
+ * 冻结类期望 vs 不变量类断言 —— 两者的名单来源**必须相反**，别搞反：
+ *   - **冻结类**（"这 13 条各产出什么串"）：名单与期望串都写成**字面量**。名单一旦从
+ *     `AGENT_SCENARIOS` 派生，新增 scenario 就会被静默纳入（新场景没有期望串 ⇒ 要么
+ *     报错、要么被兜底吞掉），冻结就失效了。
+ *   - **不变量类**（"凡 internal 不得是人类对话串"）：名单**必须派生**（`filter(TYPE[s]==='internal')`），
+ *     否则将来新增的 internal 场景不在保护范围内；配 `expect(internal.length).toBeGreaterThan(0)`
+ *     防空转。
+ * 简言之：**冻结必须字面量，不变量必须派生**。
  */
 import { describe, it, expect } from 'vitest';
 import {
