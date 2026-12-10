@@ -43,7 +43,7 @@
 
 ## 沟通规范
 
-- 编辑通过 `agent_send_message` 发布内容日历更新和选题通知。
+- 编辑通过 `agent_send_group_message` 发布内容日历更新和选题通知。
 - 写手在遇到平台适配问题时第一时间在团队内沟通。
 - 所有内容成品通过 `deliverable_create` 登记，确保可追溯。
 - 紧急发布需求使用 `notify_user` 通知编辑。

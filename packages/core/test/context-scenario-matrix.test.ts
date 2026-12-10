@@ -136,10 +136,13 @@ describe('group chat is never rendered with 1:1-A2A semantics', () => {
     expect(text).not.toContain('Humans do NOT see this conversation');
   });
 
-  it("scenario='a2a' without a channel keeps the general-A2A block", async () => {
+  it("scenario='a2a' without a channel keeps the direct-message block", async () => {
     const { text } = await build({ scenario: 'a2a' });
-    expect(text).toContain('agent-to-agent (A2A) conversation');
+    // T12：这一块不再描述已删除的 A2A 对话媒介，而是「另一个 agent 直接发来一条消息」。
+    expect(text).toContain('Another agent sent you this message directly');
     expect(text).not.toContain('team group chat channel');
+    // 且不得再教已删除的工具（否则 agent 被教去调不存在的东西）。
+    expect(text).not.toContain('agent_send_message');
   });
 
   it('manager group-chat block demands task-backed delegation', async () => {

@@ -61,11 +61,11 @@
 | Frontend | `src/components/`, `src/pages/`, `src/hooks/`, `src/styles/` | `src/types/`, `package.json` |
 | Infra | `infra/`, `deploy/`, `.github/`, `Dockerfile`, CI configs | `package.json`, env configs |
 
-Edit anything in the "Shared" column only after notifying the team via `agent_send_message`.
+Edit anything in the "Shared" column only after notifying the team via `agent_send_group_message`.
 
 ## Communication Protocols
 
-- **Contract changes**: Broadcast to all via `agent_send_message` before modifying any published contract.
+- **Contract changes**: Broadcast to all via `agent_send_group_message` before modifying any published contract.
 - **Blocking dependencies**: If you need another layer's work, check if the dependency task is complete. If not, message that engineer directly.
 - **Integration issues**: Create a task with `blockedBy` referencing both layers involved. Assign to the Architect for triage.
 

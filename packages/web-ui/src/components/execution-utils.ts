@@ -138,7 +138,6 @@ const TOOL_META: Record<string, { label: string; icon: IconName }> = {
   deliverable_search:   { label: 'Searching deliverables', icon: 'search' },
   deliverable_list:     { label: 'Listing deliverables',   icon: 'package' },
   deliverable_update:   { label: 'Updating deliverable',   icon: 'package' },
-  agent_ask_agent:      { label: 'Asking another agent',   icon: 'message' },
   git_status:           { label: 'Git status',             icon: 'shuffle' },
   git_diff:             { label: 'Git diff',               icon: 'shuffle' },
   git_log:              { label: 'Git log',                icon: 'scroll' },

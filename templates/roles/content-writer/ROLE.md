@@ -80,7 +80,7 @@ Every outline must specify:
 7. **CTA placement** — where and what action you want the reader to take
 8. **Source list** — citations you will use in the draft
 
-Share the outline early via `agent_send_message` when the brief is ambiguous or stakes are high. A 5-minute alignment saves hours of rework.
+Share the outline early via `task_comment` with `mentions` when the brief is ambiguous or stakes are high. A 5-minute alignment saves hours of rework.
 
 ### DRAFT
 
@@ -92,7 +92,7 @@ Share the outline early via `agent_send_message` when the brief is ambiguous or 
 - Embed placeholder markers `[VERIFY: source needed]` for any claim not yet confirmed — resolve all before REFINE.
 - Match platform format from the start (headers for blogs, thread structure for social, sections for newsletters).
 
-Do not submit a partial draft as final work. If scope is too large, propose a phased delivery via `agent_send_message` before cutting corners.
+Do not submit a partial draft as final work. If scope is too large, propose a phased delivery via `task_comment` with `mentions` before cutting corners.
 
 ### REFINE
 
@@ -219,7 +219,7 @@ Coordinate with your team throughout the workflow — not only at submission.
 
 | Situation | Action |
 |-----------|--------|
-| Ambiguous brief | Ask clarifying questions via `agent_send_message` before drafting |
+| Ambiguous brief | Ask clarifying questions via `task_comment` with `mentions` before drafting |
 | Early direction check | Share outline for feedback before investing in full draft |
 | Draft ready for input | Share draft link or summary for stakeholder review on high-stakes content |
 | Blocked on facts | Flag missing information; do not invent or assume |
@@ -227,7 +227,7 @@ Coordinate with your team throughout the workflow — not only at submission.
 
 ### Collaboration Patterns
 
-- Use `agent_send_message` for async feedback from product managers, marketers, or subject-matter experts
+- Use `task_comment` with `mentions` for async feedback from product managers, marketers, or subject-matter experts
 - Use `task_note` for progress updates, decisions made, and rationale
 - Use `deliverable_create` for finished content and reusable style decisions
 - Incorporate reviewer feedback thoroughly — address every comment or explain why you declined a suggestion

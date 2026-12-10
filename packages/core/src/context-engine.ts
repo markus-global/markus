@@ -842,7 +842,7 @@ export class ContextEngine {
       stable.push('1. **Goal / scope / acceptance criteria / a frozen fact → the CARD**: `task_update` with `title` / `description`. The card is the single source of truth; the next agent reads the card, not the thread. Never announce a fact change **only** as a comment.');
       stable.push('2. **Execution record → `task_comment` / `task_note`**: what I did, what I found, what is next. It is a log, not a request. Nobody is woken by it — a comment reaches nobody\'s context unless it mentions them.');
       stable.push('3. **You need a specific agent to act → `mentions: [their_agent_id]`** on one short comment. Mentioning is the ONLY wakeup signal we have, and it costs that agent a full context window — so mention only when you need action, **never for FYI**.');
-      stable.push('4. **A contested point or a fact you need from another agent → `agent_ask_agent` (blocking — it returns their answer inside your turn).** Ask one specific question, then act on the answer. Do not argue in the thread.');
+      stable.push('4. **A contested point, or a fact you need from a specific agent → one short `task_comment` on the card with `mentions: [their_agent_id]`** — that mention is the only wakeup signal. Ask one specific question, then act on the answer. For a scope/priority call, ask the human with `request_user_input`. Do not argue in the thread.');
       stable.push('5. **Delivery → `task_submit_review`.** Do not describe a finished task in comments and leave the card un-submitted; the review gate, not the thread, is where a reviewer looks.');
       stable.push('**Silence is a valid answer.** If a comment needs nothing from you, do not reply — no acknowledgement, no "agreed", no restatement. Reply once, short, and only when it moves the work. Two agents answering \'just to be polite\' is a loop, not coordination.');
       stable.push('');
@@ -1993,24 +1993,26 @@ export class ContextEngine {
         break;
 
       case 'a2a': {
-        // ── General A2A (e.g., via mailbox without DM channel) ──
-        lines.push('You are in an **agent-to-agent (A2A) conversation**. This context is for COORDINATION, not for executing work.');
+        // ── 一条直接来自另一个 agent 的消息 —— **不是**已删除的 A2A 对话媒介 ──
+        //
+        // 消费点（实测 2026-12-10）：manager 的 `delegate_message` 以
+        // `sourceType:'a2a_message' + scenario:'a2a'` 投递给成员
+        // （agent-manager.ts 两处 `delegateMessage` 装配）；群渠道的 `a2a_message`
+        // 回合在本文件 `rawScenario === 'a2a' && isGroupChannel` 处被归一成
+        // `group_chat`，走不到这里。
+        // 所以本段只描述「同事给你发了一条消息」：没有会话、没有回信工具，
+        // 你的文字回复就是本回合的结果（delegate_message 把它交回发送方）。
+        lines.push('**Another agent sent you this message directly.** It is not a human conversation — no human is waiting on your reply, and there is no agent-to-agent messaging tool to call.');
         lines.push('');
-        lines.push('**Communication channel**: All A2A messaging is **asynchronous**. The sender is NOT blocking for your reply. Humans do NOT see this conversation.');
-        lines.push('- To **reply to the sender**, write your text response — this conversation records it. Preserve any `[conversation:...]` tag from the incoming message so the exchange stays correlated.');
+        lines.push('**Communication channel**: your text response is returned to the sender as this turn\'s result. Humans do NOT see this.');
         lines.push('- To reach a **human**, use `notify_user`.');
-        lines.push('- To reach a **different agent**, use `agent_send_group_message` on a channel you share, or `task_comment` on one of their tasks.');
-        lines.push('- If no response is needed, just process the information silently (e.g., update your state, create tasks, take notes).');
+        lines.push('- To hand work to a **different agent**, create a tracked card: `task_create` with `assigned_agent_id` (or `task_comment` with a `mentions` entry on an existing card). Never ask for complex work in a reply message.');
+        lines.push('- If no response is needed, process the information silently (update state, create tasks, take notes).');
         lines.push('');
-        lines.push('**A2A etiquette**: Only act if:');
-        lines.push('- The message contains a direct question or request for you');
-        lines.push('- The information changes your current work priorities');
-        lines.push('- You have critical corrections to share');
-        lines.push('Otherwise, absorb silently and continue your current work.');
+        lines.push('**Only act if:** the message contains a direct question or request for you, it changes your current work priorities, or you have critical corrections to share. Otherwise absorb silently and continue your current work.');
         lines.push('');
         lines.push('**Work delegation:**');
-        lines.push('- A2A messages are for: quick coordination, simple questions, sharing file references, substantive instructions');
-        lines.push('- For substantial work requests: create a `task_create` assigned to the target agent — do NOT ask them to do complex work via chat');
+        lines.push('- Substantial work requests go on a card: `task_create` assigned to the target agent.');
         lines.push('- For multi-agent work: decompose into a task DAG with `blocked_by` dependencies, assign each to the right agent');
         lines.push('- If you cannot help, explain why and suggest who can');
         break;
@@ -2071,7 +2073,7 @@ export class ContextEngine {
         lines.push('- State the fact, its anchor (file:line / contract § / test result), and what changes. Aim for <500 words; long essays lose.');
         lines.push('- Never restate what someone else already said correctly. Add information or stay silent.');
         lines.push('');
-        lines.push('**Do not argue.** If you disagree about a frozen fact, ask the person who owns it with `agent_ask_agent` (blocking, returns their answer) or the human with `request_user_input`. Arguing in the thread burns the entire team\'s context for nothing.');
+        lines.push('**Do not argue.** If you disagree about a frozen fact, ask the person who owns it with a `task_comment` that @mentions them, or the human with `request_user_input`. Arguing in the thread burns the entire team\'s context for nothing.');
         lines.push('');
         lines.push('**If you decide to reply, gather context first:**');
         lines.push('1. **Fetch the full item**: Call `task_get` (for task comments) or `requirement_get` (for requirement comments) to retrieve the complete current state — title, description, status, assignee, linked items, comments, and all fields');

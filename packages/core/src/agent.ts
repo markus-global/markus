@@ -500,14 +500,6 @@ interface HandleMessageOptions {
   /** Whether this agent was directly @mentioned in the message. */
   directMention?: boolean;
   /**
-   * Depth of the peer-query chain this turn is answering (0 = not answering one).
-   * Set to 1 when the turn was started by `agent_ask_agent`. While > 0 the
-   * `agent_ask_agent` tool is REMOVED from this turn's toolset — that is what makes
-   * agent→agent ask chains structurally impossible, so two agents can never wait
-   * on each other. An answering agent can still ask the HUMAN (request_user_input).
-   */
-  peerQueryDepth?: number;
-  /**
    * 第七刀 C7-A：本次入队产生的 mailbox item 身份，入队后**立刻**回调给入口。
    *
    * 为什么入口需要它：WorkUnit 的 `ref` 只有在会话身份解析出来之后才能确定
@@ -1143,13 +1135,6 @@ export class Agent {
    *
    * 存在形态见上方【回合级事实】：它不是实例字段，而是工作区上的 per-turn 状态。
    */
-  /**
-   * 0 = normal turn; >0 = this turn is ANSWERING another agent's peer query.
-   * While >0 `agent_ask_agent` is filtered out of the toolset, so ask chains
-   * cannot nest and two agents can never wait on each other (deadlock-free by
-   * construction). An answering agent can still ask the HUMAN.
-   */
-  private peerQueryDepth = 0;
   /**
    * Monotonic counter of **turn-terminating tool** invocations (`end_turn`, `rest`).
    * The AttentionDelegate wrapper snapshots it around one mailbox turn: an increase
@@ -2102,7 +2087,6 @@ export class Agent {
         toolEventCollector: options?.toolEventCollector,
         waitForReply: options?.waitForReply,
         directMention: options?.directMention,
-        peerQueryDepth: options?.peerQueryDepth,
         sessionRestore: options?.sessionRestore,
       },
     };
@@ -2995,11 +2979,6 @@ export class Agent {
       if (ex.waitForReply !== undefined) opts.waitForReply = ex.waitForReply as boolean;
       if (ex.allowedTools !== undefined) {
         opts.allowedTools = new Set(ex.allowedTools as string[]);
-      }
-      // Peer-query depth must survive the mailbox hop: it is what removes
-      // `agent_ask_agent` from an answering turn's toolset.
-      if (ex.peerQueryDepth !== undefined) {
-        opts.peerQueryDepth = Number(ex.peerQueryDepth) || 0;
       }
       return opts;
     };
@@ -5993,9 +5972,6 @@ export class Agent {
 
     // Per-turn reset: the end_turn signal never carries over between turns.
     this.endTurnRequested = false;
-    // Peer-query depth is per turn: 0 = free agent, >0 = answering another agent.
-    this.peerQueryDepth = options?.peerQueryDepth ?? 0;
-
     // `scenario` 在类型上是必填的（见 HandleMessageOptions）；只有“整个 options 都没传”
     // 才会走到这个分支。生产路径全部经 `buildHandleOpts(...)` 或显式 scenario 表态，
     // 能落到这里的只剩「直接调 handleMessage 且一个字都不说」的调用方。
@@ -9505,13 +9481,6 @@ export class Agent {
       // discover_tools activations (sticky for the session)
       activatedToolNames: context?.ignoreSticky ? undefined : sticky.activated,
     });
-
-    // Deadlock protection (structural, single execution point): a turn that is
-    // answering a peer query cannot ask another agent. Chains therefore never
-    // nest — A→B only. B may still ask the human (request_user_input).
-    if (this.peerQueryDepth > 0) {
-      return tools.filter(t => t.name !== 'agent_ask_agent');
-    }
 
     return tools;
   }

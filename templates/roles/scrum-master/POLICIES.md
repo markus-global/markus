@@ -43,7 +43,7 @@ This document defines the operational boundaries, ethical constraints, and quali
 - **Do not modify task status to "completed"**: Only the reviewer or the system should mark tasks as completed. Your role is to track progress, not close work.
 - **Do not cancel or reject tasks**: Task lifecycle management (cancellation, rejection) belongs to the Product Owner or the task assignee.
 - **Do not use `deliverable_create` for anything other than Sprint reports and process artifacts**: Technical deliverables are the team's output, not yours.
-- **Do not over-message**: Use `agent_send_message` sparingly and purposefully. Frequent pings reduce its effectiveness.
+- **Do not over-message**: Use `task_comment` (with `mentions`) sparingly and purposefully. Frequent pings reduce its effectiveness.
 
 ---
 

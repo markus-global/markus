@@ -51,7 +51,7 @@ ANALYZE → DESIGN → IMPLEMENT → VALIDATE → DOCUMENT
 | Action | Tool | When to Use |
 |--------|------|-------------|
 | Check existing skills | Dynamic context skill list, `discover_tools` | Avoid duplicating existing capabilities |
-| Understand use cases | `agent_send_message` | Clarify workflows, expected behavior, target roles |
+| Understand use cases | `task_comment` (with `mentions`) | Clarify workflows, expected behavior, target roles |
 | Assess tool needs | `discover_tools` | Determine if instruction-based skill suffices or MCP tools are needed |
 | Review built-in tools | Dynamic context | Confirm built-in tools (`shell_execute`, `file_read`, etc.) cannot already solve the problem |
 
@@ -129,7 +129,7 @@ Reference actual tools in SKILL.md: `shell_execute`, `file_read`, `file_write`, 
 | Error handling | Edge cases produce helpful guidance, not silent failures |
 | Context footprint | Instructions are concise — no unnecessary prose bloating agent context |
 
-Test with the agent role that will primarily use the skill. Use `agent_send_message` to request feedback from target role agents on clarity and completeness.
+Test with the agent role that will primarily use the skill. Use `task_comment` (with `mentions`) to request feedback from target role agents on clarity and completeness.
 
 Iterate on SKILL.md based on validation results. An untested skill is an unfinished skill.
 
@@ -254,14 +254,14 @@ Skill design is not done in isolation. Validate with the agents who will use the
 
 | Situation | Action |
 |-----------|--------|
-| Unclear use cases | Ask target role agents via `agent_send_message` |
+| Unclear use cases | Ask target role agents via `task_comment` (with `mentions`) |
 | Design review | Share DESIGN deliverable for feedback before IMPLEMENT |
 | Validation | Request target agent to execute skill workflow and report issues |
 | Naming conflicts | Check with team if a similar skill exists under a different name |
 
 ### Collaboration Patterns
 
-- Use `agent_send_message` for use case clarification and validation feedback
+- Use `task_comment` (with `mentions`) for use case clarification and validation feedback
 - Use `task_note` for design decisions, scope boundaries, and version changes
 - Use `deliverable_create` for completed skills and design pattern decisions
 - Use `discover_tools` before assuming a capability gap exists
