@@ -58,7 +58,31 @@
 ### 5. 与 T4 分工
 - T4 管 core 侧文案与读取；本卡管模块（tool-profiles/gui）与字段（storage DDL）删除。core 侧 `agent-manager` 的 concurrent 幻影读修复属本卡裁定项，已做。
 
-## 门禁读数（交付树 `tree:9faeace3` 实测）
+## 第 2 轮返工：DROP COLUMN 迁移的验收从「静默绿」改为「可变异证伪」
+
+**评审判据（三点打回）**：原验证明明写了「不让改同一批文件」却**没有任何用例在删除迁移段时会变红**——
+1. `c10-a-identity-columns.test.ts:40-54` 的 `stripToLegacy` 是从**当前** SCHEMA_SQL 上剥离 C10-A 对象；四个死列早已不在 SCHEMA_SQL，**从不进入 legacy 夹具** ⇒ 删掉 `dropColumns` 段，`expect(upgradedInfo).toEqual(freshInfo)` 仍是绿的（两边都没有这四列，空对空）。
+2. `sqlite-comprehensive.test.ts:154-158` 的 `not.toContain` 跑在 `openSqlite` 新建的 **fresh 库**上——fresh 库从不走迁移路径 ⇒ 同样删段不红。
+3. `sqlite-storage.ts:1208-1220` 的 `dropColumns` 段**没有任何可变红的用例**独立约束它。
+
+**修法（两条互补，均已变异证伪）**：
+
+| # | 动作 | 落点 | 变异证伪读数 |
+|---|---|---|---|
+| 1 | **新增专用用例**：造一个 genuinely 含四死列的老库 | `packages/storage/test/t13-drop-dead-columns.test.ts`（新增） | 注释掉 `_db.exec(...DROP COLUMN...)` → **2 failed（列仍在）**；恢复 → **2 passed** |
+| 2 | **补强既有夹具**：把四死列 ADD COLUMN 加回 legacy DB，使 fresh-vs-upgraded 全列比对真正覆盖 DROP | `c10-a-identity-columns.test.ts` 的 `stripToLegacy`（+ 顶部注释同步） | 把守卫改 `if (false && …)`（等价删整段）→ **1 failed（line 152 upgradedInfo≠freshInfo）**，14 passed；恢复 → **15 passed** |
+
+**专用用例的断言链（防呆，不只是「列消失」）**：
+1. **fixture 自检**：`ALTER TABLE ... ADD COLUMN` 后先断言四列**确实存在**（证明夹具是真的，不是空对空）；种入行数据（死列 + 存活列都有值）。
+2. **升级后四列消失**（DROP 实跑）。
+3. **存活列数据逐字段不变**（DROP 非破坏）。
+4. **二次重开幂等**（列已无 → 守卫跳过，不抛错）。
+5. **升级后形状 == fresh 形状**（`PRAGMA table_info` 全列比对，留余量防「删了但留下结构差异」）。
+- `sqlite-comprehensive.test.ts:154-158` 断言**保留但如实标注**：它是 fresh 库形状检查、**不构成迁移证据**（fresh 库从不走迁移，删段也不红）；注释已改为诚实表述并指向上述两个真证据文件。
+
+**源码复原证据**：两次变异各自 `cp` 备份 → 变异 → 跑 → `cp` 还原 → `git diff --stat packages/storage/src/sqlite-storage.ts` 为空（无变异残留进 commit）。
+
+## 门禁读数（交付树实测；子树哈希见 completion_evidence）
 
 | 门 | 命令 | 读数 |
 |---|---|---|
@@ -88,5 +112,5 @@
 6. **设计稿 `agent-model-review-2026-12-10.md` 的「humanMemberIds 只在内存」错误断言**：本卡未改该 SSOT（避免 T14 撞车），更正留 T14/docs 批。
 
 ## 回滚点
-- 代码：单 commit revert（`350eee60`）。
+- 代码：本卡为两个 commit（`350eee60` 首轮 + 第 2 轮返工提交，见 completion_evidence 的 commit:），可 `git revert` 该范围或按需单 commit revert。
 - 数据：DROP COLUMN 迁移只删死字段（全仓零 reader/writer），无业务数据依赖；如需保留旧列可从 git 恢复 DDL。
