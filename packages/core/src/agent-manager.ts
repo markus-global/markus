@@ -54,6 +54,7 @@ import { createMailboxTools, type MailboxToolContext } from './tools/mailbox-too
 import { createFactTools } from './tools/fact-tools.js';
 import { CLAIMS_DIR_MAX_ROWS, toClaimsRow, toFactView, type FactsPromptContext } from './facts/facts-block.js';
 import { queryClaimsDirectory } from './facts/claims-directory.js';
+import { ClaimsMemoryReadSource } from './memory/read-source.js';
 import type { FactService } from './facts/fact-service.js';
 // C8-D: action-tool reachability — the whitelist is asserted against the live
 // face at assembly (below), so an "always reachable" tool can never be missing
@@ -3802,6 +3803,15 @@ export class AgentManager {
       });
       return { rows: rows.map(toClaimsRow), truncated, now: Date.now() };
     });
+
+    // ─── 记忆读源（T10b）：同一个装配点挂 claims —— 记忆与目录是同一个事实源 ──
+    // `viewer` 用 thunk：teamId 可能在运行期变化，读者范围按**当次读取**求值。
+    // 未注入 facts 的部署保持遗留池（`setReadSource(undefined)` 的回退）。
+    agent.getMemory().setReadSource(new ClaimsMemoryReadSource({
+      facts,
+      agentId: agent.id,
+      viewer,
+    }));
   }
 
   /**

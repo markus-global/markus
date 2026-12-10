@@ -26,6 +26,17 @@ function createMockMemory(entries?: MemoryEntry[]): IMemoryStore {
     search: vi.fn((query: string) => keywordSearchEntries(data, query)),
     getEntriesByTag: vi.fn(),
     getObservations: vi.fn(() => [...data]),
+    // T10b 单读口：工具只调 readMemory / observationPool / getReadSourceKind。
+    getReadSourceKind: vi.fn(() => 'legacy-observations'),
+    observationPool: vi.fn(() => [...data]),
+    readMemory: vi.fn((q?: { text?: string; provenance?: string[]; limit?: number }) => {
+      const limit = q?.limit ?? 10;
+      const text = (q?.text ?? '').trim();
+      const rows = text === '' ? [...data].slice(-limit) : keywordSearchEntries(data, text);
+      return rows.map((e) => ({
+        id: e.id, provenance: 'observation', content: e.content, timestamp: e.timestamp,
+      }));
+    }),
     removeEntries: vi.fn(),
     removeEntriesByTag: vi.fn(),
     replaceEntries: vi.fn(),
@@ -84,29 +95,22 @@ describe('memory_search tool', () => {
     expect(result.count).toBe(1);
     expect(result.results[0].content).toBe('TypeScript is awesome');
     expect(result.searchMethod).toBe('semantic');
-    // Keyword search still runs so curated sections can merge in
-    expect(ctx.memory.search).toHaveBeenCalledWith('TypeScript');
+    // 关键词分支仍跑（同一个读口），所以策展段能合进来
+    expect(ctx.memory.readMemory).toHaveBeenCalledWith(expect.objectContaining({ text: 'TypeScript' }));
   });
 
   it('merges curated keyword hits when semantic returns observation hits', async () => {
     const memory = createMockMemory([
       { id: 'obs1', timestamp: '2024-01-01', type: 'note', content: 'standup notes' },
     ]);
-    (memory.search as ReturnType<typeof vi.fn>).mockImplementation((query: string) => {
-      const kw = keywordSearchEntries(
-        [
-          { id: 'obs1', timestamp: '2024-01-01', type: 'note', content: 'standup notes' },
-          {
-            id: 'curated_crypto',
-            timestamp: '',
-            type: 'fact',
-            content: '## Crypto\nBIP-39 entropy_check lessons',
-            metadata: { source: 'curated', section: 'Crypto' },
-          },
-        ],
-        query,
-      );
-      return kw;
+    // 策展段现在也从**同一个读口**回来（provenance='curated'），不再有第二条
+    // `search()` 通道能单独塞进 curated 命中。
+    (memory.readMemory as ReturnType<typeof vi.fn>).mockImplementation((q?: { text?: string; limit?: number }) => {
+      const rows = [
+        { id: 'obs1', provenance: 'observation' as const, content: 'standup notes', timestamp: '2024-01-01' },
+        { id: 'curated_crypto', provenance: 'curated' as const, content: '## Crypto\nBIP-39 entropy_check lessons', timestamp: '' },
+      ];
+      return rows.filter((r) => scoreKeywordHaystack(r.content, tokenizeSearchQuery(q?.text ?? ''), (q?.text ?? '').toLowerCase()) > 0);
     });
     const ctx: AgentMemoryContext = {
       agentId: 'test-agent',
@@ -139,7 +143,7 @@ describe('memory_search tool', () => {
     expect(result.count).toBe(1);
     expect(result.results[0].content).toBe('TypeScript is great');
     expect(result.searchMethod).toBe('keyword');
-    expect(ctx.memory.search).toHaveBeenCalledWith('TypeScript');
+    expect(ctx.memory.readMemory).toHaveBeenCalledWith(expect.objectContaining({ text: 'TypeScript' }));
   });
 
   it('falls back to keyword when semantic search throws', async () => {

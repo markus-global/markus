@@ -23,6 +23,13 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, appendFileSync, statSync, unlinkSync, renameSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
+  toReadEntry,
+  type MemoryProvenance,
+  type MemoryReadEntry,
+  type MemoryReadQuery,
+  type MemoryReadSource,
+} from './read-source.js';
+import {
   createLogger,
   getTextContent,
   tokenizeSearchQuery,
@@ -1047,7 +1054,8 @@ export class MemoryStore implements IMemoryStore {
     return { ok: true };
   }
 
-  getEntries(type?: MemoryEntry['type'], limit?: number): MemoryEntry[] {
+  /** 遗留池原样取数（私有）：只供 `readMemory` 的遗留分支用。 */
+  private rawEntries(type?: MemoryEntry['type'], limit?: number): MemoryEntry[] {
     // Fragments are a separate pool (H16) — a `conversation_fragment` query must read
     // the fragment pool, not the observation entries.
     const source = type === 'conversation_fragment' ? this.fragments : this.entries;
@@ -1061,14 +1069,14 @@ export class MemoryStore implements IMemoryStore {
     return [...this.fragments];
   }
 
-  getEntriesByTag(tag: string, limit?: number): MemoryEntry[] {
+  private taggedEntries(tag: string, limit?: number): MemoryEntry[] {
     const tagged = this.entries.filter(e =>
       Array.isArray(e.metadata?.tags) && (e.metadata!.tags as string[]).includes(tag)
     );
     return limit ? tagged.slice(-limit) : tagged;
   }
 
-  search(query: string): MemoryEntry[] {
+  private searchPool(query: string): MemoryEntry[] {
     const tokens = tokenizeSearchQuery(query);
     if (tokens.length === 0) return [];
 
@@ -1498,9 +1506,90 @@ export class MemoryStore implements IMemoryStore {
     return obsIdx >= 0 ? content.slice(0, obsIdx).trimEnd() : content;
   }
 
-  /** Get the raw ## _observations section content for dream cycle / search. */
-  getObservations(): MemoryEntry[] {
+  /**
+   * 观察池原文 —— **写路径专用**（见 `IMemoryStore.observationPool` 的契约说明）：
+   * dream 循环 / `memory_organize` / `memory_delete` 的移动源与 `memory_stats` 的度量。
+   * 它不是检索口：提示词组装与 `memory_search` 一律走 `readMemory`（T10b）。
+   */
+  observationPool(): MemoryEntry[] {
     return [...this.entries];
+  }
+
+  /**
+   * 唯一读源（生产形态 = `ClaimsMemoryReadSource`）。未挂接时 `readMemory` 走遗留池分支。
+   */
+  private readSource?: MemoryReadSource;
+
+  setReadSource(source: MemoryReadSource | undefined): void {
+    this.readSource = source;
+  }
+
+  getReadSourceKind(): 'claims' | 'legacy-observations' {
+    return this.readSource?.kind ?? 'legacy-observations';
+  }
+
+  // ─── 兼容访问器（**仅实现类**，不在 `IMemoryStore` 生产面上） ─────────────
+  // 生产消费者（agent / 工具 / 控制面）只能拿到 `IMemoryStore` ⇒ 对它们而言记忆
+  // 只有一个读口（`readMemory`）。这四个方法留给测试与写路径诊断，它们没有自己的
+  // 实现：全部委派到上面那条唯一路径，所以不会出现「第四种读法」。
+  getEntries(type?: MemoryEntry['type'], limit?: number): MemoryEntry[] {
+    return this.rawEntries(type, limit);
+  }
+  getEntriesByTag(tag: string, limit?: number): MemoryEntry[] {
+    return this.taggedEntries(tag, limit);
+  }
+  search(query: string): MemoryEntry[] {
+    return this.searchPool(query);
+  }
+  getObservations(): MemoryEntry[] {
+    return this.observationPool();
+  }
+
+  /**
+   * 记忆检索**唯一**入口（T10b）。分支只有两个：挂了读源就完全交给它（一个源，一个答案），
+   * 没挂就读遗留池（旧部署与 mock）。两条分支都返回带 `provenance` 的条目。
+   */
+  readMemory(query: MemoryReadQuery = {}): MemoryReadEntry[] {
+    if (this.readSource) return this.readSource.read(query);
+    return this.readLegacyMemory(query);
+  }
+
+  /**
+   * 遗留池分支 —— 行为与旧 `getEntries` / `search` 逐条等价，只多一个 `provenance` 字段：
+   * `this.entries` 与观察归档 = `observation`；knowledge.md 策展段与知识归档 = `curated`。
+   * 它不是第三个口：这是 `readMemory` 在「没有 claims」时的实现。
+   */
+  private readLegacyMemory(query: MemoryReadQuery): MemoryReadEntry[] {
+    const limit = typeof query.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0
+      ? Math.floor(query.limit)
+      : 10;
+    const allowed = (p: MemoryProvenance): boolean =>
+      !query.provenance || query.provenance.length === 0 || query.provenance.includes(p);
+    const text = (query.text ?? '').trim();
+
+    if (text === '') {
+      const raw = query.tag ? this.taggedEntries(query.tag) : this.rawEntries(undefined, limit);
+      return raw
+        .map((e) => toReadEntry(e, 'observation'))
+        .filter((e) => allowed(e.provenance))
+        .slice(0, limit);
+    }
+
+    // 关键词分支复用的仍是同一个打分实现（searchPool）：观察/策展段/归档都在里面，
+    // 但**来源被标在结果上**，调用方不用再按 id 前缀猜。
+    const matched = this.searchPool(text);
+    const tagged = query.tag ? matched.filter((e) =>
+      Array.isArray(e.metadata?.tags) && (e.metadata!.tags as string[]).includes(query.tag!)) : matched;
+    return tagged
+      .map((e) => {
+        const source = String(e.metadata?.source ?? '');
+        const provenance: MemoryProvenance = source === 'curated' || source === 'archive'
+          ? 'curated'
+          : 'observation';
+        return toReadEntry(e, provenance);
+      })
+      .filter((e) => allowed(e.provenance))
+      .slice(0, limit);
   }
 
   getLongTermMemoryExcluding(sections: string[]): string {

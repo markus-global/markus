@@ -7315,7 +7315,9 @@ export class APIServer {
       try {
         const agent = this.orgService.getAgentManager().getAgent(agentId);
         const mem = agent.getMemory();
-        const entries = mem.getEntries(undefined, 50);
+        // T10b：记忆只有一个读口。管理员视图要看**含 draft 的全量最近条目**（观察池里
+        // 迁为 draft 的观察仍属「本 agent 看到的记忆」），所以显式索取 draft。
+        const entries = mem.readMemory({ limit: 50, states: ['active', 'draft'] });
         const sessions = mem.listSessions(agentId);
         const dailyLog = mem.getDailyLog();
         const recentDailyLogs = mem.getRecentDailyLogs(7);
@@ -7378,7 +7380,9 @@ export class APIServer {
         })();
         this.json(res, 200, {
           entries: entries.map(e => ({
-            type: e.type,
+            // T10b：记忆条目现在带来源（curated | observation | claims），
+            // 旧的 type 字段已随三个同池读口一起删除。
+            provenance: e.provenance,
             content: e.content,
             timestamp: e.timestamp,
             importance: (e as unknown as Record<string, unknown>).importance,
@@ -7838,7 +7842,8 @@ EXPLANATION_END`;
         let lastSummaryAt: string | undefined;
         try {
           const mem = agent.getMemory();
-          const results = mem.search('heartbeat:summary');
+          // T10b：单读口（语义与 T15b 卡面一致 —— 取最新一条）。
+          const results = mem.readMemory({ text: 'heartbeat:summary', limit: 5 });
           if (results.length > 0) {
             const latest = results[results.length - 1];
             lastSummary = latest?.content;
