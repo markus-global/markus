@@ -209,7 +209,9 @@ export function createMockAgent(id: string, overrides: Record<string, unknown> =
       averageResponseTimeMs: 500, errorRate: 0, totalInteractions: 10,
     })),
     getMemory: vi.fn(() => ({
-      getEntries: () => [], listSessions: () => [], getDailyLog: () => null,
+      // T10b：记忆唯读口 = `readMemory()`（旧 `getEntries` / `getObservations` / `search`
+      // 已删除）。假对象必须跟着契约走，否则 `/api/agents/:id/memory` 会抛错被吞成 404。
+      readMemory: () => [], listSessions: () => [], getDailyLog: () => null,
       getRecentDailyLogs: () => [], getLongTermMemory: () => null, getSession: () => null,
       updateDailyLog: vi.fn(), updateLongTermMemory: vi.fn(), writeDailyLog: vi.fn(), addLongTermMemory: vi.fn(),
     })),
