@@ -1,7 +1,7 @@
 # T6 · 信任层级下放审批（D5）+ 需求受理人（D2）交付报告
 
-**锚点（内容寻址）**：`commit:bed503a3` · `tree:7cada398` · `packages@03e47dec`
-（本地分支 `task/tsk_9e3b82293fe7496e6990a21c`，基于 `refactor/agent-model-v1` f6b920f0；未 push、未建 PR、未合 main —— 不可逆/对外动作需 Owner 批。分支名易变，复核只认上面的 tree 与 packages 子树哈希。）
+**锚点（内容寻址）**：`commit:308ca8f7` · `tree:d3a2e83f` · `packages@54e9badd` · `docs@e7ef236b`
+（supersedes `commit:bed503a3` / `tree:7cada398` / `packages@03e47dec` —— 复核后又追加了一个提交：补「提议完成」的 REST 入口 + core 工具 3 条断言 + 需求状态机文档口径。本地分支 `task/tsk_9e3b82293fe7496e6990a21c`，基于 `refactor/agent-model-v1` f6b920f0；未 push、未建 PR、未合 main —— 不可逆/对外动作需 Owner 批。分支名易变，复核只认上面的 tree 与子树哈希。）
 
 ---
 
@@ -42,7 +42,10 @@
 - 建卡：agent 建卡的实际档位由「治理政策 × 该 agent 信任层级」决定。probation ⇒ 恒 `human`（必须人批）；standard ⇒ 政策档位不变；trusted/senior ⇒ `human→manager`、`manager→auto`。`manager` 档**不新增任何入口**（与 D5 一致）：卡直接进 `in_progress`，验收责任已写在 `reviewerId` 上。
 - 验收：`review` 通过 → `recordDeliveryAccepted`；打回 → `recordRevisionRequested`；`pending` 被拒 → `recordDeliveryRejected`。层级真变了才落库。
 - 需求：创建要件增加 `completion_criteria`；`acceptor` 缺省取「显式 `agentRole='manager'` 的成员按 id 排序第一个」（同一问题同一答案）。creator 调 `completed` 会被拒并给出可行动指引（改用 `proposed_completion`）；只有 acceptor 或人类可关单。
-- REST（`POST /api/requirements`）：新增可选 `acceptor`、**新增必填** `completion_criteria`（缺省 400，错误信息指向该字段）。**这条是跨模块契约变更，已通知界面与客户端工程师。**
+- REST（`POST /api/requirements`）：新增可选 `acceptor`、**新增必填 `completionCriteria`（camelCase）**（缺省 400，错误信息指向该字段）。
+  ⚠️ 纠正：`completion_criteria`（snake_case）是 **core 工具 `requirement_propose` 的参数名**，不是 REST 字段名 —— `api-server` 读的是 `body['completionCriteria']`（界面与客户端工程师复核时指出）。
+- REST（`POST /api/requirements/:id/status`）：新增动作值 `status:"proposed_completion"`（可选 `reason`），映射到 `proposeCompletion()`。它**不是**需求状态值（`RequirementStatus` 里没有它），是动作名；后端会顺带做「给 acceptor 投一条 `action_required` 信箱」这个副作用 —— 若 UI 直接 `status:"review"`，会跳过那条通知，需求静默进 review、受理人毫不知情。
+- 以上两条是跨模块契约变更，已通知界面与客户端工程师并开了前端跟进卡 `tsk_eddf9f46c5635d3fec55496e`。
 
 ### 2.3 改了哪些文件
 
@@ -116,7 +119,7 @@ PASS  D5 acceptor 关单 ⇒ completed（且已落库）        — svc=complete
 
 1. **未 push / 未建 PR / 未合 main**：不可逆与对外动作需 Owner 批。锚点为本地 `commit:bed503a3`。
 2. **`packages/core` 是跨模块改动**（不是我的属地）：`requirement_propose` 增字段 + `requirement_update_status` 增 `proposed_completion` + `agent-manager.ts` 两处 ctx 透传。不做的后果是线上 agent 的所有需求提案会因缺字段失败，所以本轮必须同改；已告知运行时工程师，T14 收口按 tree 去重。
-3. **REST 契约变更**：`POST /api/requirements` 现在要求 `completion_criteria`。web-ui 表单尚无该输入 ⇒ 从 UI 建需求会拿到 400（错误信息指向字段）。需界面与客户端工程师补输入（另开卡），本轮不改 web-ui（不在我属地）。
+3. **REST 契约变更**：`POST /api/requirements` 现在要求 `completionCriteria`（camelCase；缺省 400，错误信息指向该字段）并新增可选 `acceptor`；`POST /api/requirements/:id/status` 新增动作值 `proposed_completion`。web-ui 表单尚无该输入 ⇒ 从 UI 建需求会拿到 400，且需求详情缺「提议完成」动作（用 `status:"review"` 代替会丢受理人通知）。需界面与客户端工程师补（已开卡 `tsk_eddf9f46c5635d3fec55496e`），本轮不改 web-ui（不在我属地）。
 4. **`acceptor` 只支持创建时指定**，`SqliteRequirementRepo.update()` 未开放改 acceptor（有意：改裁决人应当是一次显式动作，别混进字段编辑）。若需要「换受理人」，应单独立项并在服务层加不变量校验。
 5. **`tokens/score` 不落库**：`agents.trust_level` 只存层级；分数是进程内观察。这是刻意的（避免给同一事实加第二份持久化口径），代价是「跨重启的分数曲线」不可查 —— 若要看趋势应走活动日志，不是加列。
 6. **`resolveDefaultAcceptor` 的 org 口径**：`listAgents()` 不含 orgId，当前单组织部署下取「第一个 manager」。多组织部署前必须补 org 过滤，否则会跨组织兜底。

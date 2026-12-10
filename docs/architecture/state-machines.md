@@ -959,5 +959,9 @@ inside ALS.
 
 - **executor（`createdBy`）只能提议完成**，不能自己把需求置 `completed`；
 - **裁决者 = `acceptor`**（人 / agent，必须 ≠ `createdBy`；缺省解析组织 manager）。人类（UI 审批者）可直接 `completed`；
+- **system / 工作流路径不受此闸**：`assertCanCompleteRequirement` 的首行是
+  `if (actorType === 'human' || !actorId) return;` —— 带 `actorType='human'` 或**根本没有 actorId**
+  的调用（工作流关单、维护脚本）直接放行。这不是漏洞：这两条路径没有「自己评自己」的主体，
+  闸要拦的是「执行者给自己关单」；把 system 也拦掉会让 `workflow-runner` 的工作流永远无法收口。
 - 判据 `completion_criteria` **创建时必填**；其校验落点**唯一** = `RequirementService.createRequirement`
   （core 的 `requirement_propose` 只做 schema 声明与透传，**不重复校验** —— 否则同一规则两个写者）。
