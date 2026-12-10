@@ -72,7 +72,9 @@ describe('MetricsService.costReport — 回合口径（T2）', () => {
   it('turnCount 只来自 agent_activities；旁证带 delta 与成因', () => {
     // 2 个回合：一条收口、一条未收口
     activityRepo.insertActivity({ id: 'a1', agentId: 'agt_t', type: 'chat', label: 'Human Chat', startedAt: '2026-12-09T00:00:00.000Z' });
-    activityRepo.insertActivity({ id: 'a2', agentId: 'agt_t', type: 'internal', label: 'Loop turn', startedAt: '2026-12-09T01:00:00.000Z' });
+    // label 用真实产出串（session-workspace.ts 的 loop: () => 'Autonomous Loop'）——
+    // 夹具串若自造词汇，读的人会以为账本里真有 'Loop turn' 这种值。
+    activityRepo.insertActivity({ id: 'a2', agentId: 'agt_t', type: 'internal', label: 'Autonomous Loop', startedAt: '2026-12-09T01:00:00.000Z' });
     activityRepo.appendActivityEnd('a1', { endedAt: '2026-12-09T00:10:00.000Z', totalTokens: 1000, totalTools: 2, success: true });
     logLlm('a1', 1, { promptTokens: 900, outputTokens: 100, success: true }, '2026-12-09T00:05:00.000Z');
 

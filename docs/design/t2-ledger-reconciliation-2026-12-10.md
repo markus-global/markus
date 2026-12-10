@@ -66,9 +66,15 @@ payload 在 `metadata`）。基础行 `insertActivity` 只写 start 列，**不�
 ### 2.2 消费方影响
 
 - 新增端点是**新的只读路径**：`GET /api/metrics/cost`，无人依赖它，向后兼容。
-- `agent_activities.label` 的取值集合**新增 `'Loop Turn'` / `'Loop turn with <peer>'`**：
+- `agent_activities.label` 的取值集合**新增常量串 `'Autonomous Loop'`**（loop 回合；已按研发负责人
+  裁定命名，**不是** `'Internal Operation'`、也不是 `'Loop Turn'`；实现为 `loop: () => 'Autonomous Loop'`，
+  不带 peerName 变体 —— 有 peer / 无 peer 都产出同一个串，测试两条断言各点亮一次）：
   唯一读者是展示层（按 label 展示，不做枚举校验）。已检查：全仓没有对 `label='Human Chat'`
-  的**逻辑**分支（只有展示与测试夹具），故不构成行为变更。
+  的**逻辑**分支（只有展示与测试夹具）。
+  **这是消费方可见的变化**（`Home.tsx` 的 `localizeActivityLabel` 未命中直接回退原文、
+  `AgentProfile` 原样渲染、`reviewActivities.ts:46` 用 `/^(Reviewing task from\b|Task Review$)/`
+  判定）⇒ loop 行的展示文案由 `'Human Chat'` 变为 `'Autonomous Loop'`，其余 12 条逐字不变。
+  本节先前写的「不构成行为变更」是错的，已按此更正。
 - **T1 基线脚本 `scripts/baseline-agent-model.mjs:169-175` 读的是原列** ⇒ 它对
   `winActivitiesZeroTokens / winSumTotalTokens / winSumTotalTools` 的三个读数**必然是 0**。
   这不是脚本 bug 的性质问题，而是它的口径错位；已单独告知生态与集成工程师（T14 的前后对比
