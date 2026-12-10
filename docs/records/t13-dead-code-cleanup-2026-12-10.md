@@ -2,15 +2,17 @@
 
 ## 锚点（内容寻址；未 push、未开 PR —— 合入是 Owner 批的动作，T14 统一收口）
 
-> **锚点为何不在此处硬编码哈希**：本报告自身就位于它要描述的那个提交里——把该提交的哈希写进文件，任何一次 docs 追加都会让它变成旧值（第 1 轮被打回的直接原因：表里写 `packages:9ac0eff7`，而加了 org-service 注释后 tip 的 `packages` 已是 `43384036`）。故本表只给**不可变指针**，真实内容哈希写在卡片的 `completion_evidence` 事实里（`fact_query subject=task:tsk_0f6b89172bf6ae41d1dd6720 predicate=task.completion_evidence`），三者（报告 / evidence / tip）由该事实唯一对齐。
+> 报告本身位于交付 tip 之内，无法硬编码**自身所在提交**的哈希（一写进文件就会被下一次 docs 追加变成旧值——这正是第 1 轮被打回的原因：表里写 `packages:9ac0eff7`，加 org-service 注释后 tip 的 `packages` 已变 `43384036`）。故下表写**代码/测试交付提交**与**packages 子树**这两项**内容哈希**（它们不随 docs 追加而变），报告所在 docs 提交为 tip，其代码域与下表逐位相等（双证见下方「等价双证」）。
 
 | 项 | 值 |
 |---|---|
-| commit | `commit:<见本卡 completion_evidence 的 commit:>` |
-| tree | `tree:<见本卡 completion_evidence 的 tree:>` |
-| packages 子树 | `packages:<见本卡 completion_evidence 的 packages:>` |
+| 代码/测试交付 commit | `commit:5a3e0a27`（第 2 轮返工：真红迁移用例 + c10-a 夹具补强 + sqlite-comprehensive 诚实标注 + 报告假因果句改写） |
+| packages 子树 | `packages:d8e26abe`（跨本卡所有 docs 提交恒定） |
+| 交付 tip（含本报告 docs 提交） | 见 `completion_evidence`（`fact_query subject=task:tsk_0f6b89172bf6ae41d1dd6720 predicate=task.completion_evidence`）；其 `packages` 子树双证 = `d8e26abe` |
 | base | `commit:e4bc34f9`（T12 交付树 / tree:663dbd15） |
 | 载体分支 | `task/tsk_0f6b89172bf6ae41d1dd6720`（易变，仅附注） |
+
+**等价双证（「docs 提交不改代码域」的可复核证据）**：① `git rev-parse 5a3e0a27:packages` == `git rev-parse <tip>:packages` == `packages:d8e26abe`；② `git diff --name-only 5a3e0a27 <tip> -- 'packages/**' 'scripts/**'` = 空。
 
 ## ⚠ 本轮两次返工（先报告结论差异，被裁定推翻/纠正）
 
