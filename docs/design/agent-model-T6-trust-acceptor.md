@@ -1,7 +1,8 @@
 # T6 · 信任层级下放审批（D5）+ 需求受理人（D2）交付报告
 
-**锚点（内容寻址）**：`commit:308ca8f7` · `tree:d3a2e83f` · `packages@54e9badd` · `docs@e7ef236b`
-（supersedes `commit:bed503a3` / `tree:7cada398` / `packages@03e47dec` —— 复核后又追加了一个提交：补「提议完成」的 REST 入口 + core 工具 3 条断言 + 需求状态机文档口径。本地分支 `task/tsk_9e3b82293fe7496e6990a21c`，基于 `refactor/agent-model-v1` f6b920f0；未 push、未建 PR、未合 main —— 不可逆/对外动作需 Owner 批。分支名易变，复核只认上面的 tree 与子树哈希。）
+**代码锚（内容寻址）**：`commit:308ca8f7` · `packages@54e9badd`（**代码树自该提交起未再变**）
+**docs 增补**：`commit:05d1ea49` —— ① `docs/architecture/state-machines.md` §5 补「system / 工作流路径（无 actorId）不受此闸」；② 本报告从仓库根移入 `docs/design/`（根目录只放项目级 md）。
+（本地分支 `task/tsk_9e3b82293fe7496e6990a21c`，基于 `refactor/agent-model-v1` f6b920f0；未 push、未建 PR、未合 main —— 不可逆/对外动作需 Owner 批。分支名易变；复核认 `packages@` 子树与上文两个 commit。报告自身放在 docs 下，其内容变动只影响 docs 子树，因此不把本文件的哈希写进证据。）
 
 ---
 
