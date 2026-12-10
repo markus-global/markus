@@ -114,6 +114,7 @@ import type { TemplateRegistry } from './templates/registry.js';
 import type { TemplateInstantiateRequest } from './templates/types.js';
 import { join, dirname, resolve, sep } from 'node:path';
 import { mkdirSync, readFileSync, existsSync, copyFileSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 
 const log = createLogger('agent-manager');
 
@@ -3630,31 +3631,57 @@ export class AgentManager {
     }
   }
 
-  async removeAgent(agentId: string, opts?: { purgeFiles?: boolean }): Promise<void> {
+  /**
+   * Remove an agent's **runtime** only: stop it, cancel its waits, release MCP /
+   * browser / terminal scopes, drop it from the in-memory map. **No filesystem work.**
+   *
+   * Split out of `removeAgent` because directory size is unbounded (a member home
+   * dir with `worktrees/` measured 1.96M entries). Whoever deletes a team must be
+   * able to finish the cheap part inside the request/transaction and hand the
+   * unbounded part to the background deletion job — otherwise the single Node
+   * event loop is held hostage and the whole app stalls.
+   */
+  async removeAgentRuntime(agentId: string): Promise<void> {
     const agent = this.agents.get(agentId);
-    if (agent) {
-      try { await agent.stop(); } catch (err) { log.warn('Agent stop failed during removal, proceeding', { agentId, error: String(err) }); }
-      // R9-2：agent 本体消失时才真正撤销它的等待（stop 不再代劳）。**必须显式做**：
-      // 否则库里会留下「已不存在的 agent 仍在等」的行，每次启动都被恢复。
-      try { agent.clearSubscriptions(); } catch (err) { log.warn('Failed to cancel waits during removal', { agentId, error: String(err) }); }
-      this.cancelMcpRelease(agentId);
-      this.browserSessionManager.cleanupAgent(agentId);
-      this.terminalSessionManager.cleanupAgent(agentId);
-      await this.mcpManager.removeAllForScope(agentId);
-      this.delegationManager.unregisterAgentCard(agentId);
-      this.agents.delete(agentId);
-      this.eventBus.emit('agent:removed', { agentId });
-    }
+    if (!agent) return;
+    try { await agent.stop(); } catch (err) { log.warn('Agent stop failed during removal, proceeding', { agentId, error: String(err) }); }
+    // R9-2：agent 本体消失时才真正撤销它的等待（stop 不再代劳）。**必须显式做**：
+    // 否则库里会留下「已不存在的 agent 仍在等」的行，每次启动都被恢复。
+    try { agent.clearSubscriptions(); } catch (err) { log.warn('Failed to cancel waits during removal', { agentId, error: String(err) }); }
+    this.cancelMcpRelease(agentId);
+    this.browserSessionManager.cleanupAgent(agentId);
+    this.terminalSessionManager.cleanupAgent(agentId);
+    await this.mcpManager.removeAllForScope(agentId);
+    this.delegationManager.unregisterAgentCard(agentId);
+    this.agents.delete(agentId);
+    this.eventBus.emit('agent:removed', { agentId });
+  }
+
+  /**
+   * Remove an agent home directory **asynchronously** (libuv thread pool).
+   *
+   * Why not `rmSync`: recursive sync removal is one long syscall loop that never
+   * returns to the event loop — one 1.96M-file directory froze every HTTP request.
+   * `fs.promises.rm` walks the tree with async ops, so the loop keeps serving.
+   * `force` makes this idempotent: a resumed job re-running against an already
+   * deleted (or half-deleted) directory is a no-op, never an error.
+   */
+  async purgeAgentDataDir(agentId: string): Promise<void> {
+    const agentDir = join(this.dataDir, agentId);
+    if (!existsSync(agentDir)) return;
+    await rm(agentDir, { recursive: true, force: true, maxRetries: 3 });
+    log.info(`Agent data directory purged: ${agentDir}`);
+  }
+
+  async removeAgent(agentId: string, opts?: { purgeFiles?: boolean }): Promise<void> {
+    await this.removeAgentRuntime(agentId);
 
     if (opts?.purgeFiles) {
-      const agentDir = join(this.dataDir, agentId);
-      if (existsSync(agentDir)) {
-        try {
-          rmSync(agentDir, { recursive: true, force: true });
-          log.info(`Agent data directory purged: ${agentDir}`);
-        } catch (err) {
-          log.warn('Failed to purge agent data directory', { agentId, error: String(err) });
-        }
+      try {
+        await this.purgeAgentDataDir(agentId);
+      } catch (err) {
+        log.warn('Failed to purge agent data directory', { agentId, error: String(err) });
+        throw err;
       }
     }
 
