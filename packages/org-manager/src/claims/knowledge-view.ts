@@ -73,7 +73,7 @@ export function slugifyHeading(name: string): string {
 export function parseKnowledgeMd(content: string): ParsedKnowledge {
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const sections: ParsedKnowledgeSection[] = [];
-  let preamble: string[] = [];
+  const preamble: string[] = [];
   let current: { name: string; body: string[] } | null = null;
   let seenHeading = false;
 
