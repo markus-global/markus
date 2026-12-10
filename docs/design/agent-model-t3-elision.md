@@ -1,7 +1,10 @@
 # T3 · 接上工具结果消枝 + 会话条数上限（成本主项）
 
 > **卡**：`tsk_b7c8cac6de5fd34d3952baf2` · **分支** `refactor/agent-model-v1`（易变，仅附注）
+> **交付锚**：`commit:a47189dc` / root `tree:754d769d`（第 3 轮；L1/L2 读数全部在该锚上实跑，见 §2.3）
 > **基线**：`docs/design/agent-model-baseline.md`（T1 地基，代码域锚点 `commit:ea2d3dc4` / root `tree:927a0d6e`）
+> **交付锚（本节读数所对应的树）**：`commit:a47189dc` / root `tree:754d769d`
+> （易变信息仅附注：分支 `task/tsk_b7c8cac6de5fd34d3952baf2`）
 > **日期**：2026-12-10 · **执行**：Markus 运行时工程师 · **范围**：`packages/core` + `scripts`（未动导出面、未动 schema、未动 `packages/shared`）
 
 ---
@@ -17,7 +20,8 @@
 | L1 | `security-guard.mjs` | ok | ✅ |
 | L1 | 新增单测 `tool-result-elision-wiring.test.ts` | **11/11 通过** | ✅ |
 | L1 | `vitest run --project node`（全量） | **649 文件 / 7957 用例 / 1 failed / 7945 passed / 11 skipped** | ⚠ 唯一红是 T1 已记录的 pre-existing（见 §3.1） |
-| L2 | `scripts/e2e-agent-model.mjs --scenarios s6`（scratch 实例 + stub provider） | **11/11 断言通过**；同一 commit 连跑 **3 次均绿且读数逐位相同** | ✅ |
+| L2 | `scripts/e2e-agent-model.mjs --scenarios s6`（scratch 实例 + stub provider） | **11/11 断言通过**；交付树下同一 commit 连跑 **2 次均绿且读数逐位相同** | ✅ |
+| L2 | 同上，交付树 `71e5c47a` 上的**重跑**（用于验证「读数能否迁移」） | **2 红**：`six-rounds-observed` / `live-home-no-unexpected-writes` → 已修为 `a47189dc` | ➡ 已修（§2.3） |
 | L3 | Owner 真机一天 avg promptTokens | **未跑（Gate-1，Owner 执行）** | ⏳ |
 
 **一句话**：`elideStaleToolResults` 从「写了不调」变成两个真实调用点（请求包 / 持久化历史），并且会话历史有了**条数上限 + 先消枝后压缩**的超限策略；L2 在 scratch 实例里 6 轮固定夹具上看到斜率由 **+5 792 → +362**（每轮增量从千位数跌到百位数 = 收敛），请求里未消枝的工具结果停在 8 条（= `keepRecent`），`tool_call_id` 零孤儿。
@@ -125,6 +129,43 @@ stub 侧同一批请求的 `chars/4` 序列**降级为交叉校验**（`reading-
 机制解释：每轮 4 条结果 ×≈4.6KB；`keepRecent=8` ⇒ 第 3 轮起超出窗口的旧结果开始被替换成 stub，
 第 4 轮后每轮增量从 +5.8k 跌到百位数（+241/+484）= **收敛**。最后请求 16 条工具消息中 8 条已 stub、
 8 条 verbatim，`orphans=0`。
+
+### 2.3 交付树重跑：读**不能**从旧 commit 迁移；以及由此抓到的两个量具缺陷
+
+> 上一版稿子里有一句结论：「相对 `c189d26f` 只改 docs / rowid 水位单位 / 白名单，**packages 与 scripts 的行为面未变**」，
+> 所以三次绿读数可以沿用到交付树。**这句话是错的**，实测当场推翻——这也是本节存在的原因。
+
+在交付树 `commit:71e5c47a` 上原样重跑（`--scenarios s6 --keep`）：**2 条红**。
+
+| 断言 | 期望 | 实测（`71e5c47a`） |
+|---|---|---|
+| `six-rounds-observed` | 每轮跑到静默 | **`[true,false,false,false,false,false]`**（场景 **306.3s**） |
+| `live-home-no-unexpected-writes` | 0 | `agents/*/session-fragments.json`、`session-fragments-archive.json` |
+
+**红 1 是真功能性缺陷，由 `71e5c47a` 自己引入**：该提交把回合水位换成 `MAX(rowid)`（为了和切片条件 `rowid > watermark` 同单位），
+但 `waitQuiet` 循环里**仍然拿 `COUNT(*)` 与这个 rowid 水位比较**。第 1 轮 `watermark=0`，`COUNT > 0` 侥幸成立；
+第 2 轮起 `COUNT(8..19)` 恒小于 `rowid(24..)` ⇒ `n > watermark` 永不成立 ⇒ 每轮空等 60s。
+**失败形状本身就是线索**：只有第 1 轮通过 —— 这是初值 `0` 掩盖了单位错配，而不是"量具抖动"。
+
+**红 2**：`session-fragments.json` / `session-fragments-archive.json` 是运行中 agent 自己写的会话片段池，白名单漏项。
+
+修法（`commit:a47189dc`）：删掉 `COUNT(*)` 版 helper，`waitQuiet` 只留 `maxLlmRowid()`——**读数与阈值同单位**；
+`LIVE_HOT_RE` 补两条；顶层 `live-home-zero-new-paths` 不放宽。
+
+修复后在同一棵树**连跑 2 次，均 11/11 全绿、读数逐位相同**：
+
+| 次 | `generatedFrom` | 断言 | promptTokens 每轮序列 |
+|---|---|---|---|
+| RUN1 | `commit:a47189dc` / `tree:754d769d` | 11/11 | 30 966 / 36 732 / 42 550 / 44 644 / 44 884 / 45 369 |
+| RUN2 | 同上（逐位相同） | 11/11 | （逐位相同） |
+
+`deltas = [+5 766, +5 818, +2 094, +240, +485]`，`earlyDeltaMean +5 792 → lateDeltaMean +362`（`slope-dropped` 绿），
+`elided=8 / verbose=8 / toolMessagesTotal=16 / orphans=0`，`roundRowCounts=[2,4,4,3,1,1]`，单跑 **28.3s**（修复前 306.3s）。
+
+> **本节的可复用判据（写给下一个改 harness 的人）**
+> 1. **改判据单位后必须同步改比较项**，并检查该 helper 的**全部**调用点；两套单位的 helper 并存 = 把错配留成可选项。
+> 2. **出现「只有第 1 轮通过」的形状，先怀疑初值（0/null）掩盖了单位或类型错配**，不要当成随机抖动。
+> 3. **读数不能跨树迁移**：同一条命令在旧 commit 上绿，不能证明新树上可用——`scripts` 的行为面会变。交付前必须在**交付树**上重跑。
 
 ---
 
