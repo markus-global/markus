@@ -381,7 +381,8 @@ describe('APIServer extended route coverage', () => {
 
     it('DELETE /api/skills/installed/:name', async () => {
       const res = await request(ctx.server, 'DELETE', '/api/skills/installed/coding');
-      expect([200, 404, 500]).toContain(res.status);
+      // 202 = 受理；404 = 目录不存在
+      expect([202, 404, 500]).toContain(res.status);
     });
   });
 
@@ -1472,7 +1473,8 @@ describe('APIServer extended route coverage', () => {
         return '# Role';
       });
       const res = await request(ctx.server, 'POST', '/api/builder/artifacts/agent/deploy-agent/uninstall');
-      expect([200, 404, 500]).toContain(res.status);
+      // 202 = 受理（契约改为 202 + jobId）
+      expect([200, 202, 404, 500]).toContain(res.status);
     });
 
     it('POST /api/tasks/:id/schedule/run-now rejects review status', async () => {

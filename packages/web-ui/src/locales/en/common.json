@@ -64,6 +64,16 @@
   "detecting": "Detecting...",
   "importing": "Importing...",
   "deleting": "Deleting...",
+  "deletionJobs": {
+    "cleaning": "Cleaning up…",
+    "partialFailed": "Cleanup incomplete",
+    "retry": "Retry",
+    "dismiss": "Dismiss",
+    "moreItems": "+{{count}}",
+    "queuedToast": "Deletion started — files are being cleaned up in the background",
+    "doneToast": "Cleanup finished",
+    "requestFailed": "Delete request failed: {{error}}"
+  },
   "approve": "Approve",
   "reject": "Reject",
   "verified": "Verified",

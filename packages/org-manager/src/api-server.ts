@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { readdirSync, readFileSync, existsSync, writeFileSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { rm as rmAsync } from 'node:fs/promises';
 import { gzipSync, brotliCompressSync } from 'node:zlib';
 import { homedir } from 'node:os';
 import { execSync } from 'node:child_process';
@@ -49,6 +50,7 @@ import {
 } from '@markus/core';
 import type { ChannelMsg } from '@markus/storage';
 import type { OrganizationService } from './org-service.js';
+import { DeletionJobService, defaultDeletionRoots } from './deletion-job-service.js';
 import type { ExternalSourceService } from './external-source-service.js';
 import { persistChatImages } from './chat-attachments.js';
 import { getManifest } from '@markus/comms';
@@ -613,6 +615,11 @@ export class APIServer {
   public licenseService?: LicenseService;
   private telemetryService?: TelemetryService;
   public storage?: StorageBridge;
+  /**
+   * 删除异步化的**唯一**执行者：DELETE 只写一行任务，文件清理在这里的后台循环里跑。
+   * `setStorage()` 装配（任何启动路径都必先 setStorage），因此不会有一条启动路径漏掉。
+   */
+  private deletionJobs?: DeletionJobService;
   private _conservator?: AgentConservator;
   public llmRouter?: LLMRouter;
   public markusConfigPath?: string;
@@ -2284,6 +2291,27 @@ export class APIServer {
 
   setStorage(storage: StorageBridge): void {
     this.storage = storage;
+    // 删除异步化：任务服务与存储同时装配 ——「有 storage」是删除任务存在的前提，
+    // 任何启动路径都必先 setStorage，因此不会有一条路径漏装配（同 wireWorkUnits 的理由）。
+    // 装配后立刻 recover()：上次进程中途断掉的 pending/running 任务在这里续跑，
+    // 否则磁盘上会留下没人认领的孤儿目录（幂等由 force rm 保证，重跑安全）。
+    try {
+      this.deletionJobs = new DeletionJobService({
+        repo: storage?.deletionJobRepo,
+        // 允许根集合只有一处定义（Markus 自己拥有的目录）。调用方从不传根：
+        // 可配置的根集合就是「什么可以被删」的第二处决定点。
+        allowedRoots: defaultDeletionRoots(this.orgService.getAgentManager().getDataDir()),
+        // 运行时收尾（stop / 释放 MCP·browser·terminal 作用域）走 fireAgent 这一条语义，
+        // 不另开「只清一半」的第二条路径；它不碰文件，所以不会阻塞事件循环。
+        removeAgentRuntime: async (agentId: string) => {
+          await this.orgService.fireAgent(agentId, { purgeFiles: false });
+        },
+      });
+      this.orgService.setDeletionJobService(this.deletionJobs);
+      this.deletionJobs.recover();
+    } catch (err) {
+      log.warn('Failed to wire deletion job service', { error: String(err) });
+    }
     // 存储被替换（或首次接入）时，WorkUnit 服务必须重新从新存储派生，
     // 否则它仍指向旧 repo —— 同一份数据两个句柄，写到哪份取决于谁先建。
     this._workUnits = undefined;
@@ -2317,6 +2345,16 @@ export class APIServer {
     } catch (err) {
       // 纠偏失败不阻断启动/心跳，但要说出来（静默失败比不纠偏更坏）。
       log.warn('Failed to reconcile stale running WorkUnits', { error: String(err) });
+    }
+    // 删除任务的**清理**挂在这个已有的 60s tick 上，不新增第二个 timer：它只裁
+    // 7 天前的 done 行（有界 LIMIT 500，走 idx_deletion_jobs_status_updated），
+    // 从不碰 running（那是本进程正在跑的活），也从不删 failed。
+    // 僵尸回收不在 tick 里：单 drainer 下 running 只可能来自已经死掉的进程，
+    // 启动时扫一次就够（DeletionJobService.recover()）。
+    try {
+      this.deletionJobs?.pruneDone();
+    } catch (err) {
+      log.warn('Failed to prune done deletion jobs', { error: String(err) });
     }
   }
 
@@ -6034,7 +6072,26 @@ export class APIServer {
         }
       }
       const purgeFiles = url.searchParams.get('purgeFiles') === 'true';
-      await this.orgService.fireAgent(agentId, { purgeFiles });
+      // purgeFiles 才涉及不可控大小的目录删除 → 交给后台任务，202 受理。
+      // 不带 purgeFiles 时只剩内存/DB 记账，本来就快，保持 200 兼容既有调用方。
+      let jobId: string | undefined;
+      if (purgeFiles) {
+        try {
+          ({ jobId } = await this.orgService.requestAgentDeletion(agentId, { purgeFiles: true }));
+        } catch (err) {
+          // Path validation is fail-closed: nothing was deleted, nothing written.
+          if ((err as { code?: string }).code === 'UNSAFE_DELETE_PATH') {
+            this.json(res, 400, {
+              error: 'UNSAFE_DELETE_PATH',
+              message: String((err as Error).message ?? err),
+            });
+            return;
+          }
+          throw err;
+        }
+      } else {
+        await this.orgService.fireAgent(agentId, { purgeFiles: false });
+      }
       this.auditService?.record({
         orgId: 'default',
         type: 'agent_fire',
@@ -6043,9 +6100,15 @@ export class APIServer {
         userId: authUser?.userId,
         agentId,
         success: true,
-        metadata: { purgeFiles },
+        metadata: { purgeFiles, jobId },
       });
-      this.json(res, 200, { deleted: true, purgedFiles: purgeFiles });
+      // `deleted: true` = 已从 registry / DB / 运行时卸载，**不表示盘上文件已消失**。
+      // `status` 与 team 同口径：只在真有 job 时出现（jobId 为 null 时不存在该字段）。
+      this.json(res, purgeFiles ? 202 : 200, {
+        deleted: true,
+        purgedFiles: purgeFiles,
+        ...(purgeFiles ? { jobId: jobId ?? null, ...(jobId ? { status: 'pending' } : {}) } : {}),
+      });
       return;
     }
 
@@ -6303,8 +6366,109 @@ export class APIServer {
       const teamId = path.split('/')[3]!;
       const deleteMembers = url.searchParams.get('deleteMembers') === 'true';
       const purgeFiles = url.searchParams.get('purgeFiles') === 'true';
-      await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles });
-      this.json(res, 200, { deleted: true, purgedFiles: purgeFiles });
+      // 请求路径只记账：引用清理 + 一条删除任务行在一个事务里落库，文件清理交给
+      // 后台 runner。返回 202 而不是 200 —— 「已受理」是准确的语义：目录还在被删。
+      // 为什么不能 await：成员家目录可能含 196 万文件的 worktrees，同步/等待式递归
+      // 删除会占满单线程事件循环，全站请求排队（历史事故）。
+      let jobId: string | undefined;
+      try {
+        // 防御：一个只返回 void 的旧实现/桩不应该把路由变成 500 —— 没有 jobId 就
+        // 只是「重活已就地异步处理」，响应仍然准确（202 受理）。
+        const result = await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles });
+        jobId = result?.jobId;
+      } catch (err) {
+        const code = (err as { code?: string }).code;
+        if (code === 'TEAM_NOT_FOUND') {
+          this.json(res, 404, { error: 'Team not found' });
+          return;
+        }
+        if (code === 'UNSAFE_DELETE_PATH') {
+          // Fail-closed: no row written, no team removed, no directory touched.
+          this.json(res, 400, {
+            error: 'UNSAFE_DELETE_PATH',
+            message: String((err as Error).message ?? err),
+          });
+          return;
+        }
+        throw err;
+      }
+      // `deleted: true` 只表示「已从 registry 与各 agent 配置里卸载」——**不表示盘上
+      // 文件已消失**。文件活由一个后台 job 负责，所以真正可轮询的事实是 jobId。
+      // `status` 只在真有 job 时出现：jobId 为 null 却说 pending，就是「没有任务却说
+      // 已受理、进行中」——与 skills 的假 'done' 同一类谎，只修一处就是双口径。
+      this.json(res, 202, {
+        deleted: true,
+        purgedFiles: purgeFiles,
+        jobId: jobId ?? null,
+        ...(jobId ? { status: 'pending' } : {}),
+      });
+      return;
+    }
+
+    // ── Deletion jobs（删除异步化）────────────────────────────────────────────
+    // 前端在 202 之后轮询这里拿状态；启动后也可用列表接口恢复「删除中」的条目。
+    if (path.match(/^\/api\/deletion-jobs\/[^/]+$/) && req.method === 'GET') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      const jobId = path.split('/')[3]!;
+      const job = this.deletionJobs?.get(jobId);
+      // Org-scoped, same as the list endpoint above. 404 — not 403 — because 403
+      // would confirm "this job exists" to another org. A job carries labels
+      // (team/member names) and absolute `paths`, so a cross-org read is a leak.
+      if (!job || job.orgId !== (authUser.orgId ?? 'default')) {
+        this.json(res, 404, { error: 'Deletion job not found' });
+        return;
+      }
+      this.json(res, 200, { job });
+      return;
+    }
+
+    // Explicit retry of a failed delete. `failed` is terminal BY DESIGN — this is its
+    // only exit, so an operator never has to UPDATE the table by hand (and nobody
+    // gets to be a second writer). Only `failed` may be requeued; anything else is
+    // 409, so a retry can never resurrect or double-run a live job.
+    if (path.match(/^\/api\/deletion-jobs\/[^/]+\/retry$/) && req.method === 'POST') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      const jobId = path.split('/')[3]!;
+      const job = this.deletionJobs?.get(jobId);
+      // Same org gate as GET: an outsider must not be able to retry (or even
+      // learn about) another org's delete. 404 keeps the existence unknowable.
+      if (!job || job.orgId !== (authUser.orgId ?? 'default')) {
+        this.json(res, 404, { error: 'Deletion job not found' });
+        return;
+      }
+      if (!this.deletionJobs?.retry(jobId)) {
+        this.json(res, 409, {
+          error: 'DELETION_JOB_NOT_FAILED',
+          message: `Only a failed job can be retried (current status: ${job.status})`,
+        });
+        return;
+      }
+      this.auditService?.record({
+        orgId: job.orgId,
+        type: 'deletion_job_retry',
+        action: 'retry_deletion',
+        detail: `Deletion job ${jobId} requeued (${job.kind})`,
+        userId: authUser?.userId,
+        success: true,
+        metadata: { jobId, kind: job.kind },
+      });
+      this.json(res, 202, { job: this.deletionJobs?.get(jobId) ?? job, status: 'pending' });
+      return;
+    }
+
+    if (path === '/api/deletion-jobs' && req.method === 'GET') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      // Org-scoped: one org must never see (or be blocked by) another org's deletes.
+      const orgId = (authUser as { orgId?: string }).orgId ?? 'default';
+      const statusParam = url.searchParams.get('status');
+      const statuses = statusParam ? statusParam.split(',').map(s => s.trim()).filter(Boolean) : undefined;
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      this.json(res, 200, {
+        jobs: this.deletionJobs?.list(orgId, statuses, Number.isFinite(limit) ? limit : 50) ?? [],
+      });
       return;
     }
 
@@ -16748,20 +16912,25 @@ EXPLANATION_END`;
     const purgedTeams: string[] = [];
     const failures: string[] = [];
 
+    // Async removal, one target at a time: an orphan agent dir can hold ~2M files
+    // (worktrees). `rmSync` here was the same disease as the original team delete —
+    // it holds the single event loop while every page/poll/chat waits.
     for (const o of orphans.orphanAgents) {
       if (filter && !filter.has(o.id)) continue;
       try {
-        rmSync(o.path, { recursive: true, force: true });
+        await rmAsync(o.path, { recursive: true, force: true, maxRetries: 3 });
         purgedAgents.push(o.id);
       } catch { failures.push(o.id); }
+      await new Promise<void>(resolve => setImmediate(resolve));
     }
 
     for (const o of orphans.orphanTeams) {
       if (filter && !filter.has(o.id)) continue;
       try {
-        rmSync(o.path, { recursive: true, force: true });
+        await rmAsync(o.path, { recursive: true, force: true, maxRetries: 3 });
         purgedTeams.push(o.id);
       } catch { failures.push(o.id); }
+      await new Promise<void>(resolve => setImmediate(resolve));
     }
 
     return {

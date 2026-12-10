@@ -12,6 +12,9 @@ import {
 import { navBus } from '../navBus.ts';
 import { PAGE } from '../routes.ts';
 import { ConfirmModal } from './ConfirmModal.tsx';
+import { DeletionJobRows } from './DeletionJobRows.tsx';
+import { useDeletionJobs } from '../hooks/useDeletionJobs.ts';
+import { deletionJobStore } from '../lib/deletionJobStore.ts';
 import { sessionStreamState, useSessionStreamRevision } from '../lib/sessionStreamState.ts';
 import {
   NewTeamModal, AddHumanModal, AddExistingModal,
@@ -723,6 +726,11 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
 
   // ── Team actions ──────────────────────────────────────────────────────────
 
+  // Deletion jobs started from here (or from the team profile). Single row set +
+  // single poller live in lib/deletionJobStore.ts; this only renders team rows.
+  const { jobs: teamDeletionJobs, retry: retryTeamDeletion, dismiss: dismissTeamDeletion } =
+    useDeletionJobs({ kinds: ['team'] });
+
   const handleDeleteTeam = (teamId: string, teamName: string) => {
     askConfirm(
       `${t('common:delete')} "${teamName}"?`,
@@ -730,10 +738,24 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
       async (checked) => {
         const deleteMembers = checked?.['deleteMembers'] ?? true;
         const purgeFiles = checked?.['purgeFiles'] ?? false;
-        await api.teams.delete(teamId, deleteMembers, { purgeFiles });
-        onRefreshTeams();
-        refreshUngrouped();
-        window.dispatchEvent(new CustomEvent('markus:data-changed'));
+        try {
+          const result = await api.teams.delete(teamId, deleteMembers, { purgeFiles });
+          // 202 = accepted, not finished: the team row is already gone server-side but
+          // its directories are still being cleaned in the background. Surface that as a
+          // tracked row instead of keeping the click waiting.
+          if (result?.jobId) {
+            deletionJobStore.trackResponse({ jobId: result.jobId, kind: 'team', labels: [teamName], teamId });
+            showToast(t('common:deletionJobs.queuedToast'));
+          }
+          onRefreshTeams();
+          refreshUngrouped();
+          window.dispatchEvent(new CustomEvent('markus:data-changed'));
+        } catch (err) {
+          showToast(
+            t('common:deletionJobs.requestFailed', { error: err instanceof Error ? err.message : String(err) }),
+            'error',
+          );
+        }
       },
       t('contextMenu.deleteTeam'),
       [
@@ -1802,6 +1824,26 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
                 const memberCount = tm.members?.length || agentList.length;
                 return renderTeamRow(tm.id, tm, memberCount, tm.name);
               })}
+              {teamDeletionJobs.length > 0 && (
+                <div className="mt-1.5" data-testid="team-deletion-jobs">
+                  <p className="text-[10px] text-fg-muted uppercase tracking-wider mb-1 px-2.5">
+                    {t('common:deletionJobs.cleaning')}
+                  </p>
+                  <DeletionJobRows
+                    jobs={teamDeletionJobs}
+                    onRetry={async id => {
+                      try { await retryTeamDeletion(id); }
+                      catch (err) {
+                        showToast(
+                          t('common:deletionJobs.requestFailed', { error: err instanceof Error ? err.message : String(err) }),
+                          'error',
+                        );
+                      }
+                    }}
+                    onDismiss={dismissTeamDeletion}
+                  />
+                </div>
+              )}
             </div>
           )}
 

@@ -1,5 +1,6 @@
 import { resolve, join, dirname } from 'node:path';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync, renameSync } from 'node:fs';
+import { rm as rmAsync } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { execSync } from 'node:child_process';
 import { discoverSkillsInDir, WELL_KNOWN_SKILL_DIRS } from '@markus/core';
@@ -345,22 +346,35 @@ export async function handleSkillsRoutes(
         return true;
       }
 
-      let deletedFs = false;
+      let jobId: string | undefined;
+      let dirFound = false;
 
       // Try delete from filesystem (~/.markus/skills/)
       const skillsDir = join(homedir(), '.markus', 'skills');
       const safeName = skillName.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
       const targetDir = join(skillsDir, safeName);
       if (existsSync(targetDir)) {
+        dirFound = true;
+        // Why not `execSync('rm -rf ...')`: it blocks the single event loop for as
+        // long as the tree takes (this endpoint used to sit here for up to 10s of
+        // sync IO). Same job table as team/agent deletes, same 202 semantics.
         try {
-          execSync(`rm -rf "${targetDir}"`, { timeout: 10000 });
-          deletedFs = true;
+          jobId = server.orgService.requestPathDeletion('default', 'skill', [targetDir], {
+            labels: [skillName],
+          });
         } catch (err) {
-          console.warn(`[skills/uninstall] fs delete failed: ${String(err)}`);
+          if ((err as { code?: string }).code === 'UNSAFE_DELETE_PATH') {
+            server.json(res, 400, {
+              error: 'UNSAFE_DELETE_PATH',
+              message: String((err as Error).message ?? err),
+            });
+            return true;
+          }
+          log.warn('[skills/uninstall] failed to enqueue fs delete', { skillName, error: String(err) });
         }
       }
 
-      if (!deletedFs) {
+      if (!dirFound) {
         server.json(res, 404, { error: `Skill "${skillName}" not found` });
         return true;
       }
@@ -387,7 +401,20 @@ export async function handleSkillsRoutes(
         } catch { /* agent not accessible */ }
       }
 
-      server.json(res, 200, { deleted: true, name: skillName, deletedFs, removedFromAgents: affectedAgents });
+      // 202 = accepted: 目录由后台任务删除，请求路径不再等它。
+      //
+      // 响应里**只有 jobId** 表达「还有文件活」：
+      //   · 不再有 `deletedFs` —— 它的含义已从「已删完」变成「已入队」，
+      //     名字不变就是让后来的人读错（字段名本身就是接口）。
+      //   · 不再有 `status` —— 原来无 job 时恒为 'done'，那是谎报「已完成」。
+      // `deleted: true` 只表示已从 registry 与各 agent 配置卸载，
+      // **不表示盘上文件已消失**。
+      server.json(res, 202, {
+        deleted: true,
+        name: skillName,
+        jobId: jobId ?? null,
+        removedFromAgents: affectedAgents,
+      });
       return true;
     }
 
@@ -700,6 +727,10 @@ export async function handleSkillsRoutes(
           const dataDir = agentManager.getDataDir();
           const removedAgents: string[] = [];
           let removedTeamId: string | undefined;
+          // 真正的文件活由删除任务承担。这个 id 必须原样下发 —— 之前调用
+          // `requestPathDeletion(...)` 却把返回值丢掉，于是调用方永远拿不到 jobId，
+          // 只能「卸载完再查一次列表按 label 反绑」。jobId 为 null = 没有 job（降级）。
+          let jobId: string | undefined;
 
           if (type === 'agent') {
             for (const agentInfo of agentManager.listAgents()) {
@@ -745,7 +776,8 @@ export async function handleSkillsRoutes(
               }
             }
             if (teamId) {
-              await server.orgService.deleteTeam(teamId, true);
+              const deleted = await server.orgService.deleteTeam(teamId, true);
+              jobId = deleted?.jobId;
               removedTeamId = teamId;
             } else {
               for (const aid of teamAgentIds) {
@@ -756,14 +788,30 @@ export async function handleSkillsRoutes(
           } else if (type === 'skill') {
             const skillDir = join(homedir(), '.markus', 'skills', name);
             if (existsSync(skillDir)) {
-              rmSync(skillDir, { recursive: true, force: true });
+              // 目录大小不可控 → 交给删除任务在后台异步删（技能包可能带 node_modules），
+              // 请求不再被同步 rm 卡住。注册表注销是内存操作，同步做掉。
+              try {
+                jobId = server.orgService.requestPathDeletion('default', 'skill', [skillDir], { labels: [name] });
+              } catch (err) {
+                log.warn('Failed to enqueue skill directory deletion', { name, error: String(err) });
+              }
               if (server.skillRegistry) {
                 try { server.skillRegistry.unregister(name); } catch { /* skip */ }
               }
             }
           }
 
-          server.json(res, 200, { uninstalled: true, type, name, removedAgents, removedTeamId });
+          // 202 = 受理：目录删除由后台任务推进，请求路径不等它。
+          // `uninstalled: true` 只表示已从 registry 与各 agent 配置卸载，
+          // **不表示盘上文件已消失**。真正可轮询的事实是 jobId（null = 无 job）。
+          server.json(res, 202, {
+            uninstalled: true,
+            type,
+            name,
+            jobId: jobId ?? null,
+            removedAgents,
+            ...(removedTeamId ? { removedTeamId } : {}),
+          });
         } catch (err) {
           server.json(res, 500, { error: `Uninstall failed: ${String(err)}` });
         }
@@ -874,7 +922,9 @@ export async function handleSkillsRoutes(
           return true;
         }
         try {
-          rmSync(artDir, { recursive: true, force: true });
+          // 两条请求路径曾经还在同步递归删目录（Builder「删除产物」按钮）。
+          // 保持 200 契约不变，但换成异步 rm：这个目录同样可能带 node_modules。
+          await rmAsync(artDir, { recursive: true, force: true, maxRetries: 3 });
           server.json(res, 200, { deleted: true, type: typeDir === 'agents' ? 'agent' : typeDir === 'teams' ? 'team' : 'skill', name });
         } catch (err) {
           server.json(res, 500, { error: `Delete failed: ${String(err)}` });

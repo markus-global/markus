@@ -12,6 +12,10 @@ import { ArtifactDetail } from './ArtifactDetail.tsx';
 import { AssetCard } from '../components/AssetCard.tsx';
 import { Masonry } from '../components/Masonry.tsx';
 import { ConfirmModal } from '../components/ConfirmModal.tsx';
+import { DeletionJobRows } from '../components/DeletionJobRows.tsx';
+import { useDeletionJobs } from '../hooks/useDeletionJobs.ts';
+import { deletionJobStore } from '../lib/deletionJobStore.ts';
+import { matchJobForLabel } from '../lib/deletionJobs.ts';
 
 function shortenPath(p: string): string {
   const home = '~/.markus/builder-artifacts/';
@@ -127,6 +131,9 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
   const [orgItemsLoading, setOrgItemsLoading] = useState(false);
   const [orgFilterType, setOrgFilterType] = useState<string>('all');
 
+  const { jobs: deletionJobs, retry: retryDeletionJob, dismiss: dismissDeletionJob } =
+    useDeletionJobs({ kinds: ['agent', 'team', 'skill'] });
+
   const loadAll = useCallback(() => {
     setLoading(true);
     Promise.all([
@@ -170,6 +177,13 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
       setInstalledMap(detected);
     }).finally(() => setLoading(false));
   }, []);
+
+  // A skill's directory stays on disk until its deletion job finishes, and the skills
+  // list is derived from a disk scan — so a skill can only disappear (and the artifact
+  // list can only be trusted) after a terminal event, never on the 202 itself.
+  useEffect(() => deletionJobStore.subscribeTerminal(job => {
+    if (job.kind === 'skill') loadAll();
+  }), [loadAll]);
 
   useEffect(() => {
     loadAll();
@@ -215,8 +229,36 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
     if (!installedMap.has(key)) return;
     setActionInProgress({ key, action: 'uninstall' });
     try {
-      await api.builder.artifacts.uninstall(art.type, art.name);
-      setInstalledMap(prev => { const m = new Map(prev); m.delete(key); return m; });
+      const jobKind = art.type === 'team' ? 'team' : art.type === 'agent' ? 'agent' : 'skill';
+      // The endpoint now reports the real jobId (202). Bind the tracked row straight
+      // from it — the store is still the single writer, we only hand it identity.
+      const res = await api.builder.artifacts.uninstall(art.type, art.name);
+      let job = res.jobId
+        ? deletionJobStore.trackResponse({
+            jobId: res.jobId,
+            kind: jobKind,
+            labels: [art.name],
+            teamId: res.removedTeamId ?? null,
+            agentIds: res.removedAgents,
+          })
+        : null;
+      if (!job) {
+        // Degradation path only (jobId === null = no job service, work done inline).
+        // Ask the job list what is actually unfinished and bind by the write-once
+        // label snapshot, kind-scoped so a same-named skill/team cannot be mistaken.
+        const unfinished = await deletionJobStore.refreshFromServer();
+        job = matchJobForLabel(unfinished, art.name, jobKind) ?? null;
+      }
+      if (jobKind === 'skill') {
+        // A skill's directory is still on disk until its job finishes and the skills list is
+        // derived from a disk scan ⇒ removing the entry here would make it reappear. Keep it
+        // while a job exists; the terminal subscription below re-reads the truth.
+        if (!job) loadAll();
+      } else {
+        // team/agent: the deployed agents/team were removed by the request itself.
+        setInstalledMap(prev => { const m = new Map(prev); m.delete(key); return m; });
+        if (!job) loadAll();
+      }
       window.dispatchEvent(new CustomEvent('markus:data-changed'));
     } catch (err) {
       console.error('Uninstall failed:', err);
@@ -514,6 +556,20 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
         </div>
 
         {/* Artifact management section */}
+        {deletionJobs.length > 0 && (
+          <div className="mb-4" data-testid="builder-deletion-jobs">
+            <DeletionJobRows
+              jobs={deletionJobs}
+              onRetry={async id => {
+                try { await retryDeletionJob(id); }
+                catch (err) {
+                  setNotice({ title: t('common:uninstall'), message: t('uninstallFailed', { error: String(err) }), variant: 'danger' });
+                }
+              }}
+              onDismiss={dismissDeletionJob}
+            />
+          </div>
+        )}
         <div className="mb-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -674,6 +730,7 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
                 <div className="flex items-center gap-1.5 justify-end" onClick={e => e.stopPropagation()}>
                   {installedMap.has(key) ? (
                     <button onClick={() => setUninstallTarget(art)} disabled={!!busyAction}
+                      data-testid={`artifact-uninstall-${art.name}`}
                       className="text-xs px-3 py-1.5 rounded-lg border border-green-600/30 text-green-600 hover:bg-red-500/10 hover:text-red-500 hover:border-red-500/30 transition-colors disabled:opacity-50 inline-flex items-center gap-1">
                       <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                       {busyAction === 'uninstall' ? t('common:uninstalling') : t('common:uninstall')}

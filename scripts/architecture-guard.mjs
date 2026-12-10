@@ -65,6 +65,50 @@ function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
 }
 
+/**
+ * 「同步删除」是**一个语义**，不是一种写法。
+ *
+ * 第一版这条门禁只匹配 `rmSync(`，于是 `execSync('rm -rf ...')` 从缝里过去 ——
+ * 门禁 30/30 全绿，请求路径照样把事件循环按住。模式列表就是「同一语义的全部已知
+ * 写法」；结构断言（storage 内禁止文件删除、runner 必须 import fs/promises）才是
+ * 不靠穷举的那一半，两者一起用。
+ */
+const SYNC_DELETE_PATTERNS = [
+  /\brmSync\s*\(/,
+  /\brmdirSync\s*\(/,
+  /\bunlinkSync\s*\(/,
+  /\bexecSync\s*\([^)]*\brm\s+-rf/,
+  /\bexec\s*\([^)]*\brm\s+-rf/,
+];
+
+/** True when the (comment-stripped) text performs a synchronous filesystem delete. */
+function hasSyncDelete(commentStrippedText) {
+  return SYNC_DELETE_PATTERNS.some(re => re.test(commentStrippedText));
+}
+
+/**
+ * 取一个方法/函数的近似实现体：从首次出现 `name(` 起，到花括号配平为止。
+ *
+ * 近似是有意的 —— 门禁只需要「这个方法体内有没有同步删除」，不需要真正的解析器。
+ * 配平失败（找不到左花括号）返回 null，由调用方判红，而不是静默放过。
+ */
+function sliceMethod(commentStrippedText, name) {
+  const start = commentStrippedText.indexOf(`${name}(`);
+  if (start < 0) return null;
+  const open = commentStrippedText.indexOf('{', start);
+  if (open < 0) return null;
+  let depth = 0;
+  for (let i = open; i < commentStrippedText.length; i++) {
+    const ch = commentStrippedText[i];
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return commentStrippedText.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
 const updateAllowlist = process.argv.includes('--update-allowlist');
 const listOnly = process.argv.includes('--list');
 
@@ -472,6 +516,124 @@ const INVARIANT_RULES = [
     ],
   },
 ];
+
+/**
+ * 删除异步化（req: 团队/成员删除改为后台异步清理）：
+ *
+ * 判据：**删除请求路径上不允许出现同步递归删除**。`rmSync(recursive)` 是「一轮
+ * 同步系统调用」，期间单线程事件循环不返回 —— 一个含 worktrees 的成员家目录
+ * （实测 196 万文件）会让整站请求排队。所以：
+ *   · 团队删除语义的唯一家 `org-service.ts` 不得再出现 `rmSync(`；
+ *   · 后台执行者 `deletion-job-service.ts` 必须走 `node:fs/promises` 且不得 `rmSync(`；
+ *   · `api-server.ts` 的团队 DELETE 必须把活记到删除任务并回 202，
+ *     而不是等删完再 `json(200)`。
+ *
+ * 证伪：把任一删除换回 `rmSync` / 把 202 改回等完成 ⇒ 本规则红。
+ */
+INVARIANT_RULES.push({
+  id: 'deletion-no-sync-rm',
+  title: '删除路径不得同步递归删除',
+  checks: [
+    {
+      file: 'packages/org-manager/src/org-service.ts',
+      label: '团队删除语义不再含同步递归删除',
+      hint: '同步递归删目录会占满事件循环 → 全站卡死（本次需求的根因）',
+      detect: t => !hasSyncDelete(t),
+      fixtures: {
+        ok: 'await rm(teamDir, { recursive: true, force: true });',
+        bad: 'rmSync(teamDir, { recursive: true, force: true });',
+      },
+    },
+    {
+      file: 'packages/org-manager/src/deletion-job-service.ts',
+      label: '后台删除执行者走 fs/promises 且不含同步删除',
+      hint: '后台 runner 一旦退回同步删除，事件循环同样被按住',
+      detect: t => /node:fs\/promises/.test(t) && !hasSyncDelete(t),
+      fixtures: {
+        ok: "import { rm } from 'node:fs/promises';\nawait rm(p, { recursive: true, force: true });",
+        bad: "import { rmSync } from 'node:fs';\nrmSync(p, { recursive: true, force: true });",
+      },
+    },
+    {
+      file: 'packages/org-manager/src/api-server.ts',
+      label: '团队 DELETE 把重活记到删除任务（不 await 整棵目录再回 200）',
+      hint: '请求路径等待删除完成 = 全站排队；应写任务行后 202',
+      // 只断言团队 DELETE 那一段：本文件别处还有启动期孤儿清理的 rmSync，
+      // 整文件禁止会制造假红（假红和假绿一样会让人不再相信门禁）。
+      // 形状变了（team DELETE 的 `status` 从恒定值改为「只在真有 job 时出现」，
+      // 见 req 收口卡第 2 项），断言跟着新形状走，判据没变：
+      // ①真的把活记成 job 并回 202（不是等删完回 200） ②请求路径窗口内没有同步删除
+      // ③没有 job 时不谎报 pending（`status` 必须是有条件的）。
+      detect: t => {
+        const cleaned = stripComments(t);
+        const anchor = cleaned.indexOf('await this.orgService.deleteTeam(');
+        const window = anchor >= 0 ? cleaned.slice(Math.max(0, anchor - 2000), anchor + 1800) : cleaned;
+        return (
+          anchor >= 0 &&
+          /this\.json\(res, 202, \{[\s\S]{0,300}?jobId: jobId \?\? null/.test(window) &&
+          /\.\.\.\(jobId \? \{ status: 'pending' \} : \{\}\)/.test(window) &&
+          !hasSyncDelete(window)
+        );
+      },
+      fixtures: {
+        ok: "({ jobId } = await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles }));\n      this.json(res, 202, { deleted: true, purgedFiles: purgeFiles, jobId: jobId ?? null, ...(jobId ? { status: 'pending' } : {}) });",
+        bad: "await this.orgService.deleteTeam(teamId, deleteMembers, { purgeFiles });\n      this.json(res, 200, { deleted: true, purgedFiles: purgeFiles });",
+      },
+    },
+    {
+      // 真实漏网点：这条规则第一版只匹配 `rmSync(`，于是本文件的
+      // `execSync('rm -rf ...')` 同步删目录从缝里过去了 —— 门禁 30/30 全绿，
+      // 请求路径照样阻塞事件循环。绿只代表「没匹配到模式」。
+      file: 'packages/org-manager/src/routes/skills.ts',
+      label: '技能卸载不再同步删目录（走删除任务，202 受理）',
+      hint: "execSync('rm -rf') 与 rmSync 同一语义：都是把事件循环按住",
+      detect: t => {
+        const cleaned = stripComments(t);
+        const anchor = cleaned.indexOf('/api/skills/installed/');
+        const window = anchor >= 0 ? cleaned.slice(anchor, anchor + 4000) : cleaned;
+        return /requestPathDeletion\s*\(/.test(t) && !hasSyncDelete(window);
+      },
+      fixtures: {
+        ok: "server.orgService.requestPathDeletion('default', 'skill', [targetDir], { labels: [name] });",
+        bad: 'execSync(`rm -rf "${targetDir}"`, { timeout: 10000 });',
+      },
+    },
+    {
+      // 历史事故点：成员 agent 家目录（含 worktrees，实测单目录 196 万文件）正是在这里
+      // 被同步删掉的。旧规则一条都没覆盖 agent-manager —— 门禁绿，事故点裸奔。
+      // 注意本文件仍有 rmSync（`purgeOrphanedAgentDirs`，启动路径，卡外范围）：
+      // 所以只断言**删除入口本身**走 fs/promises，而不是整文件禁止。
+      file: 'packages/core/src/agent-manager.ts',
+      label: 'agent 删除入口 purgeAgentDataDir 走 fs/promises，不含同步删除',
+      hint: '成员家目录大小不可控；同步删除 = 全站卡死的历史事故点',
+      detect: t => {
+        const body = sliceMethod(stripComments(t), 'purgeAgentDataDir');
+        return (
+          /import\s*\{\s*rm\s*\}\s*from\s*'node:fs\/promises'/.test(t) &&
+          body !== null &&
+          body.length > 0 &&
+          !hasSyncDelete(body)
+        );
+      },
+      fixtures: {
+        ok: "import { rm } from 'node:fs/promises';\n  async purgeAgentDataDir(agentId) {\n    await rm(dir, { recursive: true, force: true });\n  }",
+        bad: "import { rmSync } from 'node:fs';\n  async purgeAgentDataDir(agentId) {\n    rmSync(dir, { recursive: true });\n  }",
+      },
+    },
+    {
+      // 结构断言，不靠穷举命令变体：repo 只碰 DB。删目录只允许发生在删除 runner 内，
+      // 且路径来自已校验列。这条比「再补几个正则」更难绕过。
+      file: 'packages/storage/src/sqlite-storage.ts',
+      label: '存储层不直接删文件系统（repo 只碰 DB）',
+      hint: '持久化层一旦能删目录，删除的唯一写者就不再是 DeletionJobService',
+      detect: t => !hasSyncDelete(t) && !/from\s+'node:fs\/promises'/.test(t),
+      fixtures: {
+        ok: "import { mkdirSync, existsSync } from 'node:fs';",
+        bad: "import { rmSync } from 'node:fs';\nrmSync(path, { recursive: true });",
+      },
+    },
+  ],
+});
 
 /** 门禁自检：每条检测器都必须「命中违规样本、放过合规样本」。 */
 function selfTestInvariants() {

@@ -892,6 +892,69 @@ CREATE TABLE IF NOT EXISTS external_sources (
 );
 CREATE INDEX IF NOT EXISTS idx_external_sources_org ON external_sources(org_id);
 CREATE INDEX IF NOT EXISTS idx_external_sources_kind_enabled ON external_sources(kind, enabled);
+
+-- 删除异步化：一条「删除任务」= 请求路径只记的账，重活由后台 runner 执行。
+--
+-- 为什么必须有这张表：DELETE 团队/成员时若同步递归删除目录，单线程事件循环被占满，
+-- 全站请求排队（实测单目录最高 196 万文件）。请求路径必须只写这一行然后返回 202，
+-- 文件清理在后台按行推进。行是唯一的任务真相：内存里不留第二份状态。
+--
+-- 唯一写者 = DeletionJobService（enqueue 写 pending；runner 认领/收口）。
+--
+-- 状态机：pending -> running -> done | failed。failed 是**终态**，唯一出口是显式
+-- 重试（requeue：failed -> pending），不给「重启自动重跑一个必失败
+-- 的删除」留口子，也不留「只能改库才能恢复」的终态。
+--
+-- 没有 lease_until / attempts：这个库的删除 drainer 只有一个（唯一装配点是
+-- api-server 里的 DeletionJobService，进程内单循环 + draining 布尔守卫）。
+-- 租约的用途是区分「慢」和「死」；单进程里「死」只会发生一次 —— 进程没了，
+-- 下次启动看到 running 就是孤儿行。所以启动一条 reclaimOrphaned 就够，
+-- 不需要心跳，也不需要 attempts 计数（没有自动重跑，计数没有消费者）。
+-- 僵尸判定没有丢：僵尸只可能在进程死后出现，进程死后必然重启，重启必扫 running。
+-- 若将来真的支持第二个 drainer 连同一个库，租约与心跳必须一起加回来，
+-- 否则两个 drainer 会把对方的 running 行当成僵尸回收。
+-- 单进程串行消费是**正确性前提**（团队 job 与其成员 agent job 的 paths 会重叠），
+-- 不是性能选择 —— 串行由进程内 drain 循环保证，不靠租约。
+-- 清理：done 行由 pruneDone 有界批删（每次 LIMIT 500，走
+-- idx_deletion_jobs_status_updated），failed 永不自动清。
+--
+-- org_id NOT NULL：本库每张业务表都有 org 维度；没有它，「同一目标是否已有未完成任务」
+-- 的去重查询会跨组织命中（一个组织删 skill 被另一个组织的记录挡住，甚至读到别人的
+-- paths）。kind='skill' 时 team_id 为空，但 org 不会空。
+--
+-- kind / status 用 CHECK 由 DB 强制：TS 联合类型挡不住线上脏值，一个字符写错
+-- （如 runing）这行就永久掉出「还欠着活」的集合，静默变成孤儿目录且没有任何报警。
+-- 注意：本文件按分号切分执行，约束内不得出现分号（注释里也不许出现，
+-- 否则注释会被切成两半，报错位置指向几十行之后，极难定位）。
+--
+-- paths 是「延迟执行的任意目录删除能力」：只存**唯一写者校验过**的值
+-- （assertSafeDeletionPaths：绝对路径、无 .. 段、解析最近存在祖先后的真实路径必须
+-- 严格位于允许根内）。不另设 validated_paths 列 —— 那只是同一事实的第二份真相。
+--
+-- labels 是 write-once 快照（只 INSERT 时写，永不 UPDATE）：name 的事实源在
+-- teams / agents 表，labels 只是「对象已不存在时给 UI 看的遗照」。一旦允许刷新，
+-- 同一个 name 就有了两个写者。隐性约束：没有任何 UPDATE 语句可以写 labels。
+--
+-- JSON 列（agent_ids / human_user_ids / paths / labels）一律经 arrayToJson /
+-- arrayFromJson 存取，不裸 JSON.stringify —— 否则 null / 单元素 / 混合形态会漂。
+CREATE TABLE IF NOT EXISTS deletion_jobs (
+  id             TEXT PRIMARY KEY,
+  org_id         TEXT NOT NULL REFERENCES organizations(id),
+  kind           TEXT NOT NULL CHECK (kind IN ('team','agent','skill')),
+  status         TEXT NOT NULL CHECK (status IN ('pending','running','done','failed')),
+  team_id        TEXT,
+  agent_ids      TEXT NOT NULL DEFAULT '[]',
+  human_user_ids TEXT NOT NULL DEFAULT '[]',
+  paths          TEXT NOT NULL DEFAULT '[]',
+  labels         TEXT NOT NULL DEFAULT '[]',
+  error          TEXT,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at     TEXT NOT NULL DEFAULT (datetime('now')),
+  started_at     TEXT,
+  finished_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_deletion_jobs_org_status ON deletion_jobs(org_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_deletion_jobs_status_updated ON deletion_jobs(status, updated_at);
 `;
 
 /**
@@ -8026,4 +8089,262 @@ export function migrateToExecutionStreamLogs(db: DatabaseSync): void {
       log.info(`Migration: copied ${actLogCount} agent_activity_logs to execution_stream_logs`);
     }
   });
+}
+
+// ─── 删除异步化：Durable deletion jobs ────────────────────────────────────────
+
+/**
+ * A deletion job row — the ONLY durable truth about "this delete is still owed".
+ *
+ * Structural only: the org-manager's `DeletionJobService` owns the meaning of
+ * `kind` / `status` and every policy (lease length, attempt ceiling, what a retry
+ * means). This repo deliberately exposes **narrow operations**, never a generic
+ * `updateStatus(id, status)`: a general setter is exactly the hole through which a
+ * second writer grows.
+ */
+export interface DeletionJobRow {
+  id: string;
+  orgId: string;
+  kind: string;
+  status: string;
+  teamId?: string;
+  agentIds: string[];
+  humanUserIds: string[];
+  /** Absolute paths to remove — already validated by the sole writer. Empty = runtime-only. */
+  paths: string[];
+  /** Write-once snapshot for the UI, taken before the object itself was deleted. */
+  labels: string[];
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+  /** First claim time — never refreshed by an explicit retry. */
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+/**
+ * Durable deletion jobs. Narrow, policy-free operations only.
+ *
+ * Timestamps are all written through `now()` (ISO-8601 UTC) — mixing
+ * `datetime('now')` and ISO would silently break string ordering.
+ *
+ * There is no lease and no attempt counter: see the table comment. The only
+ * zombie rule is "any `running` row seen at boot is orphaned" (`reclaimOrphaned`).
+ */
+export class SqliteDeletionJobRepo {
+  constructor(private db: DatabaseSync) {}
+
+  create(row: DeletionJobRow): void {
+    this.db.prepare(
+      `INSERT INTO deletion_jobs
+         (id, org_id, kind, status, team_id, agent_ids, human_user_ids, paths, labels,
+          error, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      row.id,
+      row.orgId,
+      row.kind,
+      row.status,
+      row.teamId ?? null,
+      arrayToJson(row.agentIds),
+      arrayToJson(row.humanUserIds),
+      arrayToJson(row.paths),
+      arrayToJson(row.labels),
+      row.error ?? null,
+      row.createdAt,
+      row.updatedAt,
+    );
+  }
+
+  findById(id: string): DeletionJobRow | undefined {
+    const r = this.db.prepare('SELECT * FROM deletion_jobs WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return r ? this._map(r) : undefined;
+  }
+
+  /**
+   * Atomically claim the oldest `pending` job: `pending -> running`.
+   * Returns undefined when nothing is pending.
+   *
+   * The conditional WHERE is what makes the handoff atomic: a row already moved on
+   * by another writer yields `changes === 0`. `started_at` is set once (COALESCE) —
+   * a retry must not rewrite "first claimed at".
+   */
+  claimNext(): DeletionJobRow | undefined {
+    return runInTransaction(this.db, () => {
+      const row = this.db
+        .prepare(`SELECT id FROM deletion_jobs WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1`)
+        .get() as { id?: string } | undefined;
+      const id = row?.id;
+      if (!id) return undefined;
+
+      const ts = now();
+      const res = this.db
+        .prepare(
+          `UPDATE deletion_jobs
+              SET status = 'running', started_at = COALESCE(started_at, ?), updated_at = ?
+            WHERE id = ? AND status = 'pending'`,
+        )
+        .run(ts, ts, id);
+      if (Number(res.changes) !== 1) return undefined;
+      return this.findById(id);
+    });
+  }
+
+  /**
+   * Terminal writes are guarded by `AND status = 'running'`.
+   *
+   * Without the guard, a holder whose row was already reclaimed (boot scan) or
+   * retried can still stamp `done` over a row that is now `pending` — the same
+   * class of bug as an unguarded claim. Returns whether the write landed, so the
+   * runner can tell "I own it" from "I lost it".
+   */
+  markDone(id: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = 'done', error = NULL, finished_at = ?, updated_at = ?
+          WHERE id = ? AND status = 'running'`,
+      )
+      .run(now(), now(), id);
+    return Number(res.changes) === 1;
+  }
+
+  markFailed(id: string, error: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = 'failed', error = ?, finished_at = ?, updated_at = ?
+          WHERE id = ? AND status = 'running'`,
+      )
+      .run(error.slice(0, 2000), now(), now(), id);
+    return Number(res.changes) === 1;
+  }
+
+  /**
+   * Startup recovery — the ONLY zombie rule. Under one drainer per DB, a `running`
+   * row can only be left behind by a process that died, so at boot every `running`
+   * row is by definition orphaned. Reclaim them all to `pending` (re-running is
+   * safe: every target is force-removed).
+   *
+   * Deliberately not periodic: at runtime a `running` row belongs to this process's
+   * live drain, so a tick must never touch it (that is what a lease would buy, and
+   * it is the complexity this table no longer pays for).
+   */
+  reclaimOrphaned(): number {
+    const res = this.db
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = 'pending', error = 'reclaimed: previous process died mid-delete',
+                updated_at = ?
+          WHERE status = 'running'`,
+      )
+      .run(now());
+    return Number(res.changes);
+  }
+
+  /**
+   * Bounded prune of finished rows — called on the existing 60s tick.
+   *
+   * Three hard rules (data-governance, 2026-12-08):
+   *   1. Bounded batch: `node:sqlite` is synchronous, so one unbounded DELETE over
+   *      a large table is a new event-loop block — the very disease this feature
+   *      removes, re-entered through another door. LIMIT 500 per call.
+   *   2. Index-backed: `(status, updated_at)` serves exactly this WHERE clause
+   *      (`idx_deletion_jobs_status_updated`, in SCHEMA_SQL next to the table).
+   *   3. `failed` is never pruned: a failed delete is a fact a human must still see.
+   */
+  pruneDone(olderThanIso: string, limit = 500): number {
+    const cap = Math.max(1, Math.min(500, limit));
+    const res = this.db
+      .prepare(
+        `DELETE FROM deletion_jobs
+          WHERE id IN (
+            SELECT id FROM deletion_jobs
+             WHERE status = 'done' AND updated_at < ?
+             LIMIT ?
+          )`,
+      )
+      .run(olderThanIso, cap);
+    return Number(res.changes);
+  }
+
+  /**
+   * Explicit retry of a `failed` job: `failed -> pending`, error and finished_at
+   * cleared. **Only** `failed` may be requeued (the WHERE clause enforces it), so
+   * a retry can never resurrect or double-run a live job.
+   *
+   * `labels` / `paths` are intentionally untouched: paths were validated at insert
+   * time and labels are a write-once snapshot. Re-reading the object's name here
+   * would be pointless too — the team/agent row is already gone. `started_at` is
+   * also untouched on purpose: it records the **first** claim, not the last.
+   */
+  requeue(id: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE deletion_jobs
+            SET status = 'pending', error = NULL, finished_at = NULL, updated_at = ?
+          WHERE id = ? AND status = 'failed'`,
+      )
+      .run(now(), id);
+    return Number(res.changes) === 1;
+  }
+
+  /**
+   * The team-scoped de-duplication query. Pushed down to SQL so the service does not
+   * scan the table itself, and scoped by `orgId` so one org's pending delete can
+   * never suppress another org's — nor leak its `paths`.
+   */
+  findUnfinishedByTeam(orgId: string, teamId: string): DeletionJobRow | undefined {
+    const r = this.db
+      .prepare(
+        `SELECT * FROM deletion_jobs
+          WHERE org_id = ? AND team_id = ? AND status IN ('pending', 'running')
+          ORDER BY created_at ASC LIMIT 1`,
+      )
+      .get(orgId, teamId) as Record<string, unknown> | undefined;
+    return r ? this._map(r) : undefined;
+  }
+
+  /** UI polling list, org-scoped. `statuses` empty/undefined = everything, newest first. */
+  list(orgId: string, statuses?: string[], limit = 50): DeletionJobRow[] {
+    const cap = Math.max(1, Math.min(200, limit));
+    if (!statuses || statuses.length === 0) {
+      return (
+        this.db
+          .prepare('SELECT * FROM deletion_jobs WHERE org_id = ? ORDER BY created_at DESC LIMIT ?')
+          .all(orgId, cap) as Record<string, unknown>[]
+      ).map(r => this._map(r));
+    }
+    const placeholders = statuses.map(() => '?').join(',');
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM deletion_jobs WHERE org_id = ? AND status IN (${placeholders})
+            ORDER BY created_at DESC LIMIT ?`,
+        )
+        .all(orgId, ...statuses, cap) as Record<string, unknown>[]
+    ).map(r => this._map(r));
+  }
+
+  private _map(r: Record<string, unknown>): DeletionJobRow {
+    const out: DeletionJobRow = {
+      id: r['id'] as string,
+      orgId: r['org_id'] as string,
+      kind: r['kind'] as string,
+      status: r['status'] as string,
+      agentIds: arrayFromJson(r['agent_ids'] as string | null),
+      humanUserIds: arrayFromJson(r['human_user_ids'] as string | null),
+      paths: arrayFromJson(r['paths'] as string | null),
+      labels: arrayFromJson(r['labels'] as string | null),
+      createdAt: r['created_at'] as string,
+      updatedAt: (r['updated_at'] as string | null) ?? (r['created_at'] as string),
+    };
+    if (r['team_id'] != null) out.teamId = r['team_id'] as string;
+    if (r['error'] != null) out.error = r['error'] as string;
+    if (r['started_at'] != null) out.startedAt = r['started_at'] as string;
+    if (r['finished_at'] != null) out.finishedAt = r['finished_at'] as string;
+    return out;
+  }
 }
