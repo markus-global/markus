@@ -13,9 +13,12 @@
  * 事实源（facts 表），knowledge.md 只是它的投影。
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { createLogger } from '@markus/shared';
 import { buildKnowledgeViewFromFacts, parseKnowledgeMd, type KnowledgeFactsReader } from './knowledge-view.js';
 import { knowledgePath, writeKnowledgeViewAt } from './taxonomy.js';
 import { isKnowledgeMigrationDone } from './knowledge-facts.js';
+
+const log = createLogger('knowledge-refresh');
 
 export interface RefreshKnowledgeViewResult {
   content: string;
@@ -60,7 +63,7 @@ export function refreshKnowledgeView(
   if (renderedBodies === 0 && diskBodies >= 1) {
     if (!warnedPaths.has(opts.filePath)) {
       warnedPaths.add(opts.filePath);
-      console.warn(
+      log.warn(
         `[knowledge-view] 渲染出 0 段正文，但 ${opts.filePath} 有 ${diskBodies} 段存量正文；` +
           '疑似 facts 存储丢失/重置（marker 还在但 facts 空），已拒绝覆盖以保住唯一副本。' +
           '请核对 facts 表并重新导入。',
