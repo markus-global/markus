@@ -4,7 +4,17 @@ export interface A2AContext {
   selfId: string;
   selfName: string;
   listColleagues: () => Array<{ id: string; name: string; role: string; status: string; skills?: string[]; teamId?: string; teamName?: string; agentRole?: string }>;
-  sendGroupMessage?: (channelKey: string, message: string, senderId: string, senderName: string, replyToId?: string) => Promise<string>;
+  /** 与 AgentManager 的 group chat handler 同形：`chain` 只由服务端内部串联用，
+   *  工具层不传（显式 `undefined`）；`crossChannelReason` 仅用于「非成员频道」发言。 */
+  sendGroupMessage?: (
+    channelKey: string,
+    message: string,
+    senderId: string,
+    senderName: string,
+    replyToId?: string,
+    chain?: { chainId?: string; depth?: number },
+    crossChannelReason?: string,
+  ) => Promise<string>;
   createGroupChat?: (name: string, memberIds: string[]) => Promise<{ id: string; name: string }>;
   listGroupChats?: () => Promise<Array<{ id: string; name: string; type: string; channelKey: string }>>;
   getChannelMessages?: (channelKey: string, limit: number, before?: string) => Promise<{ messages: Array<{ id?: string; senderName: string; senderType: string; text: string; replyToId?: string; replyToSender?: string; replyToText?: string; createdAt: string }>; hasMore: boolean }>;
@@ -61,6 +71,7 @@ export function createA2ATools(ctx: A2AContext): AgentToolHandler[] {
           channel_key: { type: 'string', description: 'The group chat channel key (e.g., "group:<teamId>")' },
           message: { type: 'string', description: 'The message to send. Use @Name or @[Full Name] to direct the message to specific agents.' },
           reply_to_message_id: { type: 'string', description: 'Optional. The ID of a specific channel message you are replying to. Creates a visual reply link in the chat UI.' },
+          cross_channel_reason: { type: 'string', description: 'Required only when you are NOT a member of that channel. One short sentence: why must this message land in THAT channel (e.g. "notifying team X about work they own"). Stored with the message as an audit trail. Prefer requirement_propose + task_create for durable requests.' },
         },
         required: ['channel_key', 'message'],
       },
@@ -68,8 +79,13 @@ export function createA2ATools(ctx: A2AContext): AgentToolHandler[] {
         const channelKey = args['channel_key'] as string;
         const message = args['message'] as string;
         const replyToId = args['reply_to_message_id'] as string | undefined;
+        const crossChannelReason = args['cross_channel_reason'] as string | undefined;
         try {
-          const result = await ctx.sendGroupMessage!(channelKey, message, ctx.selfId, ctx.selfName, replyToId);
+          const result = await ctx.sendGroupMessage!(
+            channelKey, message, ctx.selfId, ctx.selfName, replyToId,
+            undefined, // chain：由服务端串联，工具层不参与
+            crossChannelReason,
+          );
           return JSON.stringify({ status: 'sent', result });
         } catch (err) {
           return JSON.stringify({ status: 'error', error: String(err) });

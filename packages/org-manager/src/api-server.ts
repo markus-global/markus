@@ -126,6 +126,7 @@ import { handleGatewayRoutes } from './routes/gateway.js';
 import { handleSkillsRoutes } from './routes/skills.js';
 import { isDmMisdirectedRelay, isDmPureAcknowledgment } from './dm-ack-guard.js';
 import { AgentDelivery, newChainId, NULL_WORK_UNITS } from './agent-delivery.js';
+import { judgeCrossChannelPost } from './cross-channel-post.js';
 import { WorkUnitService, WORK_UNIT_REF } from './work-unit-service.js';
 import { buildAgentRuntimeInfo } from './agent-runtime.js';
 import { summarizeWait, toWaitRecordViews, type WaitRecordLike } from './agent-waits.js';
@@ -1476,6 +1477,7 @@ export class APIServer {
         senderName: string,
         replyToId?: string,
         chain?: { chainId?: string; depth?: number },
+        crossChannelReason?: string,
       ) => {
         // Trace-style propagation: a message sent while answering an exchange
         // inherits that exchange's chainId and increments the hop count. A new
@@ -1517,6 +1519,21 @@ export class APIServer {
 
         const orgId = 'default';
 
+        // 频道成员必须在**落库之前**解析：跨频道发言的判定点就是「发送者是不是这个
+        // 频道的成员」（唯一判定在 cross-channel-post.ts）。
+        let allAgentIds: string[] = [];
+        if (channelKey.startsWith('group:custom:') && this.storage?.groupChatRepo) {
+          allAgentIds = this.storage.groupChatRepo.getAgentMemberIds(channelKey);
+        } else if (channelKey.startsWith('group:')) {
+          const teamId = channelKey.replace(/^group:/, '');
+          const team = this.orgService.getTeam(teamId);
+          allAgentIds = team?.memberAgentIds ?? [];
+        }
+        const crossChannel = judgeCrossChannelPost({
+          channelKey, senderId, memberAgentIds: allAgentIds, reason: crossChannelReason,
+        });
+        if (crossChannel.kind === 'blocked') throw new Error(crossChannel.error);
+
         // Persist agent message
         let persistedMsgId: string | undefined;
         if (this.storage) {
@@ -1528,6 +1545,8 @@ export class APIServer {
             senderName,
             text: cleanText,
             replyToId,
+            // 非成员发言：理由随消息一起落库（留痕），历史里自己带着交代。
+            ...(crossChannel.kind === 'ok-cross-channel' ? { metadata: crossChannel.metadata } : {}),
           });
           persistedMsgId = saved.id;
           this.ws.broadcastUnreadUpdate(`channel:${channelKey}`, saved.id);
@@ -1559,16 +1578,7 @@ export class APIServer {
           else this.ws.broadcast(channelEvent);
         }
 
-        // Resolve all agent members in this channel
-        let allAgentIds: string[] = [];
-        if (channelKey.startsWith('group:custom:') && this.storage?.groupChatRepo) {
-          allAgentIds = this.storage.groupChatRepo.getAgentMemberIds(channelKey);
-        } else if (channelKey.startsWith('group:')) {
-          const teamId = channelKey.replace(/^group:/, '');
-          const team = this.orgService.getTeam(teamId);
-          allAgentIds = team?.memberAgentIds ?? [];
-        }
-
+        // 成员名单已在落库前解析（见上），这里只用它做通知范围。
         // Notify peer agents in the channel
         const peerAgentIds = allAgentIds.filter(id => id !== senderId);
         if (peerAgentIds.length > 0) {

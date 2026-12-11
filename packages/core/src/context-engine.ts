@@ -2056,6 +2056,7 @@ export class ContextEngine {
         lines.push('   - Only @mention agents who need to take action or whose expertise you need. Do NOT @mention just to acknowledge, agree, or be polite.');
         lines.push(`7. REPLY IN GROUP: your reply reaches the channel ONLY through ONE \`agent_send_group_message\` call with \`${channelKeyArg}\` — plain text you write here is discarded (there is no auto write-back). Do NOT answer this channel via \`notify_user\`. Do NOT use \`agent_send_group_message\` to message another agent outside this channel unless the other party explicitly requests it.`);
         lines.push(`8. Your context already includes ~${CHANNEL_CONTEXT_MESSAGES} recent messages. For OLDER messages beyond that window, use recall_context(scope="channel"). For task/requirement details use task_get/requirement_get. Do NOT guess about prior discussion.`);
+        lines.push('9. CROSS-CHANNEL: posting into a group channel you are NOT a member of requires `cross_channel_reason` — one sentence saying why THAT channel is the right place (it is stored with the message). Do this only for necessary notifications; for anything durable use requirement_propose + task_create instead.');
         lines.push('');
         lines.push('**GROUP CHAT PROCESSING CHECKLIST** (walk through before every response):');
         lines.push('- [ ] Am I @mentioned or is this an open message? If directed at someone else → no reply (call `end_turn`).');

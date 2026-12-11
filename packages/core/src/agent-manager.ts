@@ -606,6 +606,9 @@ export class AgentManager {
       /** Parent exchange (trace-style): outbound inherits it so a request and
        *  the answer it provokes share one chainId. Absent = new conversation. */
       chain?: { chainId?: string; depth?: number },
+      /** Only for a channel you are not a member of: why it must land there.
+       *  Stored with the message (audit trail) — not silently dropped. */
+      crossChannelReason?: string,
     ) => Promise<string>;
     createGroupChat: (
       name: string,
