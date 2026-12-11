@@ -55,7 +55,6 @@
     "failedToCreateTeam": "Failed to create team: {{message}}",
     "agents": "Agents",
     "teams": "Teams",
-    "agentDMs": "Agent DMs",
     "you": "You",
     "noMembers": "No members in this team yet.",
     "addTitle": "Add title…",

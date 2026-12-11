@@ -55,7 +55,6 @@
     "failedToCreateTeam": "创建团队失败：{{message}}",
     "agents": "智能体",
     "teams": "团队",
-    "agentDMs": "智能体私聊",
     "you": "你",
     "noMembers": "这个团队还没有成员。",
     "addTitle": "添加标题…",
