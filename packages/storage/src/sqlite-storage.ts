@@ -1285,17 +1285,20 @@ export function openSqlite(dbPath: string): DatabaseSync {
     // ─── D3：Channel 成员角色的幂等回填 ───
     // `role` 由 T7 以 `DEFAULT 'member'` 引入 ⇒ 既有成员行本就 = `'member'`；guest 从来不落表
     // （设计稿 D3：外部人只单点直聊、不进队列、不落表），故**没有需要从身份反推成 guest 的存量**。
-    // 这里只做一件幂等且安全的事：把任何落在三人集合之外的脏值（老库/外部写坏）归一为 `'member'`。
+    // 这里只做一件幂等且安全的事：把任何落在三人集合之外的脏值（老库/外部写坏）**fail-closed
+    // 归一为 `'guest'`**，与读侧 `storedRole()` 的降级方向一致（释放侧同向：不认识的角色不给权限）。
+    // 为何不归一为 `'member'`：「迁移先跑」只是运行期时序不变量，不是数据库不变量——只读打开、
+    // 迁移块被跳、人工改库任一发生，同一个脏值就会在迁移口被**提权**、在读口被**降权**。
     // 第二次打开库时该 UPDATE 命中 0 行 —— 幂等，不写任何真实行。
     {
       const res = _db
         // 白名单反向：只归一「三人集合之外」的脏值。**绝不用「非 member 一律归 member」**
         // —— owner 行合法存在，那样写会把 owner 全降级 ⇒ `getOwner` 返 null ⇒ 群里没人兜底。
         // `role` 列是 NOT NULL DEFAULT 'member'，NULL 腿不可达，故不写 `role IS NULL OR`。
-        .prepare("UPDATE group_chat_members SET role = 'member' WHERE role NOT IN ('owner','member','guest')")
+        .prepare("UPDATE group_chat_members SET role = 'guest' WHERE role NOT IN ('owner','member','guest')")
         .run();
       if (Number(res.changes) > 0) {
-        log.info(`Migration: normalized ${Number(res.changes)} group_chat_members.role value(s) to 'member'`);
+        log.info(`Migration: normalized ${Number(res.changes)} illegal group_chat_members.role value(s) to 'guest' (fail-closed)`);
       }
     }
 
@@ -6733,6 +6736,12 @@ export class SqliteGroupChatRepo {
       )
       .run(id, data.orgId, data.name, channelKey, data.creatorId, data.creatorName, ts);
 
+    // 为何 `create()` 不传 role、不返回 inserted（已裁定：保持不动，非漏改）：
+    //   1. 全新群的成员行 `role` 恒为 DEFAULT `'member'`，语义正确 —— 建群时的 `members` 本就是普通成员，
+    //      owner 由紧随其后的 `UPDATE … role='owner'` 提升；缺省落值的安全性由写者枚举证明。
+    //   2. guest **不得**随建群进入（D3：guest 只能靠显式邀请 ⇒ `addMember(role='guest')` / `setMemberRole`）；
+    //      给 `create()` 加 role 参数 = 给「入群」开第二个入口，与「显式邀请」直接冲突。
+    //   3. `inserted` 在 create 里无消费方（返回群对象，不逐成员）；同一 payload 内重复 id 被去重是良性幂等。
     const insertMember = this.db.prepare(
       'INSERT OR IGNORE INTO group_chat_members (group_chat_id, member_id, member_type, member_name, added_at) VALUES (?,?,?,?,?)'
     );

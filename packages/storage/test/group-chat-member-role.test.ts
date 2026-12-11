@@ -168,7 +168,7 @@ describe('幂等回填 — 旧库升级 + 脏值归一', () => {
     expect(rolesOf(db, 'gc_legacy')).toEqual({ agt_a: 'member', user_1: 'member' });
   });
 
-  it('脏值（非三人集合）打开后归一为 member，且重复打开不再改动（幂等）', () => {
+  it('脏值（非三人集合）打开后 fail-closed 归一为 guest（与读侧 storedRole 同向），且幂等', () => {
     const db1 = openSqlite(dbPath);
     const repo = new SqliteGroupChatRepo(db1);
     const gcId = seedGroup(repo);
@@ -177,13 +177,13 @@ describe('幂等回填 — 旧库升级 + 脏值归一', () => {
     db1.prepare("UPDATE group_chat_members SET role = 'weird' WHERE group_chat_id = ? AND member_id = 'agt_x'").run(gcId);
     closeSqlite();
 
-    // 重新打开 ⇒ 迁移把脏值归一为 member
+    // 重新打开 ⇒ 迁移把脏值降权为 guest：不认识的角色不给权限（不是提权成 member）
     const db2 = openSqlite(dbPath);
-    expect(rolesOf(db2, gcId)).toEqual({ agt_x: 'member' });
+    expect(rolesOf(db2, gcId)).toEqual({ agt_x: 'guest' });
     closeSqlite();
 
     // 再打开一次 ⇒ 幂等，值不变
     const db3 = openSqlite(dbPath);
-    expect(rolesOf(db3, gcId)).toEqual({ agt_x: 'member' });
+    expect(rolesOf(db3, gcId)).toEqual({ agt_x: 'guest' });
   });
 });
