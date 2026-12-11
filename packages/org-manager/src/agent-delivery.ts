@@ -171,8 +171,48 @@ export const NULL_WORK_UNITS: DeliveryDeps['workUnits'] = {
 
 let deliverySeq = 0;
 
+/**
+ * 自反馈环的两道闸（2026-12-11 事故：7 分钟 71 条重复评论、同一毫秒 3 条同源投递）。
+ *
+ * 事故形态：agent 在群里发言 → @到别人 → 对方被唤醒 → 回复又 @回来 → ……整条链
+ * 没有任何终止条件；`chainId` / `depth` 只是透传，没人看。于是「一条消息」可以
+ * 无限繁殖，每次唤醒都写一条评论，评论再触发下一条唤醒。
+ *
+ * 闸一：链深度上限。超过即不再投递（记 warn，含 chainId/depth/channelKey）。
+ * 闸二：同源同内容短窗去重。同一个 (目标, 发送者, 频道, 正文) 在窗口内重复入队
+ *       只放第一次 —— 事故里三条同毫秒投递就是这条闸缺失的直接证据。
+ *
+ * 两道闸都**不丢真消息**：不同正文、不同目标、深度内的投递一律照旧。
+ */
+const MAX_DELIVERY_CHAIN_DEPTH = 6;
+const DUPLICATE_DELIVERY_WINDOW_MS = 5_000;
+
+function contentFingerprint(content: string): string {
+  // 轻量指纹：长度 + 分段字符和。不需要密码学强度，只需要「同文同指纹」。
+  let sum = 0;
+  for (let i = 0; i < content.length; i++) sum = (sum * 31 + content.charCodeAt(i)) % 0x7fffffff;
+  return `${content.length}:${sum}`;
+}
+
 export class AgentDelivery {
+  /**
+   * 实例级去重窗口：key = target|from|channel|正文指纹 → 最近一次入队时刻（ms）。
+   *
+   * 放实例而不是模块，是因为模块级窗口会跨用例、跨 org 实例共享状态
+   * （实测：13 个既有用例被吞掉投递）。一个投递器只服务一个装配点，天然隔离。
+   */
+  private readonly recentDeliveries = new Map<string, number>();
+
   constructor(private readonly deps: DeliveryDeps) {}
+
+  private isDuplicateDelivery(key: string, nowMs: number): boolean {
+    for (const [k, ts] of this.recentDeliveries) {
+      if (nowMs - ts > DUPLICATE_DELIVERY_WINDOW_MS) this.recentDeliveries.delete(k);
+    }
+    const prev = this.recentDeliveries.get(key);
+    this.recentDeliveries.set(key, nowMs);
+    return prev !== undefined && nowMs - prev <= DUPLICATE_DELIVERY_WINDOW_MS;
+  }
 
   /**
    * 投递一条 A2A 消息。**这是全平台唯一允许把消息交给另一个 agent 的地方。**
@@ -190,6 +230,30 @@ export class AgentDelivery {
       if (!agent) {
         log.warn('A2A delivery skipped — target agent not available', {
           deliveryId, targetId, channelKey: req.channelKey, from: req.fromAgentId,
+        });
+        continue;
+      }
+      // ── 闸一：链深度上限（自反馈环的唯一终止点）────────────────────────────
+      // `depth` 由入口逐跳 +1（api-server `chainDepth = (chain?.depth ?? 0) + 1`），
+      // 过去只透传、没人判，于是「A @ B → B @ A」可以无限转。
+      if (req.depth > MAX_DELIVERY_CHAIN_DEPTH) {
+        log.warn('A2A delivery dropped — chain depth cap reached', {
+          deliveryId, targetId, chainId: req.chainId, depth: req.depth,
+          cap: MAX_DELIVERY_CHAIN_DEPTH, channelKey: req.channelKey, from: req.fromAgentId,
+        });
+        continue;
+      }
+      // ── 闸二：同源同内容短窗去重 ──────────────────────────────────────────
+      // 事故现场：同一毫秒内 3 条同源投递（06:26:17.637/.638/.639）。
+      // 只挡「同一个目标 + 同一个发送者 + 同一个频道 + 同一段正文」的重复，
+      // 不同正文/不同目标一律照旧，绝不吞真消息。
+      // 去重键含**来源**（human/agent）：同一段文字由人发出和由同事发出是两条不同的
+      // 消息，折叠它们会吞掉真消息（既有测试 "origin 决定来源标记" 正是这个形状）。
+      const dedupKey = `${targetId}|${req.fromAgentId}|${req.origin ?? '-'}|${req.channelKey}|${contentFingerprint(req.content)}`;
+      if (this.isDuplicateDelivery(dedupKey, Date.now())) {
+        log.warn('A2A delivery suppressed — identical message already queued in window', {
+          deliveryId, targetId, channelKey: req.channelKey, from: req.fromAgentId,
+          windowMs: DUPLICATE_DELIVERY_WINDOW_MS,
         });
         continue;
       }
@@ -244,7 +308,11 @@ export class AgentDelivery {
           parentRef,
         });
 
-        agent.enqueueToMailbox('a2a_message', {
+        // 类型名与内容对齐（2026-12-11）：T12 删掉 A2A 之后，这些投递的实质是
+        // 「有人在群里 @ 了你」，不是「agent 之间的 A2A 协议消息」。旧写死
+        // 'a2a_message' 让同一条消息两个名字（summary 写 `@mention from X`，
+        // 类型写 a2a_message），运维看到的「Processing a2a_message」就是这么来的。
+        agent.enqueueToMailbox(req.mentions?.length ? 'mention' : 'a2a_message', {
           summary: req.mentions?.length
             ? `@mention from ${req.fromAgentName}`
             : `A2A message from ${req.fromAgentName}`,

@@ -3270,12 +3270,32 @@ export class Agent {
         case 'mention': {
           // M1：会话身份由唯一判据 `resolveTarget` 给（不再在此拼模板）。
           // 带 taskId 的 @ 落在该任务的评论会话；无归属时回退系统会话（M3 起交给 Loop）。
-          const mentionSessionId = targetSessionId(item, this.id, ts);
+          //
+          // 2026-12-11：群频道投递的类型由 `a2a_message` 改为 `mention` 之后，这一支
+          // 必须和 a2a 分支一样把频道身份透传下去（channelKey + 由 sessionHint 派生的
+          // 频道会话 id）。历史事故：channelKey 丢了 ⇒ `isGroupChannel` 恒 false ⇒
+          // 群回合被渲染成 1:1 A2A 段（"Humans do NOT see this … use notify_user"）。
+          const mentionExtra = (item.payload.extra ?? {}) as {
+            channelKey?: string;
+            sessionHint?: TurnSessionHint;
+          };
+          const mentionHint = mentionExtra.sessionHint;
+          const mentionChannelSessionKey =
+            mentionHint?.kind === 'system' && mentionHint.role === 'channel' && mentionHint.key
+              ? mentionHint.key
+              : mentionExtra.channelKey;
+          const mentionSessionId = mentionChannelSessionKey
+            ? channelMemorySessionId(this.id, mentionChannelSessionKey)
+            : targetSessionId(item, this.id, ts);
           let reply = await this.handleMessage(
             item.payload.content,
             item.metadata?.senderId,
             senderInfo,
-            buildHandleOpts({ sessionId: mentionSessionId, scenario: mailboxScenario(item.sourceType) }),
+            buildHandleOpts({
+              sessionId: mentionSessionId,
+              scenario: mailboxScenario(item.sourceType),
+              channelKey: mentionExtra.channelKey,
+            }),
           );
           if (needsTurnCompletion) reply = this.acceptTurnReply(await this.ensureTurnCompleted(reply, mentionSessionId), item);
           resolveResponse(reply);

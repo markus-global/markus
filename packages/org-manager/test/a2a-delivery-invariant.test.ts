@@ -61,9 +61,10 @@ describe('A2A 投递不变量（源码机检）', () => {
 
   it('投递必须经唯一执行点：enqueue 只允许出现在 agent-delivery.ts', () => {
     // 规范 §11.1.4：任何入口都不得自己 enqueue 到别的 agent
-    expect(code).not.toContain("enqueueToMailbox('a2a_message'");
+    // 2026-12-11：类型按「有没有 @提及」在唯一执行点内决定，实参不再是字面量。
+    expect(code).not.toMatch(/enqueueToMailbox\([^\n]*['"](?:a2a_message|mention)['"]/);
     const deliverySrc = readFileSync(resolve(ROOT, 'packages/org-manager/src/agent-delivery.ts'), 'utf-8');
-    expect(deliverySrc).toContain("enqueueToMailbox('a2a_message'");
+    expect(deliverySrc).toMatch(/enqueueToMailbox\([^\n]*['"]a2a_message['"]/);
     // 三个入口（DM / 群聊普通 / @提及）都必须经它
     expect(code.split('this.delivery.deliver(').length - 1).toBeGreaterThanOrEqual(2);
     expect(code).not.toContain('DM send suppressed by cooldown');
