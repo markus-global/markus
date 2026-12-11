@@ -6888,13 +6888,18 @@ export class SqliteGroupChatRepo {
     role: Exclude<GroupChatMemberRole, 'owner'> = 'member',
   ): boolean {
     // 三个写者分工（一个事实一个写者）：
-    //   addMember     —— 只插入新行（member | guest）；`INSERT OR IGNORE` 对**已存在**成员是 no-op，
+    //   addMember     —— 只插入新行（member | guest）；**已存在**成员是 no-op，
     //                    故必须回传 `inserted`，否则调用方以为改了角色（传输层说谎）。
-    //   setMemberRole —— member ↔ guest 的显式邀请，遇 owner 行返回 false。
+    //   setMemberRole —— member ↔ guest 的显式邀约，遇 owner 行返回 false。
     //   setOwner / clearOwner —— 只动 owner 行。
     // `owner` 由类型挡在门外：owner 只能走 setOwner（它带「先降级再升级」的单 owner 事务不变量）。
+    //
+    // 为何不用 `INSERT OR IGNORE`：OR IGNORE 吞掉**所有**约束冲突，`inserted:false` 会变成三义
+    // （已存在 / CHECK 拒绝 / NOT NULL 拒绝）。改成显式冲突目标 `ON CONFLICT(group_chat_id, member_id)`
+    // 后，false 只意味「已存在」，CHECK / NOT NULL 违反会真的报错（第 3 个 member_type 上线而
+    // 旧库 CHECK 未同步时，不会再静默读作「已经是成员了」）。
     const res = this.db.prepare(
-      'INSERT OR IGNORE INTO group_chat_members (group_chat_id, member_id, member_type, member_name, role, added_at) VALUES (?,?,?,?,?,?)'
+      'INSERT INTO group_chat_members (group_chat_id, member_id, member_type, member_name, role, added_at) VALUES (?,?,?,?,?,?) ON CONFLICT(group_chat_id, member_id) DO NOTHING'
     ).run(groupChatId, memberId, memberType, memberName, role, now());
     return Number(res.changes) > 0;
   }

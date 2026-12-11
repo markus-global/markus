@@ -71,6 +71,17 @@ describe('addMember / getMemberRoleByChannel / listMembers — 结构承载', ()
     expect(repo.getMemberRoleByChannel('group:custom:gc_role', 'agt_a')).toBe('guest');
   });
 
+  it('addMember 显式冲突目标：false 只表示「已存在」，约束违反必须抛错（不再被 OR IGNORE 吞）', () => {
+    const { repo } = freshRepo();
+    const gcId = seedGroup(repo);
+    expect(repo.addMember(gcId, 'agt_a', 'agent', 'A')).toBe(true);
+    expect(repo.addMember(gcId, 'agt_a', 'agent', 'A')).toBe(false); // 唯一合法的 false
+    // member_type 违反 CHECK('human','agent')：第 3 种类型上线而旧库 CHECK 未同步时，不能静默读作「已存在」
+    expect(() => repo.addMember(gcId, 'agt_x', 'robot' as unknown as 'agent', 'X')).toThrow();
+    // NOT NULL 违反同样不得静默成 false
+    expect(() => repo.addMember(gcId, 'agt_y', 'agent', null as unknown as string)).toThrow();
+  });
+
   it('setOwner / clearOwner 只降 owner，绝不把 guest 提权成 member（B1 回归）', () => {
     const { repo } = freshRepo();
     const gcId = seedGroup(repo);
