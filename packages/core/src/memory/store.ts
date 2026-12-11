@@ -59,7 +59,19 @@ import type { IMemoryStore, MemoryEntry, ConversationSession, CompactResult, Mem
 // DR3 — the legacy-record migration must key the old instant with the SAME function the
 // dream writer uses, so the migrated record and a live record speak one window vocabulary.
 import { dayWindowKey } from './dream-trigger.js';
-import { ensureKnowledgeFile, knowledgePath, retiredStatePath, writeKnowledge } from './taxonomy.js';
+import { ensureKnowledgeFile, knowledgePath, retiredStatePath, writeKnowledge, writeKnowledgeViewAt } from './taxonomy.js';
+import {
+  isKnowledgeMigrationDone,
+  migrateKnowledgeFromMarkdown,
+  readKnowledgePreamble as readKnowledgePreambleFromFacts,
+  readKnowledgeSection as readKnowledgeSectionFromFacts,
+  removeKnowledgeSection as removeKnowledgeSectionFromFacts,
+  renderKnowledgeForSubject,
+  writeKnowledgePreamble,
+  writeKnowledgeSection,
+  type KnowledgeFactsBinding,
+  type KnowledgeMigrationReadings,
+} from './knowledge-facts.js';
 import { indexArchiveBodies, healStubLines, accumulateResidue } from './residue-repair.js';
 import { writeFileAtomic } from '../atomic-write.js';
 import { elideForStorage } from '../tool-result-elision.js';
@@ -531,6 +543,78 @@ export class MemoryStore implements IMemoryStore {
   private fragments: MemoryEntry[] = [];
   private fragmentFile: string;
   private fragmentArchiveFile: string;
+  /**
+   * D1 主体（第 5 轮返工 a）：facts 写口绑定。装配方（agent-manager）注入后，
+   * knowledge.md 的每次 curated 写入都先落 facts 行、再由 facts 重渲染覆盖 md；
+   * 未注入（离线 / 单测）时保留磁盘语义 —— 生产路径只有一个写者。
+   */
+  private knowledgeFacts?: KnowledgeFactsBinding;
+
+  /** 绑定 knowledge.md 的 facts 写口（生产装配点唯一：agent-manager `applyFactsCapability`）。 */
+  setKnowledgeFacts(binding: KnowledgeFactsBinding): void {
+    this.knowledgeFacts = binding;
+  }
+
+  /** facts 写口是否已接线（未接线 = 磁盘就是存储，派生视图 provider 也不会覆盖）。 */
+  hasKnowledgeFacts(): boolean {
+    return this.knowledgeFacts !== undefined;
+  }
+
+  /** 是否已完成 knowledge.md → facts 的一次性导入（marker 落盘才算）。 */
+  isKnowledgeMigrated(): boolean {
+    return isKnowledgeMigrationDone(this.dataDir);
+  }
+
+  /**
+   * 一次性幂等导入存量 knowledge.md → facts（返工 b）。
+   * 未接线时明确拒绝，**不回退直写 md** —— 迁移只経 facts 一条路路。
+   */
+  migrateKnowledgeToFacts(): KnowledgeMigrationReadings {
+    if (!this.knowledgeFacts) {
+      return {
+        ok: false,
+        alreadyMigrated: false,
+        importedSections: 0,
+        importedPreambleChars: 0,
+        mdBytesBefore: 0,
+        mdBytesAfter: 0,
+        failures: ['knowledge facts port not wired'],
+      };
+    }
+    return migrateKnowledgeFromMarkdown(this.dataDir, this.knowledgeFacts);
+  }
+
+  /**
+   * 派生视图落盘：从 facts 重渲染 → 硬上限先判后写（校验整体先于落盘）。
+   * md 的**唯一**产生处：只有 facts 能改变它的内容。
+   */
+  private rerenderKnowledgeFromFacts(): { ok: boolean; reason?: string; bytes?: number } {
+    if (!this.knowledgeFacts) return { ok: false, reason: 'knowledge facts port not wired' };
+    const rendered = renderKnowledgeForSubject(this.knowledgeFacts);
+    const curatedChars = splitKnowledgeSections(rendered).curated.length;
+    if (curatedChars > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
+      return {
+        ok: false,
+        reason: `Curated knowledge would reach ${curatedChars} chars, over the hard ceiling of `
+          + `${MEMORY_MD_CURATED_HARD_MAX_CHARS}. facts 行已写入，knowledge.md 未覆盖。`,
+      };
+    }
+    writeKnowledgeViewAt(this.longTermFile, rendered);
+    return { ok: true, bytes: Buffer.byteLength(rendered, 'utf8') };
+  }
+
+  /**
+   * 写前预判：curated 规模 = 现值 - 旧段 + 新段（校验在第一条 UPDATE 之前）。
+   * `sectionName === null` ⇒ 前言（`agent.procedure.__preamble`）。
+   */
+  private projectedCuratedChars(sectionName: string | null, body: string): number | null {
+    if (!this.knowledgeFacts) return null;
+    const rendered = renderKnowledgeForSubject(this.knowledgeFacts);
+    const current = sectionName === null
+      ? readKnowledgePreambleFromFacts(this.knowledgeFacts).length
+      : readKnowledgeSectionFromFacts(this.knowledgeFacts, sectionName).length;
+    return splitKnowledgeSections(rendered).curated.length - current + body.trim().length;
+  }
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;
@@ -608,6 +692,21 @@ export class MemoryStore implements IMemoryStore {
   }
 
   setLongTermPreamble(text: string): { ok: boolean; reason?: string } {
+    // 返工 a：前言也落 facts（`agent.procedure.__preamble`），md 仅投影。
+    if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
+      const projected = this.projectedCuratedChars(null, text ?? '');
+      if (projected !== null && projected > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
+        return {
+          ok: false,
+          reason: `Curated knowledge would reach ${projected} chars, over the hard ceiling of `
+            + `${MEMORY_MD_CURATED_HARD_MAX_CHARS}. Nothing was written.`,
+        };
+      }
+      const written = writeKnowledgePreamble(this.knowledgeFacts, text ?? '');
+      if (!written.ok) return { ok: false, reason: written.reason };
+      const view = this.rerenderKnowledgeFromFacts();
+      return view.ok ? { ok: true } : { ok: false, reason: view.reason };
+    }
     let content = '';
     try { if (existsSync(this.longTermFile)) content = readFileSync(this.longTermFile, 'utf-8'); } catch { /* empty */ }
     const { curated } = splitKnowledgeSections(content);
@@ -1431,6 +1530,22 @@ export class MemoryStore implements IMemoryStore {
       };
     }
 
+    // 返工 a：facts 写口接线后，curated 写入只落 facts 行；md 由 facts 重渲染覆盖。
+    if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
+      const projected = this.projectedCuratedChars(key, truncatedContent);
+      if (projected !== null && projected > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
+        return {
+          ok: false,
+          reason: `Curated knowledge would reach ${projected} chars, over the hard ceiling of `
+            + `${MEMORY_MD_CURATED_HARD_MAX_CHARS}. Nothing was written.`,
+        };
+      }
+      const written = writeKnowledgeSection(this.knowledgeFacts, key, truncatedContent);
+      if (!written.ok) return { ok: false, reason: written.reason };
+      const view = this.rerenderKnowledgeFromFacts();
+      return view.ok ? { ok: true } : { ok: false, reason: view.reason };
+    }
+
     let existing = '';
     if (existsSync(this.longTermFile)) {
       existing = readFileSync(this.longTermFile, 'utf-8');
@@ -1607,6 +1722,10 @@ export class MemoryStore implements IMemoryStore {
   }
 
   getLongTermSection(sectionName: string): string {
+    // 读口也走 facts（读写同源）：md 只是投影，不能当存储读。
+    if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
+      return readKnowledgeSectionFromFacts(this.knowledgeFacts, sectionName);
+    }
     const content = this.getLongTermMemory();
     if (!content) return '';
     const escaped = sectionName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1633,6 +1752,14 @@ export class MemoryStore implements IMemoryStore {
         reason: 'The `_observations` buffer is not a curated section — delete individual observations by id instead.',
         removedChars: 0,
       };
+    }
+    // 返工 a：删除也是 facts 事件（supersede 成空正文的墓碑），不直改 md。
+    if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
+      const removed = removeKnowledgeSectionFromFacts(this.knowledgeFacts, name);
+      if (!removed.ok) return { ok: false, reason: removed.reason, removedChars: 0 };
+      const view = this.rerenderKnowledgeFromFacts();
+      if (!view.ok) return { ok: false, reason: view.reason, removedChars: 0 };
+      return { ok: true, removedChars: removed.removedChars };
     }
     if (!existsSync(this.longTermFile)) {
       return { ok: false, reason: 'knowledge.md does not exist.', removedChars: 0 };

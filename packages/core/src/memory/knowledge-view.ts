@@ -128,9 +128,24 @@ export interface KnowledgeClaimRow {
   value: string;
   createdAt: string;
   id?: string;
+  /**
+   * 原始章节标题（迁移时逐字保留在 source_refs 的 `manual:knowledge.md#<原名>`）。
+   * 谓词尾段是 slug，不等于给人看的标题 —— 渲染优先生效此字段，保证 md 标题不因迁移而改写。
+   */
+  heading?: string;
 }
 
 const KNOWLEDGE_FAMILIES = ['agent.procedure.', 'agent.conclusion.'];
+
+/**
+ * 前言（`# Knowledge` 标题之后那段散文）的谓词名：`memory_update(_preamble)` 也走 facts，
+ * 但渲染进文件头而不是一个 `## ` 章节 —— 一篇散文不是一个结论。
+ */
+export const KNOWLEDGE_PREAMBLE_PREDICATE = 'agent.procedure.__preamble';
+/** 迁移时写入 source_refs 的原始标题标记前缀（`manual:knowledge.md#<原名>`）。 */
+export const KNOWLEDGE_MANUAL_SOURCE_PREFIX = 'manual:knowledge.md#';
+/** 前言的伪段名（读口按段名取前言时用；渲染时不会出现 `## __preamble`）。 */
+export const KNOWLEDGE_PREAMBLE_SECTION_NAME = '__preamble';
 
 function sectionOf(predicate: string): { family: string; name: string } | undefined {
   for (const family of KNOWLEDGE_FAMILIES) {
@@ -151,10 +166,13 @@ export function renderKnowledgeMd(claims: readonly KnowledgeClaimRow[], preamble
     .filter(c => sectionOf(c.predicate) !== undefined)
     .sort((a, b) => (a.createdAt === b.createdAt ? (a.id ?? '').localeCompare(b.id ?? '') : a.createdAt.localeCompare(b.createdAt)));
   for (const claim of ordered) {
+    if (claim.predicate === KNOWLEDGE_PREAMBLE_PREDICATE) continue; // 前言单列，不渲染成章节
     const sec = sectionOf(claim.predicate)!;
-    if (!bySection.has(sec.name)) bySection.set(sec.name, []);
+    // 原始标题优先：slug 只是谓词尾段，不是给人看的标题（见 `heading`）。
+    const name = claim.heading && claim.heading.trim().length > 0 ? claim.heading.trim() : sec.name;
+    if (!bySection.has(name)) bySection.set(name, []);
     const body = typeof claim.value === 'string' ? claim.value : JSON.stringify(claim.value);
-    bySection.get(sec.name)!.push(body.trim());
+    bySection.get(name)!.push(body.trim());
   }
 
   const names = [...bySection.keys()].sort((a, b) => {
@@ -171,8 +189,9 @@ export function renderKnowledgeMd(claims: readonly KnowledgeClaimRow[], preamble
   let out = preamble.trimEnd().length > 0 ? `${preamble.trimEnd()}\n` : '';
   for (const name of names) {
     const body = bySection.get(name)!.filter(b => b.length > 0).join('\n\n');
-    out += `\n## ${name}\n`;
-    if (body.length > 0) out += `\n${body}\n`;
+    // 空正文 = 删除墓碑（supersede 为空的段）：不渲染只剩标题的空章节。
+    if (body.length === 0) continue;
+    out += `\n## ${name}\n\n${body}\n`;
   }
   return out;
 }
@@ -223,6 +242,8 @@ export interface KnowledgeFactsReader {
     value: unknown;
     createdAt: string;
     id: string;
+    /** 证据指针；迁移写入 `manual:knowledge.md#<原名>`，渲染用它还原原始标题。 */
+    sourceRefs?: string[];
   }>;
 }
 
@@ -231,6 +252,8 @@ export function buildKnowledgeViewFromFacts(
   opts: { subjectId: string; preamble?: string },
 ): string {
   const rows: KnowledgeClaimRow[] = [];
+  let preambleExtra = '';
+  let preambleAt = '';
   for (const family of KNOWLEDGE_FAMILIES) {
     const found = facts.queryActive({
       subjectKind: 'agent',
@@ -240,13 +263,26 @@ export function buildKnowledgeViewFromFacts(
       limit: 1000,
     });
     for (const r of found) {
+      const value = typeof r.value === 'string' ? r.value : JSON.stringify(r.value);
+      if (r.predicate === KNOWLEDGE_PREAMBLE_PREDICATE) {
+        // 前言也落 facts（写路径唯一），但渲染进文件头而不是 `## __preamble` 章节。
+        if (!preambleAt || r.createdAt >= preambleAt) {
+          preambleAt = r.createdAt;
+          preambleExtra = value.trim();
+        }
+        continue;
+      }
+      const headingRef = (r.sourceRefs ?? []).find(ref => ref.startsWith(KNOWLEDGE_MANUAL_SOURCE_PREFIX));
       rows.push({
         predicate: r.predicate,
-        value: typeof r.value === 'string' ? r.value : JSON.stringify(r.value),
+        value,
         createdAt: r.createdAt,
         id: r.id,
+        ...(headingRef ? { heading: headingRef.slice(KNOWLEDGE_MANUAL_SOURCE_PREFIX.length) } : {}),
       });
     }
   }
-  return renderKnowledgeMd(rows, opts.preamble ?? buildKnowledgeViewPreamble());
+  const preamble = opts.preamble
+    ?? (preambleExtra.length > 0 ? `${buildKnowledgeViewPreamble()}\n\n${preambleExtra}` : buildKnowledgeViewPreamble());
+  return renderKnowledgeMd(rows, preamble);
 }

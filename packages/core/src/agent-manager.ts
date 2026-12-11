@@ -3760,6 +3760,20 @@ export class AgentManager {
         dataDir: agent.getDataDir(),
       }),
     );
+
+    // ─── 返工 a/b（P0）：facts 写口接线 + 存量 md → facts 一次性导入 ──────────
+    // 顺序不可换：先把存量 md 导入 facts（幂等，marker 落盘），provider 才允许覆盖。
+    // 否则首回合渲染会用**空的 facts** 清空 19 个 agent 的 knowledge.md（本次驳回的 P0）。
+    const memoryStore = agent.getMemory();
+    memoryStore.setKnowledgeFacts?.({ facts, subjectId: agent.id });
+    const migration = memoryStore.migrateKnowledgeToFacts?.();
+    if (migration && !migration.ok) {
+      log.warn('knowledge.md → facts migration incomplete; derived view stays read-only until it succeeds', {
+        agentId: agent.id,
+        failures: migration.failures,
+        importedSections: migration.importedSections,
+      });
+    }
   }
 
   /**

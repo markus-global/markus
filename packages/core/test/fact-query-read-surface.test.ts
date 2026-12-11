@@ -96,7 +96,7 @@ describe('④ 模型面 fact_query：键集合冻结（白名单六键 + 唯一�
   });
 });
 
-describe('⑤ queryActive 消费点 = 冻结集合（23 点：packages 12 + scripts 11）', () => {
+describe('⑤ queryActive 消费点 = 冻结集合（24 点：packages 13 + scripts 11）', () => {
   /** 写死期望集合，不按「跑出来是多少就期望多少」的方式同义反复。 */
   const EXPECTED: Record<string, number> = {
     // 任务块 1（目录的 T1/T2 已抽到 claims-directory.ts，不再在这里）
@@ -111,6 +111,10 @@ describe('⑤ queryActive 消费点 = 冻结集合（23 点：packages 12 + scri
     // `packages/org-manager/src/claims/knowledge-view.ts` 下沉到 core（与唯一写原语同包），
     // 因此本条按新路径登记。
     'packages/core/src/memory/knowledge-view.ts': 1,
+    // D1 第五轮返工（tsk_ddcf9062）：knowledge.md 的**写路径**换成 facts 行 ——
+    // 覆盖写必须先读当前行才能决定 assert 还是 supersede，迁移也要逐段落地。
+    // 这是有意新增的第四个 D1 端口读者（不是漂移）；冻结集 23 → 24、packages 12 → 13。
+    'packages/core/src/memory/knowledge-facts.ts': 1,
     // fact_query 1 + claim_get 2（按 id 取行 + 同 subject/predicate 的取代链）
     'packages/core/src/tools/fact-tools.ts': 3,
     'packages/org-manager/src/api-server.ts': 1,
@@ -239,7 +243,9 @@ describe('⑤ queryActive 消费点 = 冻结集合（23 点：packages 12 + scri
     // T10b：记忆读源新增 2 点 —— packages 侧 read-source 消费 +1（10 → 11），
     // scripts 侧 L2 harness `l2-memory-read-source-2026-12-10.mjs` 直接调端口 +1（10 → 11）。
     // 合计 20 → 22。逐文件 EXPECTED 表已含这两点（见上一条用例），此处只同步派生总计。
-    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 12, inScripts: 11, total: 23 });
+    // D1 第五轮返工：packages 侧 knowledge-facts.ts 新增 1 点（写前读当前行）⇒ 12 → 13、
+    // 合计 23 → 24。判据未弱化：逐文件 EXPECTED 仍是写死的字面量清单。
+    expect({ inPackages, inScripts, total: inPackages + inScripts }).toEqual({ inPackages: 13, inScripts: 11, total: 24 });
   });
 
   it('预筛等价性：解析集合 ⊇ 含字面量集合，且 EXPECTED 文件都被解析过（降级自证）', () => {

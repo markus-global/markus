@@ -15,6 +15,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { buildKnowledgeViewFromFacts, type KnowledgeFactsReader } from './knowledge-view.js';
 import { knowledgePath, writeKnowledgeViewAt } from './taxonomy.js';
+import { isKnowledgeMigrationDone } from './knowledge-facts.js';
 
 export interface RefreshKnowledgeViewResult {
   content: string;
@@ -55,10 +56,22 @@ export function createKnowledgeViewProvider(opts: {
   dataDir: string;
   preamble?: string;
 }): () => string {
-  return () =>
-    refreshKnowledgeView(opts.facts, {
+  return () => {
+    const filePath = knowledgePath(opts.dataDir);
+    // 返工 b（P0）：**未完成 md → facts 一次性导入的 agent，facts 可能是空的**。
+    // 此时渲染并覆盖 = 清空存量 knowledge.md；所以迁移前只读磁盘、绝不写。
+    // 迁移由 store 层 `migrateKnowledgeToFacts()`（agent-manager 装配点）负责，幂等。
+    if (!isKnowledgeMigrationDone(opts.dataDir)) {
+      try {
+        return existsSync(filePath) ? readFileSync(filePath, 'utf8') : '';
+      } catch {
+        return '';
+      }
+    }
+    return refreshKnowledgeView(opts.facts, {
       subjectId: opts.subjectId,
-      filePath: knowledgePath(opts.dataDir),
+      filePath,
       preamble: opts.preamble,
     }).content;
+  };
 }

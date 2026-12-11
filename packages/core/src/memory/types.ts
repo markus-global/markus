@@ -7,6 +7,7 @@
  * - Procedural: identity & skills (managed by RoleLoader, not here)
  */
 import type { LLMMessage } from '@markus/shared';
+import type { KnowledgeFactsBinding, KnowledgeMigrationReadings } from './knowledge-facts.js';
 
 export interface MemoryEntry {
   id: string;
@@ -247,6 +248,18 @@ export interface IMemoryStore {
    */
   getLastConsolidatedAt?(): string | null;
   addLongTermMemory(key: string, content: string): { ok: boolean; reason?: string };
+  /**
+   * D1 主体（返工 a/b）—— knowledge.md 的 **facts 写口**。
+   *
+   * 接线后：curated 写入（）memory_update / memory_organize / _preamble）先落 facts 行，
+   * knowledge.md 只由 facts 重渲染得到；未接线（离线 / 单测）保留旧的磁盘语义。
+   * 可选：避免所有 mock 都要补，但生产装配点必接（agent-manager `applyFactsCapability`）。
+   */
+  setKnowledgeFacts?(binding: KnowledgeFactsBinding): void;
+  hasKnowledgeFacts?(): boolean;
+  isKnowledgeMigrated?(): boolean;
+  /** 一次性幂等导入存量 knowledge.md → facts（marker 落盘才算完成）。 */
+  migrateKnowledgeToFacts?(): KnowledgeMigrationReadings;
   getLongTermMemory(): string;
   getLongTermMemoryExcluding(sections: string[]): string;
   getLongTermSection(sectionName: string): string;

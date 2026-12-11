@@ -110,6 +110,22 @@ export {
   refreshKnowledgeView,
   type RefreshKnowledgeViewResult,
 } from './memory/knowledge-refresh.js';
+export {
+  KNOWLEDGE_MIGRATION_MARKER,
+  isKnowledgeMigrationDone,
+  knowledgeMarkerPath,
+  knowledgePredicateForSection,
+  migrateKnowledgeFromMarkdown,
+  readKnowledgePreamble,
+  readKnowledgeSection,
+  removeKnowledgeSection,
+  renderKnowledgeForSubject,
+  writeKnowledgePreamble,
+  writeKnowledgeSection,
+  type KnowledgeFactsBinding,
+  type KnowledgeFactsWriter,
+  type KnowledgeMigrationReadings,
+} from './memory/knowledge-facts.js';
 export { knowledgePath, writeKnowledgeViewAt } from './memory/taxonomy.js';
 export type { NotebookEntry, NotebookEntryManaged } from './memory/store.js';
 export { PendingCallbackRegistry, pendingCallbackRegistry } from './pending-callback.js';

@@ -21,6 +21,7 @@ import type { RoleTemplate } from '@markus/shared';
 import { MemoryStore } from '../src/memory/store.js';
 import { ContextEngine } from '../src/context-engine.js';
 import { createKnowledgeViewProvider } from '../src/memory/knowledge-refresh.js';
+import { KNOWLEDGE_MIGRATION_MARKER } from '../src/memory/knowledge-facts.js';
 import { knowledgePath } from '../src/memory/taxonomy.js';
 import type { FactQuery, FactRecord, FactService } from '../src/facts/fact-service.js';
 
@@ -37,6 +38,15 @@ const MOCK_ROLE: RoleTemplate = {
 };
 
 const AGENT_ID = 'agt_view';
+
+/**
+ * 夹具只补一条**生产前提**，未弱化任何断言：装配点 `applyFactsCapability` 每次都会先跑
+ * `store.migrateKnowledgeToFacts()`，marker 落盘后派生视图才允许覆盖 md（返工 b 的 P0 门禁）。
+ * 未迁移的 agent 由 `knowledge-facts-writepath.test.ts` 单独断言「md 字节不变」。
+ */
+function markMigrated(): void {
+  writeFileSync(join(tempDir, KNOWLEDGE_MIGRATION_MARKER), JSON.stringify({ at: '2026-12-11T00:00:00.000Z' }), 'utf8');
+}
 
 let tempDir: string;
 beforeEach(() => {
@@ -107,6 +117,7 @@ describe('AC2①② 生产路径：注入读 facts 视图，手改 md 会被覆�
     const rows: FactRecord[] = [fact('f_alpha', 'agent.conclusion.alpha', 'FACT-D1-ALPHA')];
     const facts = makeFacts(rows);
     const store = new MemoryStore(tempDir);
+    markMigrated();
     const engine = new ContextEngine();
     engine.setKnowledgeViewProvider(
       createKnowledgeViewProvider({ facts, subjectId: AGENT_ID, dataDir: tempDir }),
@@ -125,6 +136,7 @@ describe('AC2①② 生产路径：注入读 facts 视图，手改 md 会被覆�
   it('手改 md ⇒ 下一次装配被 facts 渲染覆盖（文件不是事实源）', async () => {
     const facts = makeFacts([fact('f_alpha', 'agent.conclusion.alpha', 'FACT-D1-ALPHA')]);
     const store = new MemoryStore(tempDir);
+    markMigrated();
     const engine = new ContextEngine();
     engine.setKnowledgeViewProvider(
       createKnowledgeViewProvider({ facts, subjectId: AGENT_ID, dataDir: tempDir }),
@@ -149,6 +161,7 @@ describe('AC2①② 生产路径：注入读 facts 视图，手改 md 会被覆�
       fact('f_draft', 'agent.procedure.scratch', 'FACT-D1-DRAFT', 'draft'),
     ]);
     const store = new MemoryStore(tempDir);
+    markMigrated();
     const engine = new ContextEngine();
     engine.setKnowledgeViewProvider(
       createKnowledgeViewProvider({ facts, subjectId: AGENT_ID, dataDir: tempDir }),
