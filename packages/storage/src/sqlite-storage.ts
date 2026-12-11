@@ -997,6 +997,55 @@ CREATE INDEX IF NOT EXISTS idx_facts_claim_scope
   ON facts(visibility, state, injection) WHERE superseded_by IS NULL;
 `;
 
+/**
+ * 行级删除留痕（2026-12-11 事故后加）。
+ *
+ * 事故：`requirements` 表被整表清空（11-08 备份还有 395 行，12-11 只剩 0 行），
+ * 而 428 个需求 id 仍被评论引用、355 个仍被任务引用。事后全量扫工具调用日志
+ * （64,776 条）与三天 LLM 日志，**找不到任何一条删需求的执行记录** —— 因为
+ * 平台对「行被删除」这件事零留痕：应用只软取消，代码里的硬删除零调用点，
+ * 而任何外部进程（手敲 sqlite3 / 一次性脚本 / 库文件操作）删完什么都不留。
+ *
+ * 所以把留痕下沉到数据库本身：无论删除从哪来，都必须先在 audit_logs 留一条。
+ * 触发器失败 ⇒ 删除被拒（宁可不删，也不要再出现一次「不知道谁删的」）。
+ *
+ * 为什么单独一段、并用 exec() 整段执行：SCHEMA_SQL 是按 ';' 切分逐条 exec 的，
+ * 触发器体里的分号会被切断（与 FACTS_CLAIMS_GUARDS_SQL 同理）。
+ */
+const ROW_DELETE_AUDIT_SQL = `
+CREATE TRIGGER IF NOT EXISTS requirements_delete_audit
+AFTER DELETE ON requirements
+BEGIN
+  INSERT INTO audit_logs (id, event_type, agent_id, user_id, details, metadata, created_at)
+  VALUES (
+    'aud_' || lower(hex(randomblob(8))),
+    'row_deleted',
+    NULL,
+    NULL,
+    'requirements:' || OLD.id,
+    json_object('table', 'requirements', 'id', OLD.id, 'status', OLD.status,
+                'title', OLD.title, 'projectId', OLD.project_id),
+    datetime('now')
+  );
+END;
+
+CREATE TRIGGER IF NOT EXISTS tasks_delete_audit
+AFTER DELETE ON tasks
+BEGIN
+  INSERT INTO audit_logs (id, event_type, agent_id, user_id, details, metadata, created_at)
+  VALUES (
+    'aud_' || lower(hex(randomblob(8))),
+    'row_deleted',
+    NULL,
+    NULL,
+    'tasks:' || OLD.id,
+    json_object('table', 'tasks', 'id', OLD.id, 'status', OLD.status,
+                'requirementId', OLD.requirement_id, 'title', OLD.title),
+    datetime('now')
+  );
+END;
+`;
+
 // ─── Open / close ────────────────────────────────────────────────────────────
 
 let _db: DatabaseSync | null = null;
@@ -1421,6 +1470,9 @@ export function openSqlite(dbPath: string): DatabaseSync {
     // ALTER 补完；放在 SCHEMA_SQL 阶段会让旧库直接 no such column。
     _db.exec(FACTS_CLAIMS_GUARDS_SQL);
     _db.exec(FACTS_CLAIM_INDEX_SQL);
+    // 2026-12-11 事故后加：requirements/tasks 的行被删除时必须留痕（谁删、删了哪条、当时状态）。
+    // 触发器失败 ⇒ 删除被拒：宁可不删，也不要再出现一次「不知道谁删的」。
+    _db.exec(ROW_DELETE_AUDIT_SQL);
 
     // Indexes that depend on migrated columns (must run AFTER column migrations)
     _db.exec('CREATE INDEX IF NOT EXISTS idx_agent_activities_mailbox ON agent_activities(mailbox_item_id)');
