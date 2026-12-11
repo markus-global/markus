@@ -32,7 +32,6 @@ import type { SubscriptionPersistence } from './trigger.js';
 import type { DelegationWorkUnitPort } from './tools/subagent.js';
 import type { MailboxIdentityPort } from './mailbox.js';
 import { AgentStoppedByHumanError, decideStart, type StartCause } from './agent-start-cause.js';
-import { loopSessionId } from './session-target.js';
 
 import type { OrgContext } from './context-engine.js';
 import type { LLMRouter } from './llm/router.js';
@@ -87,7 +86,6 @@ import {
 } from './tools/terminal-session.js';
 import { runQuickBrowserTest, runChaosBrowserTest, type BrowserTestResult, type ChaosEvent } from './tools/browser-test.js';
 import { SecurityGuard, type SecurityPolicy } from './security.js';
-import { DelegationManager } from '@markus/a2a';
 import type { TemplateRegistry } from './templates/registry.js';
 import type { TemplateInstantiateRequest } from './templates/types.js';
 import { join, dirname, resolve, sep } from 'node:path';
@@ -574,7 +572,6 @@ export class AgentManager {
   private recallCallbacks?: RecallCallbacks;
   /** 邮箱地址绑定端口（第六刀 C1）。未接线 ⇒ 地址工具不注册（见 setAddressBindingPort）。 */
   private addressBindingPort?: AddressBindingPort;
-  private delegationManager: DelegationManager;
   private _maxToolIterations = Infinity;
   private _concurrentConfig?: AgentConcurrentConfig;
   private _maxPendingTasksPerAgent?: number;
@@ -799,53 +796,6 @@ export class AgentManager {
       });
     }
 
-    this.delegationManager = new DelegationManager();
-    this.delegationManager.onDelegationReceived(async (envelope, delegation) => {
-      const targetAgent = this.agents.get(envelope.to);
-      if (!targetAgent) {
-        log.warn('Delegation target agent not found', { to: envelope.to });
-        return;
-      }
-
-      if (this.taskService) {
-        const task = this.taskService.createTask({
-          orgId: targetAgent.config.orgId,
-          title: delegation.title,
-          description: delegation.description,
-          priority: delegation.priority ?? 'medium',
-          assignedAgentId: envelope.to,
-          reviewerId: envelope.from,
-          createdBy: envelope.from,
-          creatorRole: 'manager',
-          notes: delegation.context,
-          acceptanceCriteria: delegation.expectedOutput,
-          deadline: delegation.deadline,
-        });
-        log.info('Delegation created real task', {
-          taskId: task.id,
-          delegatedTo: envelope.to,
-          from: envelope.from,
-          status: task.status,
-        });
-      } else {
-        // No task service = an ASSEMBLY ERROR, not a routing decision: a delegation is work
-        // owned by a task, so with no task there is no entity to open a session for. Route it
-        // to the agent's Loop session — the one destination for signals without an identity
-        // (M2) — instead of inventing a `sys_<sender>_<ts>` placeholder that nobody will ever
-        // read again (and that makes the agent amnesiac by construction).
-        log.warn('Delegation has no task service — routing to the Loop session, not a placeholder session', {
-          to: envelope.to,
-          from: envelope.from,
-          title: delegation.title,
-        });
-        await targetAgent.sendMessage(
-          `[Delegated Task from ${envelope.from}]\nTitle: ${delegation.title}\nDescription: ${delegation.description}\nPriority: ${delegation.priority}`,
-          envelope.from,
-          { name: envelope.from, role: 'manager' },
-          { sourceType: 'a2a_message', scenario: 'a2a', sessionId: loopSessionId(envelope.to), waitForReply: false }
-        );
-      }
-    });
     this.templateRegistry = options.templateRegistry;
     mkdirSync(this.dataDir, { recursive: true });
   }
@@ -2402,14 +2352,6 @@ export class AgentManager {
 
     this.attachTerminalTools(agent, id);
     this.agents.set(id, agent);
-    this.delegationManager.registerAgentCard({
-      agentId: id,
-      name: config.name,
-      role: role.name,
-      capabilities: config.skills,
-      skills: config.skills,
-      status: 'idle',
-    });
     this.eventBus.emit('agent:created', { agentId: id, name: request.name });
     log.info(`Agent created: ${request.name} (${id})`);
 
@@ -3266,14 +3208,6 @@ export class AgentManager {
 
     this.attachTerminalTools(agent, id);
     this.agents.set(id, agent);
-    this.delegationManager.registerAgentCard({
-      agentId: id,
-      name: config.name,
-      role: role.name,
-      capabilities: config.skills,
-      skills: config.skills,
-      status: 'idle',
-    });
     this.eventBus.emit('agent:restored', { agentId: id, name: row.name });
     log.info(`Agent restored: ${row.name} (${id})`, {
       profile: config.profile ? 'yes' : 'no',
@@ -3439,7 +3373,6 @@ export class AgentManager {
       this.browserSessionManager.cleanupAgent(agentId);
       this.terminalSessionManager.cleanupAgent(agentId);
       await this.mcpManager.removeAllForScope(agentId);
-      this.delegationManager.unregisterAgentCard(agentId);
       this.agents.delete(agentId);
       this.eventBus.emit('agent:removed', { agentId });
     }
@@ -3557,8 +3490,7 @@ export class AgentManager {
   /**
    * Build the combined state-change callback for an agent. Handles:
    * 1. MCP scoped-process lifecycle (release on idle, cancel release on working)
-   * 2. DelegationManager status sync
-   * 3. External handler forwarding (DB persistence, WS broadcast, etc.)
+   * 2. External handler forwarding (DB persistence, WS broadcast, etc.)
    */
   private buildStateChangeCallback(): (
     agentId: string,
@@ -3570,7 +3502,6 @@ export class AgentManager {
       } else if (state.status === 'working') {
         this.cancelMcpRelease(agentId);
       }
-      this.delegationManager.updateAgentStatus(agentId, state.status);
       if (this.stateChangeHandler) {
         this.stateChangeHandler(agentId, state);
       }
@@ -4065,10 +3996,6 @@ export class AgentManager {
   }
 
 
-
-  getDelegationManager(): DelegationManager {
-    return this.delegationManager;
-  }
 
   setTemplateRegistry(registry: TemplateRegistry): void {
     this.templateRegistry = registry;

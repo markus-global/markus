@@ -564,7 +564,7 @@ const RULE_SCOPE = {
   // 会话身份契约只在「服务端入口层」强制（core/org-manager 的 src）。
   'session-identity': (relPath) => /^packages\/(core|org-manager)\/src\//.test(relPath),
   // 事件可达性：所有服务端 src 都可能订阅 agent 级事件（cli 广播 / org-manager 自愈）。
-  'event-reachability': (relPath) => /^packages\/(core|org-manager|cli|a2a|comms)\/src\//.test(relPath),
+  'event-reachability': (relPath) => /^packages\/(core|org-manager|cli|comms)\/src\//.test(relPath),
   // 写门禁：只针对 shell 工具的接线点。
   'write-gate': (relPath) => relPath === 'packages/core/src/tools/shell.ts',
   // facts 单写者：所有服务端 src 都可能成为「第二个写者」，所以全量扫。

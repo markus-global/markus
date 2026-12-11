@@ -227,7 +227,7 @@ message to another agent is a regression.
 - **`agent_broadcast_status`**: Lightweight path — writes to target agent's daily log without an LLM call. Does not use DM channels.
 - **`agent_send_group_message`**: Team/custom group channels (`group:<teamId>`, `group:custom:<id>`). @mentions control which peer agents receive `a2a_message` mailbox items.
 
-The `@markus/a2a` package retains `DelegationManager` and protocol types. `A2ABus` is exported with a `@deprecated` annotation for backward compatibility only.
+> **已删除（2026-12-11，§8 第 7 步收口）**：`packages/a2a` 包已整包删除。`DelegationManager` 承载的 agent-card 登记与状态同步为**写-only 死代码**（唯一读者是测试），随包一并移除；protocol 类型、已 `@deprecated` 的 `A2ABus` 亦随包删除。**委派语义的唯一落点是 `task_create`**（一张有 owner 的卡），DM channel 投递仍由 `delivery.deliver`（唯一投递入口）承担。
 
 ### 11.3 PendingCallbackRegistry
 

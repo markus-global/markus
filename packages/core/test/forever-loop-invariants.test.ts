@@ -212,6 +212,9 @@ describe('a DM has one routing decision (M1/B3)', () => {
     const src = readFileSync(join(__dirname, '..', 'src', 'agent-manager.ts'), 'utf8');
     expect(src).not.toMatch(/sessionId:\s*`sys_\$\{[^}]+\}_\$\{Date\.now\(\)\}`/);
     expect(src).not.toMatch(/sessionId:\s*`a2a_\$\{[^}]+\}_\$\{Date\.now\(\)\}`/);
-    expect(src).toContain('sessionId: loopSessionId(envelope.to)');
+    // 委派 handler（原 `sessionId: loopSessionId(envelope.to)` 所在处）随 packages/a2a 整包删除；
+    // 「a2a/DM 信号无话题时落 loop 会话、绝不造时间戳会话」这条兜底契约的活落点现只在 agent.ts。
+    const agentSrc = readFileSync(join(__dirname, '..', 'src', 'agent.ts'), 'utf8');
+    expect(agentSrc).toContain('loopSessionId(agentId)');
   });
 });

@@ -64,12 +64,6 @@ importers:
         specifier: ^9.0.4
         version: 9.0.4
 
-  packages/a2a:
-    dependencies:
-      '@markus/shared':
-        specifier: workspace:*
-        version: link:../shared
-
   packages/chrome-extension:
     devDependencies:
       '@types/chrome':
@@ -131,9 +125,6 @@ importers:
 
   packages/core:
     dependencies:
-      '@markus/a2a':
-        specifier: workspace:*
-        version: link:../a2a
       '@markus/comms':
         specifier: workspace:*
         version: link:../comms
@@ -2058,10 +2049,6 @@ packages:
 
   '@types/responselike@1.0.3':
     resolution: {integrity: sha512-H/+L+UkTV33uf49PH5pCAUBVPNj2nDBXTN+qS1dOwyyg24l3CcicicCA7ca+HMvJBZcFgl5r8e+RR6elsb4Lyw==}
-
-  '@types/sharp@0.32.0':
-    resolution: {integrity: sha512-OOi3kL+FZDnPhVzsfD37J88FNeZh6gQsGcLc95NbeURRGvmSjeXiDcyWzF2o3yh/gQAUn2uhh/e+CPCa5nwAxw==}
-    deprecated: This is a stub types definition. sharp provides its own type definitions, so you do not need this installed.
 
   '@types/trusted-types@2.0.7':
     resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
@@ -6028,7 +6015,8 @@ snapshots:
       '@iconify/types': 2.0.0
       import-meta-resolve: 4.2.0
 
-  '@img/colour@1.1.0': {}
+  '@img/colour@1.1.0':
+    optional: true
 
   '@img/sharp-darwin-arm64@0.34.5':
     optionalDependencies:
@@ -6821,10 +6809,6 @@ snapshots:
   '@types/responselike@1.0.3':
     dependencies:
       '@types/node': 25.3.0
-
-  '@types/sharp@0.32.0':
-    dependencies:
-      sharp: 0.34.5
 
   '@types/trusted-types@2.0.7':
     optional: true
@@ -10004,7 +9988,8 @@ snapshots:
 
   retry@0.12.0: {}
 
-  rfb2@0.2.2: {}
+  rfb2@0.2.2:
+    optional: true
 
   rimraf@2.6.3:
     dependencies:
@@ -10169,6 +10154,7 @@ snapshots:
       '@img/sharp-win32-arm64': 0.34.5
       '@img/sharp-win32-ia32': 0.34.5
       '@img/sharp-win32-x64': 0.34.5
+    optional: true
 
   shebang-command@2.0.0:
     dependencies:

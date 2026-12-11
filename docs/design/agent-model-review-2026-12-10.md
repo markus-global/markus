@@ -854,7 +854,7 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 | 4 | 审批与信任层级 | **完成** | 同 D5 |
 | 5 | 人类意图入口 | **完成** | T7/T8/T11：`group_chat_members.role`、点名制投递（一条消息最多唤醒一个 agent）、不再自动回写 |
 | 6 | 结论层（1 表 + 3 视图 + 3 注入模式） | **部分** | 已落：表 + 五列 + `[CLAIMS:]` 索引 + `injection` 列（index/pull/prereq/audit_only）。**未落**：knowledge/notebook/observations 三视图收口、`visibility` 策略表、拉取率指标 |
-| 7 | 删 A2A 与话题化 | **部分** | 已落：四个 A2A 工具在 `packages/*/src` grep = **0**（`agent_ask_agent`/`agent_delegate_task`/`agent_broadcast_status`/`agent_send_message`）。**未落**：`packages/a2a` 包仍在，`agent-manager.ts:90` 仍 `import { DelegationManager } from '@markus/a2a'`；`dm:a2a` 仅在测试字符串残留（生产侧 0） |
+| 7 | 删 A2A 与话题化 | **完成** | 四个 A2A 工具在 `packages/*/src` grep = **0**（`agent_ask_agent`/`agent_delegate_task`/`agent_broadcast_status`/`agent_send_message`）。**`packages/a2a` 包已整包删除**（依赖声明 / import / tsconfig references 全仓 0 命中；`DelegationManager` 符号 0 命中）。`DelegationManager` 承载的 agent-card 登记与状态同步为 **写-only 死代码**（唯一读者是测试），随包移除；委派语义的唯一落点是 `task_create`（一张有 owner 的卡）。`dm:a2a` 仅历史行/隔离网残留（生产侧 0 生产者，`splitGroupChats.dmChannels` 桶保留为历史行隔离网）。 |
 
 ## 8.3 §6.2 迁移映射里仍未做的
 
@@ -862,7 +862,7 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 |---|---|---|
 | 删 `packages/gui` | **已完成**（T13 `350eee60`） | T 线 `git ls-files packages/gui` = **0**；`git ls-tree -r origin/main -- packages/gui` = **17** ⇒ 17 文件/2224 行已删，随 #544 合入生效。（本表 12:55 版把这条记为「未做」是错的：当时只看了本地目录名，没查 git 对象） |
 | 删 `packages/external` | **无对象可删，从计划划掉** | `git ls-files packages/external` = 0 且 `git ls-tree -r origin/main -- packages/external` = 0 ⇒ 它从来不是 git 对象（无 package.json、无 tracked 文件）；磁盘上只是 untracked 残留，属目录卫生，不是代码动作 |
-| 删 `packages/a2a` | **未做** | 仍被 `agent-manager.ts:90` import |
+| 删 `packages/a2a` | **已完成** | 整包删除（`src/{delegation,protocol,index}.ts` + `test/` + `docs/`）；`agent-manager.ts` 移除 `import { DelegationManager }` 及全部接线（字段 / 构造 + `onDelegationReceived` / `registerAgentCard`×2 / `unregisterAgentCard` / `updateAgentStatus` / `getDelegationManager` getter）；`packages/core/package.json`、root `tsconfig.json`、`packages/core/tsconfig.json` references、`pnpm-lock.yaml` 同步 |
 | 删 `observations-archive.json` | **未做** | `memory/store.ts` 仍持有该路径 |
 | 删 `matchInsightsForTask` | **未做** | `context-engine.ts` 仍在 |
 | `tool-profiles.ts` | **已消失** | `packages/*/src` grep = 0 |

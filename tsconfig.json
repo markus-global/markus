@@ -4,7 +4,6 @@
     { "path": "packages/shared" },
     { "path": "packages/storage" },
     { "path": "packages/core" },
-    { "path": "packages/a2a" },
     { "path": "packages/comms" },
     { "path": "packages/org-manager" },
     { "path": "packages/cli" },
