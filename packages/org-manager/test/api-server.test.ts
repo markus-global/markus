@@ -1942,6 +1942,31 @@ describe('APIServer route handlers', () => {
         const res = await request(ctx.server, 'DELETE', '/api/group-chats/gc-1');
         expect(res.status).toBe(200);
       });
+
+      it('POST /api/group-chats/:id/members 非闭集 memberType ⇒ 400（不是 500，也不是假 200）', async () => {
+        const res = await request(ctx.server, 'POST', '/api/group-chats/gc-1/members', {
+          memberId: AGENT_A, memberType: 'robot',
+        });
+        expect(res.status).toBe(400);
+        expect(String(res.json['error'])).toMatch(/memberType/);
+        // 不得落库：400 之后 repo 不能被调用
+        expect(ctx.storage.groupChatRepo.addMember).not.toHaveBeenCalled();
+      });
+
+      it('POST /api/group-chats/:id/members 缺 memberId ⇒ 400', async () => {
+        const res = await request(ctx.server, 'POST', '/api/group-chats/gc-1/members', { memberType: 'agent' });
+        expect(res.status).toBe(400);
+        expect(String(res.json['error'])).toMatch(/memberId/);
+        expect(ctx.storage.groupChatRepo.addMember).not.toHaveBeenCalled();
+      });
+
+      it('POST /api/group-chats/:id/members 合法请求仍 200 并落库', async () => {
+        const res = await request(ctx.server, 'POST', '/api/group-chats/gc-1/members', {
+          memberId: AGENT_B, memberType: 'agent',
+        });
+        expect(res.status).toBe(200);
+        expect(ctx.storage.groupChatRepo.addMember).toHaveBeenCalledTimes(1);
+      });
     });
 
     describe('Teams extended', () => {

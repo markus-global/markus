@@ -6232,8 +6232,21 @@ export class APIServer {
       const gcId = path.split('/')[3]!;
       if (!this.storage?.groupChatRepo) { this.json(res, 500, { error: 'Storage not initialized' }); return; }
       const body = await this.readBody(req);
-      const memberId = body['memberId'] as string;
-      const memberType = (body['memberType'] as 'human' | 'agent') ?? 'agent';
+      // 入口闭集校验：`as 'human'|'agent'` 是盲 cast，不是校验。不校验的话 `{memberType:'robot'}`
+      // 会原样进 repo：旧 `INSERT OR IGNORE` 吞掉 CHECK 违反 ⇒ 假 200，现 `ON CONFLICT` 会真抛 ⇒ 500。
+      // 客户端传错是 400，不是 500。
+      const rawMemberId = body['memberId'];
+      if (typeof rawMemberId !== 'string' || rawMemberId.trim() === '') {
+        this.json(res, 400, { error: 'memberId is required' });
+        return;
+      }
+      const rawMemberType = body['memberType'] ?? 'agent';
+      if (rawMemberType !== 'human' && rawMemberType !== 'agent') {
+        this.json(res, 400, { error: 'memberType must be human|agent' });
+        return;
+      }
+      const memberId = rawMemberId;
+      const memberType: 'human' | 'agent' = rawMemberType;
       let memberName = body['memberName'] as string ?? memberId;
       if (memberType === 'agent') {
         try { memberName = this.orgService.getAgentManager().getAgent(memberId)?.config?.name ?? memberName; } catch { /* */ }
