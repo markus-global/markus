@@ -49,6 +49,56 @@ interface AnthropicResponse {
  * would fail the very next turn. Merge adjacent tool_result-only user messages
  * here (and never merge a tool_result message with a real user text turn).
  */
+/**
+ * 悬空 tool_use 收口（2026-12-11 事故后加）。
+ *
+ * 平台重启 / 回合被杀时，历史里会留下「assistant 声明了 tool_use、却永远没有
+ * tool_result」的悬空块：界面上表现为那张工具卡永久「运行中」（Owner 18:45 实测：
+ * `poll` 卡了 80 分钟），而协议上更糟 —— Anthropic 要求每个 tool_use 都必须被
+ * 下一条 user 消息里的 tool_result 回答，否则下一轮直接报错。
+ *
+ * 修法不是删历史（删了模型会以为自己没调用过），而是紧跟着补一条**明确标注**的
+ * 合成结果，让回合收口、也让模型知道「那次调用没有回来」。
+ */
+export function repairDanglingToolUses(messages: AnthropicAPIMessage[]): AnthropicAPIMessage[] {
+  const answered = new Set<string>();
+  for (const m of messages) {
+    if (!Array.isArray(m.content)) continue;
+    for (const b of m.content as AnthropicContentBlock[]) {
+      if (b.type === 'tool_result' && typeof b.tool_use_id === 'string' && b.tool_use_id) {
+        answered.add(b.tool_use_id);
+      }
+    }
+  }
+
+  const out: AnthropicAPIMessage[] = [];
+  let repaired = 0;
+  for (const m of messages) {
+    out.push(m);
+    if (m.role !== 'assistant' || !Array.isArray(m.content)) continue;
+    const dangling = (m.content as AnthropicContentBlock[])
+      .filter(b => b.type === 'tool_use' && typeof b.id === 'string' && b.id && !answered.has(b.id))
+      .map(b => b.id as string);
+    if (dangling.length === 0) continue;
+    repaired += dangling.length;
+    out.push({
+      role: 'user',
+      content: dangling.map(id => ({
+        type: 'tool_result' as const,
+        tool_use_id: id,
+        content: '[interrupted] the turn ended before this tool returned (agent restart); this call produced no result.',
+        is_error: true,
+      })),
+    });
+  }
+  if (repaired > 0) {
+    // 只留痕不抛错：修复是「让回合能收口」，不该改变调用方的控制流。
+    // eslint-disable-next-line no-console
+    console.warn(`[llm/anthropic] repaired ${repaired} dangling tool_use block(s) so the turn could close`);
+  }
+  return out;
+}
+
 function mergeConsecutiveToolResults(messages: AnthropicAPIMessage[]): AnthropicAPIMessage[] {
   const isToolResultOnly = (m: AnthropicAPIMessage): boolean =>
     m.role === 'user'
@@ -449,7 +499,7 @@ export class AnthropicProvider implements LLMProviderInterface {
       };
     });
 
-    return mergeConsecutiveToolResults(mapped);
+    return mergeConsecutiveToolResults(repairDanglingToolUses(mapped));
   }
 
   private convertTools(tools: LLMTool[]): AnthropicToolDef[] {

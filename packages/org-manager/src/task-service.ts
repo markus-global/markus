@@ -4823,6 +4823,24 @@ export class TaskService implements ApprovalTargetPort {
    */
   private evaluateBlockedDependent(task: Task): void {
     if (!task.blockedBy?.length) return;
+
+    // 人类/显式暂停不是依赖问题，依赖安全网无权越过它。
+    //
+    // 事故（2026-12-11 18:45，Owner 实测）：在 UI 上点「暂停」，卡片约 3 秒后自己
+    // 回到 in_progress。原因就是这个函数只看 blocker 状态：`reevaluateBlockedDependents`
+    // 每轮扫描把「blocked 且 blockedBy 非空」的任务全部重判，blocker 已满足就
+    // unblock —— 而 `updateTaskStatus` 把无缘由的挂起一律写成 `blockedReason='hold'`
+    // （task-service.ts:3526），于是 `hold` 从来没被任何一处读过。
+    //
+    // 判据：`deps` 才是依赖引擎的产物，可以自动解除；`hold` / `workflow` 是人或
+    // 流程主动声明的停顿，只有它们自己的解除路径能动。
+    if (task.blockedReason === 'hold') {
+      log.debug('Blocked task has an explicit hold — dependency engine stays out', {
+        taskId: task.id, blockedReason: task.blockedReason,
+      });
+      return;
+    }
+
     const verdicts = task.blockedBy.map(id => this.blockerVerdict(id));
 
     // 0 · A cancelled blocker is terminally unsatisfiable → cancel the dependent
