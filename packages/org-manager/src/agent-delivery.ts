@@ -11,7 +11,9 @@
  *
  * 本模块把两件事各收敛到一个出口：
  *   · deliver()   —— 消息进入对方 mailbox（唯一投递点；同 channelKey 由 mailbox 合并）
- *   · postReply() —— agent 在频道里说了一句话（唯一写入点）
+ *
+ * 频道里「说话」不在这里：唯一写者是 agent 主动调用的 `agent_send_group_message`
+ * （2026-10-25 裁定 + T8：平台不替 agent 决定回不回、回什么）。
  *
  * 不存在"投递了但没唤醒"这种半状态：deliver 只有成功（已入队）或抛错两种结果。
  */
@@ -76,13 +78,6 @@ export interface DeliveryRequest {
    * “humans do NOT see this conversation”并误判语境；回复也不会被人类看到。
    */
   origin?: 'agent' | 'human';
-  /**
-   * 需要把对端的回合产出收回来（DM / @提及 的"IM 式回复"）。
-   * 为 true 时 deliver 会在 metadata 里挂 responsePromise，并通过
-   * `DeliveryOutcome.replies` 把每个目标的 promise 交回给调用方；
-   * 调用方拿到后必须经 `postReply()` 写回（唯一写点），不得自己 persist。
-   */
-  collectReply?: boolean;
 }
 
 export interface DeliveryOutcome {
@@ -101,8 +96,6 @@ export interface DeliveryOutcome {
   deliveredTo: string[];
   chainId: string;
   depth: number;
-  /** 与 deliveredTo 一一对应（仅 collectReply 时存在）。 */
-  replies?: Array<Promise<string>>;
 }
 
 /** 最小依赖面：便于单测与替换。 */
@@ -131,23 +124,6 @@ export interface DeliveryDeps {
       },
     ) => unknown;
   } | undefined;
-  /** 把一条回复写进频道历史；返回持久化 id（失败可返回 undefined）。 */
-  persistReply?: (args: {
-    orgId: string;
-    channelKey: string;
-    senderId: string;
-    senderName: string;
-    text: string;
-    replyToId?: string;
-  }) => Promise<string | undefined>;
-  /** 广播给频道参与者（DM 用参与者，群聊用全部订阅者，由调用方实现）。 */
-  broadcastReply?: (args: {
-    channelKey: string;
-    senderId: string;
-    senderName: string;
-    text: string;
-    messageId?: string;
-  }) => void;
   /**
    * 第七刀 C7-A：WorkUnit 的唯一业务入口（§16：一次 A2A 投递 = 一个 WU）。
    *
@@ -207,7 +183,6 @@ export class AgentDelivery {
   deliver(req: DeliveryRequest): DeliveryOutcome {
     const deliveryId = `dlv_${Date.now().toString(36)}_${(++deliverySeq).toString(36)}`;
     const deliveredTo: string[] = [];
-    const replies: Array<Promise<string>> = [];
 
     for (const targetId of req.targetAgentIds) {
       if (targetId === req.fromAgentId) continue;
@@ -224,11 +199,6 @@ export class AgentDelivery {
         const isAddressed = req.addressedTargetIds?.includes(targetId) ?? false;
         // D4/T8：owner 兜底与「被点名」是两句话，不能复用同一个标记（见字段注释）。
         const isChannelOwner = req.ownerTargetIds?.includes(targetId) ?? false;
-        let resolveReply: ((value: string) => void) | undefined;
-        if (req.collectReply) {
-          const p = new Promise<string>(resolve => { resolveReply = resolve; });
-          replies.push(p);
-        }
         // 「还有谁也 @ 了」——收件方据此决定「必须我干」还是「谁先接谁干」。
         //
         // 只给**数量**，不给名单：数量是决策相关的部分；名单会让这行无限变长，
@@ -329,9 +299,6 @@ export class AgentDelivery {
             messageId: deliveryId,
             externalThreadRef: req.chainId,
           },
-          runtime: resolveReply
-            ? { responsePromise: { resolve: (value: string) => resolveReply?.(value), reject: () => {} } }
-            : undefined,
         });
         // ── C7-A / C8-A：一条**活** = 一个 WorkUnit（state-machines §16）──
         // WU 由**发送方**拥有：`deliver()` 是发送方的动作，所以 `agent_id` 记发送方
@@ -369,58 +336,7 @@ export class AgentDelivery {
       // 一个都没送到就不是 queued —— 让调用方能区分「已入队」与「根本没送到」。
       state: deliveredTo.length === 0 ? ('undelivered' as const) : ('queued' as const),
       deliveredTo, chainId: req.chainId, depth: req.depth,
-      ...(replies.length > 0 ? { replies } : {}),
     };
-  }
-
-  /**
-   * 一条 agent 回复写入频道。**这是唯一写点**（DM 与群聊共用），
-   * 写完之后**不触发任何人** —— 自动回复链是 43 回合风暴的来源。
-   */
-  async postReply(args: {
-    orgId: string;
-    channelKey: string;
-    agentId: string;
-    agentName?: string;
-    text: string;
-    replyToMsgId?: string;
-  }): Promise<{ messageId?: string }> {
-    const text = (args.text ?? '').trim();
-    if (!text) return {};
-
-    let senderName = args.agentName;
-    if (!senderName) {
-      try { senderName = this.deps.getAgent(args.agentId)?.config?.name; } catch { /* roster may not have it */ }
-      senderName = senderName ?? args.agentId;
-    }
-
-    let messageId: string | undefined;
-    if (this.deps.persistReply) {
-      try {
-        messageId = await this.deps.persistReply({
-          orgId: args.orgId,
-          channelKey: args.channelKey,
-          senderId: args.agentId,
-          senderName: senderName!,
-          text,
-          replyToId: args.replyToMsgId,
-        });
-      } catch (err) {
-        log.warn('Failed to persist A2A reply', { channelKey: args.channelKey, error: String(err) });
-      }
-    }
-    try {
-      this.deps.broadcastReply?.({
-        channelKey: args.channelKey,
-        senderId: args.agentId,
-        senderName: senderName!,
-        text,
-        messageId,
-      });
-    } catch (err) {
-      log.warn('Failed to broadcast A2A reply', { channelKey: args.channelKey, error: String(err) });
-    }
-    return { messageId };
   }
 }
 

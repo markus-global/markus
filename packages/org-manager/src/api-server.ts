@@ -547,31 +547,15 @@ export class APIServer {
    * A2A 投递/回复的**唯一**执行点（docs/architecture/a2a-communication.md §11.1.1–§11.1.4）。
    *
    * 惰性构造：依赖 storage / ws / agentManager，而这些在构造期未必都已就绪。
-   * 所有"把消息交给另一个 agent"的路径都必须经它；所有"agent 在频道里说了一句"
-   * 都必须经它的 postReply —— 任何地方自己 persist + broadcast 都是第二写者。
+   * 所有"把消息交给另一个 agent"的路径都必须经它 —— 任何地方自己 enqueue 都是第二写者。
+   * 它**不**替 agent 回写频道：频道里说话的唯一写者是 agent 主动调用的
+   * `agent_send_group_message`（T8 + 2026-10-25 裁定：回不回由 agent 自己决定）。
    */
   private get delivery(): AgentDelivery {
     if (!this._delivery) {
       this._delivery = new AgentDelivery({
         getAgent: (id) => {
           try { return this.orgService.getAgentManager().getAgent(id) as never; } catch { return undefined; }
-        },
-        persistReply: async ({ orgId, channelKey, senderId, senderName, text, replyToId }) => {
-          if (!this.storage) return undefined;
-          const saved = await this.storage.channelMessageRepo.append({
-            orgId, channel: channelKey, senderId, senderType: 'agent', senderName, text, replyToId,
-          });
-          return saved.id;
-        },
-        broadcastReply: ({ channelKey, senderId, senderName, text, messageId }) => {
-          const payload = {
-            channel: channelKey, senderId, senderType: 'agent', senderName, text,
-            ...(messageId ? { id: messageId } : {}),
-          };
-          const event = { type: 'chat:message' as const, payload, timestamp: new Date().toISOString() };
-          const participants = channelKey.startsWith('dm:') ? channelKey.slice(3).split(':') : [];
-          if (participants.length > 0) this.ws.sendToUsers(participants, event);
-          else this.ws.broadcast(event);
         },
         // 第七刀 C7-A：A2A 投递也产生 WU 身份（§16：一次投递 = 一个 WU，owner=发送方）。
         // `transition` 在这里包成 service 的业务路径版（`tryTransition`）：记账失败
@@ -1610,10 +1594,15 @@ export class APIServer {
             }
             // @提及：只投递，不替 agent 决定是否回复（所有者 2026-10-25 裁定：
             // agent 自己决定要不要回、要不要继续下一轮）。
+            //
+            // 因此**不传 `collectReply`、也不做 postReply 自动回写**：与人类群消息
+            // （T8）同一口径 —— 频道里的唯一写者是 agent 主动调用的
+            // `agent_send_group_message`。旧写法对被 @ 的 agent 收回文字后再贴回频道，
+            // 而提示词告诉它「文字不会投递、必须调工具」⇒ 同一条回复会发两遍。
             const mentionTargets = filteredMentions
               .map(n => nameMap.get(n))
               .filter((id): id is string => !!id);
-            const mentionOutcome = this.delivery.deliver({
+            this.delivery.deliver({
               orgId, channelKey,
               fromAgentId: senderId, fromAgentName: senderName,
               content: `[From @${senderName}]: ${cleanText}`,
@@ -1623,16 +1612,6 @@ export class APIServer {
               replyToMsgId: persistedMsgId,
               chainId,
               depth: chainDepth,
-              collectReply: true,
-            });
-            mentionOutcome.deliveredTo.forEach((targetId, i) => {
-              const replyPromise = mentionOutcome.replies?.[i];
-              if (!replyPromise) return;
-              void replyPromise
-                .then(reply => this.delivery.postReply({
-                  orgId, channelKey, agentId: targetId, text: reply, replyToMsgId: persistedMsgId,
-                }))
-                .catch(() => { /* 回复写回尽力而为；消息本身已投递 */ });
             });
           } else {
             // No @mentions: 投递为 a2a_message（同 channelKey 由 mailbox 合并），不延伸链

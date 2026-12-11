@@ -2024,8 +2024,8 @@ export class ContextEngine {
 
       case 'group_chat': {
         // 本频道的 key（`handleMessage` 的 channelKey 传进来）。写进提示词而不是让
-        // agent 去猜：回写频道只有一个写者（`agent_send_group_message` → postReply），
-        // 但它必须知道往哪个 channel 写。
+        // agent 去猜：回写频道只有一个写者（agent 主动调用的
+        // `agent_send_group_message`），但它必须知道往哪个 channel 写。
         const channelKeyArg = extra?.channelKey
           ? `channel_key: "${extra.channelKey}"`
           : 'channel_key: <this channel\'s group:… key, from agent_list_group_chats>';

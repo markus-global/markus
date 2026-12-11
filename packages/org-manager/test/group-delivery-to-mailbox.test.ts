@@ -135,10 +135,9 @@ describe('人类群消息 → mailbox —— 标记位（[MENTIONED] vs [CHANNEL
 });
 
 describe('人类群消息 → mailbox —— 不再有「平台替你回」的通道', () => {
-  it('群分支产出的投递没有 replies（没有 collectReply ⇒ 没有待兑现的 promise）', () => {
+  it('群分支产出的投递没有待兑现的 promise（投递不替 agent 决定回不回）', () => {
     const { deps, enqueued } = makeDeps();
-    const { outcome } = humanGroupMessage(new AgentDelivery(deps), { ownerId: OWNER });
-    expect(outcome.replies).toBeUndefined();
+    humanGroupMessage(new AgentDelivery(deps), { ownerId: OWNER });
     const opts = enqueued[0]!.options as { runtime?: { responsePromise?: unknown } };
     expect(opts.runtime?.responsePromise).toBeUndefined();
   });
