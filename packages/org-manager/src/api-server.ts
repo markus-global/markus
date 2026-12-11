@@ -51,6 +51,7 @@ import {
 import type { ChannelMsg } from '@markus/storage';
 import type { OrganizationService } from './org-service.js';
 import { resolveChannelOwner, createChannelOwnerLookup } from './channel-owner.js';
+import { planGroupDelivery } from './group-delivery.js';
 import type { ExternalSourceService } from './external-source-service.js';
 import { persistChatImages } from './chat-attachments.js';
 import { getManifest } from '@markus/comms';
@@ -5172,52 +5173,60 @@ export class APIServer {
         }
       }
 
-      // ── Group chat broadcast: all team members respond independently ──
+      // ── 人类群消息：点名制投递（D4 / T8）──
+      //
+      // 一条人类群消息**最多唤醒一个 agent**：
+      //   · 有（解析成功的）@   → 只投被点名的人                        （'mentions'）
+      //   · 没有 @、频道有 owner → 只投那个 owner（一个，不按团队数乘）   （'channel_owner'）
+      //   · 都没有               → 谁也不投，只落频道历史 + 未读          （'no_recipient'）
+      //
+      // 未命中的人**没有丢消息**：用户消息在上面已经落 channel_messages 并广播未读，
+      // 他们在频道里看得见，只是不欠这一回合。「谁欠回合」的判定只有两个来源 ——
+      // 这里解析出的 @ 结果，与 `channel-owner.ts` 的 owner；不再有第三个（成员表不是名单）。
+      //
+      // 刻意**不传 `collectReply`、也不再有逐目标 `postReply` 回写**：群聊里「回不回、
+      // 回什么」是 agent 自己的决定（`postReply` 是唯一写点，由 agent 主动调用）。
+      // 旧实现 `collectReply: true` + 逐目标回写 = 平台替 agent 决定「你必须回，我替你写回去」，
+      // 一条人类消息因此稳定产出 N 个回合 + N 条自动回写。
       if (!isHumanChannel && channel.startsWith('group:')) {
-        let allAgentIds: string[];
-        if (channel.startsWith('group:custom:')) {
-          allAgentIds = this.storage?.groupChatRepo?.getAgentMemberIds(channel) ?? [];
-        } else {
-          const teamId = channel.replace(/^group:/, '');
-          const team = this.orgService.getTeam(teamId);
-          allAgentIds = team?.memberAgentIds ?? [];
-        }
+        // 成员表**只用来解析** `@名字 → id`；投递范围由 planGroupDelivery 决定。
+        const memberAgentIds: string[] = channel.startsWith('group:custom:')
+          ? (this.storage?.groupChatRepo?.getAgentMemberIds(channel) ?? [])
+          : (this.orgService.getTeam(channel.replace(/^group:/, ''))?.memberAgentIds ?? []);
 
-        if (allAgentIds.length === 0) {
-          this.json(res, 200, { userMessage: enrichedUserMsg, agentMessage: null });
-          return;
-        }
-
-        const senderInfo = this.orgService.resolveHumanIdentity(senderId);
-
-        // 人类 @ 了谁：名字 → id。只有被 @ 的人收到 [MENTIONED]，
-        // 其余成员收到的是开放式消息（围观者不该以为自己被点名）。
-        const nameMap = this.buildAgentNameMap(allAgentIds, this.orgService.getAgentManager());
+        // 人类 @ 了谁：名字 → id（不在本群花名册里的名字解析不出来，因此不算点名）。
+        const nameMap = this.buildAgentNameMap(memberAgentIds, this.orgService.getAgentManager());
         const mentionIds = mentions
           .map(n => nameMap.get(n))
           .filter((id): id is string => !!id && id !== senderId);
 
-        // 人类消息：投递给每个成员；回复与否由 agent 自己决定
-        // （所有者 2026-10-25 裁定：人类发的 agent 会回，但**也有权不回**）。
-        const outcome = this.delivery.deliver({
-          orgId, channelKey: channel,
-          fromAgentId: senderId, fromAgentName: senderInfo?.name ?? 'Human',
-          content: text,
-          origin: 'human',
-          targetAgentIds: allAgentIds,
-          ...(mentions.length > 0 ? { mentions } : {}),
-          ...(mentionIds.length > 0 ? { addressedTargetIds: mentionIds } : {}),
-          chainId: newChainId(),
-          depth: 1,
-          collectReply: true,
+        const plan = planGroupDelivery({
+          mentionAgentIds: mentionIds,
+          ownerAgentId: this.resolveChannelOwner(channel),
+          senderId,
+          // 「这个 id 现在真能收 mailbox item 吗」——owner 可能是 human（T7 已返回 null，
+          // 这里再收一次口：不可投递的 id 绝不进 mailbox）。
+          isAgent: (id) => {
+            try { return Boolean(this.orgService.getAgentManager().getAgent(id)); } catch { return false; }
+          },
         });
-        outcome.deliveredTo.forEach((agentId, i) => {
-          const replyPromise = outcome.replies?.[i];
-          if (!replyPromise) return;
-          void replyPromise
-            .then(reply => this.delivery.postReply({ orgId, channelKey: channel, agentId, text: reply }))
-            .catch(() => { /* 回复写回尽力而为；消息本身已投递 */ });
-        });
+
+        if (plan.targetAgentIds.length > 0) {
+          const senderInfo = this.orgService.resolveHumanIdentity(senderId);
+          this.delivery.deliver({
+            orgId, channelKey: channel,
+            fromAgentId: senderId, fromAgentName: senderInfo?.name ?? 'Human',
+            content: text,
+            origin: 'human',
+            targetAgentIds: plan.targetAgentIds,
+            ...(mentions.length > 0 ? { mentions } : {}),
+            // 两个标记位互斥且都由 plan 给出：被点名 ⇒ [MENTIONED]；owner 兜底 ⇒ [CHANNEL OWNER]。
+            ...(plan.addressedTargetIds.length > 0 ? { addressedTargetIds: plan.addressedTargetIds } : {}),
+            ...(plan.ownerTargetIds.length > 0 ? { ownerTargetIds: plan.ownerTargetIds } : {}),
+            chainId: newChainId(),
+            depth: 1,
+          });
+        }
 
         // Return immediately with only the user message
         this.json(res, 200, { userMessage: enrichedUserMsg, agentMessage: null });

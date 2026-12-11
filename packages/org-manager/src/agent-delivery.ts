@@ -60,6 +60,17 @@ export interface DeliveryRequest {
    */
   addressedTargetIds?: string[];
   /**
+   * D4/T8：这条消息由**频道 owner 兜底**（没有人类 `@`，频道有一个负责人）。
+   *
+   * 为什么要与 `addressedTargetIds` 分开而不是复用它：两者对 agent 说的不是同一句话。
+   * `[MENTIONED]` = 「有人直接点了你的名」；owner 的情况恰恰相反 —— **没人点名**，
+   * 是「这个频道归你」。复用会让 agent 读到一句假话（「X @mentioned you」），
+   * 而模型的行为正是由这句话决定的。所以标记位分开，文案分开，`extra` 里也分开。
+   *
+   * 与 `addressedTargetIds` 一样是**提示位**：只影响收件人读到的内容，不改变投递本身。
+   */
+  ownerTargetIds?: string[];
+  /**
    * 消息来源：哪些是「人」而不是同事。
    * 这不是装饰——群聊里一条人类消息如果被当成 A2A 消息处理，agent 会读到
    * “humans do NOT see this conversation”并误判语境；回复也不会被人类看到。
@@ -208,8 +219,11 @@ export class AgentDelivery {
         continue;
       }
       try {
-        // 「我是否被点名」在这里唯一决定，调用方无需（也无法）自己拼标记。
+        // 「我是否被点名 / 是否是这个频道的 owner」在这里唯一决定，
+        // 调用方无需（也无法）自己拼标记。
         const isAddressed = req.addressedTargetIds?.includes(targetId) ?? false;
+        // D4/T8：owner 兜底与「被点名」是两句话，不能复用同一个标记（见字段注释）。
+        const isChannelOwner = req.ownerTargetIds?.includes(targetId) ?? false;
         let resolveReply: ((value: string) => void) | undefined;
         if (req.collectReply) {
           const p = new Promise<string>(resolve => { resolveReply = resolve; });
@@ -267,7 +281,11 @@ export class AgentDelivery {
           content:
             (isAddressed
               ? `[MENTIONED] This message is addressed to you (${req.fromAgentName} sent it to you directly or @mentioned you). Others also addressed: ${othersAddressed}.\n\n`
-              : '')
+              : isChannelOwner
+                // 没人点名，义务来自「这个频道归你」。文案刻意与 [MENTIONED] 分开：
+                // 告诉模型「有人 @ 了你」而实际没人点名，是让模型按错误前提行动。
+                ? `[CHANNEL OWNER] You are the owner of this channel and no one was @mentioned, so this message waits on you. Others also addressed: ${othersAddressed}.\n\n`
+                : '')
             + (req.origin === 'human'
               ? `[FROM HUMAN] ${req.fromAgentName} is a human user, not an agent — humans can see this channel.\n\n`
               : '[FROM AGENT] The sender is a fellow agent; no human is waiting on this.\n\n')
@@ -288,6 +306,9 @@ export class AgentDelivery {
             chainId: req.chainId,
             chainDepth: req.depth,
             ...(req.mentions?.length ? { directMention: true, mentions: req.mentions } : {}),
+            // D4/T8：义务来源「频道 owner 兜底」也落到 extra —— 下游（会话/审计）
+            // 要能区分「有人点名」和「没人点名但频道归你」，两者的义务来源不同。
+            ...(isChannelOwner ? { channelOwner: true } : {}),
             ...(req.replyToMsgId ? { replyToMsgId: req.replyToMsgId } : {}),
             ...(req.throttled ? { throttled: true } : {}),
           },
