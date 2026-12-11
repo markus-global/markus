@@ -52,6 +52,7 @@ import type { ChannelMsg } from '@markus/storage';
 import type { OrganizationService } from './org-service.js';
 import { resolveChannelOwner, createChannelOwnerLookup } from './channel-owner.js';
 import { planGroupDelivery } from './group-delivery.js';
+import { resolveMentions, type ChannelRosterMember } from './channel-membership.js';
 import type { ExternalSourceService } from './external-source-service.js';
 import { persistChatImages } from './chat-attachments.js';
 import { getManifest } from '@markus/comms';
@@ -3262,6 +3263,34 @@ export class APIServer {
   }
 
   /**
+   * D3：频道花名册（含**结构角色**）—— @ 解析与投递读结构的**唯一**取值点。
+   *
+   * - 自建群（`group:custom:<id>`）→ `group_chat_members.role`（owner/member/guest 结构承载）。
+   * - 团队群（`group:<teamId>`）   → team 派生：`manager`=owner，其余 agent 成员=member；
+   *   团队群里没有 guest（guest 不可进团队频道），故不需要成员表。
+   *
+   * 人类成员只用于「名字→成员」命中（可被 @ 但不产生 mailbox 投递）；guest 会被
+   * `resolveMentions` 明确拒绝。「能不能被 @ / 能不能投」只看 role，不看 agent.type。
+   */
+  private buildChannelRoster(channel: string): ChannelRosterMember[] {
+    if (channel.startsWith('group:custom:')) {
+      const members: Array<{ memberId: string; memberType: 'human' | 'agent'; memberName: string; role: ChannelRosterMember['role'] }> =
+        this.storage?.groupChatRepo?.listMembers(channel) ?? [];
+      return members.map(m => ({ id: m.memberId, name: m.memberName, role: m.role, type: m.memberType }));
+    }
+    const team = this.orgService.getTeam(channel.replace(/^group:/, ''));
+    if (!team) return [];
+    const manager = this.orgService.getAgentManager();
+    const roster: ChannelRosterMember[] = [];
+    for (const id of team.memberAgentIds ?? []) {
+      let name = id;
+      try { name = manager.getAgent(id).config.name; } catch { /* 已删 agent 仍按 id 兜底 */ }
+      roster.push({ id, name, role: id === team.managerId ? 'owner' : 'member', type: 'agent' });
+    }
+    return roster;
+  }
+
+  /**
    * Process a single agent's reply in a group chat broadcast.
    * Each agent decides independently whether to respond.
    * Replies are persisted and broadcast via WebSocket.
@@ -5178,23 +5207,23 @@ export class APIServer {
       // 旧实现 `collectReply: true` + 逐目标回写 = 平台替 agent 决定「你必须回，我替你写回去」，
       // 一条人类消息因此稳定产出 N 个回合 + N 条自动回写。
       if (!isHumanChannel && channel.startsWith('group:')) {
-        // 成员表**只用来解析** `@名字 → id`；投递范围由 planGroupDelivery 决定。
-        const memberAgentIds: string[] = channel.startsWith('group:custom:')
-          ? (this.storage?.groupChatRepo?.getAgentMemberIds(channel) ?? [])
-          : (this.orgService.getTeam(channel.replace(/^group:/, ''))?.memberAgentIds ?? []);
+        // D3：花名册（含结构角色）—— @ 解析与投递读结构的**唯一**取值点。
+        const roster = this.buildChannelRoster(channel);
 
-        // 人类 @ 了谁：名字 → id（不在本群花名册里的名字解析不出来，因此不算点名）。
-        const nameMap = this.buildAgentNameMap(memberAgentIds, this.orgService.getAgentManager());
-        const mentionIds = mentions
-          .map(n => nameMap.get(n))
-          .filter((id): id is string => !!id && id !== senderId);
+        // 人类 @ 了谁：名字 → 成员，按结构角色的 `canBeMentioned` 决定投递 / 可解释拒绝。
+        // guest 被 @ ⇒ 明确拒绝（带理由），不再静默丢弃；不在花名册的名字仍不算点名。
+        const resolution = resolveMentions(mentions, roster);
+        const roleById = new Map(roster.map(m => [m.id, m.role] as const));
+        const ownerAgentId = this.resolveChannelOwner(channel);
 
         const plan = planGroupDelivery({
-          mentionAgentIds: mentionIds,
-          ownerAgentId: this.resolveChannelOwner(channel),
+          mentionAgentIds: resolution.deliverableAgentIds,
+          ownerAgentId,
           senderId,
-          // 「这个 id 现在真能收 mailbox item 吗」——owner 可能是 human（T7 已返回 null，
-          // 这里再收一次口：不可投递的 id 绝不进 mailbox）。
+          // 投递也读结构角色：guest / 非成员 ⇒ 不投；owner 由 roster 标出（团队群 owner 派生自
+          // team.manager_id，不在成员表时按 ownerAgentId 兜底成 'owner'）。
+          roleOf: (id) => roleById.get(id) ?? (id === ownerAgentId ? 'owner' : null),
+          // 存在性护栏：结构说能投 ≠ 真能投（成员行可能指向已删 agent）。
           isAgent: (id) => {
             try { return Boolean(this.orgService.getAgentManager().getAgent(id)); } catch { return false; }
           },
@@ -5218,7 +5247,12 @@ export class APIServer {
         }
 
         // Return immediately with only the user message
-        this.json(res, 200, { userMessage: enrichedUserMsg, agentMessage: null });
+        this.json(res, 200, {
+          userMessage: enrichedUserMsg,
+          agentMessage: null,
+          // guest 被 @：明确告知发送方原因，不静默丢弃（消息仍已落频道历史/未读）。
+          ...(resolution.rejected.length > 0 ? { rejectedMentions: resolution.rejected } : {}),
+        });
         return;
       }
 

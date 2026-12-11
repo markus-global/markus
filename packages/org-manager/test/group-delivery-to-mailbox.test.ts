@@ -45,11 +45,13 @@ function humanGroupMessage(
   delivery: AgentDelivery,
   opts: { mentionIds?: string[]; ownerId?: string | null; isAgent?: (id: string) => boolean },
 ) {
+  const isAgent = opts.isAgent ?? ((id: string) => id !== 'user_human');
   const plan = planGroupDelivery({
     mentionAgentIds: opts.mentionIds ?? [],
     ownerAgentId: opts.ownerId ?? null,
     senderId: 'user_human',
-    isAgent: opts.isAgent ?? ((id: string) => id !== 'user_human'),
+    isAgent,
+    roleOf: (id: string) => (isAgent(id) ? 'member' : null),
   });
   const outcome = delivery.deliver({
     orgId: 'org-1',

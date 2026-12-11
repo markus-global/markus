@@ -1282,6 +1282,20 @@ export function openSqlite(dbPath: string): DatabaseSync {
         log.info(`Migration: added column ${m.column} to ${m.table}`);      }
     }
 
+    // ─── D3：Channel 成员角色的幂等回填 ───
+    // `role` 由 T7 以 `DEFAULT 'member'` 引入 ⇒ 既有成员行本就 = `'member'`；guest 从来不落表
+    // （设计稿 D3：外部人只单点直聊、不进队列、不落表），故**没有需要从身份反推成 guest 的存量**。
+    // 这里只做一件幂等且安全的事：把任何落在三人集合之外的脏值（老库/外部写坏）归一为 `'member'`。
+    // 第二次打开库时该 UPDATE 命中 0 行 —— 幂等，不写任何真实行。
+    {
+      const res = _db
+        .prepare("UPDATE group_chat_members SET role = 'member' WHERE role IS NULL OR role NOT IN ('owner','member','guest')")
+        .run();
+      if (Number(res.changes) > 0) {
+        log.info(`Migration: normalized ${Number(res.changes)} group_chat_members.role value(s) to 'member'`);
+      }
+    }
+
     // T13 死字段清理：只在「老库仍存在该列」时 DROP。新库的 SCHEMA_SQL 已不含这些列，
     // PRAGMA 查不到 ⇒ 跳过（幂等）。老库升级后列消失 ⇒ 与 fresh 库的全列形状比对一致
     // （见 packages/storage/test/c10-a-identity-columns.test.ts:100 的 fresh-vs-upgraded）。
@@ -6673,7 +6687,7 @@ export class SqliteApprovalRepo {
 
 // ─── Group Chat Repo ──────────────────────────────────────────────────────────
 
-import type { AddressBindingRow, GroupChat, GroupChatMember, IntegrationRow, PlatformInstanceRow, ChannelBindingRow, ChannelBindingScope } from './types.ts';
+import type { AddressBindingRow, GroupChat, GroupChatMember, GroupChatMemberRole, IntegrationRow, PlatformInstanceRow, ChannelBindingRow, ChannelBindingScope } from './types.ts';
 
 export class SqliteGroupChatRepo {
   constructor(private db: DatabaseSync) {}
@@ -6837,10 +6851,61 @@ export class SqliteGroupChatRepo {
     return rows.map(r => r.member_id);
   }
 
-  addMember(groupChatId: string, memberId: string, memberType: 'human' | 'agent', memberName: string): void {
+  /**
+   * 加成员。`role` 省略 ⇒ `'member'`（正式成员）。外部人入频道时**显式传 `'guest'`**，
+   * guest 语义（不可被 @ / 不可进团队频道）由该列承载，不靠身份字段分支。
+   */
+  addMember(groupChatId: string, memberId: string, memberType: 'human' | 'agent', memberName: string, role: GroupChatMemberRole = 'member'): void {
     this.db.prepare(
-      'INSERT OR IGNORE INTO group_chat_members (group_chat_id, member_id, member_type, member_name, added_at) VALUES (?,?,?,?,?)'
-    ).run(groupChatId, memberId, memberType, memberName, now());
+      'INSERT OR IGNORE INTO group_chat_members (group_chat_id, member_id, member_type, member_name, role, added_at) VALUES (?,?,?,?,?,?)'
+    ).run(groupChatId, memberId, memberType, memberName, role, now());
+  }
+
+  /**
+   * 显式改角色（guest ↔ member）—— 外部人变正式成员只能走这条显式邀请，不靠身份字段。
+   * 返回 `false` = 目标不是该群成员（调用方必须当成 400，不能静默成功）。
+   * owner 的升降仍归 `setOwner`/`clearOwner`（同一个 `role` 列，写者都在本 repo 内）。
+   */
+  setMemberRole(groupChatId: string, memberId: string, role: 'guest' | 'member'): boolean {
+    const target = this.db
+      .prepare('SELECT 1 FROM group_chat_members WHERE group_chat_id = ? AND member_id = ?')
+      .get(groupChatId, memberId);
+    if (!target) return false;
+    this.db
+      .prepare("UPDATE group_chat_members SET role = ? WHERE group_chat_id = ? AND member_id = ? AND role <> 'owner'")
+      .run(role, groupChatId, memberId);
+    return true;
+  }
+
+  /** 读单个成员在该频道里的角色。`null` = 不是该频道成员（@ 解析/投递判定的唯一读口）。 */
+  getMemberRoleByChannel(channelKey: string, memberId: string): GroupChatMemberRole | null {
+    const row = this.db
+      .prepare(
+        `SELECT m.role FROM group_chat_members m
+         INNER JOIN group_chats g ON g.id = m.group_chat_id
+         WHERE g.channel_key = ? AND m.member_id = ? LIMIT 1`
+      )
+      .get(channelKey, memberId) as { role: string } | undefined;
+    if (!row) return null;
+    return (row.role as GroupChatMemberRole) ?? 'member';
+  }
+
+  /**
+   * 列频道成员花名册（含 `role`）—— @ 解析按「名字→id + 结构角色」一次取齐，
+   * 不再用 `memberType` 反推权限。`channelKey` 不存在 ⇒ 空数组。
+   */
+  listMembers(channelKey: string): Array<{ memberId: string; memberType: 'human' | 'agent'; memberName: string; role: GroupChatMemberRole }> {
+    const gc = this.db.prepare('SELECT id FROM group_chats WHERE channel_key = ?').get(channelKey) as { id: string } | undefined;
+    if (!gc) return [];
+    const rows = this.db
+      .prepare('SELECT member_id, member_type, member_name, role FROM group_chat_members WHERE group_chat_id = ?')
+      .all(gc.id) as Array<Record<string, unknown>>;
+    return rows.map(r => ({
+      memberId: r['member_id'] as string,
+      memberType: r['member_type'] as 'human' | 'agent',
+      memberName: r['member_name'] as string,
+      role: (r['role'] as GroupChatMemberRole) ?? 'member',
+    }));
   }
 
   removeMember(groupChatId: string, memberId: string): void {

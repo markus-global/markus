@@ -2148,3 +2148,40 @@ response: an activity that never closed (its tokens are not in the derived sum) 
 logs trimmed by `MAX_ACTIVITY_LOG_ENTRIES` (end-of-activity sums only what is still in
 memory). Both are ledger defects; neither is a real cost regression.
 
+---
+
+## Channel members: the `member` / `guest` boundary (D3, `tsk_6a0b0c20`)
+
+A channel's "who can be @-mentioned / who can join a team channel" is decided by the **channel
+member structure** (`group_chat_members.role`), NOT by identity fields (`agent.type === ...`,
+`isHuman`, owner special-cases). One invariant, one execution point.
+
+`GroupChatMemberRole` is orthogonal to `memberType` (agent vs human, "what it is"); `role` answers
+"what it may do **in this channel**":
+
+| role | canBeMentioned | canFanOut | canJoinTeamChannel | canSpeak |
+|---|---|---|---|---|
+| `owner` | ✅ | ✅ | ✅ | ✅ |
+| `member` | ✅ | ✅ | ✅ | ✅ |
+| `guest` | ❌ | ❌ | ❌ | ✅ (single-point DM only) |
+
+- **Single judgment point**: `org-manager/src/channel-membership.ts::capabilitiesForRole(role)`.
+  Add a new role by editing this table only — not each call site.
+- **Single @ resolution point**: `resolveMentions(names, roster)`. A `@` that hits a `guest` is
+  **rejected with a reason** and surfaced to the sender (the human→group route returns
+  `rejectedMentions`), never silently dropped. A name not in the roster is not a mention (it
+  falls back to the channel owner, preserving the "unknown @ ≠ mention" contract).
+- **Delivery reads structure too**: `planGroupDelivery` takes a `roleOf` predicate; a `guest`
+  (or non-member) has `canFanOut=false` and is not delivered. `isAgent` remains an existence
+  guard (a member row may point at a deleted agent).
+- **Guest → member is an explicit invite**: `group_chat_members` repo exposes
+  `setMemberRole(groupChatId, memberId, 'guest' | 'member')`. Owner transitions stay in
+  `setOwner`/`clearOwner` — no second writer for the same column.
+- **Migration is idempotent**: `role` came from T7 `DEFAULT 'member'`; guests never entered this
+  table (§D3: no queue, no row), so there is no guest back-fill to guess. The migration only
+  normalizes any value outside `{owner,member,guest}` to `'member'`; reopening the DB updates 0 rows.
+
+Boundary that is intentionally untouched: `splitGroupChats.dmChannels` bucket (legacy `dm:a2a`
+isolation net), and `delivery.deliver` (still the single delivery entry — this change only alters
+the **judgment input**, not the entry).
+

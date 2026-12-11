@@ -9,7 +9,7 @@ export type {
   ChannelMsg, ChannelMsgMetadata,
   ChatSession, ChatMessage,
   DeliverableRow, TeamRow, User,
-  GroupChat, GroupChatMember,
+  GroupChat, GroupChatMember, GroupChatMemberRole,
   ExternalAgentRow,
 } from './types.js';
 

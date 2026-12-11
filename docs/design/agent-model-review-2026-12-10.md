@@ -840,7 +840,7 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 |---|---|---|
 | **D1** facts 升级为唯一结论表 | **部分** | 已落：五组策略列 `sqlite-storage.ts:740-749`（`scope_kind`/`scope_id`/`visibility`/`state`/`ttl_ms`/`injection`）；准入 `fact_assert` 强制 `source_refs` + 谓词闭集；派生索引 `[CLAIMS:]` 每回合注入（`agent-manager.ts:3795`、`context-engine.ts:472`）。**未落**：`knowledge.md`/`NOTEBOOK.md` 降为派生视图（今天仍是 3 个独立介质 + 5 个常驻块）；`observations` 降 `state='draft'`；删 `observations-archive`（`memory/store.ts` 仍在）；删 `matchInsightsForTask`（`context-engine.ts` 仍是第二条检索路径） |
 | **D2** 需求有 acceptor 且 ≠ creator | **完成** | `requirement-service.ts:39` `acceptor?`；`:416` `completion_criteria` 创建时必填；`api-server.ts:14981/15037` 受理人投 `action_required` 信箱并记录裁决 |
-| **D3** 外部人 = guest | **部分** | 提示词侧已区分：`context-engine.ts:1477` `role === 'guest'` 分支；**未落**：Channel 结构上 `member`/`guest` 的显式边界（可否被 @ / 可否进团队频道）没有结构承载，仍靠身份字段分支 |
+| **D3** 外部人 = guest | **完成** | 提示词侧：`context-engine.ts:1477` `role === 'guest'` 分支。**结构承载（卡 tsk_6a0b0c20）**：`GroupChatMemberRole` 增 `guest`（`storage/src/types.ts`）；「能否被 @ / 能否进团队频道 / 能否扇出 / 能否发言」唯一判定点 `org-manager/src/channel-membership.ts::capabilitiesForRole`；@ 解析唯一执行点 `resolveMentions`（guest 命中⇒可解释拒绝），投递读结构 `planGroupDelivery.roleOf`；`rejectJoinTeamChannel` 拒 guest 进团队频道；storage 读口 `getMemberRoleByChannel`/`listMembers` + 幂等回填。详见 §8.6 |
 | **D4** owner 义务 ≤1/消息 | **完成** | 单点纯函数判定 `channel-owner.ts`（返回**单个** id 或 `null`，不兜底全员）；写者唯一 `group_chat_members.role`（`sqlite-storage.ts:641`）；群扇出与自动回写已删（`api-server.ts:5176-5178` 明确不传 `collectReply`、不逐目标 `postReply`） |
 | **D5** 信任层级 `manager` 档 | **完成** | `task-service.ts:3007` `approvalTier`；`:3052` `auto|manager ⇒ 直接 in_progress`；`:3353` `approverId = reviewerId`；`TrustService` 已在 `cli/start.ts` 与 `org-manager` 接线 |
 
@@ -880,7 +880,27 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 
 ## 8.5 一句话结论
 
-**五条决定：3 完成、2 部分（D1 收口最重；D3 只做了提示词半边）。七步计划：5 步完成、2 步部分（第 6、7 步的「删」都只做了一半——工具删了、包没删）。**
+**五条决定：4 完成、1 部分（D1 收口最重）。七步计划：5 步完成、2 步部分（第 6、7 步的「删」都只做了一半——工具删了、包没删）。**
 §6.2 的五个「删」类动作里：`packages/gui` 已由 T13 删完、`packages/external` 从来不是 git 对象（从计划划掉），**真正剩余的只有 3 项**（`packages/a2a` 包、`observations-archive`、`matchInsightsForTask`）。§8.4 的 3 处悬空引用已由 F 卡清零（其中 2 处实测为误报，无需动作）。
 完成的部分全部在 T 线（锚 `commit:58b5769a` 起的同一序列）上，**等 #544 合入 main 才对生产生效**。
+
+## 8.6 D3 结构承载（卡 tsk_6a0b0c20 实施，2026-12-11）
+
+**结论**：把「能不能被 @ / 能不能进团队频道」从身份字段分支改成读 Channel 成员结构的 `role` 列，
+@ 解析与投递各只留一个执行点。
+
+**判定点清单（身份 → 频道权限）**
+
+| 位置（改动前） | 判定 | 归属 |
+|---|---|---|
+| `api-server.ts` 人类群消息分支：`getAgentMemberIds` + `buildAgentNameMap` 解析 `@` | 名字→id，guest 无从表达 ⇒ **静默丢弃** | 改为 `resolveMentions`（读结构 role） |
+| `group-delivery.ts::planGroupDelivery` 的 `isAgent` 谓词 | 「能否投递」只看存在性 | 增 `roleOf`：guest/非成员 `canFanOut=false` 不投 |
+| 团队群成员添加 / 自建群成员添加（`group_chat_members`） | 无 guest 概念 | `addMember(..., 'guest')` + `setMemberRole` 显式邀请 |
+
+**唯一判定点**：`org-manager/src/channel-membership.ts::capabilitiesForRole(role)` → `{ canBeMentioned, canFanOut, canJoinTeamChannel, canSpeak }`。新增角色只改这一处。
+**唯一 @ 解析执行点**：`resolveMentions(names, roster)` —— guest 命中进 `rejected`（带理由），不再静默丢弃。
+**唯一投递读结构点**：`planGroupDelivery` 的 `roleOf`（`guest`/非成员⇒不投）；`isAgent` 保留为「存在性护栏」。
+**迁移/回填（幂等）**：`role` 由 T7 `DEFAULT 'member'` 引入 ⇒ 存量行本就 `'member'`；guest 从来不落表（§D3），故**无 guest 存量需要反推**；迁移只把非法值（非三人集合）归一为 `'member'`，重复打开 0 写入。见 `storage/test/group-chat-member-role.test.ts`。
+
+**反向边界（未动）**：`splitGroupChats.dmChannels` 桶保留；`delivery.deliver` 仍是投递唯一入口（本卡只改「判定输入」）。
 

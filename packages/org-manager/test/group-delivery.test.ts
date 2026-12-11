@@ -16,6 +16,7 @@ import { planGroupDelivery, type GroupDeliveryInput } from '../src/group-deliver
 
 const AGENTS = new Set(['agt_manager', 'agt_a', 'agt_b', 'agt_c']);
 const isAgent = (id: string) => AGENTS.has(id);
+const roleOf = (id: string): 'member' | null => (AGENTS.has(id) ? 'member' : null);
 
 function plan(over: Partial<GroupDeliveryInput> = {}) {
   return planGroupDelivery({
@@ -23,6 +24,7 @@ function plan(over: Partial<GroupDeliveryInput> = {}) {
     ownerAgentId: null,
     senderId: 'user_human',
     isAgent,
+    roleOf,
     ...over,
   });
 }
@@ -111,13 +113,14 @@ describe('planGroupDelivery — 纯函数纪律', () => {
       ownerAgentId: 'agt_manager',
       senderId: 'user_human',
       isAgent,
+      roleOf,
     };
     expect(planGroupDelivery(input)).toEqual(planGroupDelivery(input));
   });
 
   it('不修改调用方传入的数组', () => {
     const mentionAgentIds = ['agt_a', 'agt_a'];
-    const input: GroupDeliveryInput = { mentionAgentIds, ownerAgentId: null, isAgent };
+    const input: GroupDeliveryInput = { mentionAgentIds, ownerAgentId: null, isAgent, roleOf };
     planGroupDelivery(input);
     expect(mentionAgentIds).toEqual(['agt_a', 'agt_a']);
   });

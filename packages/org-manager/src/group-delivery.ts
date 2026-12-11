@@ -20,9 +20,15 @@
  * 于是回落到频道 owner —— 这是刻意的：把「打错名字」变成静默丢弃，比多一个人看一眼更糟。
  *
  * ── 纯函数 ──────────────────────────────────────────────────────────────────
- * 不写库、不缓存、不发事件；`isAgent` 是注入的只读谓词（回答「这个 id 现在真能收
- * mailbox item 吗」）。同一个输入调两次必须得到同一个答案。
+ * 不写库、不缓存、不发事件；`isAgent` 与 `roleOf` 是注入的只读谓词（回答「这个 id 现在真能收
+ * mailbox item 吗」与「它在本频道的结构角色是什么」）。同一个输入调两次必须得到同一个答案。
+ *
+ * ── D3：投递也读结构角色 ─────────────────────────────────────────────────────
+ * 是否可投递由 `roleOf(id)` 的 `canFanOut` 决定（`guest` ⇒ 不可扇出），不再是身份字段分支。
+ * `isAgent` 仍保留为「存在性护栏」：成员行可能指向已删除的 agent，结构说能投 ≠ 真能投。
  */
+
+import { capabilitiesForRole, type ChannelMemberRole } from './channel-membership.js';
 
 /** 这条消息的义务落到谁头上（审计用，不是兜底逻辑）。 */
 export type GroupDeliveryReason =
@@ -55,7 +61,13 @@ export interface GroupDeliveryInput {
   ownerAgentId: string | null;
   /** 发送者（人类）。防御性排除：绝不把一个人类 id 当 agent 投。 */
   senderId?: string | null;
-  /** 「这个 id 现在真的能被投递吗」（在花名册里 / 不是人类）。 */
+  /**
+   * 结构判定：该 id 在本频道的成员角色（读 `group_chat_members.role`）。
+   * `null` = 不在该频道的成员结构里（⇒ 不可投递）。`guest` ⇒ `canFanOut=false`，不投。
+   * 团队群的 owner 由 team.manager_id 派生，调用方需在 roster 里把它标成 `owner`。
+   */
+  roleOf: (id: string) => ChannelMemberRole | null;
+  /** 存在性判定：「这个 id 现在真的能被投递吗」（仍是现存 agent）。 */
   isAgent: (id: string) => boolean;
 }
 
@@ -68,6 +80,9 @@ export function planGroupDelivery(input: GroupDeliveryInput): GroupDeliveryPlan 
   const usable = (id: string | null | undefined): id is string => {
     if (!id) return false;
     if (input.senderId && id === input.senderId) return false;
+    // 结构角色：guest / 非本频道成员 ⇒ 不可扇出。结构未知（null）也按不可投递处理。
+    const role = input.roleOf(id);
+    if (role === null || !capabilitiesForRole(role).canFanOut) return false;
     return input.isAgent(id);
   };
 
