@@ -428,6 +428,13 @@
     "dmWith": "· Mensaje directo con {{name}}",
     "members": "Miembros",
     "addMemberPlaceholder": "+ Añadir miembro...",
+    "ownerLabel": "Quien responde",
+    "ownerNone": "Nadie",
+    "noOwner": "Este grupo no tiene responsable asignado. Hasta que elijas uno, los mensajes del grupo no se enrutarán a ningún agente concreto.",
+    "ownerBadge": "Responsable",
+    "threadReplies": "{{count}} respuestas",
+    "threadShow": "Mostrar respuestas",
+    "threadHide": "Ocultar respuestas",
     "placeholder": {
       "channelWithMention": "Mensaje {{name}}… (utilizar @name para mencionar)",
       "channel": "Mensaje {{name}}…",

@@ -170,7 +170,16 @@ export interface GroupChatInfo {
   creatorId?: string;
   creatorName?: string;
   memberCount?: number;
-  members?: Array<{ id: string; name: string; type: 'human' | 'agent' }>;
+  /**
+   * 「谁该回这个频道」——T7 后端 `resolveChannelOwner()` 的答案，随列表/详情下发：
+   *   · 自建群 `group:custom:<id>` → 群成员里 `role='owner'` 那一个 agent；
+   *   · 团队群 `group:<teamId>`    → 团队 manager（派生，**不落**群成员表）；
+   *   · 无 owner                   → `null`（**绝不兜底成全员**，D4）。
+   * 缺失与 `null` 是同一语义（都表示「没有人欠这一回合」），不是第二事实源。
+   * 该字段的**唯一写入口**是后端 `PATCH /group-chats/:id { ownerId }`，前端只读它、不本地推断。
+   */
+  ownerId?: string | null;
+  members?: Array<{ id: string; name: string; type: 'human' | 'agent'; role?: 'owner' | 'member' }>;
 }
 
 // ─── Governance types ────────────────────────────────────────────────
@@ -3058,8 +3067,13 @@ export const api = {
     create: (data: { name: string; memberIds: string[]; memberTypes?: Record<string, string>; memberNames?: Record<string, string>; creatorId?: string; creatorName?: string }) =>
       request<{ chat: GroupChatInfo }>('/group-chats', { method: 'POST', body: JSON.stringify(data) }),
     getById: (id: string) => request<{ chat: GroupChatInfo }>(`/group-chats/${id}`),
-    update: (id: string, data: { name: string }) =>
-      request<{ ok: boolean }>(`/group-chats/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    /**
+     * `ownerId` 走 T7 的窄写通道：只写 `group_chat_members.role` 这一列。
+     * `string` = 设为 owner（必须已是该群 agent 成员，否则后端 400）；
+     * `null`   = 清空 owner；团队频道 `group:<teamId>` 请求 ownerId 会 400（owner 由 team manager 派生）。
+     */
+    update: (id: string, data: { name?: string; ownerId?: string | null }) =>
+      request<{ ok: boolean; ownerId?: string | null }>(`/group-chats/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
     delete: (id: string) => request<{ ok: boolean }>(`/group-chats/${id}`, { method: 'DELETE' }),
     addMember: (id: string, memberId: string, memberType: string, memberName: string) =>
       request<{ ok: boolean }>(`/group-chats/${id}/members`, { method: 'POST', body: JSON.stringify({ memberId, memberType, memberName }) }),

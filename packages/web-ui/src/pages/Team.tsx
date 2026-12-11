@@ -108,6 +108,7 @@ import { renderMentionText } from '../components/CommentInput.tsx';
 import { ChatTeamSidebar } from '../components/ChatTeamSidebar.tsx';
 import { RightPanel } from '../components/RightPanel.tsx';
 import { GroupMemberPanel, type PanelCandidate } from './teamPanels.tsx';
+import { foldChannelThreads, type ThreadMeta } from '../lib/channelThreads.ts';
 import { ChatHistorySearch } from '../components/ChatHistorySearch.tsx';
 import { searchChatHistory } from '../lib/chatSearch.ts';
 import { collectJumpWindow, trimJumpWindow } from '../lib/jumpWindow.ts';
@@ -1096,7 +1097,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const historyPanelRef = useRef<HTMLDivElement>(null);
 
   // Group chats
-  const [groupChats, setGroupChats] = useState<Array<{ id: string; name: string; type: string; channelKey: string; memberCount?: number; teamId?: string; creatorId?: string; creatorName?: string; members?: Array<{ id: string; name: string; type: 'human' | 'agent' }> }>>(previewData?.groupChats ?? []);
+  const [groupChats, setGroupChats] = useState<Array<{ id: string; name: string; type: string; channelKey: string; memberCount?: number; teamId?: string; creatorId?: string; creatorName?: string; ownerId?: string | null; members?: Array<{ id: string; name: string; type: 'human' | 'agent'; role?: 'owner' | 'member' }> }>>(previewData?.groupChats ?? []);
   const groupChatsRef = useRef(groupChats);
   groupChatsRef.current = groupChats;
   const pendingSelectTeamRef = useRef<string | null>(null);
@@ -2268,7 +2269,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // Unread notify_user items are shown as bottom cards — suppress the duplicate bubble
   // until the user acknowledges (then the history message reappears).
   const hiddenNotifyMsgIdSet = useMemo(() => new Set(hiddenNotifyMsgIds), [hiddenNotifyMsgIds]);
-  const visibleMessages = useMemo(() => {
+  // 频道「话题折叠」：默认折叠「根在本页」的回复，根上显示条数；expandedThreads 记录已展开的根 id。
+  // 只作用于 chatMode==='channel'；无回复时 foldChannelThreads 与输入逐条相等（零行为变化）。
+  const [expandedThreads, setExpandedThreads] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const channelFold = useMemo(() => {
     const base = chatMode === 'channel' ? messages : messages.filter(m => !m.isActivityLog);
     const shown = hiddenNotifyMsgIdSet.size === 0
       ? base
@@ -2284,10 +2288,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // preview typewriter — which deliberately clears the last message's text to
     // retype it.
     const previewTyping = previewMode && streamingVisual ? shown.length - 1 : -1;
-    return shown.filter((m, i) =>
+    const renderable = shown.filter((m, i) =>
       shouldRenderChatMsg(m, i === previewTyping || (!!m.isStreaming && liveStreamForView)),
     );
-  }, [messages, chatMode, hiddenNotifyMsgIdSet, liveStreamForView, previewMode, streamingVisual]);
+    if (chatMode !== 'channel') {
+      return { rows: renderable, threadMeta: new Map<string, ThreadMeta>() };
+    }
+    return foldChannelThreads(renderable, expandedThreads);
+  }, [messages, chatMode, hiddenNotifyMsgIdSet, liveStreamForView, previewMode, streamingVisual, expandedThreads]);
+  const visibleMessages = channelFold.rows;
+  const channelThreadMeta = channelFold.threadMeta;
 
   // Keep composer height in sync when switching empty ↔ non-empty sessions.
   useEffect(() => {
@@ -5601,6 +5611,21 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 candidates={allCandidates}
                 currentUserId={authUser?.id}
                 memberCount={currentMembers.length}
+                ownerId={gc.ownerId ?? null}
+                onSetOwner={(ownerId) => {
+                  // 唯一写入口：后端 PATCH 只写 group_chat_members.role 这一列。
+                  // 成功后按后端新值（ownerId）刷新本地投影，不本地推断分组。
+                  void api.groupChats.update(gc.id, { ownerId }).then(() => {
+                    setGroupChats(prev => prev.map(g => g.id === gc.id ? {
+                      ...g,
+                      ownerId,
+                      members: (g.members ?? []).map(m => ({
+                        ...m,
+                        role: ownerId && m.id === ownerId ? 'owner' as const : 'member' as const,
+                      })),
+                    } : g));
+                  }).catch(() => {});
+                }}
                 onClose={() => setShowMemberPanel(false)}
                 onRemoveMember={(memberId) => {
                   void api.groupChats.removeMember(gc.id, memberId).then(() => {
@@ -5938,6 +5963,31 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                         <span className="truncate max-w-[250px]">{msg.replyToText ?? '...'}</span>
                       </button>
                     )}
+                    {(() => {
+                      const meta = channelThreadMeta.get(msg.id);
+                      if (!meta) return null;
+                      const expanded = !meta.collapsed;
+                      return (
+                        <button
+                          data-testid={`thread-toggle-${msg.id}`}
+                          onClick={() => {
+                            setExpandedThreads(prev => {
+                              const next = new Set(prev);
+                              if (next.has(msg.id)) next.delete(msg.id);
+                              else next.add(msg.id);
+                              return next;
+                            });
+                          }}
+                          className="flex items-center gap-1 mt-0.5 mb-1 pl-2 text-xs text-brand-500 hover:text-brand-400 transition-colors"
+                        >
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={expanded ? '' : '-rotate-90'}>
+                            <polyline points="6 9 12 15 18 9" />
+                          </svg>
+                          <span>{expanded ? t('page.threadHide') : t('page.threadShow')}</span>
+                          <span className="text-fg-tertiary">· {t('page.threadReplies', { count: meta.replyCount })}</span>
+                        </button>
+                      );
+                    })()}
                     <div className={`mt-0.5 ${msg.sender === 'agent' ? 'py-1' : 'bg-surface-secondary rounded-2xl px-3.5 py-2.5 w-fit max-w-full'} ${
                       showStreamingBubble && msg.sender === 'agent' ? 'streaming-bubble' : ''
                     }`}>

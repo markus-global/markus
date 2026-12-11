@@ -440,6 +440,13 @@
     "dmWith": "· Direct message with {{name}}",
     "members": "Members",
     "addMemberPlaceholder": "+ Add member...",
+    "ownerLabel": "Responder",
+    "ownerNone": "No one",
+    "noOwner": "No one is assigned to answer this group. Group messages won't be routed to any single agent until you pick one.",
+    "ownerBadge": "Responder",
+    "threadReplies": "{{count}} replies",
+    "threadShow": "Show replies",
+    "threadHide": "Hide replies",
     "placeholder": {
       "channelWithMention": "Message {{name}}… (use @name to mention)",
       "channel": "Message {{name}}…",
