@@ -9218,6 +9218,11 @@ export class Agent {
     return this.eventBus;
   }
 
+  /** agent home 目录（knowledge.md / NOTEBOOK.md 等派生视图的落盘位置）。只读。 */
+  getDataDir(): string {
+    return this.dataDir;
+  }
+
   getMemory(): IMemoryStore {
     return this.memory;
   }

@@ -483,6 +483,23 @@ export class ContextEngine {
     this.claimsProvider = provider;
   }
 
+  /**
+   * `## Your Knowledge` 的 facts 派生注入源（D1 主体）。
+   *
+   * 设置后：每回合装配 prompt 前先刷新 knowledge.md（渲染 + 原子写，均由 core 的
+   * `refreshKnowledgeView` 单点完成），再把**同一份**渲染结果当作 knowledge 正文注入。
+   * 于是注入侧读的是 facts 的视图、不是磁盘上的自由文本：改 facts ⇒ 注入变；手改 md ⇒ 下一
+   * 回合即被覆盖。
+   *
+   * 未设置 ⇒ 回退 `memory.getLongTermMemory()` 的磁盘副本（遗留部署 / 夹具）；刷新抛错时也是
+   * 同一回退，但会显式 warn（降级路径记录失败面，不静默）。
+   */
+  private knowledgeViewProvider?: () => string;
+
+  setKnowledgeViewProvider(provider: (() => string) | undefined): void {
+    this.knowledgeViewProvider = provider;
+  }
+
   setSemanticSearch(ss: SemanticMemorySearch): void {
     this.semanticSearch = ss;
   }
@@ -1136,7 +1153,17 @@ export class ContextEngine {
         ? KNOWLEDGE_PROMPT_MAX_TOKENS_CONVERSE
         : KNOWLEDGE_PROMPT_MAX_TOKENS;
     if (knowledgeTokCap > 0) {
-      const longTermMem = opts.memory.getLongTermMemory();
+      // D1 主体：配了 facts 派生源就以它为准（注入即刷新视图）；未配置时回退磁盘副本。
+      let longTermMem = opts.memory.getLongTermMemory();
+      if (this.knowledgeViewProvider) {
+        try {
+          longTermMem = this.knowledgeViewProvider();
+        } catch (err) {
+          log.warn('knowledge view refresh failed — falling back to on-disk knowledge.md', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
       if (longTermMem) {
         const knowledgeCapChars = knowledgeInjectionCapChars(knowledgeTokCap);
         // DR5 — prepare BEFORE reporting. The banner must describe the payload THIS

@@ -91,6 +91,26 @@ export {
 export { estimateQualityScore, tierFromQualityScore, costTierFromPrice } from './llm/router.js';
 export { computeCacheHitRate, aggregateCacheHitRate, computeReplayRatio } from './llm/provider-helpers.js';
 export { MemoryStore, parseNotebook, serializeNotebook, loadNotebook, saveNotebook } from './memory/store.js';
+export {
+  KNOWLEDGE_VIEW_BANNER,
+  buildKnowledgeViewFromFacts,
+  buildKnowledgeViewPreamble,
+  normalizeKnowledgeMd,
+  parseKnowledgeMd,
+  predicateForSection,
+  renderKnowledgeMd,
+  slugifyHeading,
+  type KnowledgeClaimRow,
+  type KnowledgeFactsReader,
+  type ParsedKnowledge,
+  type ParsedKnowledgeSection,
+} from './memory/knowledge-view.js';
+export {
+  createKnowledgeViewProvider,
+  refreshKnowledgeView,
+  type RefreshKnowledgeViewResult,
+} from './memory/knowledge-refresh.js';
+export { knowledgePath, writeKnowledgeViewAt } from './memory/taxonomy.js';
 export type { NotebookEntry, NotebookEntryManaged } from './memory/store.js';
 export { PendingCallbackRegistry, pendingCallbackRegistry } from './pending-callback.js';
 export type { PendingCallback, CallbackResult, CallbackPersistence } from './pending-callback.js';

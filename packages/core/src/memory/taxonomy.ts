@@ -38,6 +38,16 @@ function writeRawKnowledge(target: string, content: string): void {
   writeFileAtomic(target, content);
 }
 
+/**
+ * 派生视图落盘的**唯一**对外入口（D1 主体）。
+ *
+ * 调用方只能把**已渲染好的** facts 视图交进来（`refreshKnowledgeView` 是唯一调用方）；
+ * 本函数不决定内容，也不可能被业务层拿来写自由文本冒充知识。
+ */
+export function writeKnowledgeViewAt(target: string, content: string): void {
+  writeRawKnowledge(target, content);
+}
+
 export function knowledgePath(dataDir: string): string {
   return join(dataDir, 'knowledge.md');
 }

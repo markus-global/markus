@@ -54,6 +54,7 @@ import { createFactTools } from './tools/fact-tools.js';
 import { CLAIMS_DIR_MAX_ROWS, toClaimsRow, toFactView, type FactsPromptContext } from './facts/facts-block.js';
 import { queryClaimsDirectory } from './facts/claims-directory.js';
 import { ClaimsMemoryReadSource } from './memory/read-source.js';
+import { createKnowledgeViewProvider } from './memory/knowledge-refresh.js';
 import type { FactService } from './facts/fact-service.js';
 // C8-D: action-tool reachability — the whitelist is asserted against the live
 // face at assembly (below), so an "always reachable" tool can never be missing
@@ -3747,6 +3748,18 @@ export class AgentManager {
       agentId: agent.id,
       viewer,
     }));
+
+    // ─── knowledge.md 派生视图（D1）：注入源 = facts 渲染结果 ────────────────
+    // 同一个装配点、同一个 facts 端口：`## Your Knowledge` 的内容不再读磁盘自由文本，
+    // 而是每回合从 facts 重渲染并覆盖 knowledge.md（core `refreshKnowledgeView` 单点
+    // 完成渲染 + 落盘），注入与落盘读的是**同一份**渲染结果。
+    agent.getContextEngine().setKnowledgeViewProvider(
+      createKnowledgeViewProvider({
+        facts,
+        subjectId: agent.id,
+        dataDir: agent.getDataDir(),
+      }),
+    );
   }
 
   /**
