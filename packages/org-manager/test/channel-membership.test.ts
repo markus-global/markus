@@ -19,6 +19,7 @@ import {
   type ChannelRosterMember,
 } from '../src/channel-membership.js';
 import { planGroupDelivery } from '../src/group-delivery.js';
+import type { GroupChatMemberRole } from '@markus/storage';
 
 const roster: ChannelRosterMember[] = [
   { id: 'agt_owner', name: 'Owner', role: 'owner', type: 'agent' },
@@ -48,6 +49,11 @@ describe('capabilitiesForRole — 唯一判定表', () => {
       canSpeak: true,
     });
   });
+
+  it('运行时未知角色 ⇒ 全 deny（fail-closed），不静默当 member', () => {
+    const caps = capabilitiesForRole('bogus' as unknown as GroupChatMemberRole);
+    expect(caps).toEqual({ canBeMentioned: false, canFanOut: false, canJoinTeamChannel: false, canSpeak: false });
+  });
 });
 
 describe('resolveMentions — @ 解析的唯一执行点（读结构角色）', () => {
@@ -56,7 +62,9 @@ describe('resolveMentions — @ 解析的唯一执行点（读结构角色）', 
     expect(r.deliverableAgentIds).toEqual([]);
     expect(r.rejected).toHaveLength(1);
     expect(r.rejected[0].name).toBe('ExternalGuest');
-    expect(r.rejected[0].reason).toContain('guest');
+    // 后端只发机器可读理由码，不发成品句子（文案在 web-ui locales）
+    expect(r.rejected[0].reason).toBe('guest');
+    expect(r.rejected[0].id).toBe('guest_ext');
   });
 
   it('② member 被 @ ⇒ 入队（agent 成员进入投递范围）', () => {
@@ -85,8 +93,8 @@ describe('resolveMentions — @ 解析的唯一执行点（读结构角色）', 
 });
 
 describe('rejectJoinTeamChannel — guest 进团队频道的唯一判定', () => {
-  it('③ guest 进团队频道 ⇒ 拒绝 + 理由', () => {
-    expect(rejectJoinTeamChannel('guest')).toContain('guest');
+  it('③ guest 进团队频道 ⇒ 拒绝（返回理由码）', () => {
+    expect(rejectJoinTeamChannel('guest')).toBe('guest');
   });
 
   it('member / owner 进团队频道 ⇒ 允许（null）', () => {

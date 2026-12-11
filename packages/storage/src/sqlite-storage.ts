@@ -1289,7 +1289,10 @@ export function openSqlite(dbPath: string): DatabaseSync {
     // 第二次打开库时该 UPDATE 命中 0 行 —— 幂等，不写任何真实行。
     {
       const res = _db
-        .prepare("UPDATE group_chat_members SET role = 'member' WHERE role IS NULL OR role NOT IN ('owner','member','guest')")
+        // 白名单反向：只归一「三人集合之外」的脏值。**绝不用「非 member 一律归 member」**
+        // —— owner 行合法存在，那样写会把 owner 全降级 ⇒ `getOwner` 返 null ⇒ 群里没人兜底。
+        // `role` 列是 NOT NULL DEFAULT 'member'，NULL 腿不可达，故不写 `role IS NULL OR`。
+        .prepare("UPDATE group_chat_members SET role = 'member' WHERE role NOT IN ('owner','member','guest')")
         .run();
       if (Number(res.changes) > 0) {
         log.info(`Migration: normalized ${Number(res.changes)} group_chat_members.role value(s) to 'member'`);
@@ -6689,6 +6692,25 @@ export class SqliteApprovalRepo {
 
 import type { AddressBindingRow, GroupChat, GroupChatMember, GroupChatMemberRole, IntegrationRow, PlatformInstanceRow, ChannelBindingRow, ChannelBindingScope } from './types.ts';
 
+/** `group_chat_members.role` 的合法闭集（写入侧由类型表达，这里是读取侧的唯一校验表）。 */
+const MEMBER_ROLES = ['owner', 'member', 'guest'] as const satisfies readonly GroupChatMemberRole[];
+
+/**
+ * 从库里读出 `role` 的**唯一**归一化点 —— 全部读口（getMembers / listMembers /
+ * getMemberRoleByChannel / setMemberRole 的 owner 判定）都走这里，不各自写一份映射。
+ *
+ * 闭集之外的值 = 脏数据（迁移后不应存在）。**fail-closed 为 `'guest'` 并留证**：
+ * 未知角色不得被当成正式成员（否则会把“不可被 @”的人静默放进来）；也不 throw
+ * （不能把人类的一条群消息打成 500）。
+ */
+function storedRole(raw: unknown, where: string): GroupChatMemberRole {
+  if (typeof raw === 'string' && (MEMBER_ROLES as readonly string[]).includes(raw)) {
+    return raw as GroupChatMemberRole;
+  }
+  log.warn(`group_chat_members.role 非法值 ${JSON.stringify(raw)} @ ${where} ⇒ 降级为 'guest'（fail-closed）`);
+  return 'guest';
+}
+
 export class SqliteGroupChatRepo {
   constructor(private db: DatabaseSync) {}
 
@@ -6774,7 +6796,7 @@ export class SqliteGroupChatRepo {
       memberId: r['member_id'] as string,
       memberType: r['member_type'] as 'human' | 'agent',
       memberName: r['member_name'] as string,
-      role: (r['role'] as GroupChatMember['role']) ?? 'member',
+      role: storedRole(r['role'], `getMembers(${groupChatId})`),
       addedAt: toDate(r['added_at'] as string)!,
     }));
   }
@@ -6816,8 +6838,10 @@ export class SqliteGroupChatRepo {
         .prepare('SELECT member_type FROM group_chat_members WHERE group_chat_id = ? AND member_id = ?')
         .get(groupChatId, memberId) as { member_type: string } | undefined;
       if (!target || target.member_type !== 'agent') return false; // 只有 agent 才欠回合
+      // 白名单：只降级『当前 owner』。写成 `role <> 'member'` 会把 guest 一并升成 member ——
+      // 一次换 owner 就把该群所有访客提权成正式成员，且无声。
       this.db
-        .prepare("UPDATE group_chat_members SET role = 'member' WHERE group_chat_id = ? AND role <> 'member'")
+        .prepare("UPDATE group_chat_members SET role = 'member' WHERE group_chat_id = ? AND role = 'owner'")
         .run(groupChatId);
       this.db
         .prepare("UPDATE group_chat_members SET role = 'owner' WHERE group_chat_id = ? AND member_id = ?")
@@ -6828,8 +6852,9 @@ export class SqliteGroupChatRepo {
 
   /** 清空该群的 owner（回到「没人兜底」）。同样只写 `role` 一列。 */
   clearOwner(groupChatId: string): void {
+    // 同 setOwner：只动 `role = 'owner'` 的行，guest 不被顺带提权。
     this.db
-      .prepare("UPDATE group_chat_members SET role = 'member' WHERE group_chat_id = ? AND role <> 'member'")
+      .prepare("UPDATE group_chat_members SET role = 'member' WHERE group_chat_id = ? AND role = 'owner'")
       .run(groupChatId);
   }
 
@@ -6855,10 +6880,23 @@ export class SqliteGroupChatRepo {
    * 加成员。`role` 省略 ⇒ `'member'`（正式成员）。外部人入频道时**显式传 `'guest'`**，
    * guest 语义（不可被 @ / 不可进团队频道）由该列承载，不靠身份字段分支。
    */
-  addMember(groupChatId: string, memberId: string, memberType: 'human' | 'agent', memberName: string, role: GroupChatMemberRole = 'member'): void {
-    this.db.prepare(
+  addMember(
+    groupChatId: string,
+    memberId: string,
+    memberType: 'human' | 'agent',
+    memberName: string,
+    role: Exclude<GroupChatMemberRole, 'owner'> = 'member',
+  ): boolean {
+    // 三个写者分工（一个事实一个写者）：
+    //   addMember     —— 只插入新行（member | guest）；`INSERT OR IGNORE` 对**已存在**成员是 no-op，
+    //                    故必须回传 `inserted`，否则调用方以为改了角色（传输层说谎）。
+    //   setMemberRole —— member ↔ guest 的显式邀请，遇 owner 行返回 false。
+    //   setOwner / clearOwner —— 只动 owner 行。
+    // `owner` 由类型挡在门外：owner 只能走 setOwner（它带「先降级再升级」的单 owner 事务不变量）。
+    const res = this.db.prepare(
       'INSERT OR IGNORE INTO group_chat_members (group_chat_id, member_id, member_type, member_name, role, added_at) VALUES (?,?,?,?,?,?)'
     ).run(groupChatId, memberId, memberType, memberName, role, now());
+    return Number(res.changes) > 0;
   }
 
   /**
@@ -6868,9 +6906,11 @@ export class SqliteGroupChatRepo {
    */
   setMemberRole(groupChatId: string, memberId: string, role: 'guest' | 'member'): boolean {
     const target = this.db
-      .prepare('SELECT 1 FROM group_chat_members WHERE group_chat_id = ? AND member_id = ?')
-      .get(groupChatId, memberId);
+      .prepare('SELECT role FROM group_chat_members WHERE group_chat_id = ? AND member_id = ?')
+      .get(groupChatId, memberId) as { role: string } | undefined;
     if (!target) return false;
+    // owner 的升降归 setOwner/clearOwner；这里**返回 false**，不「假装成功但没写」。
+    if (storedRole(target.role, `setMemberRole(${groupChatId})`) === 'owner') return false;
     this.db
       .prepare("UPDATE group_chat_members SET role = ? WHERE group_chat_id = ? AND member_id = ? AND role <> 'owner'")
       .run(role, groupChatId, memberId);
@@ -6887,7 +6927,7 @@ export class SqliteGroupChatRepo {
       )
       .get(channelKey, memberId) as { role: string } | undefined;
     if (!row) return null;
-    return (row.role as GroupChatMemberRole) ?? 'member';
+    return storedRole(row.role, `getMemberRoleByChannel(${channelKey})`);
   }
 
   /**
@@ -6898,14 +6938,13 @@ export class SqliteGroupChatRepo {
     const gc = this.db.prepare('SELECT id FROM group_chats WHERE channel_key = ?').get(channelKey) as { id: string } | undefined;
     if (!gc) return [];
     const rows = this.db
-      .prepare('SELECT member_id, member_type, member_name, role FROM group_chat_members WHERE group_chat_id = ?')
-      .all(gc.id) as Array<Record<string, unknown>>;
-    return rows.map(r => ({
-      memberId: r['member_id'] as string,
-      memberType: r['member_type'] as 'human' | 'agent',
-      memberName: r['member_name'] as string,
-      role: (r['role'] as GroupChatMemberRole) ?? 'member',
-    }));
+      // 复用 `getMembers` 的映射，不复制第二份（两份映射迟早漂移）；`role` 归一化只走 `storedRole`。
+      return this.getMembers(gc.id).map(m => ({
+        memberId: m.memberId,
+        memberType: m.memberType,
+        memberName: m.memberName,
+        role: m.role,
+      }));
   }
 
   removeMember(groupChatId: string, memberId: string): void {

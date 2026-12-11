@@ -58,6 +58,38 @@ describe('addMember / getMemberRoleByChannel / listMembers — 结构承载', ()
     // 不存在的频道 ⇒ 空数组
     expect(repo.listMembers('group:custom:missing')).toEqual([]);
   });
+
+  it('addMember 回传 inserted：已存在成员 + 显式 role 是 no-op（改 role 只走 setMemberRole）', () => {
+    const { repo } = freshRepo();
+    const gcId = seedGroup(repo);
+    expect(repo.addMember(gcId, 'agt_a', 'agent', 'A')).toBe(true);
+    // 已存在：INSERT OR IGNORE 不写，显式传 guest 也不会「升级/降级」
+    expect(repo.addMember(gcId, 'agt_a', 'agent', 'A', 'guest')).toBe(false);
+    expect(repo.getMemberRoleByChannel('group:custom:gc_role', 'agt_a')).toBe('member');
+    // 要改角色走唯一写者 setMemberRole
+    expect(repo.setMemberRole(gcId, 'agt_a', 'guest')).toBe(true);
+    expect(repo.getMemberRoleByChannel('group:custom:gc_role', 'agt_a')).toBe('guest');
+  });
+
+  it('setOwner / clearOwner 只降 owner，绝不把 guest 提权成 member（B1 回归）', () => {
+    const { repo } = freshRepo();
+    const gcId = seedGroup(repo);
+    repo.addMember(gcId, 'agt_a', 'agent', 'A');
+    repo.addMember(gcId, 'agt_b', 'agent', 'B');
+    repo.addMember(gcId, 'user_ext', 'human', '外部人', 'guest');
+
+    expect(repo.setOwner(gcId, 'agt_a')).toBe(true);
+    // 换 owner：旧 owner 降级，guest 不动
+    expect(repo.setOwner(gcId, 'agt_b')).toBe(true);
+    expect(repo.getMemberRoleByChannel('group:custom:gc_role', 'agt_a')).toBe('member');
+    expect(repo.getMemberRoleByChannel('group:custom:gc_role', 'agt_b')).toBe('owner');
+    expect(repo.getMemberRoleByChannel('group:custom:gc_role', 'user_ext')).toBe('guest');
+
+    // 清 owner：同样不能抬 guest
+    repo.clearOwner(gcId);
+    expect(repo.getMemberRoleByChannel('group:custom:gc_role', 'agt_b')).toBe('member');
+    expect(repo.getMemberRoleByChannel('group:custom:gc_role', 'user_ext')).toBe('guest');
+  });
 });
 
 describe('setMemberRole — guest ↔ member 的显式邀请（owner 不在此列）', () => {
@@ -76,7 +108,8 @@ describe('setMemberRole — guest ↔ member 的显式邀请（owner 不在此�
     // owner 的升降只归 setOwner：setMemberRole 碰不到 owner
     expect(repo.setOwner(gcId, 'agt_owner')).toBe(true);
     expect(repo.getMemberRoleByChannel('group:custom:gc_role', 'agt_owner')).toBe('owner');
-    repo.setMemberRole(gcId, 'agt_owner', 'member');
+    // 遇 owner 行返回 false（不「假装成功但没写」）
+    expect(repo.setMemberRole(gcId, 'agt_owner', 'member')).toBe(false);
     expect(repo.getMemberRoleByChannel('group:custom:gc_role', 'agt_owner')).toBe('owner');
   });
 });
