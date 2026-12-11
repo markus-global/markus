@@ -50,6 +50,7 @@ import {
 } from '@markus/core';
 import type { ChannelMsg } from '@markus/storage';
 import type { OrganizationService } from './org-service.js';
+import { resolveChannelOwner, createChannelOwnerLookup } from './channel-owner.js';
 import type { ExternalSourceService } from './external-source-service.js';
 import { persistChatImages } from './chat-attachments.js';
 import { getManifest } from '@markus/comms';
@@ -3231,6 +3232,23 @@ export class APIServer {
     return channelKey;
   }
 
+  /**
+   * D4 · 这个频道的 owner（无 `@` 时唯一欠回合的 agent）。
+   *
+   * **判定不在这个方法里** —— 全部在 `channel-owner.ts` 的 `resolveChannelOwner`。
+   * 这里只把真实的 storage / orgService 装配成那份函数所需的只读 lookup，
+   * 这样「谁该回」全仓只有一份实现，投递侧（T8）与界面侧（T11）复用同一个答案。
+   */
+  private resolveChannelOwner(channelKey: string): string | null {
+    return resolveChannelOwner(
+      channelKey,
+      createChannelOwnerLookup({
+        getTeam: teamId => this.orgService.getTeam(teamId),
+        groupChatRepo: this.storage?.groupChatRepo,
+      })
+    );
+  }
+
   /** Resolve human member IDs for a group channel (custom or team-based) */
   private resolveChannelHumanIds(channelKey: string): string[] {
     if (channelKey.startsWith('group:custom:') && this.storage?.groupChatRepo) {
@@ -6018,6 +6036,8 @@ export class APIServer {
         teamId: t.id,
         memberCount: t.members.length,
         channelKey: `group:${t.id}`,
+        // D4：团队群的 owner 由 team.manager_id 派生（不落群成员表）。这里只是把它读出来给 UI。
+        ownerId: this.resolveChannelOwner(`group:${t.id}`),
       }));
       const customChats = this.storage?.groupChatRepo
         ? (isAdmin
@@ -6031,6 +6051,8 @@ export class APIServer {
             creatorName: c.creatorName,
             memberCount: c.memberCount,
             channelKey: c.channelKey,
+            // D4：自建群的 owner 来自 group_chat_members.role='owner'。
+            ownerId: this.resolveChannelOwner(c.channelKey),
           }))
         : [];
       this.json(res, 200, { chats: [...teamChats, ...customChats] });
@@ -6068,7 +6090,15 @@ export class APIServer {
       if (creatorId && !members.some(m => m.id === creatorId)) {
         members.unshift({ id: creatorId, type: 'human', name: creatorName ?? 'Unknown' });
       }
-      const gc = this.storage.groupChatRepo.create({ orgId, name, creatorId, creatorName, members });
+      // D4：owner 可在建群时指定；不指定 = 没人兜底（不猜、不默认 creator）。
+      const ownerId = typeof body['ownerId'] === 'string' && (body['ownerId'] as string).length > 0
+        ? (body['ownerId'] as string)
+        : undefined;
+      if (ownerId && !members.some(m => m.id === ownerId && m.type === 'agent')) {
+        this.json(res, 400, { error: 'ownerId must be an agent member of this group' });
+        return;
+      }
+      const gc = this.storage.groupChatRepo.create({ orgId, name, creatorId, creatorName, members, ownerId });
       this.ws?.broadcast({
         type: 'chat:group_created',
         payload: { chatId: gc.channelKey, name, creatorId, creatorName },
@@ -6094,22 +6124,60 @@ export class APIServer {
         chat: {
           id: gc.id, name: gc.name, type: 'custom', channelKey: gc.channelKey,
           creatorId: gc.creatorId, creatorName: gc.creatorName,
-          members: gc.members.map((m: any) => ({ id: m.memberId, name: m.memberName, type: m.memberType })),
+          // D4：谁该回 —— 读的是 role 列本身，不是再算一遍。
+          ownerId: this.storage.groupChatRepo.getOwner(gc.id),
+          members: gc.members.map((m: any) => ({ id: m.memberId, name: m.memberName, type: m.memberType, role: m.role })),
         },
       });
       return;
     }
 
-    // PATCH /api/group-chats/:id — update group chat name
+    // PATCH /api/group-chats/:id — update group chat name / channel owner (D4)
     if (path.match(/^\/api\/group-chats\/[^/]+$/) && req.method === 'PATCH') {
       const authUser = await this.requireAuth(req, res);
       if (!authUser) return;
       const gcId = path.split('/').pop()!;
       if (!this.storage?.groupChatRepo) { this.json(res, 500, { error: 'Storage not initialized' }); return; }
+      const repo = this.storage.groupChatRepo;
       const body = await this.readBody(req);
+
+      // 频道归属：role 列唯一的写入口，且只写这一列。
+      //
+      // 团队群的 owner **不在**这张表里 —— 它由 teams.manager_id 派生（一个事实一个写者）。
+      // 所以对 group:<teamId> 的 owner 请求必须显式拒绝，而不是在群成员表里再存一份
+      // 「覆盖值」：那样团队设置说 A、群成员表说 B，没有任何一方是权威。
+      if ('ownerId' in body) {
+        if (gcId.startsWith('group:') && !gcId.startsWith('group:custom:')) {
+          this.json(res, 400, {
+            error: 'team channel owner is derived from the team manager; change the team manager instead',
+            channelKey: gcId,
+            ownerId: this.resolveChannelOwner(gcId),
+          });
+          return;
+        }
+        const gc = repo.getById(gcId);
+        if (!gc) { this.json(res, 404, { error: 'Group chat not found' }); return; }
+        const rawOwnerId = body['ownerId'];
+        const ownerId = typeof rawOwnerId === 'string' && rawOwnerId.length > 0 ? rawOwnerId : null;
+        if (ownerId === null) {
+          repo.clearOwner(gcId);
+        } else if (!repo.setOwner(gcId, ownerId)) {
+          // owner 必须是群里的 agent 成员 —— 否则库里会留下一个指不到人的 owner。
+          this.json(res, 400, { error: 'ownerId must be an agent member of this group' });
+          return;
+        }
+        this.ws?.broadcast({
+          type: 'chat:group_updated',
+          payload: { chatId: gc.channelKey, ownerId },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
       const newName = body['name'] as string;
-      if (newName) this.storage.groupChatRepo.updateName(gcId, newName);
-      this.json(res, 200, { ok: true });
+      if (newName) repo.updateName(gcId, newName);
+      const gcAfter = repo.getById(gcId);
+      if (!gcAfter) { this.json(res, 404, { error: 'Group chat not found' }); return; }
+      this.json(res, 200, { ok: true, channelKey: gcAfter.channelKey, ownerId: repo.getOwner(gcAfter.id) });
       return;
     }
 

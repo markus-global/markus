@@ -20,6 +20,16 @@ export {
 } from './work-unit-service.js';
 export { APIServer } from './api-server.js';
 export {
+  resolveChannelOwner,
+  explainChannelOwner,
+  classifyChannelKey,
+  createChannelOwnerLookup,
+  type ChannelKind,
+  type ChannelOwnerLookup,
+  type ChannelOwnerResolution,
+  type ChannelOwnerSource,
+} from './channel-owner.js';
+export {
   ExternalSourceService,
   type ExternalSourceServiceDeps,
   type IngestOutcome,
