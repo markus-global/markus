@@ -30,7 +30,6 @@
     "guard": "node scripts/architecture-guard.mjs",
     "security:guard": "node scripts/security-guard.mjs",
     "clean": "pnpm -r clean",
-    "test:gui": "tsx test-gui-integration.ts",
     "example:gui": "tsx examples/gui-automation-workflow.ts",
     "example:release-notes": "tsx examples/release-notes-workflow.ts",
     "markus": "node packages/cli/dist/index.js",

@@ -868,19 +868,19 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 | `tool-profiles.ts` | **已消失** | `packages/*/src` grep = 0 |
 | 需求 FSM 补 `acceptor` | **完成** | 同 D2 |
 
-## 8.4 T13 删除后留下的悬空引用（3 处，归生态与集成工程师，合并后单独 PR）
+## 8.4 T13 删除后留下的悬空引用（已清零，F 卡 2026-12-11 实测）
 
-| 位置 | 问题 | 判据（实测） |
+| 位置 | 原判 | 实测结论与处置（F 卡） |
 |---|---|---|
-| `package.json:33` | `"test:gui": "tsx test-gui-integration.ts"` 指向不存在的文件 | `ls test-gui-integration.ts` = 无 ⇒ `pnpm test:gui` 必挂（脚本级失效，CI 不跑它） |
-| `vitest.config.ts:101` | coverage exclude 仍列 `packages/cli/src/gui.ts` | 文件已不存在 ⇒ 无害但 stale |
-| `examples/README.md:37` | 仍宣称该 example 演示 screen inspection / desktop input | 文案与 `packages/gui` 已删的现实不一致 |
+| `package.json` 的 `test:gui` 脚本 | 指向随 T13 删除的测试文件 ⇒ `pnpm test:gui` 必挂 | **确认悬空**，已删除该脚本条目（其目标文件已不存在，CI 从不调用它） |
+| `vitest.config.ts:101` coverage exclude | 曾列为悬空引用 | **误报**：该行是 coverage exclude 的 `packages/cli/src/gui.ts`（与已删测试文件无关；该文件已不存在，但 vitest 对不存在的 exclude 目标静默跳过＝无害 stale），保留不动 |
+| `examples/README.md:37` | 曾称「文案与 `packages/gui` 已删的现实不一致」 | **误报**：该 example `import` 的是仍存在的 `@markus/core/dist/tools/gui.js`（`createGUITool`），README 文案与之一致，保留不动 |
 
 **反向边界（别删错）**：`vitest.config.ts:102` 的 `packages/core/src/tools/gui.ts` **不是 stale** —— 该文件仍在，`examples/gui-automation-workflow.ts:10` 正 `import { createGUITool } from '@markus/core/dist/tools/gui.js'`。`packages/gui`（VNC/视觉自动化）与 `core/tools/gui.ts`（GUI 工具面）是两个东西，删后者会打断 example。
 
 ## 8.5 一句话结论
 
 **五条决定：3 完成、2 部分（D1 收口最重；D3 只做了提示词半边）。七步计划：5 步完成、2 步部分（第 6、7 步的「删」都只做了一半——工具删了、包没删）。**
-§6.2 的五个「删」类动作里：`packages/gui` 已由 T13 删完、`packages/external` 从来不是 git 对象（从计划划掉），**真正剩余的只有 3 项**（`packages/a2a` 包、`observations-archive`、`matchInsightsForTask`）+ 上面 3 处悬空引用。
+§6.2 的五个「删」类动作里：`packages/gui` 已由 T13 删完、`packages/external` 从来不是 git 对象（从计划划掉），**真正剩余的只有 3 项**（`packages/a2a` 包、`observations-archive`、`matchInsightsForTask`）。§8.4 的 3 处悬空引用已由 F 卡清零（其中 2 处实测为误报，无需动作）。
 完成的部分全部在 T 线（锚 `commit:58b5769a` 起的同一序列）上，**等 #544 合入 main 才对生产生效**。
 
