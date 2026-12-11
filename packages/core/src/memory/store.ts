@@ -1132,10 +1132,10 @@ export class MemoryStore implements IMemoryStore {
       }
     } catch { /* archive missing/unreadable — non-fatal */ }
 
-    // §24 — the observation ARCHIVE is retired, so there is nothing to search here. The platform
-    // never moves an observation out of the buffer (it REFUSES at the hard ceiling instead) and
-    // nothing in this repo writes `observations-archive.json`; reading it was a promise to the
-    // model that a file nobody produces still holds its data.
+    // §24 — observations have NO second on-disk medium. The platform never moves an observation
+    // out of the buffer (it REFUSES at the hard ceiling instead), and no overflow archive is ever
+    // written or read: reading one was a promise to the model that a file nobody produces still
+    // holds its data. The single retrieval entry point is search() (surfaced as memory_search).
 
     scored.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
     return scored.map((s) => s.entry);

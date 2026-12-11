@@ -30,7 +30,8 @@ beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-budget-')); 
 afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
 const file = () => path.join(dir, 'knowledge.md');
-const archive = () => path.join(dir, 'observations-archive.json');
+// 归档概念已退役（§24）：任何 `observations-*` 溢出介质都不该出现（整族回归守卫）。
+const obsOverflowFiles = () => fs.readdirSync(dir).filter((f) => f.startsWith('observations-'));
 const readFile = () => fs.readFileSync(file(), 'utf8');
 const obsFile = () => path.join(dir, 'observations.json');
 const obsBodies = (): Array<{ id?: string; content?: string }> =>
@@ -93,11 +94,11 @@ describe('H2 — 观察缓冲超限在 load 时被**无损**收敛（修复前�
     const store = new MemoryStore(dir); // 构造即 enforceMemoryBudgets（只报告）
 
     // §24 (R2+R4) — 平台不再替 Agent 搬运/归档：越过软线只报告，内容原地不动。
-    // 旧行为：把最旧的逐条搬进 observations-archive.json —— 于是"留下什么"取决于度量口径。
+    // 旧行为：把最旧的逐条搬进第二个 observation 溢出介质 —— 于是"留下什么"取决于度量口径。
     expect(obsBodies()).toHaveLength(400);
     expect(store.getEntries()).toHaveLength(400);
     expect(obsPayload()).toBeGreaterThan(MEMORY_OBSERVATIONS_MAX_CHARS); // 确实越过软线
-    expect(fs.existsSync(archive())).toBe(false);                        // 归档概念已退役
+    expect(obsOverflowFiles()).toEqual([]);                              // 归档概念已退役
   });
 
   it('收敛是幂等的：合规状态下再跑一次不产生任何改动', () => {
@@ -222,7 +223,7 @@ describe('H12 — 观察缓冲：上报口径 == 执行口径（真实 data-meta
     expect(obsBodies()).toHaveLength(42);
     expect(obsPayload()).toBeGreaterThan(MEMORY_OBSERVATIONS_MAX_CHARS);
     expect(obsPayload()).toBeLessThan(fs.readFileSync(obsFile(), 'utf8').length);
-    expect(fs.existsSync(archive())).toBe(false);
+    expect(obsOverflowFiles()).toEqual([]);
   });
 
   it('裁剪幂等：真实形态收敛后，再跑一次不改动文件', () => {
@@ -235,10 +236,10 @@ describe('H12 — 观察缓冲：上报口径 == 执行口径（真实 data-meta
     expect(readFile()).toBe(afterFirst);
   });
 
-  it('§24 — 归档概念退役：越界也不写 observations-archive.json，检索仍覆盖全部条目', () => {
+  it('§24 — 归档概念退役：越界也不写第二个 observation 溢出介质，检索仍覆盖全部条目', () => {
     fs.writeFileSync(file(), realisticObservationKnowledge(42, 800), 'utf8');
     const store = new MemoryStore(dir);
-    expect(fs.existsSync(archive())).toBe(false);
+    expect(obsOverflowFiles()).toEqual([]);
     // "无损"的含义变了：不再"搬走"，而是"一条都不动、全部可检索"
     expect(store.search('marker-0-').length).toBeGreaterThan(0);
     expect(store.getEntries()).toHaveLength(42);

@@ -3374,8 +3374,8 @@ export class ContextEngine {
   }
 
   // ─── T10 item 4：两个死读口已删除 ───────────────────────────────────────────
-  // `matchInsightsForTask`（关键词打分）全仓零调用点；`retrieveRelevantMemories` 只被
-  // `## Relevant Memories` 那一块调用，而那一块已随本卡删除。保留它们的代价是下一个读者
-  // 以为「观察/洞见仍然每回合进 prompt」，从而在别处重复实现一遍注入（R1）。
-  // 观察与结论现在各有唯一入口：`memory_search`（按需）与 `[CLAIMS:]` / `[FACTS:]`。
+  // 关键词打分的 insight 匹配器（全仓零调用点）与 `retrieveRelevantMemories`（只被已随本卡
+  // 删除的 `## Relevant Memories` 块调用）都已移除。保留它们的代价是下一个读者以为
+  // 「观察/洞见仍然每回合进 prompt」，从而在别处重复实现一遍注入（R1）。
+  // 检索唯一入口：`memory_search`（按需）。结论唯一入口：`[CLAIMS:]` / `[FACTS:]`。
 }
