@@ -62,6 +62,17 @@ function endActivity(id: string, totalTokens: number, totalTools = 0): void {
 
 const WINDOW = { since: '2026-12-10T00:00:00.000Z', until: '2026-12-11T00:00:00.000Z' };
 
+/**
+ * llmUsage 的窗口必须**相对当下**：它的行由 `insertActivityLog` 写入，
+ * `created_at` 取真实 `now()`，不接注入时间。上面那个 `WINDOW` 是给显式
+ * 时间戳用例的日历窗口——一旦当天跨过它的右端点，这些行就整体落在窗口外，
+ * 断言会退化成「0 == 0」式的假红（2026-12-11 00:00Z 起实测：calls 期望 3 实得 0）。
+ */
+const NOW_WINDOW = {
+  since: new Date(Date.now() - 3_600_000).toISOString(),
+  until: new Date(Date.now() + 3_600_000).toISOString(),
+};
+
 describe('SqliteActivityRepo.windowTotals — 派生视图（T2）', () => {
   it('基础行的 total_tokens 原列恒为 0：这是设计，读数不得依赖它', () => {
     startActivity('act_1', '2026-12-10T00:01:00.000Z');
@@ -176,7 +187,7 @@ describe('SqliteActivityRepo.llmUsage — 明细唯一介质（T2）', () => {
     // 老 provider / stub：没有 promptTokens 明细
     logLlm('l1', 3, { tokensUsed: 50, success: true });
 
-    const usage = repo.llmUsage(WINDOW);
+    const usage = repo.llmUsage(NOW_WINDOW);
     expect(usage.calls).toBe(3);
     expect(usage.sumPromptTokens).toBe(4000);
     expect(usage.sumOutputTokens).toBe(400);
@@ -189,6 +200,6 @@ describe('SqliteActivityRepo.llmUsage — 明细唯一介质（T2）', () => {
   it('失败的调用单独计数（success=false）', () => {
     startActivity('l2', '2026-12-10T00:00:00.000Z');
     logLlm('l2', 1, { promptTokens: 10, outputTokens: 1, success: false });
-    expect(repo.llmUsage(WINDOW).failedCalls).toBe(1);
+    expect(repo.llmUsage(NOW_WINDOW).failedCalls).toBe(1);
   });
 });

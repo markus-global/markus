@@ -393,6 +393,11 @@ export function createMockStorage(): StorageBridge {
       getById: vi.fn((id: string) => id === 'gc-1' ? { id: 'gc-1', name: 'Custom Chat', channelKey: 'group:custom:abc', creatorId: 'anonymous', creatorName: 'Anon', members: [{ memberId: AGENT_A, memberName: 'Agent A', memberType: 'agent' }] } : null),
       updateName: vi.fn(), delete: vi.fn(), getAgentMemberIds: vi.fn(() => [AGENT_A]),
       addMember: vi.fn(), removeMember: vi.fn(),
+      // D4/T7：频道 owner 的读写入口（role 列）。缺了它们，群聊 GET/PATCH 路由会在
+      // `repo.getOwner(...)` / `createChannelOwnerLookup` 的 getGroupOwner 上抛 TypeError，
+      // 表现为 500 —— 是夹具漂移，不是产品 500。
+      getOwner: vi.fn(() => null), setOwner: vi.fn(() => true), clearOwner: vi.fn(),
+      getByChannelKey: vi.fn(() => undefined),
     },
     mailboxRepo: { getHistory: vi.fn(() => []), getStatusCounts: vi.fn(() => ({})), getSourceTypeCounts: vi.fn(() => ({})) },
     decisionRepo: { getByMailboxItemIds: vi.fn(() => new Map()), getByAgent: vi.fn(() => []) },

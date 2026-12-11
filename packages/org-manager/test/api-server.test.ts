@@ -458,6 +458,12 @@ function createMockStorage(): StorageBridge {
       getAgentMemberIds: vi.fn(() => [AGENT_A]),
       addMember: vi.fn(),
       removeMember: vi.fn(),
+      // D4/T7：频道 owner 读写的三个入口（role 列）。少了它们，GET/ PATCH 群聊路由
+      // 会在 `repo.getOwner(...)` 上抛 TypeError，表现成 500 —— 是夹具漂移，不是产品 500。
+      getOwner: vi.fn(() => null),
+      setOwner: vi.fn(() => true),
+      clearOwner: vi.fn(),
+      getByChannelKey: vi.fn(() => undefined),
     },
     mailboxRepo: {
       getHistory: vi.fn(() => []),
