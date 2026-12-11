@@ -37,6 +37,7 @@ import type {
   FactPullKind,
   FactQuery,
   FactRecord,
+  FactRetractInput,
   FactService,
   FactSupersedeInput,
   FactVerification,
@@ -79,6 +80,7 @@ interface FactRow {
   state: string | null;
   ttl_ms: number | string | null;
   injection: string | null;
+  deleted_at: string | null;
 }
 
 const SUBJECT_KINDS: readonly FactSubjectKind[] = [
@@ -400,6 +402,75 @@ export class SqliteFactService implements FactService {
     }
   }
 
+  /**
+   * 删除一条事实 = **墓碑事件**（C 缺陷 2026-12-12）。
+   *
+   * 为什么不走 `supersede(value:'')`：一篇 prose 段（agent.procedure.* / agent.conclusion.*）
+   * 的 `validateProse` 拒绝空正文 —— 那是对的（空结论不是结论，`fact_assert` 也必须拒）。
+   * 但「删除」不是写一条空结论，它是**删除事件**：行保留、value 不变、只置生命周期列。
+   *
+   * 单事务一条 UPDATE。facts_no_rewrite 不触发（value/predicate/主体/身份列都没动）；
+   * `facts_state_transition` 允许 active|draft → superseded。写完这一行就退出「当前行」
+   * （`deleted_at IS NULL` 是当前行的判据之一），但仍在历史里（`activeOnly:false` 可枚举）。
+   */
+  retract(input: FactRetractInput): FactWriteResult {
+    if (trimmed(input.reason).length === 0) {
+      return {
+        status: 'rejected',
+        code: 'missing_provenance',
+        message: 'A deletion must say why — a tombstone with no reason is an untraceable disappearance.',
+      };
+    }
+    const fact = this.getById(input.factId);
+    if (!fact) {
+      return {
+        status: 'rejected',
+        code: 'not_found',
+        message: `No fact with id ${input.factId}. Use fact_query to find the fact you mean.`,
+      };
+    }
+    if (fact.supersededBy) {
+      return {
+        status: 'rejected',
+        code: 'not_found',
+        message:
+          `Fact ${fact.id} was already superseded by ${fact.supersededBy}. Its history is closed; ` +
+          'delete the current fact instead.',
+        existingFactId: fact.supersededBy,
+      };
+    }
+    if (fact.deletedAt) {
+      return {
+        status: 'rejected',
+        code: 'not_found',
+        message: `Fact ${fact.id} is already deleted (deleted_at ${fact.deletedAt}).`,
+        existingFactId: fact.id,
+      };
+    }
+
+    const at = this.now();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          "UPDATE facts SET state = 'superseded', superseded_at = ?, deleted_at = ? " +
+            'WHERE id = ? AND superseded_by IS NULL AND deleted_at IS NULL',
+        )
+        .run(at, at, fact.id);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // SQLite may already have rolled back (RAISE(ROLLBACK)); the original error is the one to report.
+      }
+      throw err;
+    }
+    // Read back so callers see the tombstone exactly as stored (one writer, one clock).
+    const updated = this.getById(fact.id)!;
+    return { status: 'asserted', fact: updated };
+  }
+
   // ─── verify (C9-E) ───────────────────────────────────────────────────────
 
   /**
@@ -542,7 +613,8 @@ export class SqliteFactService implements FactService {
       where.push('predicate LIKE ?');
       params.push(`${query.predicatePrefix}%`);
     }
-    if (query.activeOnly !== false) where.push('superseded_by IS NULL');
+    // C 缺陷（2026-12-12）：删除 = 墓碑事件（deleted_at）。「当前行」= 未被取代 且 未删除。
+    if (query.activeOnly !== false) where.push('superseded_by IS NULL AND deleted_at IS NULL');
     // ─── T9 6a：目录（index）的读过滤器 —— 只在 SQL 构造这一处定义 ──────────
     //
     // 缺省 **fail-closed**：不传 states 就只读 `active`（= 当前结论）。
@@ -969,7 +1041,7 @@ export class SqliteFactService implements FactService {
     const row = this.db
       .prepare(
         `SELECT * FROM facts
-          WHERE subject_kind = ? AND subject_id = ? AND predicate = ? AND superseded_by IS NULL`,
+          WHERE subject_kind = ? AND subject_id = ? AND predicate = ? AND superseded_by IS NULL AND deleted_at IS NULL`,
       )
       .get(subjectKind, subjectId, predicate) as FactRow | undefined;
     return row ? this.toRecord(row) : undefined;
@@ -996,6 +1068,7 @@ export class SqliteFactService implements FactService {
       createdAt: row.created_at,
       supersededBy: row.superseded_by ?? undefined,
       supersededAt: row.superseded_at ?? undefined,
+      deletedAt: row.deleted_at ?? undefined,
       scopeKind: (row.scope_kind as 'agent' | 'team' | 'org' | null) ?? undefined,
       scopeId: row.scope_id ?? undefined,
       visibility: (row.visibility as FactVisibility | null) ?? undefined,

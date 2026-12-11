@@ -406,6 +406,7 @@ export {
   type FactRejectionCode,
   type FactRecord,
   type FactQuery,
+  type FactRetractInput,
   type FactService,
   type FactSupersedeInput,
   type FactVerification,

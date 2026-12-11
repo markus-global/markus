@@ -746,8 +746,13 @@ CREATE TABLE IF NOT EXISTS facts (
   visibility       TEXT CHECK (visibility IS NULL OR visibility IN ('private','team','org')),
   state            TEXT CHECK (state IS NULL OR state IN ('draft','active','superseded','expired')),
   ttl_ms           INTEGER CHECK (ttl_ms IS NULL OR ttl_ms >= 0),
-  injection        TEXT CHECK (injection IS NULL OR injection IN ('index','pull','prereq','audit_only'))
+  injection        TEXT CHECK (injection IS NULL OR injection IN ('index','pull','prereq','audit_only')),
+  -- C 缺陷（2026-12-12）：删除是**墓碑事件**（deleted_at 时间戳），不是「supersede 成空正文」。
+  -- 可空是迁移形状：旧行全 NULL ⇒ 与「未删除」逐行等价；新行只由 retract() 写。
+  deleted_at       TEXT
 );
+-- 注：这里建的是旧谓词（不含 deleted_at）—— 旧库打开时该列还不存在，写进去会 no such column。
+-- 真正的「当前行」唯一索引在 migrations 之后按库内实况幂等升级（见 openSqlite）。
 CREATE UNIQUE INDEX IF NOT EXISTS ux_facts_active
   ON facts(subject_kind, subject_id, predicate) WHERE superseded_by IS NULL;
 CREATE INDEX IF NOT EXISTS ix_facts_subject
@@ -1279,6 +1284,9 @@ export function openSqlite(dbPath: string): DatabaseSync {
     { table: 'facts', column: 'state', sql: "ALTER TABLE facts ADD COLUMN state TEXT CHECK (state IS NULL OR state IN ('draft','active','superseded','expired'))" },
     { table: 'facts', column: 'ttl_ms', sql: 'ALTER TABLE facts ADD COLUMN ttl_ms INTEGER CHECK (ttl_ms IS NULL OR ttl_ms >= 0)' },
     { table: 'facts', column: 'injection', sql: "ALTER TABLE facts ADD COLUMN injection TEXT CHECK (injection IS NULL OR injection IN ('index','pull','prereq','audit_only'))" },
+    // C 缺陷（2026-12-12）：删除 = 墓碑事件（deleted_at），不是空正文墓碑。
+    // 旧行全 NULL ⇒ 与「未删除」等价；新行只由 SqliteFactService.retract() 写时间戳。
+    { table: 'facts', column: 'deleted_at', sql: 'ALTER TABLE facts ADD COLUMN deleted_at TEXT' },
     // ─── D4：谁该回（group_chat_members.role）───
     // 老库的每条成员行都是「看得见、不欠回合」⇒ 回填 'member' 不是编造历史，而是
     // 引入该列之前平台唯一存在过的语义（当时没有 owner 概念，谁都不兜底）。
@@ -1520,6 +1528,23 @@ export function openSqlite(dbPath: string): DatabaseSync {
     // ALTER 补完；放在 SCHEMA_SQL 阶段会让旧库直接 no such column。
     _db.exec(FACTS_CLAIMS_GUARDS_SQL);
     _db.exec(FACTS_CLAIM_INDEX_SQL);
+    // C 缺陷（2026-12-12）：`ux_facts_active` 是「当前行」的唯一约束，必须排除已删行，
+    // 否则「删段后再写同一 predicate」会撞 UNIQUE（已删行仍 superseded_by IS NULL）。
+    // SCHEMA_SQL 里那条建的是旧谓词（旧库打开时该列还不存在），所以在这里——列迁移已补完
+    // ——按库内实况幂等升级：索引定义缺 deleted_at 才 DROP+重建，重复打开库零动作。
+    {
+      const idx = _db
+        .prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='ux_facts_active'")
+        .get() as { sql: string | null } | undefined;
+      if (idx && idx.sql && !idx.sql.includes('deleted_at')) {
+        _db.exec('DROP INDEX ux_facts_active');
+        _db.exec(
+          'CREATE UNIQUE INDEX ux_facts_active ON facts(subject_kind, subject_id, predicate) ' +
+            'WHERE superseded_by IS NULL AND deleted_at IS NULL',
+        );
+        log.info('Migration: ux_facts_active rebuilt to exclude deleted_at rows');
+      }
+    }
     // 2026-12-11 事故后加：requirements/tasks 的行被删除时必须留痕（谁删、删了哪条、当时状态）。
     // 触发器失败 ⇒ 删除被拒：宁可不删，也不要再出现一次「不知道谁删的」。
     _db.exec(ROW_DELETE_AUDIT_SQL);

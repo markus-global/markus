@@ -54,6 +54,11 @@ export interface FactRecord {
   /** Non-null ⇒ this row is history; `supersededAt` records when it stopped being current. */
   supersededBy?: string;
   supersededAt?: string;
+  /**
+   * C 缺陷（2026-12-12）：删除 = **墓碑事件**（deletedAt 置值），不是「supersede 成空正文」。
+   * 行保留、value 不变（历史仍可解释）；「当前行」= 无 supersededBy 且 无 deletedAt。
+   */
+  deletedAt?: string;
   // ─── T9 6a：结论表策略列（从族策略落下） ────────────────────────────────
   /** 谁拥有它：agent / team / org。agent 主体的结论 scope=agent:subject_id。 */
   scopeKind?: 'agent' | 'team' | 'org';
@@ -99,6 +104,18 @@ export interface FactSupersedeInput extends FactAssertInput {
   /** The fact being replaced. Must exist and still be active. */
   supersededFactId: string;
   /** Why the old conclusion no longer holds (goes into the new fact's provenance). */
+  reason: string;
+}
+
+/**
+ * C 缺陷（2026-12-12）：删除一条事实。**不是** supersede(value:'') ——
+ * 墓碑是「删除事件」（deletedAt 时间戳），不是一条正文为空的 prose 事实。
+ * value/谓词/主体一概不动（facts_no_rewrite 守卫），只写生命周期列。
+ */
+export interface FactRetractInput {
+  /** The fact being deleted. Must exist and still be current (not already superseded/deleted). */
+  factId: string;
+  /** Why it is being removed — the tombstone's only human-readable trace. */
   reason: string;
 }
 
@@ -214,6 +231,11 @@ export interface FactService {
   assert(input: FactAssertInput): FactWriteResult;
   /** One call = "assert the new + mark the old". Never two steps. */
   supersede(input: FactSupersedeInput): FactWriteResult;
+  /**
+   * One call = delete the fact (tombstone event: state→superseded + deletedAt).
+   * Value is left intact so history stays explainable; no empty-body row is written.
+   */
+  retract(input: FactRetractInput): FactWriteResult;
   /**
    * Record an independent verdict on an existing fact (C9-E).
    *

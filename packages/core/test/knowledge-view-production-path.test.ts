@@ -81,6 +81,9 @@ function makeFacts(rows: FactRecord[]): FactService {
     supersede: () => {
       throw new Error('read-only stub');
     },
+    retract: () => {
+      throw new Error('read-only stub');
+    },
     verify: () => {
       throw new Error('read-only stub');
     },

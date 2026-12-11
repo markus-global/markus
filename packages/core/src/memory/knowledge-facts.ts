@@ -12,7 +12,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FactAssertInput, FactQuery, FactSupersedeInput } from '../facts/fact-service.js';
+import type { FactAssertInput, FactQuery, FactRetractInput, FactSupersedeInput } from '../facts/fact-service.js';
 import {
   buildKnowledgeViewFromFacts,
   KNOWLEDGE_MANUAL_SOURCE_PREFIX,
@@ -43,6 +43,11 @@ interface FactWriteOutcome {
 export interface KnowledgeFactsWriter extends KnowledgeFactsReader {
   assert(input: FactAssertInput): FactWriteOutcome;
   supersede(input: FactSupersedeInput): FactWriteOutcome;
+  /**
+   * C 缺陷（2026-12-12）：删除 = **墓碑事件**（deletedAt），不是 supersede 成空正文。
+   * 必需（非可选）：删一个知识段是写口的基本动作，部署漏实现就不该静默退化成「删不掉」。
+   */
+  retract(input: FactRetractInput): FactWriteOutcome;
 }
 
 /** 绑定：哪个 agent 的知识，落到哪个 facts 写口。 */
@@ -158,7 +163,13 @@ export function writeKnowledgeSection(
   return { ok: true, predicate };
 }
 
-/** 删除一个章节 = supersede 成空正文（墓碑）；渲染器跳过空段，历史仍可查。 */
+/**
+ * 删除一个章节 = **墓碑事件**（`retract`：state→superseded + deletedAt）。
+ *
+ * C 缺陷（2026-12-12）：旧实现用 `supersede(value:'')` 写一条空正文墓碑 —— 那会被
+ * 真实的 `validateProse` 拒（空结论不是结论），于是生产删段被自己的校验器拒掉。
+ * 现在走专职 `retract`：不写空正文、不插新行，只把当前行标成「已删除」，历史仍可查。
+ */
 export function removeKnowledgeSection(
   binding: KnowledgeFactsBinding,
   sectionName: string,
@@ -167,10 +178,9 @@ export function removeKnowledgeSection(
   const existing = queryRows(binding, predicate);
   if (existing.length === 0) return { ok: true, removedChars: 0 };
   const current = existing[0];
-  const res = binding.facts.supersede({
-    ...assertInput(binding, predicate, '', `knowledge.md#${sectionName}`),
-    supersededFactId: current.id!,
-    reason: 'forget: section removed by memory_update (empty body = tombstone)',
+  const res = binding.facts.retract({
+    factId: current.id!,
+    reason: `forget: knowledge section "${sectionName}" removed by memory_update (tombstone event)`,
   });
   if (res.status !== 'asserted') return { ok: false, removedChars: 0, reason: res.message ?? res.status };
   return { ok: true, removedChars: current.value.length };

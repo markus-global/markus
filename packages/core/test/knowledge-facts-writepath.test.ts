@@ -28,6 +28,7 @@ interface Row {
   createdAt: string;
   sourceRefs: string[];
   supersededBy?: string;
+  deletedAt?: string;
 }
 
 class FakeFacts implements KnowledgeFactsWriter {
@@ -48,7 +49,7 @@ class FakeFacts implements KnowledgeFactsWriter {
     limit?: number;
   }) {
     return this.rows
-      .filter(r => !r.supersededBy)
+      .filter(r => !r.supersededBy && !r.deletedAt)
       .filter(r => query.subjectId === undefined || r.subjectId === query.subjectId)
       .filter(r => query.predicate === undefined || r.predicate === query.predicate)
       .filter(r => query.predicatePrefix === undefined || r.predicate.startsWith(query.predicatePrefix))
@@ -109,6 +110,16 @@ class FakeFacts implements KnowledgeFactsWriter {
     };
     old.supersededBy = row.id;
     this.rows.push(row);
+    return { status: 'asserted', fact: { id: row.id } };
+  }
+
+  // C 缺陷：删除 = 墓碑事件（不插新行、不改正文），与真实 SqliteFactService.retract 同语义。
+  retract(input: { factId: string; reason: string }) {
+    const row = this.rows.find(r => r.id === input.factId);
+    if (!row) return { status: 'rejected', message: 'not_found' };
+    if (row.supersededBy) return { status: 'rejected', message: 'already_superseded' };
+    if (row.deletedAt) return { status: 'rejected', message: 'already_deleted' };
+    row.deletedAt = new Date(1700000000000 + this.seq * 1000 + 500).toISOString();
     return { status: 'asserted', fact: { id: row.id } };
   }
 }
@@ -205,7 +216,7 @@ describe('D1 返工 a — knowledge.md 的写路径是 facts 行', () => {
     expect(md).not.toContain('## __preamble');
   });
 
-  it('删除段 = 空正文墓碑：facts 留历史，md 不再出现该段', () => {
+  it('删除段 = 墓碑事件（deletedAt）：facts 留历史行，md 不再出现该段', () => {
     const dataDir = tempDir();
     const store = new MemoryStore(dataDir);
     const facts = new FakeFacts();
@@ -219,8 +230,11 @@ describe('D1 返工 a — knowledge.md 的写路径是 facts 行', () => {
     expect(removed.ok).toBe(true);
     expect(removed.removedChars).toBe('旧结论'.length);
     expect(readFileSync(knowledgePath(dataDir), 'utf8')).not.toContain('旧结论');
-    // append-only：历史行仍在（superseded），不是物理删除
-    expect(facts.rows.length).toBe(2);
+    // C 缺陷后：删除是**墓碑事件**（in-place 标 deletedAt），不插空正文新行 ⇒ 行数仍 1。
+    // append-only：行还在（历史可查），value 没被改成空串。
+    expect(facts.rows.length).toBe(1);
+    expect(facts.rows[0].deletedAt).toBeTruthy();
+    expect(facts.rows[0].value).toBe('旧结论');
   });
 
   it('工具写入 → provider 刷新 → 注入含新段；再刷 changed=false（幂等）', () => {
@@ -308,6 +322,7 @@ describe('D1 返工 b — 存量 md → facts 一次性导入', () => {
       queryActive: () => [],
       assert: () => ({ status: 'rejected', message: 'boom' }),
       supersede: () => ({ status: 'rejected', message: 'boom' }),
+      retract: () => ({ status: 'rejected', message: 'boom' }),
     };
     store.setKnowledgeFacts({ facts: rejecting, subjectId: 'agt_x' });
 

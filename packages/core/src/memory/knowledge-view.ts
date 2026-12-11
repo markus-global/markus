@@ -190,6 +190,9 @@ export function renderKnowledgeMd(claims: readonly KnowledgeClaimRow[], preamble
   for (const name of names) {
     const body = bySection.get(name)!.filter(b => b.length > 0).join('\n\n');
     // 空正文 = 删除墓碑（supersede 为空的段）：不渲染只剩标题的空章节。
+    // 空正文行不入渲染。注意：**这不是删除机制** —— 删除是墓碑事件（retract：
+    // state=superseded + deletedAt），已在 `queryActive(activeOnly)` 的 state/谓词
+    // 过滤之外。这里的空正文 skip 只是防御「历史上真写进了一条空段」。
     if (body.length === 0) continue;
     out += `\n## ${name}\n\n${body}\n`;
   }

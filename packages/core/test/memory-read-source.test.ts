@@ -48,6 +48,7 @@ function makeFactsStub(rows: FactRecord[]): { facts: FactService; calls: FactQue
   const facts: FactService = {
     assert: () => { throw new Error('read-only stub'); },
     supersede: () => { throw new Error('read-only stub'); },
+    retract: () => { throw new Error('read-only stub'); },
     verify: () => { throw new Error('read-only stub'); },
     queryActive: (q: FactQuery) => {
       calls.push(q);

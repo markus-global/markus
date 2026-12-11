@@ -37,6 +37,9 @@ function fakeService() {
       superseded.push(input);
       return { status: 'rejected' as const, code: 'not_found' as const, message: 'fake' };
     }),
+    retract: vi.fn(() => {
+      return { status: 'rejected' as const, code: 'not_found' as const, message: 'fake' };
+    }),
     queryActive: vi.fn((q: FactQuery) => {
       queries.push(q);
       return [];

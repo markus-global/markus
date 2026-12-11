@@ -38,6 +38,7 @@ function makeFacts(pages: { t1?: FactRecord[]; t2?: FactRecord[] } = {}) {
   const facts: FactService = {
     assert: () => { throw new Error('read-only'); },
     supersede: () => { throw new Error('read-only'); },
+    retract: () => { throw new Error('read-only'); },
     verify: () => { throw new Error('read-only'); },
     queryActive: (q: FactQuery) => {
       calls.push(q);

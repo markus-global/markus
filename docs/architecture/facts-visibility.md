@@ -83,7 +83,7 @@ REST（`/api/facts`、`/api/agents/:id/memory`）、web-ui 记忆 tab 是**同�
 | 注入块 | 由谁渲染 | 计数行 |
 |---|---|---|
 | `[CLAIMS:]` 目录 | `queryClaimsDirectory` 返回的前 `maxRows` 行 | 被渲染的那些行 |
-| 视图①`## Your Knowledge` | `buildKnowledgeViewWithIds` 渲染出的段（空正文墓碑不计） | 被渲染的那些行 |
+| 视图①`## Your Knowledge` | `buildKnowledgeViewWithIds` 渲染出的段（删除段由 state/deleted_at 过滤，不靠「正文为空」） | 被渲染的那些行 |
 
 **唯一写入点**：`agent-manager.applyFactsCapability` 里的 `recordInjection`（`'inject'` 字面量只此一处）。
 两个注入块都只经过它；`queryClaimsDirectory` 与 `buildKnowledgeViewWithIds` 是**纯查询/纯渲染**，
@@ -95,7 +95,35 @@ uri 台账失真 —— 这正是本卡要收口的那类缺陷。
 
 **验收用例**（`packages/org-manager/test/facts-visibility-pull.test.ts`）：
 - 「目录查询 0 次写 + 装配点 1 次写 ⇒ 每行 inject 恰好 1」：把 `recordFactPull` 加回查询面，该用例第 ①段立刻红。
-- 「视图①渲染 N 段 ⇒ factIds=N，装配点记账 ⇒ 1」：空正文行不进 `factIds`。
+- 「视图①渲染 N 段 ⇒ factIds=N，装配点记账 ⇒ 1」：已被删除（deleted_at 非空）/已取代（superseded_by 非空）的行不进 `factIds`。
+
+## 四之三、删除 = 墓碑事件，不是「空正文的事实」
+
+**口径**：删除一个 knowledge 段（`memory_update` 的 remove 动作）是**删除事件**，落地为
+`SqliteFactService.retract({ factId, reason })` 单事务：该行 `state` 从 `active`/`draft` 转为
+`superseded`、`superseded_at`/`deleted_at` 置时间戳；**`value_json` 不动**（历史仍可解释）。
+
+**为什么不能写成 `supersede(value:'')`**：`agent.procedure.*` / `agent.conclusion.*` 开放族的值校验器
+`validateProse` **拒绝空正文**（这是对的：一条空结论不是结论，`fact_assert` 也必须拒）。因此
+「删除」不能用「写一条空正文的新事实」表达 —— 那会把两套判据放在同一个不变量上（R2）：
+删除路径写空正文，准入路径拒空正文，只要迁移完成，生产上删段就会被自己的校验器拒掉。
+
+**一个写者 / 一处判据**：
+- 「当前行」= `superseded_by IS NULL AND deleted_at IS NULL`。该读判据同时出现在三处（唯一索引
+  `ux_facts_active`、`findActive`、`queryActive(activeOnly)` 的 where）——三处同字面值，改一处就一起改。
+- `deleted_at` 列是**迁移形状**（可空、无 DEFAULT）：旧库靠 ALTER 补列，旧行全 NULL = 未删除，
+  与引入该列前**逐行等价**，零数据换算。唯一索引的谓词升级由 post-migration 块按 `sqlite_master`
+  实况幂等 DROP+CREATE（SCHEMA_SQL 跑在 migrations 之前，那时旧库还没有该列）。
+- 渲染层不靠「正文为空」判断删除：已删行因 `state='superseded'` 被 `states:['active','draft']` 过滤，
+  `queryActive` 的 `deleted_at IS NULL` 是第二道闸。`renderKnowledgeMd` 里的空正文 skip 只是防御。
+
+**验收用例**（`packages/org-manager/test/knowledge-delete-writepath.test.ts`，真实 SQLite，非桩）：
+- 删段返回 ok；
+- 该段不再出现在 `renderKnowledgeForSubject`；
+- 历史可枚举：`activeOnly:false` + `states:['active','draft','superseded','expired']` 能查到该行，
+  `value` 保留原正文、`deletedAt` 有值、`supersededBy` 为空（删除不是「被新版取代」）；
+- `fact_assert` 仍然拒绝空正文（证明没靠放宽 `validateProse` 糊过去）；
+- 删段后重写同名段不撞 UNIQUE（墓碑行不占「当前行」槽）。
 
 ## 五、验收
 

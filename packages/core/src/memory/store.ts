@@ -1753,7 +1753,8 @@ export class MemoryStore implements IMemoryStore {
         removedChars: 0,
       };
     }
-    // 返工 a：删除也是 facts 事件（supersede 成空正文的墓碑），不直改 md。
+    // 返工 a / C 缺陷：删除是 facts 的**墓碑事件**（retract：state→superseded + deleted_at），
+    // 不再 supersede 成空正文（那会被 validateProse 拒），也不直改 md。
     if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
       const removed = removeKnowledgeSectionFromFacts(this.knowledgeFacts, name);
       if (!removed.ok) return { ok: false, reason: removed.reason, removedChars: 0 };
