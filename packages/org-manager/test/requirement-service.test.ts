@@ -203,14 +203,10 @@ describe('RequirementService', () => {
       expect(service.isApproved(req.id)).toBe(true);
       expect(service.listRequirements({ orgId: 'org-1' })).toHaveLength(1);
 
-      service.deleteRequirement(req.id);
-      expect(service.getRequirement(req.id)).toBeUndefined();
-    });
-
-    it('cancels requirement', () => {
-      const req = service.createRequirement(baseRequest());
+      // 需求**没有**硬删除：唯一的下线动作是 cancel（status='cancelled'，任务链不断）。
       const cancelled = service.cancelRequirement(req.id, 'user-1', 'human');
       expect(cancelled.status).toBe('cancelled');
+      expect(service.getRequirement(req.id)?.status).toBe('cancelled');
     });
   });
 
@@ -394,22 +390,6 @@ describe('RequirementService', () => {
         expect.objectContaining({ summary: expect.stringContaining('review needed') }),
         expect.any(Object),
       );
-    });
-  });
-
-  describe('deleteRequirement', () => {
-    it('cancels pending HITL approvals on delete', () => {
-      const hitlService = {
-        cancelApprovalsByDetail: vi.fn(),
-        requestApprovalAndWait: vi.fn().mockResolvedValue({ approved: false, respondedBy: 'user-1' }),
-      };
-      service.setHITLService(hitlService as never);
-      const req = service.createRequirement(baseRequest({ source: 'agent', createdBy: 'agent-1' }));
-      service.deleteRequirement(req.id);
-      expect(hitlService.cancelApprovalsByDetail).toHaveBeenCalledWith(
-        'requirementId', req.id, 'system', 'Requirement deleted',
-      );
-      expect(service.getRequirement(req.id)).toBeUndefined();
     });
   });
 

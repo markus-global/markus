@@ -1192,16 +1192,23 @@ export class RequirementService implements ApprovalTargetPort {
    * Rebuild in-memory taskIds linkage from loaded tasks.
    * Must be called after both requirements and tasks are loaded from DB,
    * since taskIds are not persisted in the requirements table.
+   *
+   * 返回「任务指向了一个不存在的需求」的 id 列表。**这是数据丢失的唯一早期信号**：
+   * 2026-11 那次 requirements 表被清空后，355 个需求 id 仍被任务引用，而这里只是
+   * 静默跳过 —— 孤儿从没被报出来过。现在它必须被调用方看见。
    */
-  rebuildTaskLinks(tasks: Iterable<{ id: string; requirementId?: string }>): void {
+  rebuildTaskLinks(tasks: Iterable<{ id: string; requirementId?: string }>): string[] {
     for (const req of this.requirements.values()) {
       req.taskIds = [];
     }
+    const orphanRequirementIds = new Set<string>();
     for (const task of tasks) {
       if (task.requirementId) {
         const req = this.requirements.get(task.requirementId);
         if (req && !req.taskIds.includes(task.id)) {
           req.taskIds.push(task.id);
+        } else if (!req) {
+          orphanRequirementIds.add(task.requirementId);
         }
       }
     }
@@ -1209,21 +1216,21 @@ export class RequirementService implements ApprovalTargetPort {
     if (linked > 0) {
       log.info('Rebuilt requirement-task links', { linkedRequirements: linked });
     }
+    if (orphanRequirementIds.size > 0) {
+      const ids = [...orphanRequirementIds];
+      log.error('Tasks reference requirements that do not exist — requirement data was lost', {
+        orphanRequirementCount: ids.length,
+        sample: ids.slice(0, 5),
+      });
+    }
+    return [...orphanRequirementIds];
   }
 
-  deleteRequirement(id: string): void {
-    if (this.hitlService) {
-      this.hitlService.cancelApprovalsByDetail(
-        'requirementId', id, 'system', 'Requirement deleted',
-      );
-    }
-    this.requirements.delete(id);
-    if (this.requirementRepo) {
-      this.requirementRepo.delete(id).catch((e: unknown) =>
-        log.error('Failed to delete requirement from storage', { id, error: String(e) })
-      );
-    }
-  }
+  /**
+   * 硬删除已移除（2026-12-11）：它没有调用点，而且它是仓库里唯一一条
+   * `DELETE FROM requirements` —— 需求的「删除」在平台语义里是
+   * `cancelRequirement()`（status='cancelled'，可追溯、不破坏任务链）。
+   */
 
   /**
    * Notify the proposing agent when a requirement decision is made.
