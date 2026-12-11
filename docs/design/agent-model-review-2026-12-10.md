@@ -176,7 +176,7 @@ package "不进缓存（每调重发）" {
 | `knowledge.md` curated | `addLongTermMemory` | `## Your Knowledge` | **两条入口**：工具链 + admin REST（绕校验） |
 | 观察池 `observations.json` | `addEntry` | ✗（只检索） | 工具仍报"写入 knowledge.md" |
 | `knowledge.md ## _observations` | **无**（写者已被移除） | ✗ | 一段谎言 |
-| observation 归档介质（第二个 json，**已删**） | **无**（零写入点；写/读/文案全退） | ✗ | 审计时是「已归档」谎言、实际硬删除；现工具如实报 nothing is archived |
+| observation 归档介质（第二个 json，**T 线已删，随 #544 上线**） | **无**（零写入点；写/读/文案在 T 线全退；`origin/main` 仍留字段 + 只读） | ✗ | 审计时是「已归档」谎言、实际硬删除；现工具如实报 nothing is archived |
 | `NOTEBOOK.md` | `writeNotebookEntry` | `## Notebook` | 被淘汰后**不可检索** |
 | `facts` 表 | `fact_assert` 等 3 个工具 | `[FACTS:]`（仅 task 回合） | 191 行里 82 行是梦的产物 |
 
@@ -838,7 +838,7 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 
 | 决定 | 状态 | 证据（`commit:58b5769a` 实读） |
 |---|---|---|
-| **D1** facts 升级为唯一结论表 | **部分** | 已落：五组策略列 `sqlite-storage.ts:740-749`（`scope_kind`/`scope_id`/`visibility`/`state`/`ttl_ms`/`injection`）；准入 `fact_assert` 强制 `source_refs` + 谓词闭集；派生索引 `[CLAIMS:]` 每回合注入（`agent-manager.ts:3795`、`context-engine.ts:472`）。**未落**：`knowledge.md`/`NOTEBOOK.md` 降为派生视图（今天仍是 3 个独立介质 + 5 个常驻块）；`observations` 降 `state='draft'`（下一张卡）。**已落（本卡 B）**：观察溢出归档介质整体删除（写入 `a3dabf8b`、只读检索 `d1501b06`，工具文案改为如实 "nothing is archived"）；`matchInsightsForTask` 已删（`c0f4012f`，零调用点死码），检索唯一入口 = `memory_search`、结论唯一入口 = `[CLAIMS:]`/`[FACTS:]` |
+| **D1** facts 升级为唯一结论表 | **部分** | 已落：五组策略列 `sqlite-storage.ts:740-749`（`scope_kind`/`scope_id`/`visibility`/`state`/`ttl_ms`/`injection`）；准入 `fact_assert` 强制 `source_refs` + 谓词闭集；派生索引 `[CLAIMS:]` 每回合注入（`agent-manager.ts:3795`、`context-engine.ts:472`）。**未落**：`knowledge.md`/`NOTEBOOK.md` 降为派生视图（今天仍是 3 个独立介质 + 5 个常驻块）；`observations` 降 `state='draft'`（下一张卡）。**已落（本卡 B）**：观察溢出归档介质在 T 线已整体删除（写入删于 `a3dabf8b`、只读检索删于 `d1501b06`，工具文案改为如实 "nothing is archived"）；`matchInsightsForTask` **T 线已无、`origin/main` 仍持有**（定义消失于 T 线合并 `eff8d007`；`git show origin/main:packages/core/src/context-engine.ts | grep -c "private matchInsightsForTask("` = 1）⇒ 生产生效以 #544 合入为准；检索唯一入口 = `memory_search`、结论唯一入口 = `[CLAIMS:]`/`[FACTS:]` |
 | **D2** 需求有 acceptor 且 ≠ creator | **完成** | `requirement-service.ts:39` `acceptor?`；`:416` `completion_criteria` 创建时必填；`api-server.ts:14981/15037` 受理人投 `action_required` 信箱并记录裁决 |
 | **D3** 外部人 = guest | **完成** | 提示词侧：`context-engine.ts:1477` `role === 'guest'` 分支。**结构承载（卡 tsk_6a0b0c20）**：`GroupChatMemberRole` 增 `guest`（`storage/src/types.ts`）；「能否被 @ / 能否进团队频道 / 能否扇出 / 能否发言」唯一判定点 `org-manager/src/channel-membership.ts::capabilitiesForRole`；@ 解析唯一执行点 `resolveMentions`（guest 命中⇒可解释拒绝），投递读结构 `planGroupDelivery.roleOf`；`rejectJoinTeamChannel` 拒 guest 进团队频道；storage 读口 `getMemberRoleByChannel`/`listMembers` + 幂等回填。详见 §8.6 |
 | **D4** owner 义务 ≤1/消息 | **完成** | 单点纯函数判定 `channel-owner.ts`（返回**单个** id 或 `null`，不兜底全员）；写者唯一 `group_chat_members.role`（`sqlite-storage.ts:641`）；群扇出与自动回写已删（`api-server.ts:5176-5178` 明确不传 `collectReply`、不逐目标 `postReply`） |
@@ -863,8 +863,8 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 | 删 `packages/gui` | **已完成**（T13 `350eee60`） | T 线 `git ls-files packages/gui` = **0**；`git ls-tree -r origin/main -- packages/gui` = **17** ⇒ 17 文件/2224 行已删，随 #544 合入生效。（本表 12:55 版把这条记为「未做」是错的：当时只看了本地目录名，没查 git 对象） |
 | 删 `packages/external` | **无对象可删，从计划划掉** | `git ls-files packages/external` = 0 且 `git ls-tree -r origin/main -- packages/external` = 0 ⇒ 它从来不是 git 对象（无 package.json、无 tracked 文件）；磁盘上只是 untracked 残留，属目录卫生，不是代码动作 |
 | 删 `packages/a2a` | **已完成** | 整包删除（`src/{delegation,protocol,index}.ts` + `test/` + `docs/`）；`agent-manager.ts` 移除 `import { DelegationManager }` 及全部接线（字段 / 构造 + `onDelegationReceived` / `registerAgentCard`×2 / `unregisterAgentCard` / `updateAgentStatus` / `getDelegationManager` getter）；`packages/core/package.json`、root `tsconfig.json`、`packages/core/tsconfig.json` references、`pnpm-lock.yaml` 同步 |
-| 删观察溢出归档介质（第二个 json） | **已完成** | `packages/**` / `scripts/**` 已无该介质引用；写入删于 `a3dabf8b`、只读检索删于 `d1501b06`，`store.ts` 仅余说明性注释 |
-| 删 `matchInsightsForTask` | **已完成**（`c0f4012f`） | `packages/**` grep = 0；零调用点的关键词打分死码，检索唯一入口 = `memory_search`（`context-engine.ts` 留指针注释） |
+| 删观察溢出归档介质（第二个 json） | **T 线已完成，待 #544 上线** | 写入删于 `a3dabf8b`（`origin/main` 祖先）；只读检索删于 `d1501b06`（T4，**不在** `origin/main`）；`3d18552e` 上 `packages/**` grep = **0** ⇒ 生产生效以 #544 合入为准 |
+| 删 `matchInsightsForTask` | **T 线已完成，待 #544 上线** | 定义消失于 T 线合并 `eff8d007`（T13 死重清理；`eff8d007^1` count=1、`eff8d007^2` count=0、`eff8d007` count=0）；`3d18552e` grep = **0** ⇒ 生产生效以 #544 合入为准。**更正**：`c0f4012f` 是**新增**该函数的提交（`+ private matchInsightsForTask(`），**不是**删除证据 |
 | `tool-profiles.ts` | **已消失** | `packages/*/src` grep = 0 |
 | 需求 FSM 补 `acceptor` | **完成** | 同 D2 |
 
@@ -881,7 +881,7 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 ## 8.5 一句话结论
 
 **五条决定：4 完成、1 部分（D1 收口最重，卡 `tsk_ddcf9062` 返工中）。七步计划：5 步完成、2 步部分（第 6、7 步的「删」都只做了一半——工具删了、包没删）。**
-§6.2 的五个「删」类动作已全部落地：`packages/gui` 由 T13 删完、`packages/external` 从来不是 git 对象（从计划划掉）、`packages/a2a` 整包删除、观察溢出归档介质与 `matchInsightsForTask` 已删（`a3dabf8b` / `d1501b06` / `c0f4012f`）。§8.4 的 3 处悬空引用已由 F 卡清零（其中 2 处实测为误报，无需动作）。
+§6.2 的五个「删」类动作已全部落地：`packages/gui` 由 T13 删完、`packages/external` 从来不是 git 对象（从计划划掉）、`packages/a2a` 整包删除、观察溢出归档介质（`a3dabf8b` 写入 / `d1501b06` 只读检索）与 `matchInsightsForTask`（T 线 `eff8d007` 起已无，`c0f4012f` 是新增该函数的提交、不是删除证据）在 T 线已删净；**`origin/main` 上两者仍有残留**（前者字段 + 只读 5 处、后者定义仍在第 3376 行），随 #544 合入才对生产生效。§8.4 的 3 处悬空引用已由 F 卡清零（其中 2 处实测为误报，无需动作）。
 完成的部分全部在 T 线（锚 `commit:58b5769a` 起的同一序列）上，**等 #544 合入 main 才对生产生效**。
 
 ## 8.6 D3 结构承载（卡 tsk_6a0b0c20 实施，2026-12-11）
