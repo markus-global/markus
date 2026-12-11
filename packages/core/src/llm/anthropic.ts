@@ -1,6 +1,8 @@
-import { type LLMProviderConfig, type LLMRequest, type LLMResponse, type LLMStreamEvent, type LLMMessage, type LLMTool, type LLMContentPart, getTextContent, sanitizeForLLM, sanitizeLLMMessages } from '@markus/shared';
+import { type LLMProviderConfig, type LLMRequest, type LLMResponse, type LLMStreamEvent, type LLMMessage, type LLMTool, type LLMContentPart, getTextContent, sanitizeForLLM, sanitizeLLMMessages, createLogger } from '@markus/shared';
 import { DEFAULT_REQUEST_MAX_TOKENS, type LLMProviderInterface } from './provider.js';
 import { safeParseJson } from './provider-helpers.js';
+
+const log = createLogger('llm-anthropic');
 
 interface AnthropicAPIMessage {
   role: 'user' | 'assistant';
@@ -93,8 +95,7 @@ export function repairDanglingToolUses(messages: AnthropicAPIMessage[]): Anthrop
   }
   if (repaired > 0) {
     // 只留痕不抛错：修复是「让回合能收口」，不该改变调用方的控制流。
-    // eslint-disable-next-line no-console
-    console.warn(`[llm/anthropic] repaired ${repaired} dangling tool_use block(s) so the turn could close`);
+    log.warn(`repaired ${repaired} dangling tool_use block(s) so the turn could close`);
   }
   return out;
 }
