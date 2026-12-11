@@ -13,7 +13,7 @@
  * 事实源（facts 表），knowledge.md 只是它的投影。
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { buildKnowledgeViewFromFacts, type KnowledgeFactsReader } from './knowledge-view.js';
+import { buildKnowledgeViewFromFacts, parseKnowledgeMd, type KnowledgeFactsReader } from './knowledge-view.js';
 import { knowledgePath, writeKnowledgeViewAt } from './taxonomy.js';
 import { isKnowledgeMigrationDone } from './knowledge-facts.js';
 
@@ -21,6 +21,19 @@ export interface RefreshKnowledgeViewResult {
   content: string;
   bytes: number;
   changed: boolean;
+}
+
+/** 已 warn 过的路径（每进程一次，只压日志量，不改行为）。 */
+const warnedPaths = new Set<string>();
+
+/**
+ * 统计 md 里「有正文的章节」数量：跳过 `_observations`（解析器标 skipped 的缓冲段），
+ * 空正文（删除墓碑）不计。用于区分「渲染出空视图」与「磁盘仍有真实正文」。
+ */
+function countSectionsWithBody(md: string): number {
+  return parseKnowledgeMd(md).sections.filter(
+    s => s.skipped === undefined && s.body.trim().length > 0,
+  ).length;
 }
 
 /**
@@ -35,6 +48,27 @@ export function refreshKnowledgeView(
 ): RefreshKnowledgeViewResult {
   const content = buildKnowledgeViewFromFacts(facts, opts);
   const prev = existsSync(opts.filePath) ? readFileSync(opts.filePath, 'utf8') : '';
+
+  // ── 铁条（fail-closed，marker 之后同样适用）──────────────────────────────
+  // 迁移 marker 已落、但 facts 存储丢失/重置（DB 还原、facts 行被清）时，
+  // `migrateKnowledgeFromMarkdown` 会 early-return（alreadyMigrated），**不会自愈**；
+  // 若此时无条件覆盖，磁盘上唯一一份存量正文就被清空且永远拿不回来。
+  // 判据：渲染出 0 段正文、而磁盘现有文件有 ≥1 段正文 ⇒ 绝不覆盖，返回磁盘原文并 warn 一次。
+  // 合法删空（用户确实删光所有段）不会命中：那条路径走写口，落盘后磁盘本就 0 段。
+  const renderedBodies = countSectionsWithBody(content);
+  const diskBodies = countSectionsWithBody(prev);
+  if (renderedBodies === 0 && diskBodies >= 1) {
+    if (!warnedPaths.has(opts.filePath)) {
+      warnedPaths.add(opts.filePath);
+      console.warn(
+        `[knowledge-view] 渲染出 0 段正文，但 ${opts.filePath} 有 ${diskBodies} 段存量正文；` +
+          '疑似 facts 存储丢失/重置（marker 还在但 facts 空），已拒绝覆盖以保住唯一副本。' +
+          '请核对 facts 表并重新导入。',
+      );
+    }
+    return { content: prev, bytes: Buffer.byteLength(prev, 'utf8'), changed: false };
+  }
+
   const changed = prev !== content;
   if (changed) writeKnowledgeViewAt(opts.filePath, content);
   return { content, bytes: Buffer.byteLength(content, 'utf8'), changed };

@@ -320,3 +320,60 @@ describe('D1 返工 b — 存量 md → facts 一次性导入', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 });
+
+describe('D1 第六轮 · marker 已落但 facts 丢失时不得覆盖唯一副本（fail-closed 铁条）', () => {
+  it('marker 已落但 facts 为空 ⇒ 不覆盖既有正文（facts 丢失不自愈时保住唯一副本）', () => {
+    const dataDir = tempDir();
+    const file = knowledgePath(dataDir);
+    // 磁盘上有存量正文（facts 曾迁移过一次，DB 后来丢失/重置）
+    writeFileSync(file, '# Knowledge\n\n## procedures\n\n存量正文XYZ\n', 'utf8');
+    // marker 已落（曾经迁移成功）—— 迁移会 early-return，不会自愈
+    writeFileSync(
+      join(dataDir, KNOWLEDGE_MIGRATION_MARKER),
+      JSON.stringify({ at: '2026-12-11T00:00:00.000Z' }),
+      'utf8',
+    );
+    // facts 现在是空的（DB 还原 / facts 行被清）
+    const facts = new FakeFacts();
+
+    // provider（生产注入路径）在 marker 已落时会走 refreshKnowledgeView
+    const provider = createKnowledgeViewProvider({ facts, subjectId: 'agt_x', dataDir });
+    const after = provider();
+
+    // 注入仍给原正文（不是被清空后的空视图）
+    expect(after.includes('存量正文XYZ')).toBe(true);
+    // 磁盘未被清空（唯一副本保住）
+    expect(readFileSync(file, 'utf8')).toContain('存量正文XYZ');
+    // 再调一次仍不变（幂等：拒绝覆盖后不写盘）
+    expect(provider()).toContain('存量正文XYZ');
+
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('对照：facts 有段 ⇒ 正常覆盖（不变量不误伤正常刷新）', () => {
+    const dataDir = tempDir();
+    const file = knowledgePath(dataDir);
+    writeFileSync(file, '# Knowledge\n\n## procedures\n\n旧正文（手改/过期）\n', 'utf8');
+    writeFileSync(join(dataDir, KNOWLEDGE_MIGRATION_MARKER), '{}', 'utf8');
+
+    const facts = new FakeFacts();
+    facts.assert({
+      subjectKind: 'agent',
+      subjectId: 'agt_x',
+      predicate: 'agent.procedure.procedures',
+      value: '新正文来自 facts',
+      workUnitRef: 'w',
+      assertedBy: 'agt_x',
+      sourceRefs: ['manual:knowledge.md'],
+    });
+
+    const provider = createKnowledgeViewProvider({ facts, subjectId: 'agt_x', dataDir });
+    const out = provider();
+
+    expect(out).toContain('新正文来自 facts');
+    expect(readFileSync(file, 'utf8')).toContain('新正文来自 facts');
+    expect(readFileSync(file, 'utf8')).not.toContain('旧正文（手改/过期）');
+
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+});
