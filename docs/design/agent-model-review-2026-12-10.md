@@ -826,3 +826,49 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 
 **C. 几乎不变却每调重发（2 条）**：`## Current Interaction Mode`（~2.6k/调用，ALWAYS_FRESH 每调必发）· 时间行 + locale 行（无 `##` 标题 ⇒ 5 分钟抖动连带整段重发）。
 
+---
+
+# §8 交付状态（2026-12-11 12:55，研发负责人逐条实读）
+
+> **口径**：本节按 **T 线 head `commit:58b5769a`**（= PR #544 当前 head，CI run 48714403104 四 job 全绿）实读代码判定，每条给 `file:line`。
+> **main 尚未合入**：`origin/main` = `commit:675a0c22` 上本文提到的改动 grep 均为 **0**（`scope_kind`、`[CLAIMS:]` 皆 0）⇒ 下面所有「已完成」在 #544 合入前**对外不生效**。
+> 判据只有一条：**结构事实**。不看「代码里有标识符」，看「该结构是否已在唯一写者路径上履职」。
+
+## 8.1 五条决定（§4）
+
+| 决定 | 状态 | 证据（`commit:58b5769a` 实读） |
+|---|---|---|
+| **D1** facts 升级为唯一结论表 | **部分** | 已落：五组策略列 `sqlite-storage.ts:740-749`（`scope_kind`/`scope_id`/`visibility`/`state`/`ttl_ms`/`injection`）；准入 `fact_assert` 强制 `source_refs` + 谓词闭集；派生索引 `[CLAIMS:]` 每回合注入（`agent-manager.ts:3795`、`context-engine.ts:472`）。**未落**：`knowledge.md`/`NOTEBOOK.md` 降为派生视图（今天仍是 3 个独立介质 + 5 个常驻块）；`observations` 降 `state='draft'`；删 `observations-archive`（`memory/store.ts` 仍在）；删 `matchInsightsForTask`（`context-engine.ts` 仍是第二条检索路径） |
+| **D2** 需求有 acceptor 且 ≠ creator | **完成** | `requirement-service.ts:39` `acceptor?`；`:416` `completion_criteria` 创建时必填；`api-server.ts:14981/15037` 受理人投 `action_required` 信箱并记录裁决 |
+| **D3** 外部人 = guest | **部分** | 提示词侧已区分：`context-engine.ts:1477` `role === 'guest'` 分支；**未落**：Channel 结构上 `member`/`guest` 的显式边界（可否被 @ / 可否进团队频道）没有结构承载，仍靠身份字段分支 |
+| **D4** owner 义务 ≤1/消息 | **完成** | 单点纯函数判定 `channel-owner.ts`（返回**单个** id 或 `null`，不兜底全员）；写者唯一 `group_chat_members.role`（`sqlite-storage.ts:641`）；群扇出与自动回写已删（`api-server.ts:5176-5178` 明确不传 `collectReply`、不逐目标 `postReply`） |
+| **D5** 信任层级 `manager` 档 | **完成** | `task-service.ts:3007` `approvalTier`；`:3052` `auto|manager ⇒ 直接 in_progress`；`:3353` `approverId = reviewerId`；`TrustService` 已在 `cli/start.ts` 与 `org-manager` 接线 |
+
+## 8.2 七步计划（§6）
+
+| 步 | 阶段 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | 修账本 | **完成** | `ACTIVITY_DERIVED_COLS`（`sqlite-storage.ts:4725`）是唯一派生定义；`total_tokens` 原列零写者，读数走 `activity_end` 派生 |
+| 2 | 接一根线（`elideStaleToolResults`） | **完成** | `tool-result-elision.ts:161` 已是生产调用点；`context-engine.ts:2505` 记录了「曾经 zero production callers」的修复 |
+| 3 | 修谎 / 修坏 6 处 | **完成** | T10 线交付；`[CLAIMS:]` 与两个视图替代旧记忆块（`agent-manager.ts:3795`） |
+| 4 | 审批与信任层级 | **完成** | 同 D5 |
+| 5 | 人类意图入口 | **完成** | T7/T8/T11：`group_chat_members.role`、点名制投递（一条消息最多唤醒一个 agent）、不再自动回写 |
+| 6 | 结论层（1 表 + 3 视图 + 3 注入模式） | **部分** | 已落：表 + 五列 + `[CLAIMS:]` 索引 + `injection` 列（index/pull/prereq/audit_only）。**未落**：knowledge/notebook/observations 三视图收口、`visibility` 策略表、拉取率指标 |
+| 7 | 删 A2A 与话题化 | **部分** | 已落：四个 A2A 工具在 `packages/*/src` grep = **0**（`agent_ask_agent`/`agent_delegate_task`/`agent_broadcast_status`/`agent_send_message`）。**未落**：`packages/a2a` 包仍在，`agent-manager.ts:90` 仍 `import { DelegationManager } from '@markus/a2a'`；`dm:a2a` 仅在测试字符串残留（生产侧 0） |
+
+## 8.3 §6.2 迁移映射里仍未做的
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 删 `packages/gui` / `packages/external` | **未做** | 两目录仍在；`@markus/gui`/`@markus/external` 零引用 = 死重 |
+| 删 `packages/a2a` | **未做** | 仍被 `agent-manager.ts:90` import |
+| 删 `observations-archive.json` | **未做** | `memory/store.ts` 仍持有该路径 |
+| 删 `matchInsightsForTask` | **未做** | `context-engine.ts` 仍在 |
+| `tool-profiles.ts` | **已消失** | `packages/*/src` grep = 0 |
+| 需求 FSM 补 `acceptor` | **完成** | 同 D2 |
+
+## 8.4 一句话结论
+
+**五条决定：3 完成、2 部分（D1 收口最重；D3 只做了提示词半边）。七步计划：5 步完成、2 步部分（第 6、7 步的「删」都只做了一半——工具删了、包没删）。**
+完成的部分全部在 T 线 `commit:58b5769a` 上，**等 #544 合入 main 才对生产生效**；未完成的部分不是判断问题，是范围问题——每一项都还有一个明确的删除/收口动作没执行。
+
