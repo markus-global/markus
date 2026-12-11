@@ -20,6 +20,7 @@
  */
 import {
   FACT_PREDICATES,
+  FACT_VISIBILITY_POLICIES,
   describeFamily,
   generateId,
   nearestFactPredicates,
@@ -32,6 +33,8 @@ import {
 } from '@markus/shared';
 import type {
   FactAssertInput,
+  FactPullCount,
+  FactPullKind,
   FactQuery,
   FactRecord,
   FactService,
@@ -231,6 +234,43 @@ function normalizeFactQuery(query: FactQuery): NormalizedFactQuery {
     ...(excludeSubject !== undefined ? { excludeSubject } : {}),
     ...(viewer !== undefined ? { viewer } : {}),
   };
+}
+
+/**
+ * 可见性谓词 —— **唯一执行点**（D1 第 6 步）。
+ *
+ * SQL 由 `FACT_VISIBILITY_POLICIES`（@markus/shared）派生：加一档可见性 = 加一行策略，
+ * 不是在这里加一个 OR。注入层（`[CLAIMS:]`）/ REST 层（`/api/facts`、`/memory`）/
+ * web-ui 层都经 `queryActive(viewer)` 走到这里，各自**不写**过滤 if。
+ *
+ * 参数与 policy 表同序生成（clause 与 params 成对 push），调用方不得重排。
+ */
+export function buildVisibilityPredicate(viewer: {
+  agentId: string;
+  teamIds: string[];
+}): { sql: string; params: unknown[] } {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  for (const policy of FACT_VISIBILITY_POLICIES) {
+    switch (policy.audience) {
+      case 'self':
+        clauses.push(`(visibility = '${policy.visibility}' AND scope_kind = 'agent' AND scope_id = ?)`);
+        params.push(viewer.agentId);
+        break;
+      case 'team': {
+        const teamIds = viewer.teamIds;
+        const teamClause =
+          teamIds.length > 0 ? ` OR (scope_kind = 'team' AND scope_id IN (${teamIds.map(() => '?').join(',')}))` : '';
+        clauses.push(`(visibility = '${policy.visibility}' AND (scope_id = ''${teamClause}))`);
+        params.push(...teamIds);
+        break;
+      }
+      case 'org':
+        clauses.push(`visibility = '${policy.visibility}'`);
+        break;
+    }
+  }
+  return { sql: `(${clauses.join(' OR ')})`, params };
 }
 
 export class SqliteFactService implements FactService {
@@ -524,18 +564,12 @@ export class SqliteFactService implements FactService {
       params.push(norm.excludeSubject.kind, norm.excludeSubject.id);
     }
     if (norm.viewer) {
-      // private 只对 scope 内的 agent 可见；team 对同团队可见（历史行 scope_id=''
-      // 表示「未记录归属」—— 它只可能是迁移前的历史，不冒充新结论）；org 全员可见。
-      const teamIds = norm.viewer.teamIds;
-      const teamClause =
-        teamIds.length > 0 ? ` OR (scope_kind = 'team' AND scope_id IN (${teamIds.map(() => '?').join(',')}))` : '';
-      where.push(
-        `(visibility = 'org'` +
-          ` OR (visibility = 'private' AND scope_kind = 'agent' AND scope_id = ?)` +
-          ` OR (visibility = 'team' AND (scope_id = ''${teamClause}))` +
-          ')',
-      );
-      params.push(norm.viewer.agentId, ...teamIds);
+      // 可见性过滤的**唯一执行点**：SQL 由 `FACT_VISIBILITY_POLICIES` 派生，三视图
+      // （注入 / REST / web-ui）都经 queryActive 走到这里。加一档可见性 = 加一行策略，
+      // 不是在这里加一条 OR —— 否则「谁能读」会有第二个定义。
+      const pred = buildVisibilityPredicate(norm.viewer);
+      where.push(pred.sql);
+      params.push(...pred.params);
     }
     if (query.includeExpired !== true) {
       // TTL 派生存：active 但已过期 ⇒ 不进结果。没有扫描器，也不丢一个「已过期」标记。
@@ -564,6 +598,53 @@ export class SqliteFactService implements FactService {
       ` ORDER BY ${orderSql} LIMIT ?`;
     const rows = this.db.prepare(sql).all(...params, limit) as FactRow[];
     return rows.map(r => this.toRecord(r));
+  }
+
+  // ─── 拉取计数（D1 第 6 步） ──────────────────────────────────────────────
+
+  /**
+   * 拉取计数 —— **唯一写者**。一条结论被注入 prompt / 被 memory_search 命中时 +1。
+   *
+   * 为什么落在独立表而不是 `facts` 上的聚合列：结论表由触发器 `facts_no_rewrite`
+   * 守着不可改写；把计数器写进那一行就是给不可变表开一个可变洞。独立表 + UPSERT，
+   * 计数器自己的写者只有这一个方法。
+   */
+  recordFactPull(factIds: readonly string[], kind: FactPullKind): void {
+    if (factIds.length === 0) return;
+    const now = this.now();
+    const stmt = this.db.prepare(
+      `INSERT INTO fact_pull_counts (fact_id, kind, count, last_at)
+       VALUES (?, ?, 1, ?)
+       ON CONFLICT(fact_id, kind) DO UPDATE SET count = count + 1, last_at = excluded.last_at`,
+    );
+    // 一次注入 = 一次事务：要么整批 +1，要么一条都不动。
+    for (const id of new Set(factIds)) stmt.run(id, kind, now);
+  }
+
+  /** 读回拉取计数（admin / REST / 测试断言）。 */
+  queryPullCounts(filter: { factIds?: readonly string[]; kind?: FactPullKind } = {}): FactPullCount[] {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (filter.factIds) {
+      if (filter.factIds.length === 0) return [];
+      where.push(`fact_id IN (${filter.factIds.map(() => '?').join(',')})`);
+      params.push(...filter.factIds);
+    }
+    if (filter.kind) {
+      where.push('kind = ?');
+      params.push(filter.kind);
+    }
+    const sql =
+      `SELECT fact_id, kind, count, last_at FROM fact_pull_counts` +
+      (where.length > 0 ? ` WHERE ${where.join(' AND ')}` : '') +
+      ` ORDER BY count DESC, last_at DESC`;
+    const rows = this.db.prepare(sql).all(...params) as Array<{
+      fact_id: string;
+      kind: FactPullKind;
+      count: number;
+      last_at: string;
+    }>;
+    return rows.map(r => ({ factId: r.fact_id, kind: r.kind, count: r.count, lastAt: r.last_at }));
   }
 
   // ─── internals ────────────────────────────────────────────────────────────

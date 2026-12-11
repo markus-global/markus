@@ -14,7 +14,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { createLogger } from '@markus/shared';
-import { buildKnowledgeViewFromFacts, parseKnowledgeMd, type KnowledgeFactsReader } from './knowledge-view.js';
+import { buildKnowledgeViewWithIds, parseKnowledgeMd, type KnowledgeFactsReader } from './knowledge-view.js';
 import { knowledgePath, writeKnowledgeViewAt } from './taxonomy.js';
 import { isKnowledgeMigrationDone } from './knowledge-facts.js';
 
@@ -24,6 +24,12 @@ export interface RefreshKnowledgeViewResult {
   content: string;
   bytes: number;
   changed: boolean;
+  /**
+   * 本回合**真正被渲染进 prompt** 的 fact id（第 6 步 B3）。
+   * 装配点用它记「视图①被注入」—— `[]` 表示这次没有从 facts 渲染出任何结论
+   * （迁移未完成 / 走了磁盘回退 / fail-closed 拒绝覆盖），那就不该记拉取。
+   */
+  factIds: string[];
 }
 
 /** 已 warn 过的路径（每进程一次，只压日志量，不改行为）。 */
@@ -49,7 +55,8 @@ export function refreshKnowledgeView(
   facts: KnowledgeFactsReader,
   opts: { subjectId: string; filePath: string; preamble?: string },
 ): RefreshKnowledgeViewResult {
-  const content = buildKnowledgeViewFromFacts(facts, opts);
+  const built = buildKnowledgeViewWithIds(facts, opts);
+  const content = built.content;
   const prev = existsSync(opts.filePath) ? readFileSync(opts.filePath, 'utf8') : '';
 
   // ── 铁条（fail-closed，marker 之后同样适用）──────────────────────────────
@@ -69,12 +76,13 @@ export function refreshKnowledgeView(
           '请核对 facts 表并重新导入。',
       );
     }
-    return { content: prev, bytes: Buffer.byteLength(prev, 'utf8'), changed: false };
+    // 走了磁盘回退：这回合**没有**从 facts 渲染出结论 ⇒ 不记拉取（记了就是假注入）。
+    return { content: prev, bytes: Buffer.byteLength(prev, 'utf8'), changed: false, factIds: [] };
   }
 
   const changed = prev !== content;
   if (changed) writeKnowledgeViewAt(opts.filePath, content);
-  return { content, bytes: Buffer.byteLength(content, 'utf8'), changed };
+  return { content, bytes: Buffer.byteLength(content, 'utf8'), changed, factIds: built.factIds };
 }
 
 /**
@@ -92,6 +100,12 @@ export function createKnowledgeViewProvider(opts: {
   subjectId: string;
   dataDir: string;
   preamble?: string;
+  /**
+   * 本回合真正被渲染进 prompt 的 fact id（第 6 步 B3）。**唯一调用方是装配点**
+   * （`agent-manager` 的 `recordInjection`）—— 视图①如果没人记账，它就是一个
+   * 被命名却没有读者的空档。磁盘回退 / 迁移未完成时不回调（那不算 facts 注入）。
+   */
+  onRendered?: (factIds: string[]) => void;
 }): () => string {
   return () => {
     const filePath = knowledgePath(opts.dataDir);
@@ -105,10 +119,12 @@ export function createKnowledgeViewProvider(opts: {
         return '';
       }
     }
-    return refreshKnowledgeView(opts.facts, {
+    const result = refreshKnowledgeView(opts.facts, {
       subjectId: opts.subjectId,
       filePath,
       preamble: opts.preamble,
-    }).content;
+    });
+    if (result.factIds.length > 0) opts.onRendered?.(result.factIds);
+    return result.content;
   };
 }

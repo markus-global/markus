@@ -9570,6 +9570,15 @@ EXPLANATION_END`;
         labelCache.set(key, label);
         return label;
       };
+      // D1 第 6 步：拉取计数按 fact_id 一次性取回（避免每行一次查询）。
+      const pullCounts = factService.queryPullCounts?.({ factIds: auditRows.map(r => r.id) }) ?? [];
+      const pullMap = new Map<string, Record<string, number>>();
+      for (const p of pullCounts) {
+        const cur = pullMap.get(p.factId) ?? {};
+        cur[p.kind] = p.count;
+        pullMap.set(p.factId, cur);
+      }
+      const pullsOf = (id: string): Record<string, number> => pullMap.get(id) ?? {};
       this.json(res, 200, {
         facts: auditRows.map(r => ({
           id: r.id,
@@ -9596,6 +9605,9 @@ EXPLANATION_END`;
           createdAt: r.createdAt,
           supersededBy: r.supersededBy ?? null,
           supersededAt: r.supersededAt ?? null,
+          // D1 第 6 步：拉取率 —— 本行被注入 prompt / 被 memory_search 命中的累计次数。
+          // 「被隐藏 / 被遗忘」的结论靠它被发现；空对象 = 一次都没被拉取过。
+          pulls: pullsOf(r.id),
         })),
         truncated: rows.length >= limit,
       });

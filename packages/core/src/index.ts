@@ -91,9 +91,12 @@ export {
 export { estimateQualityScore, tierFromQualityScore, costTierFromPrice } from './llm/router.js';
 export { computeCacheHitRate, aggregateCacheHitRate, computeReplayRatio } from './llm/provider-helpers.js';
 export { MemoryStore, parseNotebook, serializeNotebook, loadNotebook, saveNotebook } from './memory/store.js';
+export { buildClaimsDirectoryQueries, queryClaimsDirectory, type ClaimsViewer } from './facts/claims-directory.js';
+export { ClaimsMemoryReadSource, type MemoryReadEntry, type MemoryReadQuery } from './memory/read-source.js';
 export {
   KNOWLEDGE_VIEW_BANNER,
   buildKnowledgeViewFromFacts,
+  buildKnowledgeViewWithIds,
   buildKnowledgeViewPreamble,
   normalizeKnowledgeMd,
   parseKnowledgeMd,
@@ -397,6 +400,8 @@ export {
   stableJson,
   type FactAssertInput,
   type FactAsserted,
+  type FactPullCount,
+  type FactPullKind,
   type FactRejected,
   type FactRejectionCode,
   type FactRecord,

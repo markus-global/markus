@@ -3684,6 +3684,17 @@ export class AgentManager {
       agentId: agent.id,
       teamIds: agent.config.teamId ? [agent.config.teamId] : [],
     });
+    /**
+     * 拉取计数的**唯一**写入点（第 6 步 B1/B3）：本回合真正被渲染进 prompt 的结论。
+     *
+     * 两个注入块（`[CLAIMS:]` 目录 / 视图①`## Your Knowledge`）都只经过这里。
+     * 曾经目录**查询函数**自己也记一次，同一批 rows 被记两次 ⇒ 一次渲染 `inject` +2（R2：
+     * 一个事件两个写者）。查询面（L2 验收 / 审计页）调它不许产生计数。
+     */
+    const recordInjection = (factIds: readonly string[]): void => {
+      if (factIds.length === 0) return;
+      facts.recordFactPull?.([...factIds], 'inject');
+    };
     for (const tool of createFactTools({
       agentId: agent.id,
       facts,
@@ -3737,6 +3748,8 @@ export class AgentManager {
         window: CLAIMS_DIR_MAX_ROWS * 4,
         maxRows: CLAIMS_DIR_MAX_ROWS,
       });
+      // 只记真正渲染出去的前 CLAIMS_DIR_MAX_ROWS 行（被截掉的没进 prompt，不算被拉取）。
+      recordInjection(rows.map(r => r.id));
       return { rows: rows.map(toClaimsRow), truncated, now: Date.now() };
     });
 
@@ -3758,6 +3771,9 @@ export class AgentManager {
         facts,
         subjectId: agent.id,
         dataDir: agent.getDataDir(),
+        // 视图①的注入记账（第 6 步 B3）：`refreshKnowledgeView` 回传本回合真正渲染出的
+        // fact id。磁盘回退 / 迁移未完成时不回调 —— 那不算 facts 注入。
+        onRendered: recordInjection,
       }),
     );
 

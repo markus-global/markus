@@ -223,6 +223,30 @@ export interface FactService {
   verify(input: FactVerifyInput): FactWriteResult;
   /** Exact matching only. No fuzzy / semantic search on the fact layer. */
   queryActive(query: FactQuery): FactRecord[];
+  /**
+   * 拉取计数（D1 第 6 步）：一条结论被**注入 prompt** 或被 **memory_search 命中** 时 +1。
+   *
+   * 唯一写者（本方法）。读点两处：注入装配（`[CLAIMS:]` 目录）与 memory 读源
+   * （`ClaimsMemoryReadSource.read`）。计数器独立于 `facts`（结论表不可改写），
+   * 所以落在单独的 `fact_pull_counts` 表，而不是 facts 上的聚合列。
+   *
+   * 可选：这是**观测指标**，不是准入闸 —— 未实现的部署保持旧行为（不计数），
+   * 不会让读路径失败。生产 `SqliteFactService` 恒实现它。
+   */
+  recordFactPull?(factIds: readonly string[], kind: FactPullKind): void;
+  /** 读回拉取计数（admin / REST 查询面；也供测试断言）。 */
+  queryPullCounts?(filter?: { factIds?: readonly string[]; kind?: FactPullKind }): FactPullCount[];
+}
+
+/** 拉取计数的两类读点：注入 prompt / 被 memory_search 命中。 */
+export type FactPullKind = 'inject' | 'search';
+
+/** 一条事实在某一读点上的累计拉取次数。 */
+export interface FactPullCount {
+  factId: string;
+  kind: FactPullKind;
+  count: number;
+  lastAt: string;
 }
 
 /** Compact one-line JSON rendering used by the prompt block (stable key order). */

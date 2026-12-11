@@ -755,6 +755,19 @@ CREATE INDEX IF NOT EXISTS ix_facts_subject
 CREATE INDEX IF NOT EXISTS ix_facts_predicate
   ON facts(predicate) WHERE superseded_by IS NULL;
 
+-- D1 第 6 步：拉取率计数表（唯一写者 = SqliteFactService.recordFactPull）。
+-- 为什么不给 facts 加聚合列：facts 由触发器 facts_no_rewrite 守着不可改写，
+-- 把计数器写进那一行就是给不可变表开一个可变洞。独立表 + UPSERT，计数器自己的
+-- 写者只有一个。主键 (fact_id, kind) 让「同一事实同一读点」天然一行。
+CREATE TABLE IF NOT EXISTS fact_pull_counts (
+  fact_id   TEXT NOT NULL,
+  kind      TEXT NOT NULL CHECK (kind IN ('inject','search')),
+  count     INTEGER NOT NULL DEFAULT 0,
+  last_at   TEXT NOT NULL,
+  PRIMARY KEY (fact_id, kind)
+);
+CREATE INDEX IF NOT EXISTS ix_fact_pull_counts_kind ON fact_pull_counts(kind);
+
 CREATE TABLE IF NOT EXISTS user_read_cursors (
   user_id TEXT NOT NULL,
   conversation_key TEXT NOT NULL,
@@ -1362,6 +1375,23 @@ export function openSqlite(dbPath: string): DatabaseSync {
       log.info(
         `Migration: facts claim columns backfilled (${backfilled} rows; ${leftAsDraft} unregistered legacy predicates left draft + audit_only)`,
       );
+    }
+
+    // ─── D1 第 6 步：`facts.visibility` 显式默认值安全网（幂等、每次 init 跑） ──────
+    //
+    // 上面那次回填只在「补 facts.state 列那一次」跑。风险形态：某个库先升级过（state 列
+    // 已存在）但 visibility 仍为 NULL（半升级 / 更早的迁移中断 / 手写 SQL 插过行）。
+    // NULL visibility 在 `buildVisibilityPredicate` 里匹配不到任何一档 ⇒ 对所有人不可见
+    // （静默消失，比「可见」更危险）。这里显式落默认值 'team'（= 历史行口径），
+    // 不依赖 NULL 语义。
+    //
+    // 幂等：WHERE visibility IS NULL 命中 0 行时是一次 no-op；触发器 facts_no_rewrite
+    // 只守结论性列，visibility 不在其 WHEN 子句里，所以这条 UPDATE 合法。
+    const visBackfill = _db
+      .prepare("UPDATE facts SET visibility = 'team' WHERE visibility IS NULL")
+      .run();
+    if (Number(visBackfill.changes ?? 0) > 0) {
+      log.info(`Migration: facts.visibility NULL → 'team' backfilled (${visBackfill.changes} rows)`);
     }
 
     // ─── T9b ⑧：`facts.injection` 策略对账（一次性、marker 守卫） ──────────────

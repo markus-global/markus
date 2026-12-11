@@ -54,6 +54,52 @@ export type FactFamily =
 
 export type FactVisibility = 'private' | 'team' | 'org';
 
+/**
+ * 可见性策略表 —— D1 第 6 步：三视图（注入 / REST / web-ui）共用**同一张表**。
+ *
+ * 为什么只有一维 `audience`：谁能读、谁能被注入、谁能在 web-ui 看见，是**同一个读者
+ * 集合**的三个面。拆成三个独立字段（injectable / webUiVisible）只会制造三处需要同步
+ * 维护的恒定值 —— 恒定值字段一律删。真正的过滤在 `buildVisibilityPredicate`
+ * （org-manager/fact-service.ts）一处执行，SQL 由本表派生。
+ *
+ * 为什么不加 `public`：单 org 部署下 `org` 已经等于「全员」，`public` 会是**没有读者**
+ * 的不可达档位 —— 一个永远进不去的状态 = 一个没人能验证的语义，比缺一个档位更糟。
+ * 若将来出现跨 org 读者，那是新增一维 scope，不是给这张表补一行。
+ */
+export type FactVisibilityAudience = 'self' | 'team' | 'org';
+
+export interface FactVisibilityPolicy {
+  visibility: FactVisibility;
+  /** 读者集合：self = scope 内的 agent 自己；team = 同团队；org = 全员。 */
+  audience: FactVisibilityAudience;
+  /** 人读的一句话（审计页与文档共用，避免两处措辞漂移）。 */
+  summary: string;
+}
+
+export const FACT_VISIBILITY_POLICIES: readonly FactVisibilityPolicy[] = [
+  {
+    visibility: 'private',
+    audience: 'self',
+    summary: '只有结论所属 agent 自己（scope=agent:自己）能读 / 被注入 / 在 web-ui 看见。',
+  },
+  {
+    visibility: 'team',
+    audience: 'team',
+    summary: '同团队成员能读 / 被注入 / 在 web-ui 看见；历史行 scope_id="" 视为未记录归属（只可能来自迁移）。',
+  },
+  {
+    visibility: 'org',
+    audience: 'org',
+    summary: '全组织成员都能读 / 被注入 / 在 web-ui 看见。',
+  },
+];
+
+export function findVisibilityPolicy(visibility: FactVisibility): FactVisibilityPolicy {
+  const found = FACT_VISIBILITY_POLICIES.find(p => p.visibility === visibility);
+  if (!found) throw new Error(`unknown fact visibility: ${visibility}`);
+  return found;
+}
+
 export type FactState = 'draft' | 'active' | 'superseded' | 'expired';
 
 export type FactInjection = 'index' | 'pull' | 'prereq' | 'audit_only';

@@ -143,7 +143,13 @@ export class ClaimsMemoryReadSource implements MemoryReadSource {
       limit: CLAIMS_MEMORY_READ_WINDOW,
       viewer,
     });
-    return rankClaimsRows(rows, query);
+    const entries = rankClaimsRows(rows, query);
+    // D1 第 6 步：`memory_search` 命中 = 一次「拉取」。只在**真检索**（有 text）时计数；
+    // 纯列举（/memory 面板、无 text 的 list）不算「命中」。可选方法：未接计数的部署不受影响。
+    if (typeof query.text === 'string' && query.text.trim() !== '' && entries.length > 0) {
+      this.deps.facts.recordFactPull?.(entries.map(e => e.id), 'search');
+    }
+    return entries;
   }
 }
 

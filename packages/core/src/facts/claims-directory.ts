@@ -98,5 +98,9 @@ export function queryClaimsDirectory(facts: FactService, opts: ClaimsDirectoryOp
     seen.add(row.id);
     merged.push(row);
   }
-  return { rows: merged.slice(0, opts.maxRows), truncated: merged.length > opts.maxRows };
+  // ⚠ 本函数**不记拉取计数**：它是查询面（L2 验收与 `scripts/l2-claims-directory*` 也调它），
+  // 写计数会把「查询一次」变成一次假注入。唯一写入点是装配点 `agent-manager` 的
+  // `recordInjection`（第 6 步 B1：同一注入曾在这两处各记一次 ⇒ 一次渲染记 2 次）。
+  const rows = merged.slice(0, opts.maxRows);
+  return { rows, truncated: merged.length > opts.maxRows };
 }

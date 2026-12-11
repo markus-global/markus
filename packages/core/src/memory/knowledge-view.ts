@@ -251,7 +251,28 @@ export function buildKnowledgeViewFromFacts(
   facts: KnowledgeFactsReader,
   opts: { subjectId: string; preamble?: string },
 ): string {
+  return buildKnowledgeViewWithIds(facts, opts).content;
+}
+
+/**
+ * 渲染结果 + **真正被渲染进 prompt 的 fact id**（第 6 步 B3）。
+ *
+ * id 不是给人看的：视图①`## Your Knowledge` 若不能回传自己渲染了哪些结论，它的拉取计数
+ * 就只能恒为 0 —— 一个被卡面命名为「注入视图」却永远没有读者的空档。装配点拿这份 id 记
+ * 「本回合被注入」。（空正文 = 删除墓碑，渲染器跳过，故不计数。）
+ */
+export interface KnowledgeViewBuild {
+  content: string;
+  /** 参与渲染且正文非空的 fact id（含前言行）。 */
+  factIds: string[];
+}
+
+export function buildKnowledgeViewWithIds(
+  facts: KnowledgeFactsReader,
+  opts: { subjectId: string; preamble?: string },
+): KnowledgeViewBuild {
   const rows: KnowledgeClaimRow[] = [];
+  const factIds: string[] = [];
   let preambleExtra = '';
   let preambleAt = '';
   for (const family of KNOWLEDGE_FAMILIES) {
@@ -269,9 +290,15 @@ export function buildKnowledgeViewFromFacts(
         if (!preambleAt || r.createdAt >= preambleAt) {
           preambleAt = r.createdAt;
           preambleExtra = value.trim();
+          // 前言正文非空才算「渲染出去了」；墓碑（空正文）不计数。
+          const at = factIds.indexOf(r.id);
+          if (at >= 0) factIds.splice(at, 1);
+          if (value.trim().length > 0) factIds.push(r.id);
         }
         continue;
       }
+      // 空正文 = 删除墓碑，渲染器会跳过该段 ⇒ 没进 prompt，不算被拉取。
+      if (value.trim().length > 0) factIds.push(r.id);
       const headingRef = (r.sourceRefs ?? []).find(ref => ref.startsWith(KNOWLEDGE_MANUAL_SOURCE_PREFIX));
       rows.push({
         predicate: r.predicate,
@@ -284,5 +311,5 @@ export function buildKnowledgeViewFromFacts(
   }
   const preamble = opts.preamble
     ?? (preambleExtra.length > 0 ? `${buildKnowledgeViewPreamble()}\n\n${preambleExtra}` : buildKnowledgeViewPreamble());
-  return renderKnowledgeMd(rows, preamble);
+  return { content: renderKnowledgeMd(rows, preamble), factIds };
 }
