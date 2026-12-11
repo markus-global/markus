@@ -1050,7 +1050,9 @@ export class ContextEngine {
     // channel whose messages may also arrive as sourceType `a2a_message`
     // (a chained reply from a fellow agent). The A2A section tells the agent
     // "humans do NOT see this conversation … absorb silently" — factually wrong
-    // inside a group chat, where the reply IS auto-sent and human-visible. The
+    // inside a group chat, where humans do see the channel and the reply goes out
+    // through `agent_send_group_message` (there is no auto write-back of the
+    // agent's text). The
     // A2A-ness of a group message is conveyed by the caller's injected
     // `[AGENT COLLABORATION]` prefix, not by switching the scenario.
     const rawScenario = opts.scenario;
@@ -2020,10 +2022,16 @@ export class ContextEngine {
         break;
       }
 
-      case 'group_chat':
+      case 'group_chat': {
+        // 本频道的 key（`handleMessage` 的 channelKey 传进来）。写进提示词而不是让
+        // agent 去猜：回写频道只有一个写者（`agent_send_group_message` → postReply），
+        // 但它必须知道往哪个 channel 写。
+        const channelKeyArg = extra?.channelKey
+          ? `channel_key: "${extra.channelKey}"`
+          : 'channel_key: <this channel\'s group:… key, from agent_list_group_chats>';
         lines.push('You are in a **team group chat channel**. Multiple agents and humans share this channel.');
         lines.push('');
-        lines.push('**Communication channel**: Your text response is **automatically sent** to the group chat. All team members can see it. Do NOT call `agent_send_group_message` to reply — just respond directly with your message text. Only use `agent_send_group_message` to proactively start a new topic or message a different channel. To reach a human privately, use `notify_user`. To reach a specific agent, use `task_comment` on one of their tasks.');
+        lines.push(`**Communication channel**: your text output is **NOT** posted to this channel — it is only visible in your own session. To say anything here you MUST call \`agent_send_group_message\` with \`${channelKeyArg}\` (that key is fixed for the whole turn). \`notify_user\` only reaches one human's private chat + notification bell; the channel still shows nothing, so NEVER use it to answer a message in this channel. To reach a specific agent about their task, use \`task_comment\` on that task.`);
         lines.push('');
         lines.push('**Rules for ALL group chat messages:**');
         lines.push('1. Check channel history — if another agent already answered, do NOT repeat.');
@@ -2046,7 +2054,7 @@ export class ContextEngine {
         lines.push('   - You can @mention MULTIPLE agents in one message to address several people at once.');
         lines.push('   - @mentions can appear ANYWHERE in the message — beginning, middle, or end. Place each @mention naturally next to the content directed at that person.');
         lines.push('   - Only @mention agents who need to take action or whose expertise you need. Do NOT @mention just to acknowledge, agree, or be polite.');
-        lines.push('7. REPLY IN GROUP: Your text response is automatically sent to the group chat — do NOT call `agent_send_group_message` to reply. Only use that tool to proactively send to a different channel. Do NOT use `agent_send_group_message` to message another agent outside this channel unless the other party explicitly requests it.');
+        lines.push(`7. REPLY IN GROUP: your reply reaches the channel ONLY through ONE \`agent_send_group_message\` call with \`${channelKeyArg}\` — plain text you write here is discarded (there is no auto write-back). Do NOT answer this channel via \`notify_user\`. Do NOT use \`agent_send_group_message\` to message another agent outside this channel unless the other party explicitly requests it.`);
         lines.push(`8. Your context already includes ~${CHANNEL_CONTEXT_MESSAGES} recent messages. For OLDER messages beyond that window, use recall_context(scope="channel"). For task/requirement details use task_get/requirement_get. Do NOT guess about prior discussion.`);
         lines.push('');
         lines.push('**GROUP CHAT PROCESSING CHECKLIST** (walk through before every response):');
@@ -2055,9 +2063,10 @@ export class ContextEngine {
         lines.push('- [ ] Does my role/expertise add UNIQUE value here? If no → no reply (call `end_turn`).');
         lines.push('- [ ] Draft my reply. Is it concise and actionable? Remove filler.');
         lines.push('- [ ] @mention specific agents if I need their input — use correct format (`@Name` or `@[Full Name]`).');
-        lines.push('- [ ] My text response will be auto-sent to the group. No need to call `agent_send_group_message`.');
+        lines.push('- [ ] My reply leaves ONLY through `agent_send_group_message` with the channel_key above — plain text posts nothing here.');
         lines.push('- [ ] Final check: does my response contain NEW information? If not → no reply (call `end_turn`).');
         break;
+      }
 
       case 'comment_response':
         lines.push('You are looking at a **comment on a task or requirement**. **By default you do NOT respond.** Most comments are a record of what someone did, not a request to you.');

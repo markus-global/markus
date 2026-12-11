@@ -3081,6 +3081,11 @@ export class Agent {
           // 三个分支都必须带上它，否则就会漏给下游的 `?? 'chat'`。
           const defaults: HandleMessageOptions = {
             scenario: mailboxScenario(item.sourceType),
+            // 本回合所在的频道 key 必须原样交给引擎：`ContextEngine` 只用它判定
+            // 「这是不是一个群频道」（`isGroupChannel`）。漏传 ⇒ 群消息回合被渲染成
+            // 「Humans do NOT see this conversation … to reach a human use notify_user」
+            // 的 A2A 段 ⇒ agent 把回复送进私聊而不是频道（2026-12-11 实测事故）。
+            channelKey: extra.channelKey as string | undefined,
             ...(channelSessionId || a2aConversationId
               ? {
                   sessionId: channelSessionId ?? `a2a_${this.id}_${a2aConversationId}`,

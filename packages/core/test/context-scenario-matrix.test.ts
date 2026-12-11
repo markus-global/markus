@@ -130,7 +130,12 @@ describe('group chat is never rendered with 1:1-A2A semantics', () => {
 
     // Group-chat facts the agent needs:
     expect(text).toContain('team group chat channel');
-    expect(text).toContain('automatically sent');
+    // 回写频道只有一个写者：`agent_send_group_message`。文字输出**不会**被自动投递
+    // （T8 已删除 collectReply + postReply 自动回写），提示词必须说真话，并把本频道
+    // 的 channel_key 直接给出来，否则 agent 只能去猜或用 notify_user 送私聊。
+    expect(text).toContain('channel_key: "group:team_abc"');
+    expect(text).not.toContain('automatically sent');
+    expect(text).toMatch(/NEVER use it to answer a message in this channel/);
     // …and NOT the DM/A2A-only wording:
     expect(text).not.toContain('direct message (DM) conversation');
     expect(text).not.toContain('Humans do NOT see this conversation');
