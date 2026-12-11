@@ -900,6 +900,19 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 **唯一判定点**：`org-manager/src/channel-membership.ts::capabilitiesForRole(role)` → `{ canBeMentioned, canFanOut, canJoinTeamChannel, canSpeak }`。新增角色只改这一处。
 **唯一 @ 解析执行点**：`resolveMentions(names, roster)` —— guest 命中进 `rejected`（带理由），不再静默丢弃。
 **唯一投递读结构点**：`planGroupDelivery` 的 `roleOf`（`guest`/非成员⇒不投）；`isAgent` 保留为「存在性护栏」。
+
+**验收 grep 逐条理由**（`agent.type ===` / `.type === 'human'|'agent'` over `packages/**/src/**`）
+卡面口径是「0，或逐条落 file:line 证明是**结构不可承载的合法租约**」。实测 **14 文件 / 28 处**，分三类，**无一处是「频道权限靠 agent 身份字段判」**（行号绑本卡交付 src；src 自 `c38d4786` 起未再改）：
+
+| # | file:line | 命中 | 为什么是合法结构租约（不是身份嗅探） |
+|---|---|---|---|
+| 1 | `org-manager/src/channel-membership.ts:136` | `member.type === 'agent'` | **唯一与频道权限相关**的一处。`member` 是**群成员行**（`group_chat_members.member_type`，DB `CHECK IN ('human','agent')`），不是 agent 实体配置。`role` 只答频道内权限，无法区分同 role 的 human 与 agent；而只有 agent 有 mailbox ⇒ 能否投递必须读 `member_type`。契约同文件 `:99-104` 已写明。 |
+| 2 | `org-manager/src/api-server.ts:6129` | `m.type === 'agent'` | D4 owner 设定：owner 必须是 agent 成员（human 不欠回合）。读 `member_type` 结构列。 |
+| 3 | `org-manager/src/api-server.ts:6270` | `m.type === 'agent'` | 成员列表过滤出 agent id（投递候选）。同上，读 `member_type`。 |
+| 4 | `core/src/tools/manager.ts:269` | `result.type === 'agent'` | **与频道无关**：工具搜索结果里 agent/team 资源类型判别。 |
+| 5 | `shared/src/types/package.ts:279` | `o.type === 'agent'` | **与频道无关**：package manifest 的成员类型（agent/team/skill）。 |
+| 6–14 | `web-ui/src/**`（9 文件 22 处：ChatTeamSidebar 217/223/224、CommentInput 120/128/550、TeamModals 215/220、InstanceCard 200/432、PlatformCard 210、platformIntegrations 311/325、Home 485、Team 4704/4710、TeamProfile 158/261/320、teamPanels 117/150/152/180） | `*.type === 'agent'` 等 | **呈现层**：头像配色 / 类型标签 / 成员选择器过滤。只渲染，不产生权限裁决；权限裁决唯一在 `channel-membership.ts`。 |
+
 **迁移/回填（幂等）**：`role` 由 T7 `DEFAULT 'member'` 引入 ⇒ 存量行本就 `'member'`；guest 从来不落表（§D3），故**无 guest 存量需要反推**；迁移只把非法值（非三人集合）归一为 `'member'`，重复打开 0 写入。见 `storage/test/group-chat-member-role.test.ts`。
 
 **反向边界（未动）**：`splitGroupChats.dmChannels` 桶保留；`delivery.deliver` 仍是投递唯一入口（本卡只改「判定输入」）。
