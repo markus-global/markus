@@ -860,15 +860,27 @@ Owner 追问（14:55）：facts 是 agent 主动查，还是自动注入适当�
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 删 `packages/gui` / `packages/external` | **未做** | 两目录仍在；`@markus/gui`/`@markus/external` 零引用 = 死重 |
+| 删 `packages/gui` | **已完成**（T13 `350eee60`） | T 线 `git ls-files packages/gui` = **0**；`git ls-tree -r origin/main -- packages/gui` = **17** ⇒ 17 文件/2224 行已删，随 #544 合入生效。（本表 12:55 版把这条记为「未做」是错的：当时只看了本地目录名，没查 git 对象） |
+| 删 `packages/external` | **无对象可删，从计划划掉** | `git ls-files packages/external` = 0 且 `git ls-tree -r origin/main -- packages/external` = 0 ⇒ 它从来不是 git 对象（无 package.json、无 tracked 文件）；磁盘上只是 untracked 残留，属目录卫生，不是代码动作 |
 | 删 `packages/a2a` | **未做** | 仍被 `agent-manager.ts:90` import |
 | 删 `observations-archive.json` | **未做** | `memory/store.ts` 仍持有该路径 |
 | 删 `matchInsightsForTask` | **未做** | `context-engine.ts` 仍在 |
 | `tool-profiles.ts` | **已消失** | `packages/*/src` grep = 0 |
 | 需求 FSM 补 `acceptor` | **完成** | 同 D2 |
 
-## 8.4 一句话结论
+## 8.4 T13 删除后留下的悬空引用（3 处，归生态与集成工程师，合并后单独 PR）
+
+| 位置 | 问题 | 判据（实测） |
+|---|---|---|
+| `package.json:33` | `"test:gui": "tsx test-gui-integration.ts"` 指向不存在的文件 | `ls test-gui-integration.ts` = 无 ⇒ `pnpm test:gui` 必挂（脚本级失效，CI 不跑它） |
+| `vitest.config.ts:101` | coverage exclude 仍列 `packages/cli/src/gui.ts` | 文件已不存在 ⇒ 无害但 stale |
+| `examples/README.md:37` | 仍宣称该 example 演示 screen inspection / desktop input | 文案与 `packages/gui` 已删的现实不一致 |
+
+**反向边界（别删错）**：`vitest.config.ts:102` 的 `packages/core/src/tools/gui.ts` **不是 stale** —— 该文件仍在，`examples/gui-automation-workflow.ts:10` 正 `import { createGUITool } from '@markus/core/dist/tools/gui.js'`。`packages/gui`（VNC/视觉自动化）与 `core/tools/gui.ts`（GUI 工具面）是两个东西，删后者会打断 example。
+
+## 8.5 一句话结论
 
 **五条决定：3 完成、2 部分（D1 收口最重；D3 只做了提示词半边）。七步计划：5 步完成、2 步部分（第 6、7 步的「删」都只做了一半——工具删了、包没删）。**
-完成的部分全部在 T 线 `commit:58b5769a` 上，**等 #544 合入 main 才对生产生效**；未完成的部分不是判断问题，是范围问题——每一项都还有一个明确的删除/收口动作没执行。
+§6.2 的五个「删」类动作里：`packages/gui` 已由 T13 删完、`packages/external` 从来不是 git 对象（从计划划掉），**真正剩余的只有 3 项**（`packages/a2a` 包、`observations-archive`、`matchInsightsForTask`）+ 上面 3 处悬空引用。
+完成的部分全部在 T 线（锚 `commit:58b5769a` 起的同一序列）上，**等 #544 合入 main 才对生产生效**。
 
