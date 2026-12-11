@@ -14,6 +14,8 @@
  *      显式排序），否则「内容可 diff」这句验收没法执行。
  */
 
+import type { FactQuery } from '@markus/core';
+
 /** 章节名 -> 族。表里没有的章节一律按 manual 处理。 */
 const SECTION_FAMILIES: Readonly<Record<string, 'agent.procedure' | 'agent.conclusion'>> = {
   procedures: 'agent.procedure',
@@ -184,4 +186,67 @@ export function normalizeKnowledgeMd(content: string): string {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 派生视图装配（D1 主体）：facts 行 -> knowledge.md 文本
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 文件头横幅：明硬 knowledge.md 是 facts 的**派生视图**，手改会被下一次渲染覆盖。
+ * 用 HTML 注释而非 `##` 标题 —— 注释落在 preamble 里，不会被解析成一条结论。
+ */
+export const KNOWLEDGE_VIEW_BANNER =
+  '<!-- 本文件由 facts 派生（agent.procedure.* / agent.conclusion.*），勿手改：改动请写 facts，本文件下次渲染会被覆盖。 -->';
+
+/** 供 renderKnowledgeMd 使用的 preamble：`# Knowledge` 标题 + 派生横幅。 */
+export function buildKnowledgeViewPreamble(): string {
+  return `# Knowledge\n\n${KNOWLEDGE_VIEW_BANNER}`;
+}
+
+/**
+ * facts 行 -> knowledge.md 文本（视图①，**纯函数**：只读 facts，从不读文件）。
+ *
+ * 「knowledge.md 从存储降为派生视图」的可执行形式：手改 md 不影响输出（下次渲染
+ * 即覆盖）；直接改 facts，再把本函数输出写回文件，视图即更新。
+ *
+ * `states` 必须显式 `['active','draft']`：导出口要包含未被第二核验的 draft 段
+ * （目录 [CLAIMS:] 才过滤 draft），漏传会静默丢段。limit 与迁移脚本同口径。
+ */
+/**
+ * facts 读口的最小结构 —— 只依赖 `queryActive`，真实 `SqliteFactService` 天然满足。
+ * 返回值收窄到子集，所以本模块不反向依赖任何具体实现。
+ */
+export interface KnowledgeFactsReader {
+  queryActive(query: FactQuery): Array<{
+    predicate: string;
+    value: unknown;
+    createdAt: string;
+    id: string;
+  }>;
+}
+
+export function buildKnowledgeViewFromFacts(
+  facts: KnowledgeFactsReader,
+  opts: { subjectId: string; preamble?: string },
+): string {
+  const rows: KnowledgeClaimRow[] = [];
+  for (const family of KNOWLEDGE_FAMILIES) {
+    const found = facts.queryActive({
+      subjectKind: 'agent',
+      subjectId: opts.subjectId,
+      predicatePrefix: family,
+      states: ['active', 'draft'],
+      limit: 1000,
+    });
+    for (const r of found) {
+      rows.push({
+        predicate: r.predicate,
+        value: typeof r.value === 'string' ? r.value : JSON.stringify(r.value),
+        createdAt: r.createdAt,
+        id: r.id,
+      });
+    }
+  }
+  return renderKnowledgeMd(rows, opts.preamble ?? buildKnowledgeViewPreamble());
 }

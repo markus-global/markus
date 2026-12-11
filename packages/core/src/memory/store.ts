@@ -59,7 +59,7 @@ import type { IMemoryStore, MemoryEntry, ConversationSession, CompactResult, Mem
 // DR3 — the legacy-record migration must key the old instant with the SAME function the
 // dream writer uses, so the migrated record and a live record speak one window vocabulary.
 import { dayWindowKey } from './dream-trigger.js';
-import { ensureKnowledgeFile, knowledgePath, retiredStatePath } from './taxonomy.js';
+import { ensureKnowledgeFile, knowledgePath, retiredStatePath, writeKnowledge } from './taxonomy.js';
 import { indexArchiveBodies, healStubLines, accumulateResidue } from './residue-repair.js';
 import { writeFileAtomic } from '../atomic-write.js';
 import { elideForStorage } from '../tool-result-elision.js';
@@ -2526,8 +2526,8 @@ export class MemoryStore implements IMemoryStore {
 
     // H27 — persist through the CANONICAL writers only.
     //
-    // The old code did `writeFileAtomic(knowledge.md, curated + serializeObservationBuffer(entries))`,
-    // i.e. it re-serialized the RETIRED in-band container. Two consequences, both real:
+    // The old code re-serialized the RETIRED in-band container together with the curated region.
+    // Two consequences, both real:
     //   1. it resurrected the very `## _observations` region the H24/H26 migration had just
     //      removed from knowledge.md (observed: after a load, a legacy region reappeared next to
     //      a fresh observations.json — two containers for one fact);
@@ -2856,7 +2856,8 @@ export class MemoryStore implements IMemoryStore {
    */
   private writeKnowledgeMd(text: string): void {
     const curated = splitKnowledgeSections(text).curated.trimEnd();
-    writeFileAtomic(this.longTermFile, curated ? `${curated}\n` : '');
+    // 经 taxonomy.writeKnowledgeFile 的同一底层原语落盘（一个事实一个写者）。
+    writeKnowledge(this.dataDir, curated ? `${curated}\n` : '');
   }
 
   private saveSessionToDisk(session: ConversationSession): void {

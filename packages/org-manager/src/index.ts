@@ -6,10 +6,15 @@ export {
   predicateForSection,
   normalizeKnowledgeMd,
   slugifyHeading,
+  KNOWLEDGE_VIEW_BANNER,
+  buildKnowledgeViewPreamble,
+  buildKnowledgeViewFromFacts,
   type ParsedKnowledge,
   type ParsedKnowledgeSection,
   type KnowledgeClaimRow,
+  type KnowledgeFactsReader,
 } from './claims/knowledge-view.js';
+export { refreshKnowledgeView, type RefreshKnowledgeViewResult } from './claims/knowledge-refresh.js';
 export { TaskService } from './task-service.js';
 export {
   WorkUnitService,

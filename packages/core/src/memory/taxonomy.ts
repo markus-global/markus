@@ -22,8 +22,21 @@
  * 设计依据：docs/architecture/memory-system.md §10.2（state.md 退场，方案 A）。
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { writeFileAtomic } from '../atomic-write.js';
+
+/**
+ * knowledge.md 的**唯一**底层落盘原语（tmp + rename 原子写）。
+ *
+ * 初始化、历史迁移、MemoryStore 的托管 flush 都只经这里 —— 「一个事实一个写者」
+ * 在文件层同样成立。契约：仓库里没有任何一处绕过本函数把 knowledge 文件直接落盘
+ * （architecture-guard 的 AC1 断言守着这条）。
+ */
+function writeRawKnowledge(target: string, content: string): void {
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileAtomic(target, content);
+}
 
 export function knowledgePath(dataDir: string): string {
   return join(dataDir, 'knowledge.md');
@@ -51,9 +64,8 @@ export function migrateLegacyMemory(dataDir: string): { migrated: boolean } {
   const knowledge = knowledgePath(dataDir);
   const legacy = legacyMemoryPath(dataDir);
   if (existsSync(knowledge) || !existsSync(legacy)) return { migrated: false };
-  mkdirSync(dirname(knowledge), { recursive: true });
   const raw = readFileSync(legacy, 'utf8').trim();
-  writeFileSync(knowledge, raw ? `${raw}\n` : '# Knowledge\n', 'utf8');
+  writeRawKnowledge(knowledge, raw ? `${raw}\n` : '# Knowledge\n');
   return { migrated: true };
 }
 
@@ -62,7 +74,7 @@ export function ensureKnowledgeFile(dataDir: string): void {
   mkdirSync(dataDir, { recursive: true });
   migrateLegacyMemory(dataDir);
   const knowledge = knowledgePath(dataDir);
-  if (!existsSync(knowledge)) writeFileSync(knowledge, '# Knowledge\n', 'utf8');
+  if (!existsSync(knowledge)) writeRawKnowledge(knowledge, '# Knowledge\n');
 }
 
 export function readKnowledge(dataDir: string): string {
@@ -71,8 +83,7 @@ export function readKnowledge(dataDir: string): string {
 }
 
 export function writeKnowledge(dataDir: string, content: string): void {
-  mkdirSync(dirname(knowledgePath(dataDir)), { recursive: true });
-  writeFileSync(knowledgePath(dataDir), content, 'utf8');
+  writeRawKnowledge(knowledgePath(dataDir), content);
 }
 
 export function dreamArchiveSkillSuggestion(opts: {

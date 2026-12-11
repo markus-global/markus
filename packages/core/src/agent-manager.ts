@@ -90,6 +90,7 @@ import type { TemplateRegistry } from './templates/registry.js';
 import type { TemplateInstantiateRequest } from './templates/types.js';
 import { join, dirname, resolve, sep } from 'node:path';
 import { mkdirSync, readFileSync, existsSync, copyFileSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
+import { writeKnowledge } from './memory/taxonomy.js';
 
 const log = createLogger('agent-manager');
 
@@ -1516,9 +1517,9 @@ export class AgentManager {
     const dailyLogsDir = join(agentDataDir, 'daily-logs');
     mkdirSync(sessionsDir, { recursive: true });
     mkdirSync(dailyLogsDir, { recursive: true });
-    const knowledgePath = join(agentDataDir, 'knowledge.md');
-    if (!existsSync(knowledgePath)) {
-      writeFileSync(knowledgePath, [
+    // 唯一写者：memory/taxonomy.writeKnowledge（AC1：本文件不再自带一条写路径）。
+    if (!existsSync(join(agentDataDir, 'knowledge.md'))) {
+      writeKnowledge(agentDataDir, [
         '# Knowledge',
         '',
         '## procedures',
@@ -1527,7 +1528,7 @@ export class AgentManager {
         '',
         '## lessons-learned',
         '',
-      ].join('\n'), 'utf-8');
+      ].join('\n'));
     }
 
     const config: AgentConfig = {

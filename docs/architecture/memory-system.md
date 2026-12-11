@@ -531,3 +531,26 @@ Principles this produced:
 | [architecture.md](./architecture.md) | Overall system architecture |
 | [mailbox-system.md](./mailbox-system.md) | Mailbox stimulus/response feeds into episodic memory |
 | [streaming-and-reattach.md](./streaming-and-reattach.md) | Surfaces memory-write refusals as visible events |
+
+## 12. D1 契约：facts 是唯一事实源，knowledge.md 是派生视图
+
+> 2026-12-11 · 承接 `docs/design/agent-model-review-2026-12-10.md` §5.6 / D1 / §8.6。本节的规则**先于**上面 §1–§3 里「knowledge.md = long-term store」的旧表述生效（旧表述描述的是迁移前状态）。
+
+1. **一张表**：结论只有一个事实源 = `facts` 表（`state` ∈ draft/active/superseded/expired，`injection` ∈ index/pull/prereq/audit_only，`scope_*` / `visibility` / `ttl_ms` 为策略列）。**不新增** observations / notebook / knowledge 的第二张表 —— 那会造出第二个事实源。
+2. **三个派生视图（零独立写者）**：
+   - `knowledge.md` = `agent.procedure.*` + `agent.conclusion.*` 的投影。渲染 = `buildKnowledgeViewFromFacts`（读 facts，`states` **显式含 draft**）；落盘 = `refreshKnowledgeView`（唯一落盘点，总是由 facts 覆盖）。文件头带 `KNOWLEDGE_VIEW_BANNER`「由 facts 派生、勿手改」；**手改 md 不是事实源**，下次渲染即覆盖。
+   - `NOTEBOOK.md` = 未过期 `agent.focus.*` 的投影（ttl 96h）——活路径切换见 §8.6「未落」。
+   - `[CLAIMS:]` 目录 = 按 subject + recency 排的前 N 行（目录**过滤** draft，导出物**包含** draft）。
+3. **draft 律**：`queryActive` 缺省 fail-closed（只读 `active`）；要草稿/历史必须**显式**传 `states`。观察 = `agent.focus.obs-*` 的 draft 行；「转正 = 写成 active fact」是唯一路径，不存在「晋升到 knowledge.md 的第二条」。
+4. **文件层单写者**：knowledge 文件的直接 `writeFile*` 只允许一处（`taxonomy.writeRawKnowledge`），其余全部委托；CI 的 AC1 grep 守着这条。
+5. **knowledge.md 就文件形状而言仍是 `# Knowledge` + `## <section>`**（格式定义在 `packages/org-manager/src/claims/knowledge-view.ts`，parse↔render 逐字节可 round-trip）。
+
+## 12. D1 契约：一张结论表 + 三个派生视图（2026-12-11 落地）
+
+- **唯一结论表 = `facts`**（含 `state` / `ttl_ms` / `injection` / `visibility` / `scope_kind` / `scope_id`）。**不新增** `observations` / `knowledge` 表 —— 那等于造第二个事实源。
+- **视图① `knowledge.md`** = `agent.procedure.*` + `agent.conclusion.*` 的投影。
+  - 唯一底层写者：`packages/core/src/memory/taxonomy.ts` 的 `writeRawKnowledge`（其余所有路径委托它，`git grep -n "writeFileSync.*knowledge.md\|writeFile.*knowledge" -- 'packages/**/src/**'` = 0）。
+  - 渲染：`buildKnowledgeViewFromFacts(facts, {subjectId, preamble?})`（**只读 facts、不读文件**，显式 `states:['active','draft']`）；落盘：`refreshKnowledgeView`（总以 facts 覆盖）。文件头带「本文件由 facts 派生、勿手改」横幅。
+  - **文件不是事实源**：手改 md 会被下一次渲染覆盖（AC2② 行为测试守着）。
+- **observations** = `agent.focus.*` 的 `state='draft'` 行。`assertDraft` 是唯一能写 draft 的方法（写不了 active）；`queryActive` 默认 fail-closed 只读 `active`。「观察转正 = 写成 active fact」是唯一路径，不存在「晋升到 knowledge.md」的第二条。
+- **判据（AC1）**：`git grep -n "writeFileSync.*knowledge.md\|writeFile.*knowledge" -- 'packages/**/src/**'` = 0（单写者）。
