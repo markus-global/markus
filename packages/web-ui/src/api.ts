@@ -132,6 +132,14 @@ export interface ChannelMsgMetadata {
   }>;
 }
 
+/**
+ * Why the server refused to deliver a mention. Closed set with a single member
+ * today; declared here (NOT imported from org-manager) so the package seam
+ * stays one-directional. An unknown code from a newer server is handled by the
+ * UI's `unknown` fallback — it is never rendered as-is.
+ */
+export type MentionRejectReason = 'guest';
+
 export interface ChannelMessageInfo {
   id: string;
   channel: string;
@@ -2855,6 +2863,14 @@ export const api = {
         agentStopped?: boolean;
         /** Server-supplied explanation for `agentStopped`, meant to be shown to the human. */
         notice?: string;
+        /**
+         * Mentions the server refused to deliver, each with a **reason code only** —
+         * the sentence is the UI's job (`team:page.mentionRejected.*`). Absent means
+         * nothing was rejected; DM / single-agent turns never carry it (group human
+         * turns only). See `MentionRejectReason` — closed set, defined here on
+         * purpose instead of importing org-manager's type across the package seam.
+         */
+        rejectedMentions?: Array<{ name: string; id?: string; reason: MentionRejectReason }>;
       }>(
         `/channels/${encodeURIComponent(channel)}/messages`,
         { method: 'POST', body: JSON.stringify(data) }

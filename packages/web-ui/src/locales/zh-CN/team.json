@@ -476,6 +476,10 @@
     "taskFromChat": "在与 {{name}} 的聊天中创建",
     "errorWithMessage": "错误：{{message}}",
     "agentStopped": "该智能体已被你停止，消息未投递。启动它才会恢复处理。",
+    "mentionRejected": {
+      "guest": "{{name}} 是访客，不能接收 @ 消息。消息已发到频道，但没有投递给它。",
+      "unknown": "{{name}} 无法接收这条 @ 消息（原因未知）。消息已发到频道，但没有投递给它。"
+    },
     "retryConfirmSingular": "将丢弃此点之后的一条消息并重新生成，是否继续？",
     "retryConfirmPlural": "将丢弃此点之后的 {{count}} 条消息并重新生成，是否继续？",
     "errorDetails": "错误详情",

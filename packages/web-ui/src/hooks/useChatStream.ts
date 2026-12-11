@@ -52,6 +52,44 @@ import { newMessageId } from '../lib/messageId.ts';
 import { friendlyAgentError, isMarkusCreditError, dispatchCreditNotification } from '../pages/ChatComponents.tsx';
 import type { ActivityStep } from '../components/ActivityIndicator.tsx';
 
+/* ── Rejected mentions (D3): reason code → human sentence ────────────────────
+ *
+ * The server sends a **reason code only** (`rejectedMentions[].reason`), never a
+ * finished sentence — copy belongs to the locale files. Both keys are spelled as
+ * static `t()` literals so the i18n completeness guard sees them; an unknown code
+ * from a newer server falls back to `unknown` and is **never** rendered as-is.
+ */
+export function mentionRejectedText(reason: string, name: string, t: TFunction): string {
+  switch (reason) {
+    case 'guest':
+      return t('page.mentionRejected.guest', { name });
+    default:
+      return t('page.mentionRejected.unknown', { name });
+  }
+}
+
+/**
+ * One notice per rejected mention — no dedupe, no aggregation: each refusal is a
+ * separate fact ("I @-ed two people, only the guest did not get it"). An absent
+ * or empty list yields zero notices (DM / single-agent turns never carry the
+ * field), so the same code path serves both shapes without a branch.
+ */
+export function buildMentionRejectedNotices(
+  rejected: Array<{ name: string; id?: string; reason: string }> | undefined,
+  t: TFunction,
+): ChatMsg[] {
+  if (!rejected?.length) return [];
+  const stamp = Date.now();
+  return rejected.map((m, i) => ({
+    id: `mention_rejected_${stamp}_${i}`,
+    sender: 'agent' as const,
+    text: mentionRejectedText(m.reason, m.name, t),
+    time: new Date().toLocaleTimeString(),
+    agentName: t('page.systemName'),
+    isError: true,
+  }));
+}
+
 /* ── Volatile read-only state snapshot (refreshed every Team render) ───────── */
 
 export interface ChatStreamVolatileState {
@@ -725,6 +763,13 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           text: result.notice ?? t('page.agentStopped'),
           time: new Date().toLocaleTimeString(), agentName: t('page.systemName'), isError: true,
         }], { conv: true });
+      }
+      // guest 被 @：后端只回理由码（rejectedMentions），句子由前端按 locale 出。
+      // 逐条渲染（不 dedupe、不聚合）—— 每次点名都是一次独立的拒绝，合并会掩盖
+      // 「我 @ 了两个人，只有 guest 那个没收到」。字段缺省 = 无拒绝（DM 路径恒缺省）。
+      const rejectedNotices = buildMentionRejectedNotices(result.rejectedMentions, t);
+      if (rejectedNotices.length > 0) {
+        updateConvMsgs(sendKey, prev => [...prev, ...rejectedNotices], { conv: true });
       }
       // Success: replace the optimistic bubble with the server-persisted row(s).
       updateConvMsgs(sendKey, prev => {

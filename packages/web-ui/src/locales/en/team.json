@@ -477,6 +477,10 @@
     "taskFromChat": "Created from chat with {{name}}",
     "errorWithMessage": "Error: {{message}}",
     "agentStopped": "This agent is stopped, so your message was not delivered. Start it to resume.",
+    "mentionRejected": {
+      "guest": "{{name}} is a guest and can't receive mentions. Your message was posted to the channel but not delivered to them.",
+      "unknown": "{{name}} couldn't receive this mention (reason unknown). Your message was posted to the channel but not delivered to them."
+    },
     "retryConfirmSingular": "This will discard one message after this point and re-generate. Continue?",
     "retryConfirmPlural": "This will discard {{count}} messages after this point and re-generate. Continue?",
     "errorDetails": "Error Details",

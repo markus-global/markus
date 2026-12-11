@@ -457,6 +457,10 @@
     "taskFromChat": "Creado desde chat con {{name}}",
     "errorWithMessage": "Error: {{message}}",
     "agentStopped": "Este agente está detenido, así que tu mensaje no se entregó. Inícialo para reanudar.",
+    "mentionRejected": {
+      "guest": "{{name}} es un invitado y no puede recibir menciones. Tu mensaje se publicó en el canal pero no se le entregó.",
+      "unknown": "{{name}} no pudo recibir esta mención (motivo desconocido). Tu mensaje se publicó en el canal pero no se le entregó."
+    },
     "retryConfirmSingular": "Esto descartará un mensaje después de este punto y regenerará. Continuar?",
     "retryConfirmPlural": "Esto se descartará {{count}} mensajes después de este punto y regenerar. Continuar?",
     "errorDetails": "Detalles del error",
