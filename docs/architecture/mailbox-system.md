@@ -1,5 +1,7 @@
 # Mailbox & Attention System
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 > Last updated: 2026-11-15 — the A2A chapter (§11) and the user-notification chapters
 > (§12/§13) were extracted to [a2a-communication.md](./a2a-communication.md) and
 > [notification-delivery.md](./notification-delivery.md). Only pointers remain here.
@@ -293,6 +295,8 @@ verdict. What gets suppressed is the **creator** and the wider watcher set.
 3. Reviewer processes A2A message → posts redundant second review
 
 The review outcome is properly communicated through the status transition (`completed` or `in_progress` revision), not intermediate comments.
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 **`callback_result` — Async Operation Completions**
 
@@ -896,6 +900,8 @@ No LLM call is made outside this architecture.
 
 ---
 
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
+
 ## 11. Agent-to-Agent Communication (A2A) — moved
 
 A2A messages reach another agent as `a2a_message` **mailbox items** and nothing else;
@@ -936,6 +942,8 @@ approval the attention controller uses `APPROVAL_WAIT_TIMEOUT_MS` (24 h) instead
 ## 14. Enqueue-Time Deduplication
 
 When multiple messages for the same entity arrive before the agent can process them, the mailbox merges them at enqueue time to prevent redundant processing:
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### Dedup Groups
 
@@ -1548,6 +1556,8 @@ Agent calls notify_user(title, body, target_user_id?)
 | Triggers other agents in channel | **Yes** — enqueues `a2a_message` to peer agents |
 | Create new group chat | **Yes** — `agent_create_group_chat` tool |
 
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
+
 ### 25.3 Agent-to-Agent (A2A)
 
 A2A messages route through persistent DM channels (`dm:a2a:{sorted_ids}`) — see [a2a-communication.md](./a2a-communication.md) §11.1.
@@ -1580,7 +1590,7 @@ what the queue is for, and there is no protocol by which the agent can declare o
 
 ## 26. Future Work
 
-- **Proactive messaging scheduler** *(implemented)*: Agents schedule time-based follow-ups via `schedule_wakeup` (one-shot or recurring); a coarse per-agent sweep fires due wakeups into the mailbox. See [a2a-communication.md](./a2a-communication.md) §11.3.
+- **Proactive messaging scheduler** *(implemented)*: Agents schedule time-based follow-ups via `schedule_wakeup` (one-shot or recurring). The per-agent due-sweep (`Agent.sweepDueWakeups`) claims each wakeup before delivering it — exactly one process fires it — and routes it through `Agent.deliverCallback`: `in_session` resumes the originating session directly; `mailbox` (the default) delivers a `system_event` that wakes the attention loop into a turn — the mailbox is the carrier, not a waiting queue. Subscription waits (`rest` with a wake condition / deadline) ride the R9 wait line instead: a matched wait pokes the idle loop without creating a mailbox row; an expired one is delivered by `wakeForTriggerExpiry` as a `REST EXPIRED` item that opens the turn with a stated reason. See [a2a-communication.md](./a2a-communication.md) §11.3.
 - **Cross-agent priority coordination**: Allow a manager agent to influence subordinate agents' mailbox priorities.
 - **Decision pattern learning**: Use long-term decision history to adaptively tune heuristic thresholds.
 - **Working memory persistence**: Persist keyed working memory across agent restarts (currently volatile).
@@ -2051,3 +2061,150 @@ render sources under a policy that has already changed. The URL is joined agains
 tunnel's `publicUrl`; with no tunnel it is shown as a local-only path with a warning, because
 a copyable `localhost` URL is indistinguishable from a working one until the first delivery
 fails.
+
+---
+
+## 6. "One turn" — the single definition, and why the other three numbers differ
+
+> Written 2026-12-10 (T2). Every claim below is a reading from the same closed window
+> `2026-12-03T07:00:00Z ≤ t < 2026-12-10T07:00:00Z` on a real 13 GB database, read
+> `sqlite3 -readonly` with `PRAGMA query_only = 1`. Numbers are dated on purpose: they are
+> the reference the next refactor is measured against.
+
+### 6.1 Why this section exists
+
+Before this definition, four sources answered "how many turns did this machine run last
+week" with four different numbers — and none of them was wrong, which is exactly the problem:
+
+| source | window | all-time | what it actually counts |
+|---|---|---|---|
+| `agent_decisions` where `decision_type='pick'` | 740 | 212,782 | attention-controller selections |
+| `mailbox_items` (`queued_at`) | 938 | 4,065 | delivered signals |
+| `agent_activities` (`started_at`) | **1017** | 254,153 | **units of work started** |
+| `agent_activity_logs` where `type='activity_end'` | 1000 | — | units of work closed |
+
+A panel that picks one of these and calls it "turns" cannot be checked against anything, and
+two panels picking different ones is how a report ends up disagreeing with itself.
+
+### 6.2 The definition
+
+**One turn = one `agent_activities` row** (start ⇒ optionally one `activity_end` event).
+
+Why this carrier and not the other three:
+
+- **Durable.** `agent_activities` and `agent_activity_logs` have no retention policy;
+  `mailbox_items` does — `db-maintenance.ts` deletes terminal rows (`completed` 3,251 /
+  `catch_all` 668 / `bounced` 93 / … in the same database). All-time `pick` (212,782) is
+  therefore ~53× all-time `mailbox_items` (4,065): **a retention asymmetry, not 53× missing
+  turns.** Any cross-window comparison of `mailbox_items` is meaningless by construction.
+- **It is what the agent was doing.** `type` on that row is the turn's scenario, produced by
+  the single exhaustive mapping `SCENARIO_ACTIVITY_TYPE` (@markus/core,
+  `session-workspace.ts`) — see §3.1 for why the mailbox type is *not* a valid proxy.
+- **Ended ≠ running.** `ended` (1,000) < `activities` (1,017). The 17-row gap is "not closed",
+  which is *not* evidence that a turn is alive — liveness is answered only by `work_units`
+  (`docs/architecture/derived-views.md`).
+
+### 6.3 Why the other numbers differ (each delta has a cause, none is "wrong")
+
+- **`pick` − turns.** A pick is a decision, not work. (a) One `mailbox_item` can be picked
+  several times after `requeue`/`preempt`; all-time picks reference 192,901 distinct items
+  for 212,782 picks ⇒ ~9% re-picks. (b) Contention-free clock/heartbeat patrols and the
+  permanent loop turn run without a pick at all. So `pick` is neither a turn count nor a
+  delivery count.
+- **`mailbox_items` − turns.** (a) Retention, above. (b) A turn may consume several
+  deliveries (`merged`), and a delivery may produce no turn at all (`dropped`, `bounced`).
+- **`activity_end` − turns.** Exactly the still-open activity rows.
+- **`drop` + `cancel`** (18 in the window) are deliveries that consumed a decision but never
+  became work.
+
+### 6.4 Tokens: the ledger column is a tombstone, the event is the truth
+
+`agent_activities.total_tokens` reads **0 for 1,017 of 1,017 rows** (Σ = 0) in that window,
+which was reported on 2026-12-10 as "the ledger is broken". It is not. Since C10-0E the
+column has **no writer at all** — the whole repo contains zero
+`UPDATE agent_activities SET … total_tokens`; the only writer is
+`SqliteActivityRepo.appendActivityEnd`, which appends an `activity_end` event carrying
+`totalTokens` in `metadata`. Summing that event yields **1,205,375,203** in the same window.
+
+Therefore:
+
+- **Never** `SUM(agent_activities.total_tokens)`. The current state of an activity is a
+  derived value (`ACTIVITY_DERIVED_COLS` in `sqlite-storage.ts`): latest `activity_end`
+  first, falling back to the base column only for pre-C10-0E rows.
+- The single place that computes window totals is `SqliteActivityRepo.windowTotals()`; the
+  single place that turns them into a report is `MetricsService.costReport()`
+  (`GET /api/metrics/cost?days=7`, which ships its own `definitions` block so callers do not
+  have to guess).
+- Regression lock: `packages/storage/test/activity-totals.test.ts` asserts that the raw
+  column is 0 **while** the derived view returns the event value, and that
+  `windowTotals()` equals the row-by-row sum over `queryActivities()`.
+
+### 6.5 The check that has to keep passing
+
+`MetricsService.costReport()` returns `checks.tokenReconciliation`: the ledger's derived
+Σ tokens vs the Σ prompt+output of the `llm_request` detail rows, and `within1Pct`. A
+deviation is **under-reporting, not over-spend**, and the two known causes are named in the
+response: an activity that never closed (its tokens are not in the derived sum) or activity
+logs trimmed by `MAX_ACTIVITY_LOG_ENTRIES` (end-of-activity sums only what is still in
+memory). Both are ledger defects; neither is a real cost regression.
+
+### 6.6 Turn-count read ports and the token rollup (R13-T1, 2026-12-12)
+
+§6.2 gave the definition; R13-T1 gave it **read ports, rollups and a falsification**:
+
+- **Three read ports, one number.** "How many turns in this window" is readable from all
+  three tables — `windowTotals().activities`, `mailbox.windowCounts().turnCount`,
+  `decision.windowCounts().turnCount` — and all three run the same SQL text
+  (`WINDOW_TURN_COUNT_SQL` in `sqlite-storage.ts`). Each table's own row count stays its
+  own field (deliveries / picks) and remains a proxy with delta and cause (§6.3).
+  `costReport.turns.threeTableReadings` publishes the three readings plus
+  `threeTableAgreement`; a repo that is not wired reads `null`, never `0`.
+- **Token rollup by turn / agent / type.** `SqliteActivityRepo.tokenRollup()` groups the
+  `llm_request` detail by activity (one query) and rolls up `byAgent` / `byType` from the
+  same rows — three groupings, one SQL. `byTurn` carries 0-call turns, so
+  `byTurn.length === turns` (the canonical count of §6.2). A turn's tokens follow the
+  turn: logs join on `activity_id`, never filtered again by log time.
+  `costReport.tokens.perTurn` (avg / median / p90 prompt, avg output per turn) covers
+  only turns with ≥ 1 call — denominator = `turnsWithLlm`.
+- **Falsification.** Delete the shared `turnCount` derivation (let each table count its
+  own rows) and the agreement test goes red. Reference reading, 7-day live window on
+  2026-12-12: 2111 activities / 2506 mailbox items / 2003 picks — three numbers that
+  were never one fact; all three read ports answer 2111.
+
+---
+
+## Channel members: the `member` / `guest` boundary (D3, `tsk_6a0b0c20`)
+
+A channel's "who can be @-mentioned / who can join a team channel" is decided by the **channel
+member structure** (`group_chat_members.role`), NOT by identity fields (`agent.type === ...`,
+`isHuman`, owner special-cases). One invariant, one execution point.
+
+`GroupChatMemberRole` is orthogonal to `memberType` (agent vs human, "what it is"); `role` answers
+"what it may do **in this channel**":
+
+| role | canBeMentioned | canFanOut | canJoinTeamChannel | canSpeak |
+|---|---|---|---|---|
+| `owner` | ✅ | ✅ | ✅ | ✅ |
+| `member` | ✅ | ✅ | ✅ | ✅ |
+| `guest` | ❌ | ❌ | ❌ | ✅ (single-point DM only) |
+
+- **Single judgment point**: `org-manager/src/channel-membership.ts::capabilitiesForRole(role)`.
+  Add a new role by editing this table only — not each call site.
+- **Single @ resolution point**: `resolveMentions(names, roster)`. A `@` that hits a `guest` is
+  **rejected with a reason** and surfaced to the sender (the human→group route returns
+  `rejectedMentions`), never silently dropped. A name not in the roster is not a mention (it
+  falls back to the channel owner, preserving the "unknown @ ≠ mention" contract).
+- **Delivery reads structure too**: `planGroupDelivery` takes a `roleOf` predicate; a `guest`
+  (or non-member) has `canFanOut=false` and is not delivered. `isAgent` remains an existence
+  guard (a member row may point at a deleted agent).
+- **Guest → member is an explicit invite**: `group_chat_members` repo exposes
+  `setMemberRole(groupChatId, memberId, 'guest' | 'member')`. Owner transitions stay in
+  `setOwner`/`clearOwner` — no second writer for the same column.
+- **Migration is idempotent**: `role` came from T7 `DEFAULT 'member'`; guests never entered this
+  table (§D3: no queue, no row), so there is no guest back-fill to guess. The migration only
+  normalizes any value outside `{owner,member,guest}` to `'member'`; reopening the DB updates 0 rows.
+
+Boundary that is intentionally untouched: `splitGroupChats.dmChannels` bucket (legacy `dm:a2a`
+isolation net), and `delivery.deliver` (still the single delivery entry — this change only alters
+the **judgment input**, not the entry).
+

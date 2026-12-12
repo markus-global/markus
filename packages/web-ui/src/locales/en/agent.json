@@ -246,8 +246,7 @@
         "fallback": "Fallback",
         "maxTokensRequest": "Max Tokens/Request",
         "maxTokensDay": "Max Tokens/Day",
-        "type": "Type",
-        "importance": "Importance"
+        "provenance": "Provenance"
       },
       "systemDefault": "System Default",
       "custom": "Custom",
@@ -369,6 +368,12 @@
       "missingSkillsHint": "This skill is not installed, so its related tools are unavailable. Install it or remove it from this agent."
     },
     "memoryTab": {
+      "provenance": {
+        "curated": "Curated",
+        "observation": "Observation",
+        "claims": "Claims"
+      },
+      "stateDraft": "Unjudged",
       "organizeCta": "Ask agent to tidy memory",
       "organizePrefill": "Your knowledge.md is over budget ({{used}}/{{limit}} chars, {{pct}}%). Please tidy it: merge duplicate sections, drop entries superseded by newer conclusions, keep only reusable conclusions; keep process and logs out of the curated area. Show me the list of what you plan to delete/merge first.",
       "organizePrefillHint": "Jumps to chat and prefills the request — you decide whether to send it",
@@ -448,7 +453,6 @@
       "timesOut": "times out",
       "callbackType": {
         "background_exec": "Background process",
-        "a2a_reply": "Awaiting agent reply",
         "wakeup": "Wakeup"
       },
       "lastSummary": "Last Heartbeat Summary",

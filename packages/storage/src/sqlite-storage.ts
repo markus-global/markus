@@ -14,6 +14,8 @@ import {
   pickOrgSecretary, toStringArray,
   assertWorkUnitTransition,
   checkOrgSlug, MARKUS_MAIL_DOMAIN,
+  resolveFactPredicate,
+  CURRENT_FACT_ROW_PREDICATE,
   type AddressBindOutcome, type AddressResolution, type AddressRevokeOutcome,
   type MailAddressRef,
   type MailboxItemType, type MailboxPayload, type UserInputQuestion, type UserInputAnswer,
@@ -108,6 +110,22 @@ function toDate(v: string | null): Date | null {
 
 // ─── Schema creation ─────────────────────────────────────────────────────────
 
+/**
+ * R13-T2 · `ux_facts_active`「当前行」唯一索引的**旧谓词口径** —— 单一定义。
+ *
+ * 索引生命周期有两个口径，各自恰好一个定义（判据 ②：一个事实一个写者）：
+ * · 本常量（bootstrap 口径）—— 仅供 SCHEMA_SQL 第一道 DDL、建索引护栏的判重、
+ *   形状判定探针三处引用：旧库打开时 `deleted_at` 列还没被 ALTER 出来，这三处
+ *   写不了新谓词。
+ * · `CURRENT_FACT_ROW_PREDICATE`（predicates.ts）—— 最终口径。真索引的唯一写者 =
+ *   `rebuildFactsActiveIndex`（列迁移之后的升级块）；sqlite_master 里读回的索引 SQL
+ *   文本必须由该常量生成（facts-upgrade-compat.test.ts 锁定）。
+ *
+ * 三条选择性部分索引（ix_facts_subject / ix_facts_predicate / idx_facts_claim_scope）
+ * 同样带旧谓词，但它们是选择性索引、不是「当前行」唯一性这个事实，保持手写。
+ */
+const LEGACY_FACT_ACTIVE_INDEX_PREDICATE = 'superseded_by IS NULL';
+
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS organizations (
   id TEXT PRIMARY KEY,
@@ -144,7 +162,6 @@ CREATE TABLE IF NOT EXISTS teams (
   org_id TEXT NOT NULL REFERENCES organizations(id),
   name TEXT NOT NULL,
   description TEXT,
-  lead_agent_id TEXT,
   manager_id TEXT,
   manager_type TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -160,8 +177,6 @@ CREATE TABLE IF NOT EXISTS agents (
   status TEXT NOT NULL DEFAULT 'offline',
   skills TEXT DEFAULT '[]',
   llm_config TEXT DEFAULT '{}',
-  compute_config TEXT DEFAULT '{}',
-  channels TEXT DEFAULT '[]',
   agent_role TEXT NOT NULL DEFAULT 'worker',
   heartbeat_interval_ms INTEGER NOT NULL DEFAULT 1800000,
   -- A5: 自主档位 'observe' | 'act'。DEFAULT 'act' 就是关键：加这列之前每个 agent
@@ -170,11 +185,14 @@ CREATE TABLE IF NOT EXISTS agents (
   autonomy TEXT NOT NULL DEFAULT 'act',
   container_id TEXT,
   tokens_used_today INTEGER NOT NULL DEFAULT 0,
-  active_task_ids TEXT DEFAULT '[]',
   profile TEXT,
   last_heartbeat TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  -- D5 信任层级（2026-12-10）：probation/standard/trusted/senior。
+  -- DEFAULT 'probation' 即正确语义：新 agent 从未交付过任何东西。历史行读出来等价于
+  -- 加列前的行为，无需数据回填。唯一写者是 TrustService（经 updateTrustLevel），其余只读。
+  trust_level TEXT NOT NULL DEFAULT 'probation',
   -- C10-A：邮件别名（预留列，H3）。可空 = 未设置；UNIQUE(org_id, agent_alias)
   -- 部分索引在迁移之后建。签发/撤销生命周期的写者归后续卡，本卡只建列与约束。
   agent_alias TEXT
@@ -215,7 +233,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- 何时进入「当前状态」。updated_at 会被任何编辑刷新，不能用来衡量「等了多久」；
   -- 这个列只在真实状态转移时推进。NULL 仅出现在本列引入前的旧行（迁移时由 updated_at 回填）。
   status_changed_at TEXT,
-  due_at TEXT
+  due_at TEXT,
+  -- D5（2026-12-10）：建卡时由政策 + 信任层级解析出的审批档位（auto/manager/human）。
+  -- 它是**一个已做出的决定**，不是可重算的派生值：政策与信任层级之后都会变，若在审批时
+  -- 重算，同一张卡的「谁有权批」会随环境漂移。写入点唯一：createTask。
+  approval_tier TEXT
 );
 
 CREATE TABLE IF NOT EXISTS chat_sessions (
@@ -317,6 +339,13 @@ CREATE TABLE IF NOT EXISTS requirements (
   rejected_by TEXT,
   blocked_reason TEXT,
   tags TEXT DEFAULT '[]',
+  -- D2（2026-12-10）：完成判据必须在**创建时**写下 —— 「完成」是对判据的裁决，没有判据
+  -- 就没有可裁决的对象。新库直接拥有该列；旧库由 migrations 补列（历史行 NULL，不回填：
+  -- 给旧需求编一条判据等于伪造事实）。
+  completion_criteria TEXT,
+  -- D2：受理人（人 / agent），必须 ≠ created_by；缺失时由组织 manager 兜底（服务层解析）。
+  -- 旧库由 migrations 补列，历史行 NULL = 尚未指定。
+  acceptor TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -626,6 +655,7 @@ CREATE TABLE IF NOT EXISTS group_chat_members (
   member_id TEXT NOT NULL,
   member_type TEXT NOT NULL CHECK(member_type IN ('human', 'agent')),
   member_name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
   added_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (group_chat_id, member_id)
 );
@@ -723,14 +753,42 @@ CREATE TABLE IF NOT EXISTS facts (
   confidence       REAL NOT NULL DEFAULT 1.0,
   created_at       TEXT NOT NULL,
   superseded_by    TEXT REFERENCES facts(id),
-  superseded_at    TEXT
+  superseded_at    TEXT,
+  -- T9 6a：结论表的五组策略列（scope_kind/scope_id 算一组）。
+  -- 可空是**迁移形状**，不是写入形状：旧库靠 ALTER 补列，不可能在新 DDL 里用
+  -- NOT NULL + DEFAULT 伪造语义（DEFAULT 'team' 会让忘填的写者静默变成 team）。
+  -- 旧行由一次性回填写满；新行由插入守卫 facts_require_claim_columns 拒绝空值。
+  scope_kind       TEXT CHECK (scope_kind IS NULL OR scope_kind IN ('agent','team','org')),
+  scope_id         TEXT,
+  visibility       TEXT CHECK (visibility IS NULL OR visibility IN ('private','team','org')),
+  state            TEXT CHECK (state IS NULL OR state IN ('draft','active','superseded','expired')),
+  ttl_ms           INTEGER CHECK (ttl_ms IS NULL OR ttl_ms >= 0),
+  injection        TEXT CHECK (injection IS NULL OR injection IN ('index','pull','prereq','audit_only')),
+  -- C 缺陷（2026-12-12）：删除是**墓碑事件**（deleted_at 时间戳），不是「supersede 成空正文」。
+  -- 可空是迁移形状：旧行全 NULL ⇒ 与「未删除」逐行等价；新行只由 retract() 写。
+  deleted_at       TEXT
 );
+-- 注：这里建的是旧谓词（不含 deleted_at）—— 旧库打开时该列还不存在，写进去会 no such column。
+-- 真正的「当前行」唯一索引在 migrations 之后按库内实况幂等升级（见 openSqlite）。
 CREATE UNIQUE INDEX IF NOT EXISTS ux_facts_active
-  ON facts(subject_kind, subject_id, predicate) WHERE superseded_by IS NULL;
+  ON facts(subject_kind, subject_id, predicate) WHERE ${LEGACY_FACT_ACTIVE_INDEX_PREDICATE};
 CREATE INDEX IF NOT EXISTS ix_facts_subject
   ON facts(subject_kind, subject_id) WHERE superseded_by IS NULL;
 CREATE INDEX IF NOT EXISTS ix_facts_predicate
   ON facts(predicate) WHERE superseded_by IS NULL;
+
+-- D1 第 6 步：拉取率计数表（唯一写者 = SqliteFactService.recordFactPull）。
+-- 为什么不给 facts 加聚合列：facts 由触发器 facts_no_rewrite 守着不可改写，
+-- 把计数器写进那一行就是给不可变表开一个可变洞。独立表 + UPSERT，计数器自己的
+-- 写者只有一个。主键 (fact_id, kind) 让「同一事实同一读点」天然一行。
+CREATE TABLE IF NOT EXISTS fact_pull_counts (
+  fact_id   TEXT NOT NULL,
+  kind      TEXT NOT NULL CHECK (kind IN ('inject','search')),
+  count     INTEGER NOT NULL DEFAULT 0,
+  last_at   TEXT NOT NULL,
+  PRIMARY KEY (fact_id, kind)
+);
+CREATE INDEX IF NOT EXISTS ix_fact_pull_counts_kind ON fact_pull_counts(kind);
 
 CREATE TABLE IF NOT EXISTS user_read_cursors (
   user_id TEXT NOT NULL,
@@ -925,10 +983,249 @@ BEFORE INSERT ON facts
 WHEN NEW.work_unit_ref IS NULL OR TRIM(NEW.work_unit_ref) = ''
   OR NEW.asserted_by IS NULL OR TRIM(NEW.asserted_by) = ''
   OR NEW.source_refs_json IS NULL OR TRIM(NEW.source_refs_json) = ''
+  -- T9 6a：证据的**形状**由库守（必须是 JSON 数组），证据的**最低条数**由
+  -- 谓词族策略守（agent.focus / agent.procedure 允许空数组）。族名不写进触发器 ——
+  -- 否则库里就多了一份策略副本，改族时要同时改两处。
+  OR SUBSTR(TRIM(NEW.source_refs_json), 1, 1) <> '['
 BEGIN
-  SELECT RAISE(ABORT, 'facts require provenance: work_unit_ref, asserted_by, source_refs_json');
+  SELECT RAISE(ABORT, 'facts require provenance: work_unit_ref, asserted_by, source_refs_json (JSON array)');
 END;
 `;
+
+/**
+ * T9 6a：结论表策略列与状态机。
+ *
+ * 为什么单独一段、且必须在**列迁移之后**执行：旧库在 SCHEMA_SQL 阶段还没有
+ * scope_kind/state 等列，此时 CREATE TRIGGER 里出现 NEW.scope_kind，SQLite 会
+ * 在**创建触发器时**就报 no such column（不是运行时才报），openSqlite 于是整体
+ * 失败。实测过：触发器对列名的解析是建的时候就做的，所以引用“迁移后才存在的
+ * 列”的触发器，只能排在 ALTER 之后。
+ */
+const FACTS_CLAIMS_GUARDS_SQL = `
+CREATE TRIGGER IF NOT EXISTS facts_require_claim_columns
+BEFORE INSERT ON facts
+WHEN NEW.scope_kind IS NULL OR NEW.scope_id IS NULL
+  OR NEW.visibility IS NULL OR NEW.state IS NULL
+  OR NEW.injection IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'facts require claim columns: scope_kind, scope_id, visibility, state, injection (ttl_ms may be NULL)');
+END;
+
+-- 状态只能沿一个方向走：draft -> active -> superseded/expired，或 draft -> superseded。
+-- 旧行回填是一次 OLD.state IS NULL 的一次性例外。非法转移在库里被拒，不靠代码纪律。
+CREATE TRIGGER IF NOT EXISTS facts_state_transition
+BEFORE UPDATE OF state ON facts
+WHEN NOT (
+  OLD.state IS NEW.state  -- 写其它列时不带状态变化（如 verify 的 fail），不是转移
+  OR (OLD.state IS NULL AND NEW.state IS NOT NULL)
+  OR (OLD.state = 'draft'  AND NEW.state IN ('active','superseded','expired'))
+  OR (OLD.state = 'active' AND NEW.state IN ('superseded','expired'))
+)
+BEGIN
+  SELECT RAISE(ABORT, 'illegal facts.state transition (draft -> active -> superseded|expired)');
+END;
+`;
+
+/** 迁移之后的索引：依赖 scope/state 列，旧库上必须等 ALTER 补完。 */
+const FACTS_CLAIM_INDEX_SQL = `
+CREATE INDEX IF NOT EXISTS idx_facts_claim_scope
+  ON facts(visibility, state, injection) WHERE superseded_by IS NULL;
+`;
+
+/**
+ * 行级删除留痕（2026-12-11 事故后加）。
+ *
+ * 事故：`requirements` 表被整表清空（11-08 备份还有 395 行，12-11 只剩 0 行），
+ * 而 428 个需求 id 仍被评论引用、355 个仍被任务引用。事后全量扫工具调用日志
+ * （64,776 条）与三天 LLM 日志，**找不到任何一条删需求的执行记录** —— 因为
+ * 平台对「行被删除」这件事零留痕：应用只软取消，代码里的硬删除零调用点，
+ * 而任何外部进程（手敲 sqlite3 / 一次性脚本 / 库文件操作）删完什么都不留。
+ *
+ * 所以把留痕下沉到数据库本身：无论删除从哪来，都必须先在 audit_logs 留一条。
+ * 触发器失败 ⇒ 删除被拒（宁可不删，也不要再出现一次「不知道谁删的」）。
+ *
+ * 为什么单独一段、并用 exec() 整段执行：SCHEMA_SQL 是按 ';' 切分逐条 exec 的，
+ * 触发器体里的分号会被切断（与 FACTS_CLAIMS_GUARDS_SQL 同理）。
+ */
+const ROW_DELETE_AUDIT_SQL = `
+CREATE TRIGGER IF NOT EXISTS requirements_delete_audit
+AFTER DELETE ON requirements
+BEGIN
+  INSERT INTO audit_logs (id, event_type, agent_id, user_id, details, metadata, created_at)
+  VALUES (
+    'aud_' || lower(hex(randomblob(8))),
+    'row_deleted',
+    NULL,
+    NULL,
+    'requirements:' || OLD.id,
+    json_object('table', 'requirements', 'id', OLD.id, 'status', OLD.status,
+                'title', OLD.title, 'projectId', OLD.project_id),
+    datetime('now')
+  );
+END;
+
+CREATE TRIGGER IF NOT EXISTS tasks_delete_audit
+AFTER DELETE ON tasks
+BEGIN
+  INSERT INTO audit_logs (id, event_type, agent_id, user_id, details, metadata, created_at)
+  VALUES (
+    'aud_' || lower(hex(randomblob(8))),
+    'row_deleted',
+    NULL,
+    NULL,
+    'tasks:' || OLD.id,
+    json_object('table', 'tasks', 'id', OLD.id, 'status', OLD.status,
+                'requirementId', OLD.requirement_id, 'title', OLD.title),
+    datetime('now')
+  );
+END;
+
+-- R13-T2：facts 行被删除同样必须留痕（谁删、删的哪条、当时状态、载荷是什么）。
+-- 第一次大规模删除 = dream 产物退回（memory.consolidation_suggestion 的 draft 行）；
+-- 载荷整体进 audit_logs ⇒ 退还可复原。
+CREATE TRIGGER IF NOT EXISTS facts_delete_audit
+AFTER DELETE ON facts
+BEGIN
+  INSERT INTO audit_logs (id, event_type, agent_id, user_id, details, metadata, created_at)
+  VALUES (
+    'aud_' || lower(hex(randomblob(8))),
+    'row_deleted',
+    NULL,
+    NULL,
+    'facts:' || OLD.id,
+    json_object('table', 'facts', 'id', OLD.id, 'predicate', OLD.predicate,
+                'state', OLD.state, 'injection', OLD.injection,
+                'subjectKind', OLD.subject_kind, 'subjectId', OLD.subject_id,
+                'workUnitRef', OLD.work_unit_ref, 'valueJson', OLD.value_json),
+    datetime('now')
+  );
+END;
+`;
+
+// ─── facts「当前行」唯一索引：存量库升级健壮性（R12-A） ──────────────────────
+// 设计：docs/design/r12-facts-upgrade-compat-2026-12-12.md §2.2。
+// 这是**存量兼容**路径，不是功能：任何形状的库都必须能打开（P1），升级永不静默破坏（P2），
+// 形状判定一律用结构读数（pragma / 规划器），不嗅探 sqlite_master 的 SQL 文本（P3）。
+
+/** 按给定「当前行」谓词分组统计同 triple 的重复行（>1 组即为冲突）。 */
+function findDuplicateFactGroups(
+  db: DatabaseSync,
+  rowPredicate: string,
+): Array<{ subject_kind: string; subject_id: string; predicate: string; n: number }> {
+  return db
+    .prepare(
+      `SELECT subject_kind, subject_id, predicate, COUNT(*) AS n
+         FROM facts WHERE ${rowPredicate}
+        GROUP BY 1, 2, 3 HAVING n > 1`,
+    )
+    .all() as Array<{ subject_kind: string; subject_id: string; predicate: string; n: number }>;
+}
+
+type FactsActiveIndexShape = 'absent' | 'current' | 'legacy' | 'unexpected';
+
+/**
+ * 结构读数判 `ux_facts_active` 形状（P3：不嗅探 SQL 文本）。
+ *
+ * - `absent`：无该索引；
+ * - `current`：唯一/部分索引，列正是 `(subject_kind, subject_id, predicate)`，且部分谓词**含**
+ *   `deleted_at IS NULL`（新谓词）——判据是「只按 `superseded_by IS NULL` 过滤的查询**无法**
+ *   用该索引」（规划器 `no query solution`，因为部分索引谓词比查询更严，查询不蕴含它）；
+ * - `legacy`：同列，但部分谓词只含 `superseded_by IS NULL`（旧谓词）——该查询**能**用该索引；
+ * - `unexpected`：同名但不是我们建的那种形状（非唯一 / 非部分 / 列不符）——交由重建覆盖。
+ *
+ * 用「规划器可用性」而不是读回索引 SQL：这正是 `includes('deleted_at')` 要替掉的东西——
+ * 从可执行语义判结构，而不是从载荷文本推断。
+ */
+export function factsActiveIndexShape(db: DatabaseSync): FactsActiveIndexShape {
+  const list = db.prepare("PRAGMA index_list('facts')").all() as Array<{
+    name: string;
+    unique: number;
+    partial: number;
+  }>;
+  const entry = list.find(r => r.name === 'ux_facts_active');
+  if (!entry) return 'absent';
+  if (!entry.unique || !entry.partial) return 'unexpected';
+  const cols = (db.prepare("PRAGMA index_info('ux_facts_active')").all() as Array<{ name: string }>).map(c => c.name);
+  if (cols.join(',') !== 'subject_kind,subject_id,predicate') return 'unexpected';
+  // 谓词版本：旧谓词索引能服务「只按 superseded_by IS NULL 过滤」的查询；新谓词索引不能
+  // （它多要求 deleted_at IS NULL，查询不蕴含它，规划器给 `no query solution`）。
+  try {
+    db.prepare(
+      `EXPLAIN QUERY PLAN SELECT 1 FROM facts INDEXED BY ux_facts_active WHERE ${LEGACY_FACT_ACTIVE_INDEX_PREDICATE}`,
+    ).all();
+    return 'legacy';
+  } catch {
+    return 'current';
+  }
+}
+
+/**
+ * 原子重建 `ux_facts_active` 为新谓词唯一索引（自动含 DROP + CREATE，收进同一 SAVEPOINT）。
+ * 失败 `ROLLBACK TO` 回滚到「旧索引仍在」的可用态，绝不留「DROP 成功、CREATE 失败」的中间态。
+ * 调用方负责先做判重前置（有重复时不得调用本函数）。
+ */
+export function rebuildFactsActiveIndex(db: DatabaseSync): { ok: boolean; error?: string } {
+  db.exec('SAVEPOINT ux_facts_active_rebuild');
+  try {
+    db.exec('DROP INDEX IF EXISTS ux_facts_active');
+    db.exec(
+      `CREATE UNIQUE INDEX ux_facts_active ON facts(subject_kind, subject_id, predicate) ` +
+        `WHERE ${CURRENT_FACT_ROW_PREDICATE}`,
+    );
+    db.exec('RELEASE ux_facts_active_rebuild');
+    return { ok: true };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK TO ux_facts_active_rebuild');
+      db.exec('RELEASE ux_facts_active_rebuild');
+    } catch { /* savepoint 可能已随事务整体回滚 */ }
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** 该语句是否是我们自己 emit 的 `ux_facts_active` 唯一索引建表 DDL（用于单独护栏）。 */
+function isFactsActiveIndexDdl(stmt: string): boolean {
+  return /CREATE\s+UNIQUE\s+INDEX/i.test(stmt) && stmt.includes('ux_facts_active');
+}
+
+/**
+ * SCHEMA_SQL 阶段建 `ux_facts_active`（**旧谓词** `WHERE superseded_by IS NULL`）的护栏。
+ *
+ * 这一步是 open 的第一道真正可能失败的 DDL，且早于列迁移与升级块 —— 一旦库里已存在
+ * 重复「当前行」（索引曾缺失/被 DROP，或 retract 后重写产生墓碑+活跃同 triple 对），
+ * 它直接 `UNIQUE constraint failed`（exit=19），应用**永久起不来**。事务化升级块修不到它。
+ *
+ * 处置（P1/P2）：先按这条 DDL **自己的**旧谓词判重；命中 ⇒ 跳过建索引（保持可打开态）+
+ * 结构化 warn 列出冲突 triple 与计数（绝不静默删行）；未命中才建，建失败也只降级不抛。
+ * 真正的「当前行」唯一索引在列迁移之后由升级块按新谓词判重后原子重建。
+ */
+function createFactsActiveIndexAtSchemaStage(db: DatabaseSync, ddl: string): void {
+  let dups: ReturnType<typeof findDuplicateFactGroups> = [];
+  try {
+    // 旧谓词判据（此刻 `deleted_at` 可能还不存在，按这条 DDL 自身的谓词判才准）。
+    dups = findDuplicateFactGroups(db, LEGACY_FACT_ACTIVE_INDEX_PREDICATE);
+  } catch {
+    dups = []; // facts 表尚未就绪（理论不该发生：CREATE TABLE 在本 DDL 之前）——按 0 处理，交给出错降级
+  }
+  if (dups.length > 0) {
+    log.warn(
+      `Schema: skipped creating ux_facts_active (legacy predicate) — DB already has ` +
+        `${dups.length} duplicate superseded_by-IS-NULL group(s); keeping DB openable (no rows deleted). ` +
+        `Conflicts: ${JSON.stringify(dups.slice(0, 20))}${dups.length > 20 ? ` …(+${dups.length - 20})` : ''}. ` +
+        `The current-row unique index will be (re)built after column migration by the upgrade block.`,
+    );
+    return;
+  }
+  try {
+    db.exec(ddl);
+  } catch (err) {
+    // 兜底：即便判重通过仍建失败（并发写入 / 极端形状），也只降级、绝不 wedge。
+    log.warn(
+      `Schema: creating ux_facts_active (legacy predicate) failed — degrading to openable-without-index: ` +
+        `${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
 
 // ─── Open / close ────────────────────────────────────────────────────────────
 
@@ -965,6 +1262,18 @@ export function openSqlite(dbPath: string): DatabaseSync {
     for (const stmt of SCHEMA_SQL.split(';')
       .map(s => s.trim())
       .filter(Boolean)) {
+      // R12-A：`ux_facts_active` 的唯一索引 DDL 是**旧谓词**（`WHERE superseded_by IS NULL`），
+      // 旧库打开时 `deleted_at` 列还不存在，所以必须保持旧（见 SCHEMA_SQL 注释）。
+      // 但任一形状的库都必须能打开（P1）：这条 DDL 是 open 的第一道真正可能失败的 DDL ——
+      // 若库里已存在重复「当前行」（索引曾缺失/被 DROP，含 retract 后重写产生的
+      // 墓碑+活跃同 triple 对），它直接 `UNIQUE constraint failed`（exit=19），应用永久起不来。
+      // 处置：这条 DDL 单独护栏 —— 先判重（按它自己的旧谓词），命中则跳过并结构化 warn；
+      // 未命中才建，失败也只降级不抛（P2：不静默破坏、不打不开）。真正的「当前行」唯一索引
+      // 在列迁移之后的升级块按新谓词判重后原子重建。
+      if (isFactsActiveIndexDdl(stmt)) {
+        createFactsActiveIndexAtSchemaStage(_db, stmt);
+        continue;
+      }
       _db.exec(stmt);
     }
 
@@ -1041,6 +1350,14 @@ export function openSqlite(dbPath: string): DatabaseSync {
     // 里程碑（2026-11-28）：旧库补列，新库已在 DDL 里。没有回填 —— NULL 就是「未归属」，
     // 这正是既有需求的正确语义。
     { table: 'requirements', column: 'milestone_id', sql: 'ALTER TABLE requirements ADD COLUMN milestone_id TEXT' },
+    // ── D2 / D5（2026-12-10）───────────────────────────────────────────────
+    // trust_level：新库在 DDL 里；旧库补列。DEFAULT 'probation' 使历史行无需回填。
+    { table: 'agents', column: 'trust_level', sql: "ALTER TABLE agents ADD COLUMN trust_level TEXT NOT NULL DEFAULT 'probation'" },
+    // approval_tier：建卡时落下的审批档位决定（可空 = 本列引入前建的历史卡）。
+    { table: 'tasks', column: 'approval_tier', sql: 'ALTER TABLE tasks ADD COLUMN approval_tier TEXT' },
+    // completion_criteria / acceptor：旧需求为 NULL（未写判据、未指定受理人），不回填。
+    { table: 'requirements', column: 'completion_criteria', sql: 'ALTER TABLE requirements ADD COLUMN completion_criteria TEXT' },
+    { table: 'requirements', column: 'acceptor', sql: 'ALTER TABLE requirements ADD COLUMN acceptor TEXT' },
     { table: 'projects', column: 'created_by', sql: 'ALTER TABLE projects ADD COLUMN created_by TEXT' },
     { table: 'approvals', column: 'target_user_id', sql: 'ALTER TABLE approvals ADD COLUMN target_user_id TEXT' },
     { table: 'users', column: 'deleted_at', sql: 'ALTER TABLE users ADD COLUMN deleted_at TEXT' },
@@ -1133,6 +1450,24 @@ export function openSqlite(dbPath: string): DatabaseSync {
     { table: 'agent_activity_logs', column: 'work_unit_ref', sql: 'ALTER TABLE agent_activity_logs ADD COLUMN work_unit_ref TEXT' },
     { table: 'execution_stream_logs', column: 'work_unit_ref', sql: 'ALTER TABLE execution_stream_logs ADD COLUMN work_unit_ref TEXT' },
     { table: 'task_logs', column: 'work_unit_ref', sql: 'ALTER TABLE task_logs ADD COLUMN work_unit_ref TEXT' },
+    // T9 6a：结论表五组策略列。列可空（迁移形状），旧行由下面的一次性回填写满；
+    // 新行由插入守卫 facts_require_claim_columns 拒绝空值 —— 不用 DEFAULT 伪造语义。
+    // CHECK 枚举就是拒绝非法值的唯一执行点（不依赖代码 Discipline）。
+    { table: 'facts', column: 'scope_kind', sql: "ALTER TABLE facts ADD COLUMN scope_kind TEXT CHECK (scope_kind IS NULL OR scope_kind IN ('agent','team','org'))" },
+    { table: 'facts', column: 'scope_id', sql: 'ALTER TABLE facts ADD COLUMN scope_id TEXT' },
+    { table: 'facts', column: 'visibility', sql: "ALTER TABLE facts ADD COLUMN visibility TEXT CHECK (visibility IS NULL OR visibility IN ('private','team','org'))" },
+    { table: 'facts', column: 'state', sql: "ALTER TABLE facts ADD COLUMN state TEXT CHECK (state IS NULL OR state IN ('draft','active','superseded','expired'))" },
+    { table: 'facts', column: 'ttl_ms', sql: 'ALTER TABLE facts ADD COLUMN ttl_ms INTEGER CHECK (ttl_ms IS NULL OR ttl_ms >= 0)' },
+    { table: 'facts', column: 'injection', sql: "ALTER TABLE facts ADD COLUMN injection TEXT CHECK (injection IS NULL OR injection IN ('index','pull','prereq','audit_only'))" },
+    // C 缺陷（2026-12-12）：删除 = 墓碑事件（deleted_at），不是空正文墓碑。
+    // 旧行全 NULL ⇒ 与「未删除」等价；新行只由 SqliteFactService.retract() 写时间戳。
+    { table: 'facts', column: 'deleted_at', sql: 'ALTER TABLE facts ADD COLUMN deleted_at TEXT' },
+    // ─── D4：谁该回（group_chat_members.role）───
+    // 老库的每条成员行都是「看得见、不欠回合」⇒ 回填 'member' 不是编造历史，而是
+    // 引入该列之前平台唯一存在过的语义（当时没有 owner 概念，谁都不兜底）。
+    // 幂等：PRAGMA table_info 已存在则整段跳过，重复打开库不写任何一行。
+    // 团队群的 owner 不进这张表 —— 由 team.manager_id 派生，一个事实一个写者。
+    { table: 'group_chat_members', column: 'role', sql: "ALTER TABLE group_chat_members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'" },
   ];
     const addedColumns: string[] = [];
     for (const m of migrations) {
@@ -1141,6 +1476,176 @@ export function openSqlite(dbPath: string): DatabaseSync {
         _db.exec(m.sql);
         addedColumns.push(`${m.table}.${m.column}`);
         log.info(`Migration: added column ${m.column} to ${m.table}`);      }
+    }
+
+    // ─── D3：Channel 成员角色的幂等回填 ───
+    // `role` 由 T7 以 `DEFAULT 'member'` 引入 ⇒ 既有成员行本就 = `'member'`；guest 从来不落表
+    // （设计稿 D3：外部人只单点直聊、不进队列、不落表），故**没有需要从身份反推成 guest 的存量**。
+    // 这里只做一件幂等且安全的事：把任何落在三人集合之外的脏值（老库/外部写坏）**fail-closed
+    // 归一为 `'guest'`**，与读侧 `storedRole()` 的降级方向一致（释放侧同向：不认识的角色不给权限）。
+    // 为何不归一为 `'member'`：「迁移先跑」只是运行期时序不变量，不是数据库不变量——只读打开、
+    // 迁移块被跳、人工改库任一发生，同一个脏值就会在迁移口被**提权**、在读口被**降权**。
+    // 第二次打开库时该 UPDATE 命中 0 行 —— 幂等，不写任何真实行。
+    {
+      const res = _db
+        // 白名单反向：只归一「三人集合之外」的脏值。**绝不用「非 member 一律归 member」**
+        // —— owner 行合法存在，那样写会把 owner 全降级 ⇒ `getOwner` 返 null ⇒ 群里没人兜底。
+        // `role` 列是 NOT NULL DEFAULT 'member'，NULL 腿不可达，故不写 `role IS NULL OR`。
+        .prepare("UPDATE group_chat_members SET role = 'guest' WHERE role NOT IN ('owner','member','guest')")
+        .run();
+      if (Number(res.changes) > 0) {
+        log.info(`Migration: normalized ${Number(res.changes)} illegal group_chat_members.role value(s) to 'guest' (fail-closed)`);
+      }
+    }
+
+    // T13 死字段清理：只在「老库仍存在该列」时 DROP。新库的 SCHEMA_SQL 已不含这些列，
+    // PRAGMA 查不到 ⇒ 跳过（幂等）。老库升级后列消失 ⇒ 与 fresh 库的全列形状比对一致
+    // （见 packages/storage/test/c10-a-identity-columns.test.ts:100 的 fresh-vs-upgraded）。
+    // 这些列全仓零 reader/writer（删列前的实证见 T13 卡面），无索引/视图引用 ⇒ DROP 安全。
+    const dropColumns: Array<{ table: string; column: string }> = [
+      { table: 'agents', column: 'compute_config' },
+      { table: 'agents', column: 'channels' },
+      { table: 'agents', column: 'active_task_ids' },
+      { table: 'teams', column: 'lead_agent_id' },
+    ];
+    for (const d of dropColumns) {
+      const cols = _db.prepare(`PRAGMA table_info(${d.table})`).all() as Array<{ name: string }>;
+      if (cols.some(c => c.name === d.column)) {
+        _db.exec(`ALTER TABLE ${d.table} DROP COLUMN ${d.column}`);
+        log.info(`Migration: dropped dead column ${d.column} from ${d.table}`);
+      }
+    }
+
+    // T9 6a：结论表五列的一次性回填（只在「这一次升级刚好补上 facts.state」时执行）。
+    //
+    // 回填写在手边的判据：
+    //   scope_kind/scope_id —— agent 主体的结论属于该 agent（scope=agent:subject_id）；
+    //     其余主体（task/requirement/work_unit/deliverable）没有记录归属团队，
+    //     旧行 scope=team, scope_id=''（如实说「不知道属于哪个 team」，不编一个）。
+    //   visibility —— 旧行全部 team（卡面口径），新行按谓词族取 private/org。
+    //   state —— **登记在闭集里**的谓词（含开放族形状）→ active；未登记的遗留谓词
+    //     （实测 memory.consolidation_suggestion 82 行，是 dream 产物）→ draft。
+    //     这是设计稿 D1「梦的整理建议不占结论表」的落实：数据不删，但不进目录。
+    //   injection —— 登记谓词取**族策略的默认值**（task.* → prereq，T9b ⑥；
+    //     不在这里重复定义）；未登记谓词 → audit_only（draft 行只给审计页看）。
+    //   ttl_ms —— 旧行保持 NULL（不过期）：给历史行补一个开始计时的时刻就是伪造时间。
+    if (addedColumns.includes('facts.state')) {
+      _db
+        .prepare(
+          `UPDATE facts SET
+             scope_kind = CASE WHEN subject_kind = 'agent' THEN 'agent' ELSE 'team' END,
+             scope_id   = CASE WHEN subject_kind = 'agent' THEN subject_id ELSE '' END,
+             visibility = 'team'
+           WHERE state IS NULL`,
+        )
+        .run();
+      const legacyPredicates = _db
+        .prepare('SELECT DISTINCT predicate FROM facts WHERE state IS NULL')
+        .all() as Array<{ predicate: string }>;
+      const setClaim = _db.prepare(
+        'UPDATE facts SET state = ?, injection = ? WHERE state IS NULL AND predicate = ?',
+      );
+      let backfilled = 0;
+      let leftAsDraft = 0;
+      for (const { predicate } of legacyPredicates) {
+        const resolved = resolveFactPredicate(predicate);
+        const state = resolved ? 'active' : 'draft';
+        const injection = resolved ? resolved.injection : 'audit_only';
+        const r = setClaim.run(state, injection, predicate);
+        backfilled += Number(r.changes ?? 0);
+        if (!resolved) leftAsDraft += Number(r.changes ?? 0);
+      }
+      log.info(
+        `Migration: facts claim columns backfilled (${backfilled} rows; ${leftAsDraft} unregistered legacy predicates left draft + audit_only)`,
+      );
+    }
+
+    // ─── D1 第 6 步：`facts.visibility` 显式默认值安全网（幂等、每次 init 跑） ──────
+    //
+    // 上面那次回填只在「补 facts.state 列那一次」跑。风险形态：某个库先升级过（state 列
+    // 已存在）但 visibility 仍为 NULL（半升级 / 更早的迁移中断 / 手写 SQL 插过行）。
+    // NULL visibility 在 `buildVisibilityPredicate` 里匹配不到任何一档 ⇒ 对所有人不可见
+    // （静默消失，比「可见」更危险）。这里显式落默认值 'team'（= 历史行口径），
+    // 不依赖 NULL 语义。
+    //
+    // 幂等：WHERE visibility IS NULL 命中 0 行时是一次 no-op；触发器 facts_no_rewrite
+    // 只守结论性列，visibility 不在其 WHEN 子句里，所以这条 UPDATE 合法。
+    const visBackfill = _db
+      .prepare("UPDATE facts SET visibility = 'team' WHERE visibility IS NULL")
+      .run();
+    if (Number(visBackfill.changes ?? 0) > 0) {
+      log.info(`Migration: facts.visibility NULL → 'team' backfilled (${visBackfill.changes} rows)`);
+    }
+
+    // ─── T9b ⑧：`facts.injection` 策略对账（一次性、marker 守卫） ──────────────
+    //
+    // 风险形态：`facts.state`/`injection` 的一次性回填只在「补列那一次」跑，取值取的是
+    // **当时代码里的族策略**。如果旧版先部署并重启过，`task.*` 会被写成当时的
+    // `audit_only`；而族策略改成 `prereq` 之后，评审前置按 prereq 读 ⇒ reviewer
+    // 静默看不到升级前的卡证据（台账不报错，只是少了几行）。回填不可重跑（列已存在），
+    // 所以纠正必须是另一次按**当前策略**重算的幂等迁移。
+    //
+    // 只有一个执行点（就是这里）：策略只在 TS（`resolveFactPredicate`），SQL 不写族名
+    // 前缀。marker 写在 `data_migrations`（按 id 命名空间隔离 —— runner 只读写它自己
+    // 注册的 id，不共享行）。marker 存在 = 已对账，**不再重算**：此后 `injection` 只有
+    // 唯一写者（FactService 的 insert / backfill / reconcile），迁移后不可能自己漂移；
+    // 每次启动重扫只是把「跑过迁移没有」换个说法，还要付一次全表扫描。
+    // 失败路径：对账后仍不一致 ⇒ 抛错（启动失败要显式，不要带着半对账的库继续跑），
+    // 修复方式 = 修好策略/数据后重跑迁移。
+    {
+      const markerId = 'facts-injection-policy-reconcile-2026-12-10';
+      const marker = _db
+        .prepare('SELECT status, processed, total FROM data_migrations WHERE id = ?')
+        .get(markerId) as { status?: string; processed?: number; total?: number } | undefined;
+
+      if (!marker) {
+        const rows = _db.prepare('SELECT id, predicate, injection FROM facts').all() as Array<{
+          id: string;
+          predicate: string;
+          injection: string | null;
+        }>;
+        const setInjection = _db.prepare('UPDATE facts SET injection = ? WHERE id = ?');
+        const expectedOf = (predicate: string): string => {
+          const resolved = resolveFactPredicate(predicate);
+          // 未登记遗留谓词（dream 产物）的兜底不变：draft + audit_only，只给审计页。
+          return resolved ? resolved.injection : 'audit_only';
+        };
+        let mismatched = 0;
+        for (const row of rows) {
+          const expected = expectedOf(row.predicate);
+          if (row.injection !== expected) {
+            setInjection.run(expected, row.id);
+            mismatched += 1;
+          }
+        }
+        // 断言：对账后不一致数必须为 0。非 0 = 迁移没成功（不是「下次再说」），抛错。
+        const drift = (_db.prepare('SELECT id, predicate, injection FROM facts').all() as Array<{
+          id: string;
+          predicate: string;
+          injection: string | null;
+        }>).filter(r => r.injection !== expectedOf(r.predicate));
+        if (drift.length > 0) {
+          throw new Error(
+            `facts injection policy reconcile failed: ${drift.length} row(s) still disagree with the predicate policy ` +
+              `(first: ${drift[0]!.id} ${drift[0]!.predicate} = ${String(drift[0]!.injection)}). Fix the policy/data and re-run the migration.`,
+          );
+        }
+        _db
+          .prepare(
+            "INSERT INTO data_migrations (id, status, cursor, processed, total, updated_at) " +
+              "VALUES (?, 'done', 0, ?, ?, datetime('now'))",
+          )
+          .run(markerId, mismatched, rows.length);
+        log.info(
+          `Migration: facts injection policy reconciled (${mismatched} of ${rows.length} row(s) corrected)`,
+        );
+      } else if (marker.status !== 'done') {
+        // 启动侧只读 marker，**不重算**：重算就是第二个写者（还要付全表扫描）。
+        log.warn(
+          `Migration: facts injection reconcile marker is '${String(marker.status)}' (expected 'done'); ` +
+            'this startup does NOT recalculate facts.injection — re-run the migration to repair it.',
+        );
+      }
     }
 
     // 补列后的回填：`status_changed_at` 没有历史来源，updated_at 是最接近的诚实代理
@@ -1192,6 +1697,77 @@ export function openSqlite(dbPath: string): DatabaseSync {
       if (labelled.changes > 0) {
         log.info(`Migration: labelled legacy dropped rows without a reason (${labelled.changes} rows)`);
       }
+    }
+
+    // T9 6a：结论表的守卫与索引 —— 两者都引用 scope_kind/state 列，必须等上面的
+    // ALTER 补完；放在 SCHEMA_SQL 阶段会让旧库直接 no such column。
+    _db.exec(FACTS_CLAIMS_GUARDS_SQL);
+    _db.exec(FACTS_CLAIM_INDEX_SQL);
+    // C 缺陷（2026-12-12）+ R12-A：`ux_facts_active` 是「当前行」的唯一约束，必须排除已删行，
+    // 否则「删段后再写同一 predicate」会撞 UNIQUE（已删行仍 superseded_by IS NULL）。
+    // SCHEMA_SQL 里那条建的是旧谓词（旧库打开时该列还不存在），所以在这里——列迁移已补完
+    // ——按库内实况幂等升级。R12-A 把它改成存量库安全的形状：
+    //   · 形状判定走 pragma + 规划器可用性（P3，不再 `includes('deleted_at')` 嗅探 SQL 文本）；
+    //   · 判重前置：库里已有重复「当前行」⇒ 默认跳过重建、保持可用态、结构化 warn（禁止静默删行）；
+    //   · 原子重建：DROP + CREATE 收进同一 SAVEPOINT，失败回滚到「旧索引仍在」；
+    //   · 降级不楔死：任一失败只 log.warn，绝不让 open 抛错。
+    {
+      const shape = factsActiveIndexShape(_db);
+      if (shape === 'current') {
+        // 已是「当前行」新谓词索引：重复打开库零动作。
+      } else {
+        // 判重前置（新谓词口径）：库里已有同 triple 的两条当前行 ⇒ 唯一索引建不起来。
+        const dups = findDuplicateFactGroups(_db, CURRENT_FACT_ROW_PREDICATE);
+        if (dups.length > 0) {
+          log.warn(
+            `Migration: skipped rebuilding ux_facts_active to the current-row predicate — DB already has ` +
+              `${dups.length} duplicate current-row group(s) (${CURRENT_FACT_ROW_PREDICATE}); keeping DB openable, ` +
+              `no rows deleted. Conflicts: ${JSON.stringify(dups.slice(0, 20))}` +
+              `${dups.length > 20 ? ` …(+${dups.length - 20})` : ''}. ` +
+              `Resolve duplicates explicitly to enable the unique index (audit rule #9 surfaces them in the meantime).`,
+          );
+        } else {
+          const rebuilt = rebuildFactsActiveIndex(_db);
+          if (rebuilt.ok) {
+            log.info(`Migration: ux_facts_active (re)built to exclude deleted_at rows (was: ${shape})`);
+          } else {
+            // 原子回滚已把旧索引恢复：保持可打开态 + 可读日志，绝不 wedge。
+            log.warn(
+              `Migration: rebuilding ux_facts_active failed and was rolled back — keeping prior index state, ` +
+                `DB stays openable: ${rebuilt.error ?? 'unknown error'}`,
+            );
+          }
+        }
+      }
+    }
+    // 2026-12-11 事故后加：requirements/tasks 的行被删除时必须留痕（谁删、删了哪条、当时状态）。
+    // 触发器失败 ⇒ 删除被拒：宁可不删，也不要再出现一次「不知道谁删的」。
+    _db.exec(ROW_DELETE_AUDIT_SQL);
+
+    // R13-T2：dream 产物退回（裁定 = 退回 dream 流水，见卡面 / 设计文档 §2-T2）。
+    // 服役库实测 82 行 memory.consolidation_suggestion（8 current + 74 superseded ·
+    // 8 agents · 27 dream 窗 · 全 draft + audit_only）：写者机制已随 C9-E 方案 A 整体
+    // 删除、零读点；留在结论表里 = 一份没人写的契约。dream 流水 = 活动 / 工具调用审计
+    // + observation store，不依赖结论表。
+    // · 守卫 = state='draft'：只退未登记的隔离产物；谓词若将来重新登记并写 active 行，保留。
+    // · 留痕：上面的 facts_delete_audit 逐行落 audit_logs（载荷在内）⇒ 可复原。
+    // · 幂等：第二次 open 命中 0 行。失败只降级 warn，绝不 wedge open。
+    try {
+      const retired = _db
+        .prepare("DELETE FROM facts WHERE predicate = 'memory.consolidation_suggestion' AND state = 'draft'")
+        .run();
+      const retiredCount = Number(retired.changes);
+      if (retiredCount > 0) {
+        log.info(
+          `Migration: retired ${retiredCount} dream-artifact fact row(s) back to the dream pipeline ` +
+            `(predicate=memory.consolidation_suggestion, state=draft; payloads preserved in audit_logs).`,
+        );
+      }
+    } catch (err) {
+      log.warn(
+        `Migration: retiring dream-artifact facts rows failed — keeping them in place, DB stays openable: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
     }
 
     // Indexes that depend on migrated columns (must run AFTER column migrations)
@@ -1797,15 +2373,16 @@ export class SqliteAgentRepo {
     agentRole?: string;
     skills?: string[];
     llmConfig?: unknown;
-    computeConfig?: unknown;
     heartbeatIntervalMs?: number;
     /** A5: 自主档位。缺省由 DB DEFAULT 'act' 决定。 */
     autonomy?: 'observe' | 'act';
+    /** D5: 信任层级。缺省 'probation' —— 新 agent 没交付过任何东西。 */
+    trustLevel?: 'probation' | 'standard' | 'trusted' | 'senior';
   }) {
     const ts = now();
     this.db
       .prepare(
-        `INSERT INTO agents (id, name, org_id, team_id, role_id, role_name, agent_role, skills, llm_config, compute_config, heartbeat_interval_ms, autonomy, created_at, updated_at)
+        `INSERT INTO agents (id, name, org_id, team_id, role_id, role_name, agent_role, skills, llm_config, heartbeat_interval_ms, autonomy, trust_level, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
@@ -1818,9 +2395,9 @@ export class SqliteAgentRepo {
         data.agentRole ?? 'worker',
         arrayToJson(data.skills),
         toJson(data.llmConfig ?? {}),
-        toJson(data.computeConfig ?? {}),
         data.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
         data.autonomy ?? 'act',
+        data.trustLevel ?? 'probation',
         ts,
         ts
       );
@@ -1860,6 +2437,17 @@ export class SqliteAgentRepo {
     this.db.prepare('UPDATE agents SET last_heartbeat = ?, updated_at = ? WHERE id = ?').run(ts, now(), id);
   }
 
+  /**
+   * **唯一**的 `agents.trust_level` 写者（D5）。
+   *
+   * 只允许 `TrustService` 调用：信任层级是「交付结果」的结论，交付结果的唯一记账点
+   * 在它那三个 record* 方法里。业务层想直接提档（「先把这个 agent 设成 trusted」）
+   * 就是给同一事实加第二个写者 —— 应当改为在这里补一条可审计的交付结果。
+   */
+  updateTrustLevel(id: string, level: string) {
+    this.db.prepare('UPDATE agents SET trust_level = ?, updated_at = ? WHERE id = ?').run(level, now(), id);
+  }
+
   updateTokens(id: string, tokensUsed: number) {
     this.db
       .prepare('UPDATE agents SET tokens_used_today = ?, updated_at = ? WHERE id = ?')
@@ -1882,14 +2470,13 @@ export class SqliteAgentRepo {
     this.db.prepare('UPDATE agents SET avatar_url = ?, updated_at = ? WHERE id = ?').run(avatarUrl, now(), id);
   }
 
-  updateConfig(id: string, data: { name?: string; agentRole?: string; skills?: unknown; llmConfig?: unknown; computeConfig?: unknown; heartbeatIntervalMs?: number; autonomy?: 'observe' | 'act'; profile?: unknown }) {
+  updateConfig(id: string, data: { name?: string; agentRole?: string; skills?: unknown; llmConfig?: unknown; heartbeatIntervalMs?: number; autonomy?: 'observe' | 'act'; profile?: unknown }) {
     const sets: string[] = ['updated_at = ?'];
     const vals: SqlParams = [now()];
     if (data.name !== undefined) { sets.push('name = ?'); vals.push(data.name); }
     if (data.agentRole !== undefined) { sets.push('agent_role = ?'); vals.push(data.agentRole); }
     if (data.skills !== undefined) { sets.push('skills = ?'); vals.push(arrayToJson(data.skills)); }
     if (data.llmConfig !== undefined) { sets.push('llm_config = ?'); vals.push(toJson(data.llmConfig)); }
-    if (data.computeConfig !== undefined) { sets.push('compute_config = ?'); vals.push(toJson(data.computeConfig)); }
     if (data.heartbeatIntervalMs !== undefined) { sets.push('heartbeat_interval_ms = ?'); vals.push(data.heartbeatIntervalMs); }
     if (data.autonomy !== undefined) { sets.push('autonomy = ?'); vals.push(data.autonomy); }
     if (data.profile !== undefined) { sets.push('profile = ?'); vals.push(toJson(data.profile)); }
@@ -1908,15 +2495,14 @@ export class SqliteAgentRepo {
       agentRole: r['agent_role'],
       // A5: 历史行经 ADD COLUMN DEFAULT 'act' 读出 'act'，与加列前行为一致。
       autonomy: (r['autonomy'] as string | null) ?? 'act',
+      // D5: 历史行经 ADD COLUMN DEFAULT 'probation' 读出 'probation'（从未交付过）。
+      trustLevel: (r['trust_level'] as string | null) ?? 'probation',
       status: r['status'],
       skills: arrayFromJson(r['skills'] as string),
       llmConfig: fromJson(r['llm_config'] as string),
-      computeConfig: fromJson(r['compute_config'] as string),
-      channels: fromJson(r['channels'] as string),
       heartbeatIntervalMs: r['heartbeat_interval_ms'],
       containerId: r['container_id'],
       tokensUsedToday: r['tokens_used_today'],
-      activeTaskIds: fromJson(r['active_task_ids'] as string),
       profile: fromJson(r['profile'] as string),
       avatarUrl: r['avatar_url'] as string | null,
       disabled: !!(r['disabled'] as number | undefined),
@@ -1957,12 +2543,14 @@ export class SqliteTaskRepo {
     taskType?: string;
     scheduleConfig?: Record<string, unknown>;
     subtasks?: unknown[];
+    /** D5: 建卡时解析出的审批档位（auto/manager/human）。 */
+    approvalTier?: string;
   }) {
     const ts = now();
     this.db
       .prepare(
-        `INSERT INTO tasks (id, org_id, title, description, status, priority, execution_mode, assigned_agent_id, reviewer_agent_id, reviewer_type, execution_round, subtasks, requirement_id, blocked_by, project_id, created_by, due_at, task_type, schedule_config, created_at, updated_at, status_changed_at, workflow_run_id, workflow_step_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO tasks (id, org_id, title, description, status, priority, execution_mode, assigned_agent_id, reviewer_agent_id, reviewer_type, execution_round, subtasks, requirement_id, blocked_by, project_id, created_by, due_at, task_type, schedule_config, approval_tier, created_at, updated_at, status_changed_at, workflow_run_id, workflow_step_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         data.id,
@@ -1984,6 +2572,7 @@ export class SqliteTaskRepo {
         data.dueAt?.toISOString() ?? null,
         data.taskType ?? 'standard',
         data.scheduleConfig ? toJson(data.scheduleConfig) : null,
+        data.approvalTier ?? null,
         ts,
         ts,
         ts,
@@ -2266,6 +2855,8 @@ export class SqliteTaskRepo {
       completedAt: toDate(r['completed_at'] as string),
       taskType: (r['task_type'] as string) ?? 'standard',
       scheduleConfig: fromJson(r['schedule_config'] as string),
+      // D5: 建卡时落下的审批档位决定；本列引入前的历史卡为 NULL。
+      approvalTier: (r['approval_tier'] as string | null) ?? undefined,
       completionSummary: (r['completion_summary'] as string) ?? undefined,
       createdAt: toDate(r['created_at'] as string),
       updatedAt: toDate(r['updated_at'] as string),
@@ -2292,12 +2883,16 @@ export class SqliteRequirementRepo {
     approvedBy?: string;
     approvedAt?: Date;
     tags?: string[];
+    /** D2: 完成判据，创建时必填（服务层校验，DB 层只存）。 */
+    completionCriteria?: string;
+    /** D2: 受理人（人/agent，须 ≠ createdBy）。 */
+    acceptor?: string;
   }) {
     const ts = now();
     this.db
       .prepare(
-        `INSERT INTO requirements (id, org_id, title, description, status, priority, source, created_by, project_id, milestone_id, approved_by, approved_at, rejected_reason, rejected_by, tags, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO requirements (id, org_id, title, description, status, priority, source, created_by, project_id, milestone_id, approved_by, approved_at, rejected_reason, rejected_by, tags, completion_criteria, acceptor, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         data.id,
@@ -2315,6 +2910,8 @@ export class SqliteRequirementRepo {
         null,
         null,
         arrayToJson(data.tags),
+        data.completionCriteria ?? null,
+        data.acceptor ?? null,
         ts,
         ts
       );
@@ -2437,6 +3034,9 @@ export class SqliteRequirementRepo {
       rejectedReason: r['rejected_reason'] as string | null,
       rejectedBy: r['rejected_by'] as string | null,
       tags: arrayFromJson(r['tags'] as string),
+      // D2: 历史需求这两列为 NULL —— 未写判据 / 未指定受理人，按缺省语义（undefined）。
+      completionCriteria: (r['completion_criteria'] as string | null) ?? undefined,
+      acceptor: (r['acceptor'] as string | null) ?? undefined,
       goalConfig: gc ? {
         loopEnabled: gc['loopEnabled'] === true,
         completionCriteria: (gc['completionCriteria'] as string) ?? '',
@@ -4449,15 +5049,35 @@ export interface ActivityLogRecord {
 // activity_end 事件（payload 在 metadata）。旧行（C10-0E 之前）结束数据在行上、
 // 没有 end 事件 ⇒ COALESCE 落回原值，派生是恒等映射，无需迁移。
 // 多个 end 事件取最新（seq DESC, id DESC）—— 与旧 UPDATE 的 last-wins 语义一致。
-const ACTIVITY_CURRENT_SELECT = `SELECT a.id, a.agent_id, a.mailbox_item_id, a.type, a.label, a.task_id,
-       a.started_at, a.work_unit_ref, a.created_at,
-       COALESCE(json_extract(e.metadata, '$.endedAt'), a.ended_at) AS ended_at,
+// ─── 「活动当前态」的唯一派生定义（T2）────────────────────────────────────
+//
+// 这三段是**同一个事实的三块拼图**，必须一起改、一起读：
+//   · ACTIVITY_DERIVED_COLS —— 当前态列 = 最新 activity_end 事件优先，落回原列（C10-0E 之前的老行）
+//   · ACTIVITY_DERIVED_FROM —— 取「每个 activity 的最新一条 activity_end」（seq DESC, id DESC）
+//   · ACTIVITY_CURRENT_SELECT —— 上面两者 + 基础列；所有读路径都从它派生
+//
+// 为什么必须抽出来（2026-12-10 T2 实测的台账事故）：
+//   `agent_activities.total_tokens` 原列自 C10-0E 起**没有任何写者**
+//   （全仓 `UPDATE agent_activities SET …` = 0 处，写者只有 appendActivityEnd）。
+//   任何「SUM(total_tokens) FROM agent_activities」都会诚实地读出 0，
+//   于是 2026-12-10 的读数把「1,205,375,203 tokens」记成了「全 0」——不是账本坏了，
+//   是读数绕过了派生视图。把列表达式收敛在这一个常量里，聚合查询就只能复用它，
+//   不可能再出现「第二个口径」。回归测试：sqlite-activity-totals.test.ts。
+//
+// 【`a.total_tokens` 这个 fallback 的适用前提（写死在这，别当成兜底随意用）】
+//   COALESCE 的第二项只对「**没有 activity_end 事件的旧行**」（C10-0E 之前的纪元）
+//   成立：那些行的结束数据在行上、没有 end 事件，派生必须是恒等映射，否则老数据会
+//   静默变成 0（且无法迁移——agent_activities 是 append-only）。
+//   ⇒ 一旦某行**有** end 事件，真值只能是事件里的值；原列的值永远不参与。
+//   ⇒ 任何聚合都不得绕过本常量直接 SUM 原列（那会得到 0，而不是"老数据"）。
+const ACTIVITY_DERIVED_COLS = `COALESCE(json_extract(e.metadata, '$.endedAt'), a.ended_at) AS ended_at,
        COALESCE(json_extract(e.metadata, '$.totalTokens'), a.total_tokens) AS total_tokens,
        COALESCE(json_extract(e.metadata, '$.totalTools'), a.total_tools) AS total_tools,
        COALESCE(json_extract(e.metadata, '$.success'), a.success) AS success,
        COALESCE(json_extract(e.metadata, '$.summary'), a.summary) AS summary,
-       COALESCE(json_extract(e.metadata, '$.keywords'), a.keywords) AS keywords
-FROM agent_activities a
+       COALESCE(json_extract(e.metadata, '$.keywords'), a.keywords) AS keywords`;
+
+const ACTIVITY_DERIVED_FROM = `FROM agent_activities a
 LEFT JOIN (
   SELECT activity_id, metadata,
          ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY seq DESC, id DESC) AS rn
@@ -4465,8 +5085,248 @@ LEFT JOIN (
   WHERE type = 'activity_end'
 ) e ON e.activity_id = a.id AND e.rn = 1`;
 
+const ACTIVITY_CURRENT_SELECT = `SELECT a.id, a.agent_id, a.mailbox_item_id, a.type, a.label, a.task_id,
+       a.started_at, a.work_unit_ref, a.created_at,
+       ${ACTIVITY_DERIVED_COLS}
+${ACTIVITY_DERIVED_FROM}`;
+
+// ─── 「回合」的唯一定义（R13-T1，2026-12-12）────────────────────────────────────
+//
+// 一个回合 = 窗口 [since, until) 内的一行 agent_activities。定义只存在这一条 SQL：
+// mailbox / decision 的 windowCounts 各挂一个 turnCount 读口，三张表的「窗口内几回合」
+// 跑的是同一段文本 —— 三个读口，一个数。各表自己的行数（投递数、pick 数）留在各自
+// 字段里，作为 costReport.turns.proxies 的旁证（带 delta 与成因）。
+// 为什么不是 work unit：work_units 无时间列、无法开窗；为什么不是 pick：requeue/preempt
+// 会产生重复 pick，且 heartbeat/loop 根本不走 pick。完整叙述：docs/architecture/mailbox-system.md §6。
+const WINDOW_TURN_COUNT_SQL = `SELECT COUNT(*) AS n FROM agent_activities WHERE started_at >= ? AND started_at < ?`;
+
+function countWindowTurns(db: DatabaseSync, since: string, until: string): number {
+  const r = db.prepare(WINDOW_TURN_COUNT_SQL).get(since, until) as { n: number } | undefined;
+  return Number(r?.['n'] ?? 0);
+}
+
+/**
+ * 窗口内的活动用量汇总 —— **只读派生视图**，与 `queryActivities` 用同一个
+ * `ACTIVITY_DERIVED_COLS`（见上方常量块的说明）。
+ *
+ * 为什么把它做成 repo 方法而不是让调用方自己写 SQL：`total_tokens` 原列自 C10-0E
+ * 起零写者，任何绕过派生视图的聚合都会诚实地读出 0。汇总口径必须只能从这里出去。
+ */
+export interface ActivityWindowTotals {
+  /** 窗口内 start 的活动行数（逐回合的 durable 载体） */
+  activities: number;
+  /** 其中已收口（有 activity_end 事件或 ended_at）的行数 */
+  ended: number;
+  /**
+   * 窗口内**未收口**的行数 = activities − ended。
+   *
+   * 刻意不叫 `open` / `running`：一个没有 activity_end 的活动**不代表它还在跑**
+   * —— liveness 只由 `work_units`(`status=running` + `claimed_by` + `lease_until`) 回答，
+   * 这是 architecture-guard 的 `no-activity-liveness` 规则，也是本字段用补集推导、
+   * 而不去直数「结束时间列为空」的原因（那种写法会把"没记结束"读成"还在跑"）。
+   */
+  notClosed: number;
+  totalTokens: number;
+  totalTools: number;
+  /** totalTokens > 0 的行数 —— 用来暴露"有多少回合根本没记用量" */
+  withTokens: number;
+  /** 按活动类型的明细（同一派生定义，不接受第二个口径） */
+  byType: Array<{ type: string; activities: number; totalTokens: number; totalTools: number; notClosed: number }>;
+}
+
+/** 窗口内 LLM 调用的用量汇总 —— 唯一有逐次明细的介质（`agent_activity_logs.metadata`）。 */
+export interface LlmUsageWindow {
+  calls: number;
+  /** 只覆盖"有 promptTokens 明细"的那部分调用；无明细时 null（不是 0） */
+  avgPromptTokens: number | null;
+  avgOutputTokens: number | null;
+  sumPromptTokens: number;
+  sumOutputTokens: number;
+  sumCacheReadTokens: number;
+  avgCacheHitRate: number | null;
+  failedCalls: number;
+  /** 没有 promptTokens 明细的调用数：告诉读者均值的分母有多大 */
+  callsWithoutPromptDetail: number;
+}
+
+/** 逐回合 token 明细行（tokenRollup.byTurn）—— 窗口内每个活动一行，含 0 调用回合。 */
+export interface TurnTokenRow {
+  activityId: string;
+  agentId: string;
+  type: string;
+  label: string;
+  startedAt: string;
+  llmCalls: number;
+  promptTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+}
+
+/** token rollup 分组（按 agent / 按活动类型）—— 从同一批 byTurn 行汇总，不是第二条 SQL。 */
+export interface TokenRollupGroup {
+  key: string;
+  /** 组内回合数（含 0 调用回合） */
+  turns: number;
+  /** 组内有 ≥1 次 llm_request 调用的回合数 —— 逐回合均值的分母 */
+  turnsWithLlm: number;
+  llmCalls: number;
+  promptTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+}
+
+/**
+ * 按回合 / 按 agent / 按活动类型的 token rollup（R13-T1）。介质与 `llmUsage` 相同：
+ * `agent_activity_logs` 的 llm_request 行。一次分组查询（GROUP BY activity）拿到
+ * byTurn，byAgent / byType 由**同一批行**在 JS 里汇总 —— 三个分组，一条 SQL。
+ *
+ * 归属口径：回合的 token **跟着回合走** —— 日志按 activity_id 连接，不再按日志自身
+ * created_at 二次过滤（否则跨窗口边缘的一个回合会被拆成两个读数）。
+ * `turns` 必须等于 `windowTotals().activities`（canonical 回合数，测试锁死）。
+ */
+export interface TokenRollupWindow {
+  turns: number;
+  turnsWithLlm: number;
+  byTurn: TurnTokenRow[];
+  byAgent: TokenRollupGroup[];
+  byType: TokenRollupGroup[];
+}
+
 export class SqliteActivityRepo {
   constructor(private db: DatabaseSync) {}
+
+  /**
+   * 窗口用量汇总（派生视图）。`[since, until)` 左闭右开，与基线快照同口径。
+   *
+   * 一次分组查询拿全量，避免两套 SQL 漂移：行数 / token / 工具数 / 未收口数都
+   * 来自同一个子查询（`ACTIVITY_DERIVED_COLS` + `ACTIVITY_DERIVED_FROM`）。
+   */
+  windowTotals(opts: { since: string; until: string }): ActivityWindowTotals {
+    const rows = this.db.prepare(
+      `SELECT t.type AS type,
+              COUNT(*) AS n,
+              CAST(COALESCE(SUM(t.total_tokens), 0) AS INTEGER) AS tokens,
+              CAST(COALESCE(SUM(t.total_tools), 0) AS INTEGER) AS tools,
+              SUM(CASE WHEN t.total_tokens > 0 THEN 1 ELSE 0 END) AS with_tokens,
+              SUM(CASE WHEN t.ended_at IS NOT NULL THEN 1 ELSE 0 END) AS ended
+       FROM (
+         SELECT a.type AS type, ${ACTIVITY_DERIVED_COLS}
+         ${ACTIVITY_DERIVED_FROM}
+         WHERE a.started_at >= ? AND a.started_at < ?
+       ) t
+       GROUP BY t.type`,
+    ).all(opts.since, opts.until) as Record<string, unknown>[];
+
+    let activities = 0;
+    let ended = 0;
+    let totalTokens = 0;
+    let totalTools = 0;
+    let withTokens = 0;
+    const byType: ActivityWindowTotals['byType'] = [];
+    for (const r of rows) {
+      const n = Number(r['n'] ?? 0);
+      const tokens = Number(r['tokens'] ?? 0);
+      const tools = Number(r['tools'] ?? 0);
+      const endedN = Number(r['ended'] ?? 0);
+      activities += n;
+      ended += endedN;
+      totalTokens += tokens;
+      totalTools += tools;
+      withTokens += Number(r['with_tokens'] ?? 0);
+      byType.push({ type: String(r['type']), activities: n, totalTokens: tokens, totalTools: tools, notClosed: n - endedN });
+    }
+    byType.sort((a, b) => b.activities - a.activities || a.type.localeCompare(b.type));
+    return { activities, ended, notClosed: activities - ended, totalTokens, totalTools, withTokens, byType };
+  }
+
+  /** 窗口内 LLM 调用用量（明细唯一介质：`agent_activity_logs.metadata` 的 `llm_request` 行）。 */
+  llmUsage(opts: { since: string; until: string }): LlmUsageWindow {
+    const r = this.db.prepare(
+      `SELECT COUNT(*) AS calls,
+              AVG(json_extract(metadata, '$.promptTokens')) AS avg_prompt,
+              AVG(json_extract(metadata, '$.outputTokens')) AS avg_output,
+              CAST(COALESCE(SUM(json_extract(metadata, '$.promptTokens')), 0) AS INTEGER) AS sum_prompt,
+              CAST(COALESCE(SUM(json_extract(metadata, '$.outputTokens')), 0) AS INTEGER) AS sum_output,
+              CAST(COALESCE(SUM(json_extract(metadata, '$.cacheReadTokens')), 0) AS INTEGER) AS sum_cache_read,
+              AVG(json_extract(metadata, '$.cacheHitRate')) AS avg_cache_hit,
+              SUM(CASE WHEN json_extract(metadata, '$.success') = 0 THEN 1 ELSE 0 END) AS failed,
+              SUM(CASE WHEN json_extract(metadata, '$.promptTokens') IS NULL THEN 1 ELSE 0 END) AS no_prompt
+       FROM agent_activity_logs
+       WHERE type = 'llm_request' AND created_at >= ? AND created_at < ?`,
+    ).get(opts.since, opts.until) as Record<string, unknown> | undefined;
+    const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+    return {
+      calls: Number(r?.['calls'] ?? 0),
+      avgPromptTokens: num(r?.['avg_prompt']),
+      avgOutputTokens: num(r?.['avg_output']),
+      sumPromptTokens: Number(r?.['sum_prompt'] ?? 0),
+      sumOutputTokens: Number(r?.['sum_output'] ?? 0),
+      sumCacheReadTokens: Number(r?.['sum_cache_read'] ?? 0),
+      avgCacheHitRate: num(r?.['avg_cache_hit']),
+      failedCalls: Number(r?.['failed'] ?? 0),
+      callsWithoutPromptDetail: Number(r?.['no_prompt'] ?? 0),
+    };
+  }
+
+  /**
+   * 按回合 / 按 agent / 按类型的 token rollup（R13-T1）—— 口径与归属见 `TokenRollupWindow`
+   * 的注释。一次分组查询拿 byTurn（含 0 调用回合 ⇒ `byTurn.length === turns`），
+   * byAgent / byType 由同一批行在 JS 里汇总。
+   */
+  tokenRollup(opts: { since: string; until: string }): TokenRollupWindow {
+    const rows = this.db.prepare(
+      `SELECT a.id AS activity_id, a.agent_id, a.type, a.label, a.started_at,
+              COUNT(l.id) AS calls,
+              CAST(COALESCE(SUM(json_extract(l.metadata, '$.promptTokens')), 0) AS INTEGER) AS prompt,
+              CAST(COALESCE(SUM(json_extract(l.metadata, '$.outputTokens')), 0) AS INTEGER) AS output,
+              CAST(COALESCE(SUM(json_extract(l.metadata, '$.cacheReadTokens')), 0) AS INTEGER) AS cache_read
+       FROM agent_activities a
+       LEFT JOIN agent_activity_logs l
+         ON l.activity_id = a.id AND l.type = 'llm_request'
+       WHERE a.started_at >= ? AND a.started_at < ?
+       GROUP BY a.id, a.agent_id, a.type, a.label, a.started_at
+       ORDER BY a.started_at, a.id`,
+    ).all(opts.since, opts.until) as Record<string, unknown>[];
+
+    const byTurn: TurnTokenRow[] = rows.map(r => ({
+      activityId: String(r['activity_id']),
+      agentId: String(r['agent_id']),
+      type: String(r['type']),
+      label: String(r['label']),
+      startedAt: String(r['started_at']),
+      llmCalls: Number(r['calls'] ?? 0),
+      promptTokens: Number(r['prompt'] ?? 0),
+      outputTokens: Number(r['output'] ?? 0),
+      cacheReadTokens: Number(r['cache_read'] ?? 0),
+    }));
+
+    const rollup = (keyOf: (t: TurnTokenRow) => string): TokenRollupGroup[] => {
+      const groups = new Map<string, TokenRollupGroup>();
+      for (const t of byTurn) {
+        const key = keyOf(t);
+        let g = groups.get(key);
+        if (!g) {
+          g = { key, turns: 0, turnsWithLlm: 0, llmCalls: 0, promptTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+          groups.set(key, g);
+        }
+        g.turns += 1;
+        if (t.llmCalls > 0) g.turnsWithLlm += 1;
+        g.llmCalls += t.llmCalls;
+        g.promptTokens += t.promptTokens;
+        g.outputTokens += t.outputTokens;
+        g.cacheReadTokens += t.cacheReadTokens;
+      }
+      return [...groups.values()].sort((a, b) => b.promptTokens - a.promptTokens || a.key.localeCompare(b.key));
+    };
+
+    return {
+      turns: byTurn.length,
+      turnsWithLlm: byTurn.filter(t => t.llmCalls > 0).length,
+      byTurn,
+      byAgent: rollup(t => t.agentId),
+      byType: rollup(t => t.type),
+    };
+  }
 
   /**
    * C8-P2：收口「僵尸活动」——`ended_at` 仍为空、但**触发它的 mailbox 行已终态**的行。
@@ -5371,6 +6231,53 @@ export class SqliteMailboxRepo {
    * 却被当成「这个 agent 的邮箱状态」来回答。于是同一条事实按你点哪个实体给出不同答案。
    * 归口到服务端后，答案与「清理」按钮的作用域完全一致（清理的就是这些行）。
    */
+  /**
+   * 窗口内的邮箱台账计数（`[since, until)` 左闭右开，按 `queued_at`）。
+   *
+   * 存在理由：`mailbox_items` 是**有保留期**的表（`db-maintenance.ts` 会清终态行），
+   * 所以它的全量行数天然比 `agent_decisions` / `agent_activities` 小一个量级。
+   * 读数必须带上"这是被清理过的窗口计数"这一事实，否则会被误读成"少了 53 倍回合"。
+   * 口径见 `docs/architecture/mailbox-system.md` §「一个回合」。
+   *
+   * `turnCount`（R13-T1）= 窗口的 canonical 回合数，与 `activityRepo.windowTotals().activities`
+   * 同源（跑同一段 `WINDOW_TURN_COUNT_SQL`）—— **不是本表行数**。本表行数是保留期清理过的
+   * 投递计数，继续走 `total`，在 costReport 里当旁证。
+   */
+  windowCounts(opts: { since: string; until: string }): {
+    total: number;
+    bySourceType: Array<{ sourceType: string; n: number }>;
+    byStatus: Array<{ status: string; n: number }>;
+    distinctWorkUnits: number;
+    /** 窗口 canonical 回合数（`WINDOW_TURN_COUNT_SQL` 同源读口，≠ 本表行数） */
+    turnCount: number;
+  } {
+    const total = Number(
+      (this.db.prepare('SELECT COUNT(*) AS n FROM mailbox_items WHERE queued_at >= ? AND queued_at < ?')
+        .get(opts.since, opts.until) as Record<string, unknown> | undefined)?.['n'] ?? 0,
+    );
+    const bySourceType = (
+      this.db.prepare(
+        `SELECT source_type AS k, COUNT(*) AS n FROM mailbox_items
+          WHERE queued_at >= ? AND queued_at < ?
+          GROUP BY source_type ORDER BY n DESC, k ASC`,
+      ).all(opts.since, opts.until) as Record<string, unknown>[]
+    ).map(r => ({ sourceType: String(r['k']), n: Number(r['n'] ?? 0) }));
+    const byStatus = (
+      this.db.prepare(
+        `SELECT status AS k, COUNT(*) AS n FROM mailbox_items
+          WHERE queued_at >= ? AND queued_at < ?
+          GROUP BY status ORDER BY n DESC, k ASC`,
+      ).all(opts.since, opts.until) as Record<string, unknown>[]
+    ).map(r => ({ status: String(r['k']), n: Number(r['n'] ?? 0) }));
+    const distinctWorkUnits = Number(
+      (this.db.prepare(
+        `SELECT COUNT(DISTINCT work_unit_ref) AS n FROM mailbox_items
+          WHERE queued_at >= ? AND queued_at < ? AND work_unit_ref IS NOT NULL`,
+      ).get(opts.since, opts.until) as Record<string, unknown> | undefined)?.['n'] ?? 0,
+    );
+    return { total, bySourceType, byStatus, distinctWorkUnits, turnCount: countWindowTurns(this.db, opts.since, opts.until) };
+  }
+
   countStaleProcessing(agentId: string, currentOwnerId?: string): number {
     const { where, params } = this.staleProcessingWhere(currentOwnerId);
     const row = this.db
@@ -5802,6 +6709,50 @@ export class SqliteDecisionRepo {
       );
   }
 
+  /**
+   * 窗口内的决策计数（走 `created_at`；`[since, until)` 左闭右开）。
+   *
+   * `pick` 与 `mailbox_items` 行数不能互相校验，原因有两条、都必须报出来：
+   *   1. `mailbox_items` 有保留期（终态行会被 `db-maintenance.ts` 清掉），本表不清；
+   *   2. 同一条 item 可以因 requeue/preempt 被 **pick 多次**（`overrode` 记录被推翻的那次）。
+   *     `countDistinctPickedItems` 就是为这条准备的：pick 次数 − 去重项数 = 重复 pick 数。
+   *
+   * `turnCount`（R13-T1）= 窗口的 canonical 回合数，与 `activityRepo.windowTotals().activities`
+   * 同源（跑同一段 `WINDOW_TURN_COUNT_SQL`）—— **不是本表行数，也不是 pick 数**。
+   */
+  windowCounts(opts: { since: string; until: string }): {
+    total: number;
+    byType: Array<{ decisionType: string; n: number }>;
+    /** `pick` 涉及的**去重** mailbox_item_id 数（0 表示没有 pick） */
+    countDistinctPickedItems: number;
+    bySource: Array<{ source: string; n: number }>;
+    /** 窗口 canonical 回合数（`WINDOW_TURN_COUNT_SQL` 同源读口，≠ 本表行数 / pick 数） */
+    turnCount: number;
+  } {
+    const byType = (
+      this.db.prepare(
+        `SELECT decision_type AS k, COUNT(*) AS n FROM agent_decisions
+          WHERE created_at >= ? AND created_at < ?
+          GROUP BY decision_type ORDER BY n DESC, k ASC`,
+      ).all(opts.since, opts.until) as Record<string, unknown>[]
+    ).map(r => ({ decisionType: String(r['k']), n: Number(r['n'] ?? 0) }));
+    const total = byType.reduce((a, r) => a + r.n, 0);
+    const countDistinctPickedItems = Number(
+      (this.db.prepare(
+        `SELECT COUNT(DISTINCT mailbox_item_id) AS n FROM agent_decisions
+          WHERE decision_type = 'pick' AND created_at >= ? AND created_at < ?`,
+      ).get(opts.since, opts.until) as Record<string, unknown> | undefined)?.['n'] ?? 0,
+    );
+    const bySource = (
+      this.db.prepare(
+        `SELECT COALESCE(source, '(unattributed)') AS k, COUNT(*) AS n FROM agent_decisions
+          WHERE created_at >= ? AND created_at < ?
+          GROUP BY k ORDER BY n DESC, k ASC`,
+      ).all(opts.since, opts.until) as Record<string, unknown>[]
+    ).map(r => ({ source: String(r['k']), n: Number(r['n'] ?? 0) }));
+    return { total, byType, countDistinctPickedItems, bySource, turnCount: countWindowTurns(this.db, opts.since, opts.until) };
+  }
+
   getByAgent(agentId: string, limit = 50, offset = 0): DecisionRow[] {
     return (this.db
       .prepare('SELECT * FROM agent_decisions WHERE agent_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?')
@@ -6147,7 +7098,26 @@ export class SqliteApprovalRepo {
 
 // ─── Group Chat Repo ──────────────────────────────────────────────────────────
 
-import type { AddressBindingRow, GroupChat, GroupChatMember, IntegrationRow, PlatformInstanceRow, ChannelBindingRow, ChannelBindingScope } from './types.ts';
+import type { AddressBindingRow, GroupChat, GroupChatMember, GroupChatMemberRole, IntegrationRow, PlatformInstanceRow, ChannelBindingRow, ChannelBindingScope } from './types.ts';
+
+/** `group_chat_members.role` 的合法闭集（写入侧由类型表达，这里是读取侧的唯一校验表）。 */
+const MEMBER_ROLES = ['owner', 'member', 'guest'] as const satisfies readonly GroupChatMemberRole[];
+
+/**
+ * 从库里读出 `role` 的**唯一**归一化点 —— 全部读口（getMembers / listMembers /
+ * getMemberRoleByChannel / setMemberRole 的 owner 判定）都走这里，不各自写一份映射。
+ *
+ * 闭集之外的值 = 脏数据（迁移后不应存在）。**fail-closed 为 `'guest'` 并留证**：
+ * 未知角色不得被当成正式成员（否则会把“不可被 @”的人静默放进来）；也不 throw
+ * （不能把人类的一条群消息打成 500）。
+ */
+function storedRole(raw: unknown, where: string): GroupChatMemberRole {
+  if (typeof raw === 'string' && (MEMBER_ROLES as readonly string[]).includes(raw)) {
+    return raw as GroupChatMemberRole;
+  }
+  log.warn(`group_chat_members.role 非法值 ${JSON.stringify(raw)} @ ${where} ⇒ 降级为 'guest'（fail-closed）`);
+  return 'guest';
+}
 
 export class SqliteGroupChatRepo {
   constructor(private db: DatabaseSync) {}
@@ -6159,6 +7129,8 @@ export class SqliteGroupChatRepo {
     creatorName: string;
     members: Array<{ id: string; type: 'human' | 'agent'; name: string }>;
     channelKey?: string;
+    /** 指定的频道 owner（可选）。缺省 = 无 owner（不猜、不兜底成全员）。 */
+    ownerId?: string;
   }): GroupChat & { members: GroupChatMember[] } {
     const id = generateId('gc');
     const channelKey = data.channelKey ?? `group:custom:${id}`;
@@ -6169,18 +7141,26 @@ export class SqliteGroupChatRepo {
       )
       .run(id, data.orgId, data.name, channelKey, data.creatorId, data.creatorName, ts);
 
+    // 为何 `create()` 不传 role、不返回 inserted（已裁定：保持不动，非漏改）：
+    //   1. 全新群的成员行 `role` 恒为 DEFAULT `'member'`，语义正确 —— 建群时的 `members` 本就是普通成员，
+    //      owner 由紧随其后的 `UPDATE … role='owner'` 提升；缺省落值的安全性由写者枚举证明。
+    //   2. guest **不得**随建群进入（D3：guest 只能靠显式邀请 ⇒ `addMember(role='guest')` / `setMemberRole`）；
+    //      给 `create()` 加 role 参数 = 给「入群」开第二个入口，与「显式邀请」直接冲突。
+    //   3. `inserted` 在 create 里无消费方（返回群对象，不逐成员）；同一 payload 内重复 id 被去重是良性幂等。
     const insertMember = this.db.prepare(
       'INSERT OR IGNORE INTO group_chat_members (group_chat_id, member_id, member_type, member_name, added_at) VALUES (?,?,?,?,?)'
     );
-    const members: GroupChatMember[] = [];
+    let ownerId: string | null = null;
     for (const m of data.members) {
       insertMember.run(id, m.id, m.type, m.name, ts);
-      members.push({ groupChatId: id, memberId: m.id, memberType: m.type as 'human' | 'agent', memberName: m.name, addedAt: new Date(ts) });
+      if (data.ownerId && m.id === data.ownerId) ownerId = m.id;
     }
+    // owner 必须是成员：ignored / 不存在的 id 不会被写成 owner（否则数据上会留下幽灵 owner）。
+    if (ownerId) this.db.prepare("UPDATE group_chat_members SET role = 'owner' WHERE group_chat_id = ? AND member_id = ? AND member_type = 'agent'").run(id, ownerId);
 
     return {
       id, orgId: data.orgId, name: data.name, channelKey, creatorId: data.creatorId,
-      creatorName: data.creatorName, createdAt: new Date(ts), members,
+      creatorName: data.creatorName, createdAt: new Date(ts), members: this.getMembers(id),
     };
   }
 
@@ -6230,8 +7210,66 @@ export class SqliteGroupChatRepo {
       memberId: r['member_id'] as string,
       memberType: r['member_type'] as 'human' | 'agent',
       memberName: r['member_name'] as string,
+      role: storedRole(r['role'], `getMembers(${groupChatId})`),
       addedAt: toDate(r['added_at'] as string)!,
     }));
+  }
+
+  // ─── D4 · 频道 owner：唯一的写入与读取入口 ────────────────────────────────
+  //
+  // 「谁该回」的数据答案只有两处来源，不允许第三种：
+  //   1. 自建群（group:custom:<id>）→ 本表 role='owner' 的成员；
+  //   2. 团队群（group:<teamId>）  → team.manager_id（不落这张表，一个事实一个写者）。
+  //
+  // setOwner 只写 `role` 这一列，且在一个事务里先降级旧 owner 再升级新 owner ——
+  // 任何时刻这张表里「一个群最多一个 owner」，不会出现两个都该回的中间态。
+
+  /** 该群当前 owner 的 memberId；没有 owner 返回 null（不猜、不兜底成全员）。 */
+  getOwner(groupChatId: string): string | null {
+    const row = this.db
+      .prepare("SELECT member_id FROM group_chat_members WHERE group_chat_id = ? AND role = 'owner' AND member_type = 'agent' LIMIT 1")
+      .get(groupChatId) as { member_id: string } | undefined;
+    return row?.member_id ?? null;
+  }
+
+  getOwnerByChannelKey(channelKey: string): string | null {
+    const gc = this.db.prepare('SELECT id FROM group_chats WHERE channel_key = ?').get(channelKey) as { id: string } | undefined;
+    return gc ? this.getOwner(gc.id) : null;
+  }
+
+  /**
+   * 设定该群的唯一 owner。
+   *
+   * 只写 `group_chat_members.role` 一列。返回 `false` = 目标不是该群的 agent 成员
+   * （调用方必须当成 400，不能静默成功）—— 库不留下指不到人的 owner。
+   *
+   * **校验在写入之前**：先降级旧 owner 再发现目标非法，会让一个群凭空失去负责人，
+   * 而调用方只看到一个 false（本卡的测试当场抓到过这个写法）。
+   */
+  setOwner(groupChatId: string, memberId: string): boolean {
+    return runInTransaction(this.db, () => {
+      const target = this.db
+        .prepare('SELECT member_type FROM group_chat_members WHERE group_chat_id = ? AND member_id = ?')
+        .get(groupChatId, memberId) as { member_type: string } | undefined;
+      if (!target || target.member_type !== 'agent') return false; // 只有 agent 才欠回合
+      // 白名单：只降级『当前 owner』。写成 `role <> 'member'` 会把 guest 一并升成 member ——
+      // 一次换 owner 就把该群所有访客提权成正式成员，且无声。
+      this.db
+        .prepare("UPDATE group_chat_members SET role = 'member' WHERE group_chat_id = ? AND role = 'owner'")
+        .run(groupChatId);
+      this.db
+        .prepare("UPDATE group_chat_members SET role = 'owner' WHERE group_chat_id = ? AND member_id = ?")
+        .run(groupChatId, memberId);
+      return true;
+    });
+  }
+
+  /** 清空该群的 owner（回到「没人兜底」）。同样只写 `role` 一列。 */
+  clearOwner(groupChatId: string): void {
+    // 同 setOwner：只动 `role = 'owner'` 的行，guest 不被顺带提权。
+    this.db
+      .prepare("UPDATE group_chat_members SET role = 'member' WHERE group_chat_id = ? AND role = 'owner'")
+      .run(groupChatId);
   }
 
   getAgentMemberIds(channelKey: string): string[] {
@@ -6252,10 +7290,80 @@ export class SqliteGroupChatRepo {
     return rows.map(r => r.member_id);
   }
 
-  addMember(groupChatId: string, memberId: string, memberType: 'human' | 'agent', memberName: string): void {
-    this.db.prepare(
-      'INSERT OR IGNORE INTO group_chat_members (group_chat_id, member_id, member_type, member_name, added_at) VALUES (?,?,?,?,?)'
-    ).run(groupChatId, memberId, memberType, memberName, now());
+  /**
+   * 加成员。`role` 省略 ⇒ `'member'`（正式成员）。外部人入频道时**显式传 `'guest'`**，
+   * guest 语义（不可被 @ / 不可进团队频道）由该列承载，不靠身份字段分支。
+   */
+  addMember(
+    groupChatId: string,
+    memberId: string,
+    memberType: 'human' | 'agent',
+    memberName: string,
+    role: Exclude<GroupChatMemberRole, 'owner'> = 'member',
+  ): boolean {
+    // 三个写者分工（一个事实一个写者）：
+    //   addMember     —— 只插入新行（member | guest）；**已存在**成员是 no-op，
+    //                    故必须回传 `inserted`，否则调用方以为改了角色（传输层说谎）。
+    //   setMemberRole —— member ↔ guest 的显式邀约，遇 owner 行返回 false。
+    //   setOwner / clearOwner —— 只动 owner 行。
+    // `owner` 由类型挡在门外：owner 只能走 setOwner（它带「先降级再升级」的单 owner 事务不变量）。
+    //
+    // 为何不用 `INSERT OR IGNORE`：OR IGNORE 吞掉**所有**约束冲突，`inserted:false` 会变成三义
+    // （已存在 / CHECK 拒绝 / NOT NULL 拒绝）。改成显式冲突目标 `ON CONFLICT(group_chat_id, member_id)`
+    // 后，false 只意味「已存在」，CHECK / NOT NULL 违反会真的报错（第 3 个 member_type 上线而
+    // 旧库 CHECK 未同步时，不会再静默读作「已经是成员了」）。
+    const res = this.db.prepare(
+      'INSERT INTO group_chat_members (group_chat_id, member_id, member_type, member_name, role, added_at) VALUES (?,?,?,?,?,?) ON CONFLICT(group_chat_id, member_id) DO NOTHING'
+    ).run(groupChatId, memberId, memberType, memberName, role, now());
+    return Number(res.changes) > 0;
+  }
+
+  /**
+   * 显式改角色（guest ↔ member）—— 外部人变正式成员只能走这条显式邀请，不靠身份字段。
+   * 返回 `false` = 目标不是该群成员（调用方必须当成 400，不能静默成功）。
+   * owner 的升降仍归 `setOwner`/`clearOwner`（同一个 `role` 列，写者都在本 repo 内）。
+   */
+  setMemberRole(groupChatId: string, memberId: string, role: 'guest' | 'member'): boolean {
+    const target = this.db
+      .prepare('SELECT role FROM group_chat_members WHERE group_chat_id = ? AND member_id = ?')
+      .get(groupChatId, memberId) as { role: string } | undefined;
+    if (!target) return false;
+    // owner 的升降归 setOwner/clearOwner；这里**返回 false**，不「假装成功但没写」。
+    if (storedRole(target.role, `setMemberRole(${groupChatId})`) === 'owner') return false;
+    this.db
+      .prepare("UPDATE group_chat_members SET role = ? WHERE group_chat_id = ? AND member_id = ? AND role <> 'owner'")
+      .run(role, groupChatId, memberId);
+    return true;
+  }
+
+  /** 读单个成员在该频道里的角色。`null` = 不是该频道成员（@ 解析/投递判定的唯一读口）。 */
+  getMemberRoleByChannel(channelKey: string, memberId: string): GroupChatMemberRole | null {
+    const row = this.db
+      .prepare(
+        `SELECT m.role FROM group_chat_members m
+         INNER JOIN group_chats g ON g.id = m.group_chat_id
+         WHERE g.channel_key = ? AND m.member_id = ? LIMIT 1`
+      )
+      .get(channelKey, memberId) as { role: string } | undefined;
+    if (!row) return null;
+    return storedRole(row.role, `getMemberRoleByChannel(${channelKey})`);
+  }
+
+  /**
+   * 列频道成员花名册（含 `role`）—— @ 解析按「名字→id + 结构角色」一次取齐，
+   * 不再用 `memberType` 反推权限。`channelKey` 不存在 ⇒ 空数组。
+   */
+  listMembers(channelKey: string): Array<{ memberId: string; memberType: 'human' | 'agent'; memberName: string; role: GroupChatMemberRole }> {
+    const gc = this.db.prepare('SELECT id FROM group_chats WHERE channel_key = ?').get(channelKey) as { id: string } | undefined;
+    if (!gc) return [];
+    const rows = this.db
+      // 复用 `getMembers` 的映射，不复制第二份（两份映射迟早漂移）；`role` 归一化只走 `storedRole`。
+      return this.getMembers(gc.id).map(m => ({
+        memberId: m.memberId,
+        memberType: m.memberType,
+        memberName: m.memberName,
+        role: m.role,
+      }));
   }
 
   removeMember(groupChatId: string, memberId: string): void {

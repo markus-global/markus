@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   deriveL1Roster,
   loadSidebarUiPrefs,
-  orderDmChannels,
   resolveRosterCursor,
   rosterTeamAgents,
   rosterTeams,
@@ -164,40 +163,10 @@ describe('deriveL1Roster — team expansion (LN-23)', () => {
   });
 });
 
-describe('deriveL1Roster — agent DM section', () => {
-  it('includes agent DM channels only when the section is expanded', () => {
-    const base = { agents: AGENTS, teams: TEAMS, groupChats: GROUP_CHATS };
-    const collapsed = deriveL1Roster(base);
-    expect(collapsed.filter(it => it.kind === 'channel' && it.channelKey.startsWith('dm:a2a:'))).toEqual([]);
-    const expanded = deriveL1Roster({ ...base, dmSectionExpanded: true });
-    expect(expanded.filter((it): it is Extract<L1RosterItem, { kind: 'channel' }> => it.kind === 'channel' && it.channelKey.startsWith('dm:a2a:')).map(it => it.channelKey))
-      .toEqual(['dm:a2a:a_ug1:a_ug2', 'dm:a2a:a_t1x:a_t2x']);
-  });
-});
-
-describe('orderDmChannels', () => {
-  it('sorts by canonical agent positions, not input order', () => {
-    const dms = GROUP_CHATS.filter(gc => gc.channelKey.startsWith('dm:a2a:'));
-    const ordered = orderDmChannels(dms, AGENTS, TEAMS);
-    expect(ordered.map(gc => gc.channelKey)).toEqual(['dm:a2a:a_ug1:a_ug2', 'dm:a2a:a_t1x:a_t2x']);
-  });
-
-  it('puts channels with unknown participants last', () => {
-    const dms: L1RosterGroupChat[] = [
-      { id: 'x', name: 'X', type: 'dm', channelKey: 'dm:a2a:a_ghost1:a_ghost2' },
-      { id: 'y', name: 'Y', type: 'dm', channelKey: 'dm:a2a:a_ug1:a_ghost3' },
-    ];
-    const ordered = orderDmChannels(dms, AGENTS, TEAMS);
-    expect(ordered.map(gc => gc.id)).toEqual(['y', 'x']);
-  });
-
-  it('breaks full ties by channelKey so the order never jitters', () => {
-    const dms: L1RosterGroupChat[] = [
-      { id: 'b', name: 'B', type: 'dm', channelKey: 'dm:a2a:zz:yy' },
-      { id: 'a', name: 'A', type: 'dm', channelKey: 'dm:a2a:aa:bb' },
-    ];
-    const ordered = orderDmChannels(dms, AGENTS, TEAMS);
-    expect(ordered.map(gc => gc.channelKey)).toEqual(['dm:a2a:aa:bb', 'dm:a2a:zz:yy']);
+describe('deriveL1Roster — agent DM list removed', () => {
+  it('never emits dm:a2a channels (T12 deleted A2A; the list has no producer)', () => {
+    const roster = deriveL1Roster({ agents: AGENTS, teams: TEAMS, groupChats: GROUP_CHATS });
+    expect(roster.filter(it => it.kind === 'channel' && it.channelKey.startsWith('dm:a2a:'))).toEqual([]);
   });
 });
 
@@ -208,7 +177,7 @@ describe('resolveRosterCursor', () => {
   };
   const roster = deriveL1Roster({
     authUserId: 'u_alice', humans: HUMANS, agents: AGENTS, teams: TEAMS, groupChats: GROUP_CHATS,
-    expandedTeams: new Set(['team_1']), dmSectionExpanded: true,
+    expandedTeams: new Set(['team_1']),
   });
 
   it('dm mode: finds the active human, falling back to the authUser', () => {
@@ -253,17 +222,17 @@ describe('sidebar UI prefs (LN-24)', () => {
   beforeEach(() => { installLocalStorage(); });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('round-trips expandedTeams and dmSectionExpanded through the storage key', () => {
-    saveSidebarUiPrefs({ expandedTeams: ['team_1'], dmSectionExpanded: true });
-    expect(loadSidebarUiPrefs()).toEqual({ expandedTeams: ['team_1'], dmSectionExpanded: true });
-    expect(localStorage.getItem(SIDEBAR_UI_STORAGE_KEY)).toBe(JSON.stringify({ expandedTeams: ['team_1'], dmSectionExpanded: true }));
+  it('round-trips expandedTeams through the storage key', () => {
+    saveSidebarUiPrefs({ expandedTeams: ['team_1'] });
+    expect(loadSidebarUiPrefs()).toEqual({ expandedTeams: ['team_1'] });
+    expect(localStorage.getItem(SIDEBAR_UI_STORAGE_KEY)).toBe(JSON.stringify({ expandedTeams: ['team_1'] }));
   });
 
   it('returns defaults when the key is missing or corrupt', () => {
-    expect(loadSidebarUiPrefs()).toEqual({ expandedTeams: [], dmSectionExpanded: false });
+    expect(loadSidebarUiPrefs()).toEqual({ expandedTeams: [] });
     localStorage.setItem(SIDEBAR_UI_STORAGE_KEY, '{not json');
-    expect(loadSidebarUiPrefs()).toEqual({ expandedTeams: [], dmSectionExpanded: false });
-    localStorage.setItem(SIDEBAR_UI_STORAGE_KEY, JSON.stringify({ expandedTeams: 'nope', dmSectionExpanded: 'yes' }));
-    expect(loadSidebarUiPrefs()).toEqual({ expandedTeams: [], dmSectionExpanded: false });
+    expect(loadSidebarUiPrefs()).toEqual({ expandedTeams: [] });
+    localStorage.setItem(SIDEBAR_UI_STORAGE_KEY, JSON.stringify({ expandedTeams: 'nope' }));
+    expect(loadSidebarUiPrefs()).toEqual({ expandedTeams: [] });
   });
 });

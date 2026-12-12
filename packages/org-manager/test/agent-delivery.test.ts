@@ -119,19 +119,6 @@ describe('AgentDelivery.deliver — 因果链与载荷', () => {
     expect(extra['throttled']).toBe(true);
   });
 
-  it('collectReply 返回与目标一一对应的 promise，并挂上 responsePromise', () => {
-    const { deps, enqueued } = makeDeps();
-    const out = new AgentDelivery(deps).deliver(req({ collectReply: true }));
-    expect(out.replies).toHaveLength(1);
-    const md = enqueued[0]!.options as { runtime?: { responsePromise?: { resolve: (v: string) => void } } };
-    expect(typeof md.runtime?.responsePromise?.resolve).toBe('function');
-
-    let settled = '';
-    void out.replies![0]!.then(v => { settled = v; });
-    md.runtime!.responsePromise!.resolve('pong');
-    return Promise.resolve().then(() => expect(settled).toBe('pong'));
-  });
-
   it('被点名的目标带 [MENTIONED]，同一批里的围观者不带（逐目标判定，唯一写者）', () => {
     const { deps, enqueued } = makeDeps();
     const d = new AgentDelivery(deps);
@@ -222,28 +209,12 @@ describe('AgentDelivery.deliver — 因果链与载荷', () => {
   });
 });
 
-describe('AgentDelivery.postReply — 回复只有一个写点', () => {
-  it('写一次、播一次', async () => {
-    const { deps, persistReply, broadcastReply } = makeDeps();
-    const res = await new AgentDelivery(deps).postReply({
-      orgId: 'org-1', channelKey: 'dm:a2a:agt_a:agt_b', agentId: 'agt_b', text: 'pong',
-    });
-    expect(persistReply).toHaveBeenCalledTimes(1);
-    expect(broadcastReply).toHaveBeenCalledTimes(1);
-    expect(res.messageId).toBe('cm_reply_1');
-  });
-
-  it('空回复不落库', async () => {
-    const { deps, persistReply } = makeDeps();
-    await new AgentDelivery(deps).postReply({ orgId: 'org-1', channelKey: 'c', agentId: 'agt_b', text: '   ' });
-    expect(persistReply).not.toHaveBeenCalled();
-  });
-
-  it('回复**不触发任何人**（自动回复链已删除）', async () => {
+describe('AgentDelivery — 不替 agent 回写频道（2026-10-25 裁定 + T8 同一口径）', () => {
+  it('投递不挂 responsePromise：没有「平台替你回」的通道', () => {
     const { deps, enqueued } = makeDeps();
-    await new AgentDelivery(deps).postReply({ orgId: 'org-1', channelKey: 'dm:a2a:agt_a:agt_b', agentId: 'agt_b', text: 'pong' });
-    // 唯一的投递入口是 deliver；postReply 不得产生任何 mailbox 入队
-    expect(enqueued).toHaveLength(0);
+    new AgentDelivery(deps).deliver(req({}));
+    const opts = enqueued[0]!.options as { runtime?: { responsePromise?: unknown } };
+    expect(opts.runtime?.responsePromise).toBeUndefined();
   });
 });
 

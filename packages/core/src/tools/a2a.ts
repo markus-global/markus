@@ -1,23 +1,20 @@
 import type { AgentToolHandler } from '../agent.js';
-import { AgentStoppedByHumanError } from '../agent-start-cause.js';
-import { createLogger } from '@markus/shared';
-import type { TaskDelegation, DelegationResult } from '@markus/a2a';
-
-const log = createLogger('a2a-tools');
 
 export interface A2AContext {
   selfId: string;
   selfName: string;
   listColleagues: () => Array<{ id: string; name: string; role: string; status: string; skills?: string[]; teamId?: string; teamName?: string; agentRole?: string }>;
-  sendMessage: (targetId: string, message: string, fromId: string, fromName: string, priority?: number, waitForReply?: boolean) => Promise<string>;
-  /** Wake (start) a stopped agent — used by agent_send_message wake_recipient. */
-  wakeAgent?: (agentId: string) => Promise<void>;
-  /** Runtime liveness — is the agent's runtime loop currently up (state.status !== 'offline')?
-   *  Authoritative for the stopped/running distinction: a stopped agent's roster
-   *  state may still read 'idle', so checking roster status alone is unreliable. */
-  isRunning?: (agentId: string) => boolean;
-  delegateTask?: (targetId: string, delegation: TaskDelegation) => Promise<DelegationResult>;
-  sendGroupMessage?: (channelKey: string, message: string, senderId: string, senderName: string, replyToId?: string) => Promise<string>;
+  /** 与 AgentManager 的 group chat handler 同形：`chain` 只由服务端内部串联用，
+   *  工具层不传（显式 `undefined`）；`crossChannelReason` 仅用于「非成员频道」发言。 */
+  sendGroupMessage?: (
+    channelKey: string,
+    message: string,
+    senderId: string,
+    senderName: string,
+    replyToId?: string,
+    chain?: { chainId?: string; depth?: number },
+    crossChannelReason?: string,
+  ) => Promise<string>;
   createGroupChat?: (name: string, memberIds: string[]) => Promise<{ id: string; name: string }>;
   listGroupChats?: () => Promise<Array<{ id: string; name: string; type: string; channelKey: string }>>;
   getChannelMessages?: (channelKey: string, limit: number, before?: string) => Promise<{ messages: Array<{ id?: string; senderName: string; senderType: string; text: string; replyToId?: string; replyToSender?: string; replyToText?: string; createdAt: string }>; hasMore: boolean }>;
@@ -27,150 +24,6 @@ export interface A2AContext {
 
 export function createA2ATools(ctx: A2AContext): AgentToolHandler[] {
   return [
-    {
-      name: 'agent_send_message',
-      description: [
-        'Send a message to another agent (colleague) in your organization.',
-        'This tool is ALWAYS asynchronous (fire-and-forget): the message enters the target agent\'s mailbox and you continue working.',
-        'The recipient will process it on their own schedule and may reply via their own agent_send_message.',
-        'The response includes recipient.status. If the recipient is stopped, the message sits in their mailbox until they wake — pass wake_recipient: true to wake a stopped recipient first (costs LLM runs).',
-        'Messages are routed through a persistent DM channel between you and the recipient.',
-        'The channel has full history — both of you can recall past exchanges using recall_context.',
-        'IMPORTANT: Do NOT use this tool to request substantial work from another agent.',
-        'If you need another agent to perform multi-step work, file changes, or extended execution,',
-        'use requirement_propose + task_create instead — tasks provide tracking, review, and audit trail.',
-      ].join(' '),
-      inputSchema: {
-        type: 'object',
-        properties: {
-          agent_id: { type: 'string', description: 'The ID of the agent to message' },
-          message: { type: 'string', description: 'The message to send' },
-          conversation_id: {
-            type: 'string',
-            description: 'Optional correlation ID for multi-turn exchanges. Auto-generated if omitted.',
-          },
-          reply_in_session: {
-            type: 'boolean',
-            description: 'If true, the recipient\'s reply is delivered INLINE into this conversation, resuming this thread with full context when the answer arrives. NOTE: this does NOT block — the send still returns immediately; finish your current turn and you will be woken when the reply comes in. Use when you delegate a question/subtask and need the answer in context.',
-          },
-          await_in_session: {
-            type: 'boolean',
-            description: '[DEPRECATED alias of reply_in_session — same behavior] Prefer reply_in_session.',
-          },
-          wake_recipient: {
-            type: 'boolean',
-            description: 'If true and the recipient is currently stopped, wake (start) them first so they process the message right away. This triggers LLM runs on the recipient — only use when their reply is actually needed. Omit to simply drop the message in their mailbox.',
-          },
-          wait_for_reply: {
-            type: 'boolean',
-            description: '[DEPRECATED — ignored] A2A is always async.',
-          },
-        },
-        required: ['agent_id', 'message'],
-      },
-      async execute(args: Record<string, unknown>): Promise<string> {
-        const targetId = args['agent_id'] as string;
-        const message = args['message'] as string;
-        // Deterministic DM channel key for this (from,to) pair — used as the
-        // stable conversation identity when the caller doesn't supply one.
-        // This fixes "duplicate conversation" churn: previously every send
-        // without conversation_id generated a brand-new conv id, which broke
-        // multi-turn correlation and let A2A ping-pong loops evade the
-        // per-round depth/cooldown guards.
-        const sorted = [ctx.selfId, targetId].sort();
-        const channelKey = `dm:a2a:${sorted[0]}:${sorted[1]}`;
-        const conversationId = (args['conversation_id'] as string) || channelKey;
-        const waitForReply = args['wait_for_reply'] as boolean | undefined;
-        const wakeRecipient = args['wake_recipient'] as boolean | undefined;
-
-        if (targetId === ctx.selfId) {
-          return JSON.stringify({ status: 'error', error: 'Cannot send a message to yourself' });
-        }
-
-        if (waitForReply) {
-          log.warn(`A2A wait_for_reply=true is deprecated and ignored (deadlock risk). Sending async. Sender: ${ctx.selfName} → ${targetId}`);
-        }
-
-        // Recipient liveness check — a stopped agent has no schedule, so without
-        // a wake the message would sit in their mailbox indefinitely (silent
-        // dead letter). Runtime liveness wins when provided (a stopped agent's
-        // roster state may still read 'idle'); fall back to roster status
-        // otherwise. Report status in the response; optionally wake on request.
-        const recipient = ctx.listColleagues().find(a => a.id === targetId);
-        const recipientAlive = ctx.isRunning
-          ? ctx.isRunning(targetId)
-          : !!recipient && recipient.status !== 'stopped' && recipient.status !== 'offline';
-        const recipientStopped = !!recipient && !recipientAlive;
-        let recipientWoken = false;
-        /** 收件人被人类停掉 —— 唤醒被闸门拒绝，消息只能排队。 */
-        let recipientStoppedByHuman = false;
-        if (wakeRecipient && recipientStopped && ctx.wakeAgent) {
-          try {
-            await ctx.wakeAgent(targetId);
-            recipientWoken = true;
-            log.info(`A2A wake_recipient: woke ${targetId} before dispatch`, { sender: ctx.selfName });
-          } catch (err) {
-            if (err instanceof AgentStoppedByHumanError) {
-              // 不是错误，是事实：人类把它关了。消息仍然入队，但不替人类做决定。
-              recipientStoppedByHuman = true;
-              log.info(`A2A wake refused: ${targetId} was stopped by the human`, { sender: ctx.selfName });
-            } else {
-              log.warn(`A2A wake_recipient failed for ${targetId}`, { error: String(err) });
-              return JSON.stringify({
-                status: 'error',
-                error: `Recipient ${targetId} is stopped and could not be woken: ${String(err)}`,
-                hint: 'Retry later, or use agent_start if you manage this agent.',
-              });
-            }
-          }
-        }
-
-        const taggedMessage = `[conversation:${conversationId}]\n${message}`;
-        log.info(`A2A send (async): ${ctx.selfName} → ${targetId}`, { messageLen: message.length, conversationId });
-        ctx.sendMessage(targetId, taggedMessage, ctx.selfId, ctx.selfName, undefined, false).catch((err: unknown) => {
-          log.warn(`A2A async message to ${targetId} failed in background`, { error: String(err) });
-        });
-        let notice: string;
-        if (!recipient) {
-          notice = 'WARNING: recipient was not found in your organization roster — the dispatch may fail. Verify the agent_id via agent_list_colleagues.';
-        } else if (recipientWoken) {
-          notice = 'Recipient was stopped; you woken it, so it will process the message shortly. Use recall_context with the channel_key or conversation_id to review the exchange.';
-        } else if (recipientStoppedByHuman) {
-          notice = 'The recipient was STOPPED BY THE HUMAN, so it will not start for this message (the message is queued). Do not retry with wake_recipient — that path is deliberately blocked. If you need it running, ask the human with request_user_input.';
-        } else if (recipientStopped) {
-          notice = 'WARNING: recipient is STOPPED and will not process this message until woken — it will sit in their mailbox. To wake them, resend with wake_recipient: true (or use agent_start if you manage them).';
-        } else {
-          notice = 'Message sent via DM channel. The agent will process it on their schedule. Use recall_context with the channel_key or conversation_id to review conversation history.';
-        }
-        return JSON.stringify({
-          status: 'dispatched',
-          /**
-           * 投递状态（机器可读）。
-           *
-           * · `queued`      = 消息已交给目标 agent 的 mailbox。同一 channelKey 的突发会在
-           *   enqueue 时合并成一个 item（mailbox-system.md §14）。
-           * · `undelivered` = **收件人不在花名册，这条消息不会有人处理**。
-           *
-           * 旧实现无论收件人是否存在都回 `queued`（只是一句 WARNING 放在 message 里）。
-           * 那正是 2026-10-25 重复通知事故的同一病灶：**平台在系统性地误导调用方**——
-           * 发送方以为消息在路上，于是一次又一次重发，而它从头到尾没有离开本机。
-           */
-          deliveryState: recipient ? ('queued' as const) : ('undelivered' as const),
-          conversation_id: conversationId,
-          channel_key: channelKey,
-          recipient: {
-            id: recipient?.id ?? targetId,
-            name: recipient?.name,
-            // 'started' = we just woke it; the live roster state when it's up;
-            // 'stopped' = no wake, message queued in mailbox until woken;
-            // 'unknown' = recipient not in roster (cannot determine liveness).
-            status: recipientWoken ? 'started' : (recipientStoppedByHuman ? 'stopped_by_human' : (!recipient ? 'unknown' : (recipientAlive ? (recipient.status || 'online') : 'stopped'))),
-          },
-          ...(recipientWoken ? { recipient_woken: true } : {}),
-          message: notice,
-        });
-      },
-    },
     {
       name: 'agent_list_colleagues',
       description: 'List all other agents in your organization grouped by team. Shows team structure, roles, skills, and current status.',
@@ -218,15 +71,42 @@ export function createA2ATools(ctx: A2AContext): AgentToolHandler[] {
           channel_key: { type: 'string', description: 'The group chat channel key (e.g., "group:<teamId>")' },
           message: { type: 'string', description: 'The message to send. Use @Name or @[Full Name] to direct the message to specific agents.' },
           reply_to_message_id: { type: 'string', description: 'Optional. The ID of a specific channel message you are replying to. Creates a visual reply link in the chat UI.' },
+          cross_channel_reason: { type: 'string', description: 'Required only when you are NOT a member of that channel. One short sentence: why must this message land in THAT channel (e.g. "notifying team X about work they own"). Stored with the message as an audit trail. Prefer requirement_propose + task_create for durable requests.' },
         },
         required: ['channel_key', 'message'],
       },
       async execute(args: Record<string, unknown>): Promise<string> {
-        const channelKey = args['channel_key'] as string;
-        const message = args['message'] as string;
-        const replyToId = args['reply_to_message_id'] as string | undefined;
+        // 参数校验先于任何副作用：缺参必须给出「缺了什么 + 你实际传了什么」，
+        // 不能让 undefined 流到下游变成裸 TypeError（2026-12-11 实测事故：传 content 得 undefined.replace）。
+        const channelKey = typeof args['channel_key'] === 'string' && args['channel_key'].trim() !== ''
+          ? args['channel_key'] as string : undefined;
+        const message = typeof args['message'] === 'string' ? args['message'] as string : undefined;
+        const replyToId = typeof args['reply_to_message_id'] === 'string' ? args['reply_to_message_id'] as string : undefined;
+        const crossChannelReason = typeof args['cross_channel_reason'] === 'string' ? args['cross_channel_reason'] as string : undefined;
+        const missing: string[] = [];
+        if (!channelKey) missing.push('channel_key');
+        if (message === undefined) missing.push('message');
+        if (missing.length > 0) {
+          const provided = Object.keys(args);
+          const hint = message === undefined && typeof args['content'] === 'string'
+            ? 'You passed "content"; this tool expects the parameter named "message".'
+            : channelKey === undefined && typeof args['channelKey'] === 'string'
+              ? 'You passed "channelKey"; this tool expects the parameter named "channel_key".'
+              : undefined;
+          return JSON.stringify({
+            status: 'error',
+            error: `Missing or invalid required parameter(s): ${missing.join(', ')}. Required: channel_key (non-empty string), message (string).`,
+            missing,
+            provided,
+            ...(hint ? { hint } : {}),
+          });
+        }
         try {
-          const result = await ctx.sendGroupMessage!(channelKey, message, ctx.selfId, ctx.selfName, replyToId);
+          const result = await ctx.sendGroupMessage!(
+            channelKey as string, message as string, ctx.selfId, ctx.selfName, replyToId,
+            undefined, // chain：由服务端串联，工具层不参与
+            crossChannelReason,
+          );
           return JSON.stringify({ status: 'sent', result });
         } catch (err) {
           return JSON.stringify({ status: 'error', error: String(err) });

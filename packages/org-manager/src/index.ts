@@ -1,5 +1,20 @@
 export { OrganizationService } from './org-service.js';
 export { SqliteFactService, FACT_PREDICATE_LIST, type FactDb, type FactServiceOptions } from './fact-service.js';
+export {
+  parseKnowledgeMd,
+  renderKnowledgeMd,
+  predicateForSection,
+  normalizeKnowledgeMd,
+  slugifyHeading,
+  KNOWLEDGE_VIEW_BANNER,
+  buildKnowledgeViewPreamble,
+  buildKnowledgeViewFromFacts,
+  type ParsedKnowledge,
+  type ParsedKnowledgeSection,
+  type KnowledgeClaimRow,
+  type KnowledgeFactsReader,
+} from './claims/knowledge-view.js';
+export { refreshKnowledgeView, type RefreshKnowledgeViewResult } from './claims/knowledge-refresh.js';
 export { TaskService } from './task-service.js';
 export {
   WorkUnitService,
@@ -9,6 +24,16 @@ export {
   type WorkStatusReport,
 } from './work-unit-service.js';
 export { APIServer } from './api-server.js';
+export {
+  resolveChannelOwner,
+  explainChannelOwner,
+  classifyChannelKey,
+  createChannelOwnerLookup,
+  type ChannelKind,
+  type ChannelOwnerLookup,
+  type ChannelOwnerResolution,
+  type ChannelOwnerSource,
+} from './channel-owner.js';
 export {
   ExternalSourceService,
   type ExternalSourceServiceDeps,

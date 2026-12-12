@@ -293,7 +293,8 @@ describe('APIServer final coverage batch', () => {
     expect([200, 400]).toContain(daily.status);
 
     const lt = await requestAsync(ctx.server, 'PUT', `/api/agents/${AGENT_A}/memory/longterm`, { content: 'Facts' });
-    expect([200, 400]).toContain(lt.status);
+    // T9 6a：写入入口已封（knowledge.md 是 claims 的导出物）
+    expect([400, 410]).toContain(lt.status);
   });
 
   it('POST /api/agents/:id/tools/:tool/toggle', async () => {

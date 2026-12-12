@@ -226,7 +226,6 @@ describe('C9-B 新写路径带身份：activity / activity_logs / execution stre
       agentRole: 'worker',
       skills: [],
       llmConfig: {},
-      computeConfig: {},
       heartbeatIntervalMs: 30000,
     });
     db.prepare(

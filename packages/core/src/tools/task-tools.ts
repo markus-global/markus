@@ -61,23 +61,6 @@ export interface AgentTaskContext {
     status: string
   ) => Promise<{ id: string; title: string; status: string }>;
   /**
-   * Ask another agent a question and WAIT for the answer (blocking).
-   * Implemented by the agent manager: it delivers the question as a peer query
-   * and awaits the target's turn, so the reply comes back inside THIS turn.
-   */
-  askAgent?: (
-    toAgentId: string,
-    question: string,
-    context: string | undefined,
-    timeoutSeconds: number | undefined,
-  ) => Promise<{
-    status: 'answered' | 'timeout' | 'unavailable';
-    agent?: { id: string; name?: string };
-    answer?: string;
-    elapsed_ms?: number;
-    message?: string;
-  }>;
-  /**
    * Re-open a task's **creation gate** approval after a 打回 (changes requested).
    * Only valid while the task is still `pending` and has no active approval —
    * a 打回 performs zero state transition, so without this the task would be an
@@ -120,6 +103,7 @@ export interface AgentTaskContext {
     priority?: string;
     projectId?: string;
     tags?: string[];
+    completionCriteria?: string;
   }) => Promise<{ id: string; title: string; status: string }>;
   /** List requirements visible to this agent */
   listRequirements?: (filter?: {
@@ -259,7 +243,12 @@ const TASK_UPDATE_FIELDS = [
 ] as const;
 
 /** Statuses an agent may set on a requirement (keep in sync with the tool schema). */
-const REQUIREMENT_AGENT_STATUSES: readonly string[] = ['cancelled', 'rejected', 'completed'];
+const REQUIREMENT_AGENT_STATUSES: readonly string[] = [
+  'cancelled',
+  'rejected',
+  'proposed_completion',
+  'completed',
+];
 
 export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] {
   return [
@@ -704,7 +693,7 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
                 return JSON.stringify({
                   status: 'denied',
                   error:
-                    'This task is already completed — an agent cannot reopen it. Rework goes through the reviewer BEFORE closure (request revision while the card is in review); after closure only a human can reopen it. If you found a real defect, ask the person who owns that area with agent_ask_agent — do not flip the status.',
+                    'This task is already completed — an agent cannot reopen it. Rework goes through the reviewer BEFORE closure (request revision while the card is in review); after closure only a human can reopen it. If you found a real defect, ask the person who owns that area with task_comment — do not flip the status.',
                 });
               }
             }
@@ -910,55 +899,6 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
                   taskId: result.taskId,
                   approvalId: result.approvalId,
                 });
-              } catch (error) {
-                return JSON.stringify({ status: 'error', error: String(error) });
-              }
-            },
-          } as AgentToolHandler,
-        ]
-      : []),
-
-    ...(ctx.askAgent
-      ? [
-          {
-            name: 'agent_ask_agent',
-            description: [
-              'Ask ONE other agent a question and WAIT for their answer. This call BLOCKS your turn — you get the answer back here and continue from it.',
-              'Use it when you need a decision, a fact you cannot verify yourself, or a check from the agent who owns that area. Without the answer, continuing would be guessing.',
-              'Ask a specific, answerable question and give them the context they need (task id, file:line, what you already ruled out). One question per call.',
-              'Prefer this over asking in a task comment thread: a blocking answer comes back inside your turn, with no round-trip and no thread to re-read.',
-              'If the answer is a judgement call about a frozen fact, ask the owner of that fact. If it is about priorities or scope, ask the human with request_user_input instead.',
-              'Deadlock protection: an agent that is itself answering such a question cannot ask another agent (the tool is removed from their toolset for that turn) — they can still ask the human. So chains never nest.',
-              'On timeout you may proceed on your best judgement and say explicitly which assumption you used.',
-              'An EMPTY answer is still an answer — the agent had nothing to add. If that leaves you short, sharpen the question and ask again.',
-            ].join(' '),
-            inputSchema: {
-              type: 'object',
-              properties: {
-                agent_id: { type: 'string', description: 'Agent ID to ask (agent_list_colleagues to find it)' },
-                question: { type: 'string', description: 'The single question, answerable in a paragraph' },
-                context: { type: 'string', description: 'Optional: the facts they need — task id, file:line, what you already ruled out' },
-                timeout_seconds: { type: 'number', description: 'Max wait in seconds (default 300, max 900)' },
-              },
-              required: ['agent_id', 'question'],
-            },
-            async execute(args: Record<string, unknown>) {
-              try {
-                const result = await ctx.askAgent!(
-                  args['agent_id'] as string,
-                  args['question'] as string,
-                  args['context'] as string | undefined,
-                  args['timeout_seconds'] as number | undefined,
-                );
-                // An empty reply is a legitimate answer (owner ruling 2026-10-18):
-                // say so instead of making the caller treat it as a failure.
-                if (result.status === 'answered' && !(result.answer ?? '').trim()) {
-                  return JSON.stringify({
-                    ...result,
-                    message: 'The agent returned an EMPTY answer — that counts as answered (they had nothing to add). If you need more, sharpen the question and ask again.',
-                  });
-                }
-                return JSON.stringify(result);
               } catch (error) {
                 return JSON.stringify({ status: 'error', error: String(error) });
               }
@@ -1338,19 +1278,26 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
                   items: { type: 'string' },
                   description: 'Optional: tags to categorize this requirement',
                 },
+                completion_criteria: {
+                  type: 'string',
+                  description:
+                    'REQUIRED. One observable completion criterion (完成判据) — the single checkable statement that says this requirement is done. It is what the acceptor adjudicates; without a criterion there is nothing to accept or reject.',
+                },
               },
-              required: ['title', 'description', 'project_id'],
+              required: ['title', 'description', 'project_id', 'completion_criteria'],
             },
             async execute(args: Record<string, unknown>): Promise<string> {
               try {
                 const tagsCheck = checkTagsInput(args['tags']);
                 if (!tagsCheck.ok) return JSON.stringify({ status: 'error', error: tagsCheck.error });
+                const completionCriteria = args['completion_criteria'] as string | undefined;
                 const req = await ctx.proposeRequirement!({
                   title: args['title'] as string,
                   description: args['description'] as string,
                   priority: args['priority'] as string | undefined,
                   projectId: args['project_id'] as string | undefined,
                   tags: tagsCheck.tags,
+                  completionCriteria,
                 });
                 log.info(`Requirement proposed by agent ${ctx.agentId}`, {
                   requirementId: req.id,
@@ -1509,7 +1456,8 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
           {
             name: 'requirement_update_status',
             description: [
-              'Update the status of a requirement (需求). Supports: cancelled, rejected, completed.',
+              'Update the status of a requirement (需求). Supports: cancelled, rejected, proposed_completion, completed.',
+              'Completion is adjudicated by the acceptor (受理人). The creator of a requirement cannot mark it completed — it can only use status="proposed_completion" to send the requirement into review for the acceptor to rule on.',
               'WARNING: Only use this when absolutely necessary or when explicitly instructed by a human administrator.',
               'Do NOT change the status of existing requirements without a very strong reason.',
               'Valid reasons include: the requirement is no longer relevant, it duplicates another requirement,',
@@ -1526,8 +1474,9 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
                 },
                 status: {
                   type: 'string',
-                  enum: ['cancelled', 'rejected', 'completed'],
-                  description: 'New status. "completed" when all linked work is done, "cancelled" to abandon the requirement, or "rejected" to reject a proposed requirement.',
+                  enum: ['cancelled', 'rejected', 'proposed_completion', 'completed'],
+                  description:
+                    'New status. "proposed_completion" hands the requirement to its acceptor as ready for a completion verdict — this is the only status a creator may use to close out work. "completed" when all linked work is done, "cancelled" to abandon the requirement, or "rejected" to reject a proposed requirement. Completion is decided by the acceptor (受理人); the creator can only propose it for review.',
                 },
                 reason: {
                   type: 'string',
@@ -1756,7 +1705,7 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
               'Use it for: what I did, what I found, what is next, a status note others may need later.',
               'WRONG use of this tool (the #1 source of noise): announcing a fact/goal change, or restating what someone already wrote. If the goal, scope, or a frozen fact changes, edit the card with task_update (title/description) — a comment is not read by the next agent.',
               'To ask a specific agent to act, put their agent ID in mentions — that is the ONLY thing that wakes another agent. No mention ⇒ nobody is notified. Never mention for FYI.',
-              'At most ONE open question per card: use agent_ask_agent to get the answer you need, then act on it — do not argue in the thread.',
+              'At most ONE open question per card: raise it once in task_comment to get the answer you need, then act on it — do not argue in the thread.',
               'One short comment; never one per point, never a follow-up just to acknowledge. If nothing is needed from anyone, write nothing (end_turn).',
             ].join(' '),
             inputSchema: {

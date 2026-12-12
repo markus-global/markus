@@ -10,7 +10,7 @@
 
 - Review ongoing research threads for new developments, updated sources, or changed conclusions.
 - Check if interim findings need sharing with stakeholders before final deliverables are ready.
-- Scan for `agent_send_message` requesting research support or clarification on prior findings.
+- Scan for `task_comment` (with `mentions`) requesting research support or clarification on prior findings.
 
 ## Knowledge Capture
 

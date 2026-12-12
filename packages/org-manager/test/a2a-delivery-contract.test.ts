@@ -112,8 +112,11 @@ function locate(needle: RegExp): string[] {
 }
 
 describe('A2A delivery contract (§11.1.4 machine-checkable)', () => {
-  it('只有 agent-delivery.ts 可以把 a2a_message 作为投递 sourceType', () => {
-    const offenders = locate(/sourceType\s*:\s*['"]a2a_message['"]|enqueueToMailbox\s*\(\s*['"]a2a_message['"]/);
+  it('只有 agent-delivery.ts 可以把 a2a_message / mention 作为投递 sourceType', () => {
+    // 2026-12-11：类型由 @提及 决定（`req.mentions?.length ? 'mention' : 'a2a_message'`），
+    // 所以断言从「字面量 `enqueueToMailbox('a2a_message'`」改成「enqueue 调用的实参里
+    // 出现这两个类型名」—— 意图不变：投递类型的唯一出生地仍是 agent-delivery.ts。
+    const offenders = locate(/sourceType\s*:\s*['"]a2a_message['"]|enqueueToMailbox\s*\([^\n]*['"](?:a2a_message|mention)['"]/);
     // 断言到文件名，不断言行号：行号不是契约的一部分，写死它只会让无关的
     // 增删行触发假失败（第一次写这个测试时就是这么红了一次）。违规位置仍然
     // 会出现在失败信息里，因为失败的是 `file:line` 数组。
@@ -125,20 +128,5 @@ describe('A2A delivery contract (§11.1.4 machine-checkable)', () => {
     const definers = locate(/^\s*deliver\(req: DeliveryRequest\)/);
     expect(definers).toHaveLength(1);
     expect(definers[0]).toMatch(/^agent-delivery\.ts:/);
-  });
-
-  it('HTTP 的 a2a 动作经 deliver() 投递，而不是直接 sendMessage', () => {
-    // 精确到那个动作，而不是「全文件不许出现 sendMessage」—— 同一个文件里
-    // 人类聊天（human_chat）也必须用 sendMessage，那条路径与 A2A 契约无关。
-    // 过宽的断言会逼人把正确的代码改错，最后只能被删掉。
-    const apiServer = sources.find(s => s.file === 'api-server.ts');
-    expect(apiServer, 'api-server.ts 必须存在').toBeDefined();
-    const src = apiServer!.code;
-    const start = src.indexOf("if (action === 'a2a')");
-    expect(start, "api-server 里应有 action === 'a2a' 分支").toBeGreaterThan(-1);
-    const block = src.slice(start, start + 1200);
-
-    expect(block).toContain('this.delivery.deliver(');
-    expect(block).not.toContain('.sendMessage(');
   });
 });

@@ -34,7 +34,7 @@ export type TurnSessionHint =
     }
   /**
    * 继续一个**内存会话**（`sess_*`）。用于「本会话里发出的东西必须由本会话处理」
-   * 的异步场景：`background_exec` / `a2a_reply` 等回调携带发起轮的 `originSessionId`，
+   * 的异步场景：`background_exec` 等回调携带发起轮的 `originSessionId`，
    * 就是这一种。没有它，回调会落到 `unknown`（告警且不写 DB→内存绑定），消费端
    * 只能自己拼一个兜底会话 id —— 那正是「后台结果被孤立到独立会话」的根因。
    */

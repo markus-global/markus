@@ -11,8 +11,6 @@ function makeA2AContext(overrides: Partial<A2AContext> = {}): A2AContext {
       { id: 'agt_mgr', name: 'Manager', role: 'manager', status: 'busy', teamId: 'team_a', teamName: 'Alpha', agentRole: 'manager' },
       { id: 'agt_other', name: 'Other', role: 'worker', status: 'idle', teamId: 'team_b', teamName: 'Beta', agentRole: 'worker' },
     ],
-    sendMessage: vi.fn(async () => 'reply'),
-    delegateTask: vi.fn(async () => ({ status: 'accepted' as const, taskId: 'task_1' })),
     sendGroupMessage: vi.fn(async () => 'sent'),
     createGroupChat: vi.fn(async (name, members) => ({ id: 'grp_1', name })),
     listGroupChats: vi.fn(async () => [{ id: 'grp_1', name: 'Team Chat', type: 'group', channelKey: 'group:team_a' }]),
@@ -39,27 +37,6 @@ function findA2ATool(ctx: A2AContext, name: string) {
 }
 
 describe('createA2ATools', () => {
-  it('agent_send_message rejects self-messaging', async () => {
-    const ctx = makeA2AContext();
-    const result = JSON.parse(await findA2ATool(ctx, 'agent_send_message').execute({
-      agent_id: 'agt_self',
-      message: 'hi',
-    }));
-    expect(result.status).toBe('error');
-  });
-
-  it('agent_send_message dispatches async with conversation id', async () => {
-    const ctx = makeA2AContext();
-    const result = JSON.parse(await findA2ATool(ctx, 'agent_send_message').execute({
-      agent_id: 'agt_peer',
-      message: 'Hello',
-      wait_for_reply: true,
-    }));
-    expect(result.status).toBe('dispatched');
-    expect(result.conversation_id).toBeDefined();
-    expect(ctx.sendMessage).toHaveBeenCalled();
-  });
-
   it('agent_list_colleagues groups by team with manager badge', async () => {
     const ctx = makeA2AContext();
     const text = await findA2ATool(ctx, 'agent_list_colleagues').execute({});
@@ -267,118 +244,3 @@ describe('createRecallTool', () => {
   });
 });
 
-describe('agent_send_message recipient liveness', () => {
-  function stoppedCtx(): A2AContext {
-    return makeA2AContext({
-      listColleagues: () => [
-        { id: 'agt_off', name: 'Offline', role: 'worker', status: 'stopped', teamId: 'team_a', teamName: 'Alpha' },
-      ],
-    });
-  }
-
-  it('reports recipient status and warns when recipient is stopped (no wake)', async () => {
-    const ctx = stoppedCtx();
-    const result = JSON.parse(await findA2ATool(ctx, 'agent_send_message').execute({
-      agent_id: 'agt_off',
-      message: 'hello',
-    }));
-    expect(result.status).toBe('dispatched');
-    expect(result.recipient).toMatchObject({ id: 'agt_off', status: 'stopped' });
-    expect(result.message).toContain('STOPPED');
-    expect(ctx.sendMessage).toHaveBeenCalled();
-  });
-
-  it('wake_recipient wakes a stopped recipient before dispatch', async () => {
-    const wakeAgent = vi.fn(async () => {});
-    const ctx = stoppedCtx();
-    ctx.wakeAgent = wakeAgent;
-    const result = JSON.parse(await findA2ATool(ctx, 'agent_send_message').execute({
-      agent_id: 'agt_off',
-      message: 'hello',
-      wake_recipient: true,
-    }));
-    expect(result.status).toBe('dispatched');
-    expect(result.recipient_woken).toBe(true);
-    expect(result.recipient).toMatchObject({ status: 'started' });
-    expect(wakeAgent).toHaveBeenCalledWith('agt_off');
-    expect(ctx.sendMessage).toHaveBeenCalled();
-  });
-
-  it('does not wake a running recipient even with wake_recipient', async () => {
-    const wakeAgent = vi.fn(async () => {});
-    const ctx = makeA2AContext();
-    ctx.wakeAgent = wakeAgent;
-    const result = JSON.parse(await findA2ATool(ctx, 'agent_send_message').execute({
-      agent_id: 'agt_peer',
-      message: 'hello',
-      wake_recipient: true,
-    }));
-    expect(result.status).toBe('dispatched');
-    expect(result.recipient).toMatchObject({ id: 'agt_peer', status: 'idle' });
-    expect(result.recipient_woken).toBeUndefined();
-    expect(wakeAgent).not.toHaveBeenCalled();
-  });
-
-  it('fails cleanly when wake_recipient cannot start the recipient', async () => {
-    const ctx = stoppedCtx();
-    ctx.wakeAgent = vi.fn(async () => { throw new Error('boom'); });
-    const result = JSON.parse(await findA2ATool(ctx, 'agent_send_message').execute({
-      agent_id: 'agt_off',
-      message: 'hello',
-      wake_recipient: true,
-    }));
-    expect(result.status).toBe('error');
-    expect(result.error).toContain('could not be woken');
-    expect(ctx.sendMessage).not.toHaveBeenCalled();
-  });
-
-  it('warns when the recipient is not in the roster', async () => {
-    const ctx = makeA2AContext();
-    const result = JSON.parse(await findA2ATool(ctx, 'agent_send_message').execute({
-      agent_id: 'agt_ghost',
-      message: 'hello',
-    }));
-    expect(result.status).toBe('dispatched');
-    expect(result.recipient).toMatchObject({ id: 'agt_ghost', status: 'unknown' });
-    expect(result.message).toContain('WARNING');
-  });
-
-  it('isRunning takes precedence over a misleading roster status (regression: stopped agent shows "idle")', async () => {
-    // Real-world bug: a stopped agent's roster state may still read 'idle',
-    // so roster status alone never fires the stopped warning.
-    const ctx = makeA2AContext({
-      listColleagues: () => [
-        { id: 'agt_off', name: 'Offline', role: 'worker', status: 'idle', teamId: 'team_a', teamName: 'Alpha' },
-      ],
-    });
-    ctx.isRunning = (id: string) => id !== 'agt_off'; // runtime loop is down
-    const result = JSON.parse(await findA2ATool(ctx, 'agent_send_message').execute({
-      agent_id: 'agt_off',
-      message: 'hello',
-    }));
-    expect(result.status).toBe('dispatched');
-    expect(result.recipient).toMatchObject({ id: 'agt_off', status: 'stopped' });
-    expect(result.message).toContain('STOPPED');
-  });
-
-  it('treats an agent as live when isRunning reports it running', async () => {
-    const ctx = makeA2AContext();
-    ctx.isRunning = () => true;
-    const result = JSON.parse(await findA2ATool(ctx, 'agent_send_message').execute({
-      agent_id: 'agt_peer',
-      message: 'hello',
-    }));
-    expect(result.status).toBe('dispatched');
-    expect(result.recipient).toMatchObject({ id: 'agt_peer', status: 'idle' });
-    expect(result.message).not.toContain('STOPPED');
-  });
-
-  it('exposes reply_in_session, legacy await_in_session alias, and wake_recipient in schema', () => {
-    const ctx = makeA2AContext();
-    const tool = findA2ATool(ctx, 'agent_send_message');
-    const props = (tool.inputSchema as { properties: Record<string, unknown> }).properties;
-    expect(props).toHaveProperty('reply_in_session');
-    expect(props).toHaveProperty('await_in_session');
-    expect(props).toHaveProperty('wake_recipient');
-  });
-});

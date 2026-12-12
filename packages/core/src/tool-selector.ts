@@ -95,8 +95,7 @@ const TOOL_GROUPS: ToolGroup[] = [
     name: 'a2a-extended',
     keywords: ['delegate', 'broadcast', 'group', 'channel', 'chat',
       '委派', '广播', '群聊', '频道', '群组'],
-    toolNames: ['agent_broadcast_status', 'agent_delegate_task',
-      'agent_send_group_message', 'agent_create_group_chat', 'agent_list_group_chats',
+    toolNames: ['agent_send_group_message', 'agent_create_group_chat', 'agent_list_group_chats',
       'recall_context'],
   },
   {
@@ -173,7 +172,6 @@ const TOOL_GROUPS: ToolGroup[] = [
  * discover-only per AGENT-RUNTIME §2.3 — not in the default set).
  */
 const BASE_TOOL_NAMES = new Set([
-  'agent_send_message',
   'agent_list_colleagues',
   'task_create',
   'task_list',
@@ -425,6 +423,7 @@ export class ToolSelector {
         + '"I am blocked until someone signs off"), do NOT use this tool — use `request_user_input`, which blocks and returns the answer.\n'
         + 'Do NOT repeat a notification you already sent: a second copy of the same message adds no information and does not make '
         + 'an answer arrive sooner. If you are waiting on a reply, the right move is `request_user_input`, not another notification.\n'
+        + 'NEVER use this to answer a message that arrived in a group channel: the channel shows nothing and the human only gets a private ping. Reply there with `agent_send_group_message` (channel_key is given in your GROUP CHAT section).\n'
         + 'The tool result carries a `notification.id` — that id IS the proof of delivery. If your history already holds one for the '
         + 'same content, it was delivered: do not send it again, and never re-derive "I only wrote text, it was not actually sent" '
         + 'when a receipt is present.',

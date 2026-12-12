@@ -224,6 +224,16 @@ FactService.verify({ factId, result: 'pass' | 'fail', verifiedBy, evidenceRefs, 
 `work_unit_ref` (the verifier's turn) — so the audit page can answer "who, when, in which turn".
 No table change: the column shape is C9-A's.
 
+**`verified_at` has exactly one clock, and it is the writer's** (T-8e7a, 2026-12-10). Both write
+paths stamp it inside `SqliteFactService.insert` / `verify`; a caller that supplies it is
+**rejected** (`schema_violation` at `/verification/verified_at`), not silently ignored. A reviewer
+gate that supplies an inline verdict must therefore pass exactly `{result, verified_by,
+evidence_refs}` — unknown keys are rejected, and `evidence_refs` is required on this path too
+(`/verification/evidence_refs`). `work_unit_ref` is **not** stamped on the inline path: it means
+the verifier's turn, which is unknowable when the assertor writes the row; copying the row's own
+turn there would be a forgery, so the column stays empty there by design.
+
+
 **Who verifies** (requirement decision 3, written down so it is decided once):
 
 | Situation | Verifier |

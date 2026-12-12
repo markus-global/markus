@@ -164,6 +164,38 @@ const INVARIANT_RULES = [
           bad: "this.db.prepare('SELECT * FROM facts').all();",
         },
       },
+      // T9 6a：策略列必须由写者落，不能靠列 DEFAULT 静默生成（否则忘填的写者
+      // 会被悄悄记成 team/active/index，台账就开始说谎）。
+      {
+        file: FACTS_SINGLE_WRITER,
+        label: 'fact 写入携带六个策略列（scope_kind/scope_id/visibility/state/ttl_ms/injection）',
+        hint: 'INSERT 丢掉策略列 → 行靠 DEFAULT 或 NULL 落库；策略就不再是数据，而是运气',
+        detect: t =>
+          /INSERT\s+INTO\s+facts[\s\S]*?scope_kind[\s\S]*?state[\s\S]*?injection/.test(t) &&
+          /facts_state_transition|state = CASE WHEN state = 'draft'/.test(t),
+        fixtures: {
+          ok: "INSERT INTO facts (id, scope_kind, state, injection) VALUES (?,?,?,?); UPDATE facts SET state = CASE WHEN state = 'draft' AND ? = 'pass' THEN 'active' ELSE state END WHERE id = ?",
+          bad: "INSERT INTO facts (id) VALUES (?);",
+        },
+      },
+    ],
+  },
+  // T9 6a：knowledge.md 是导出物（claims 的投影）—— admin REST 不得再直写它。
+  // 先例：C9-A 用「唯一写者」拦第二个 SQL 写者；这一条拦第二个**文件**写者。
+  {
+    id: 'no-admin-knowledge-write',
+    title: 'admin REST 不得绕过 claims 直写 knowledge.md',
+    checks: [
+      {
+        file: 'packages/org-manager/src/api-server.ts',
+        label: 'api-server 不再调用 updateLongTermMemory（knowledge.md 直接写入口已封）',
+        hint: '恢复这条调用 = knowledge.md 又有第二个写者，claims 与文件可以互相打脸',
+        detect: t => !/updateLongTermMemory\s*\(/.test(t),
+        fixtures: {
+          ok: "this.json(res, 410, { error: 'knowledge.md is a derived export of claims' });",
+          bad: "const r = await agent.updateLongTermMemory(key, content);",
+        },
+      },
     ],
   },
   // 第九刀 C9-E：终态钩子只能有一个执行点。
@@ -532,7 +564,7 @@ const RULE_SCOPE = {
   // 会话身份契约只在「服务端入口层」强制（core/org-manager 的 src）。
   'session-identity': (relPath) => /^packages\/(core|org-manager)\/src\//.test(relPath),
   // 事件可达性：所有服务端 src 都可能订阅 agent 级事件（cli 广播 / org-manager 自愈）。
-  'event-reachability': (relPath) => /^packages\/(core|org-manager|cli|a2a|comms)\/src\//.test(relPath),
+  'event-reachability': (relPath) => /^packages\/(core|org-manager|cli|comms)\/src\//.test(relPath),
   // 写门禁：只针对 shell 工具的接线点。
   'write-gate': (relPath) => relPath === 'packages/core/src/tools/shell.ts',
   // facts 单写者：所有服务端 src 都可能成为「第二个写者」，所以全量扫。

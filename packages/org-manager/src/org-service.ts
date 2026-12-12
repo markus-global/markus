@@ -916,6 +916,11 @@ export class OrganizationService {
           name: row.name,
           description: row.description ?? undefined,
           memberAgentIds: [],
+          // T13：humanMemberIds 不是独立存储 —— 它是 users.team_id 的派生视图。
+          // 团队行恢复时先置空，随后「恢复人类用户」步骤（见本文件 loadFromDB 的
+          // step 3）遍历 users 行，按 row.teamId 把成员重新推进来；写侧（addMemberToTeam
+          // / removeMemberFromTeam）经 userRepo.updateTeamId 落库。单团队模型下无损，
+          // 重启不丢（原设计稿「只在内存、重启丢失」的断言经实测为假）。
           humanMemberIds: [],
           managerId: row.managerId ?? undefined,
           managerType: (row.managerType as 'human' | 'agent' | undefined) ?? undefined,

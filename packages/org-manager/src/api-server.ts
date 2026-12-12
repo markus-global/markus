@@ -46,9 +46,13 @@ import {
   aggregateCacheHitRate,
   computeReplayRatio,
   defaultMaxWorkers,
+  type ConversationSession,
 } from '@markus/core';
 import type { ChannelMsg } from '@markus/storage';
 import type { OrganizationService } from './org-service.js';
+import { resolveChannelOwner, createChannelOwnerLookup } from './channel-owner.js';
+import { planGroupDelivery } from './group-delivery.js';
+import { resolveMentions, type ChannelRosterMember } from './channel-membership.js';
 import type { ExternalSourceService } from './external-source-service.js';
 import { persistChatImages } from './chat-attachments.js';
 import { getManifest } from '@markus/comms';
@@ -94,6 +98,7 @@ import type { StorageBridge } from './storage-bridge.js';
 import type { ProjectService } from './project-service.js';
 import type { MilestoneService } from './milestone-service.js';
 import type { ReportService } from './report-service.js';
+import { MetricsService } from './metrics-service.js';
 import type { KnowledgeService } from './knowledge-service.js';
 import type { KnowledgeSyncService } from './knowledge-sync-service.js';
 import type { DeliverableService } from './deliverable-service.js';
@@ -122,6 +127,7 @@ import { handleGatewayRoutes } from './routes/gateway.js';
 import { handleSkillsRoutes } from './routes/skills.js';
 import { isDmMisdirectedRelay, isDmPureAcknowledgment } from './dm-ack-guard.js';
 import { AgentDelivery, newChainId, NULL_WORK_UNITS } from './agent-delivery.js';
+import { judgeCrossChannelPost } from './cross-channel-post.js';
 import { WorkUnitService, WORK_UNIT_REF } from './work-unit-service.js';
 import { buildAgentRuntimeInfo } from './agent-runtime.js';
 import { summarizeWait, toWaitRecordViews, type WaitRecordLike } from './agent-waits.js';
@@ -218,6 +224,10 @@ const ROLE_RULES: RoleRule[] = [
   { path: underPrefix('/api/system/maintenance'), minRole: 'admin' },
   // Per-user Hub tokens: every member manages their own.
   { path: underPrefix('/api/settings/hub-token'), minRole: 'member' },
+  // Governance policy (approval tiers, maxPendingTasksPerAgent, requireApprovalForPriority):
+  // 写它是**改治理规则**——能清空 requireApprovalForPriority 就等于关掉审批闸。归 admin（owner 亦可）。
+  // 曾经没有任何 requireAuth：只因全局 deny-by-default 闸把它兜到 member，任何一个成员都能改。
+  { path: underPrefix('/api/governance/policy'), methods: ['POST', 'PUT', 'PATCH', 'DELETE'], minRole: 'admin' },
   // C10-B：外部信号源的自助面（GET/POST /api/external-sources、POST /api/external-sources/:id/toggle）
   // —— 每个成员管**自己的**源；归属裁决在 ExternalSourceService（唯一写者），这里只声明门槛。
   { path: underPrefix('/api/external-sources'), minRole: 'member' },
@@ -225,7 +235,9 @@ const ROLE_RULES: RoleRule[] = [
   { path: underPrefix('/api/oauth'), minRole: 'admin' },
 ];
 
-function requiredApiRole(path: string, method: string): ApiRole {
+/** Route → minimum role. Exported alongside {@link roleSatisfies} so tests can assert the
+ *  gate directly instead of standing up a full session with a given role. */
+export function requiredApiRole(path: string, method: string): ApiRole {
   for (const rule of ROLE_RULES) {
     if (rule.methods && !rule.methods.includes(method)) continue;
     if (rule.path(path)) return rule.minRole;
@@ -332,6 +344,45 @@ let storageScanCache: { key: string; at: number; value: StorageScanResult } | nu
  * Returns `undefined` — never `[]` — when there is nothing to persist, so callers
  * keep their existing `meta = segments ? { segments } : undefined` behaviour.
  */
+/**
+ * GET /api/agents/:id/memory 的会话行形状。
+ *
+ * 键名 `createdAt` / `updatedAt` 是**既有 wire 契约**（消费方 tsk_5df96509b8de5fbded50490e
+ * 已依赖），本函数只改取值来源、不改字段名。
+ */
+export interface SessionResponseRow {
+  id: string;
+  agentId: string;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * `ConversationSession` → `/memory` 响应行。
+ *
+ * 唯一真实来源是会话自己的时间：`createdAt = startedAt`、`updatedAt = lastActivityAt`。
+ * 旧实现用 `((s as Record).createdAt as string) ?? new Date().toISOString()`：属性在类型上
+ * 不存在 ⇒ `??` 每次请求都命中 ⇒ 响应时间是**请求时刻**，同一状态连读两次数值不同，
+ * 而且 `createdAt === updatedAt`（两个不同的字段被同一伪造值覆盖）。
+ *
+ * `startedAt` / `lastActivityAt` 在 `ConversationSession` 是 required（创建点 store.ts
+ * 均已赋值）⇒ 不需要任何兜底；这里也**不许**换成 `?? ''` / `?? null` / `String(Date.now())`。
+ *
+ * `export` 仅用于测试 import；**不进** `packages/org-manager/src/index.ts` 的契约面。
+ */
+export function toSessionsResponse(
+  sessions: readonly ConversationSession[],
+): SessionResponseRow[] {
+  return sessions.map((s) => ({
+    id: s.id,
+    agentId: s.agentId,
+    messageCount: s.messages.length,
+    createdAt: s.startedAt,
+    updatedAt: s.lastActivityAt,
+  }));
+}
+
 export interface NonStreamingToolEvent {
   tool: string;
   /** Same status vocabulary the streaming path persists. */
@@ -498,31 +549,15 @@ export class APIServer {
    * A2A 投递/回复的**唯一**执行点（docs/architecture/a2a-communication.md §11.1.1–§11.1.4）。
    *
    * 惰性构造：依赖 storage / ws / agentManager，而这些在构造期未必都已就绪。
-   * 所有"把消息交给另一个 agent"的路径都必须经它；所有"agent 在频道里说了一句"
-   * 都必须经它的 postReply —— 任何地方自己 persist + broadcast 都是第二写者。
+   * 所有"把消息交给另一个 agent"的路径都必须经它 —— 任何地方自己 enqueue 都是第二写者。
+   * 它**不**替 agent 回写频道：频道里说话的唯一写者是 agent 主动调用的
+   * `agent_send_group_message`（T8 + 2026-10-25 裁定：回不回由 agent 自己决定）。
    */
   private get delivery(): AgentDelivery {
     if (!this._delivery) {
       this._delivery = new AgentDelivery({
         getAgent: (id) => {
           try { return this.orgService.getAgentManager().getAgent(id) as never; } catch { return undefined; }
-        },
-        persistReply: async ({ orgId, channelKey, senderId, senderName, text, replyToId }) => {
-          if (!this.storage) return undefined;
-          const saved = await this.storage.channelMessageRepo.append({
-            orgId, channel: channelKey, senderId, senderType: 'agent', senderName, text, replyToId,
-          });
-          return saved.id;
-        },
-        broadcastReply: ({ channelKey, senderId, senderName, text, messageId }) => {
-          const payload = {
-            channel: channelKey, senderId, senderType: 'agent', senderName, text,
-            ...(messageId ? { id: messageId } : {}),
-          };
-          const event = { type: 'chat:message' as const, payload, timestamp: new Date().toISOString() };
-          const participants = channelKey.startsWith('dm:') ? channelKey.slice(3).split(':') : [];
-          if (participants.length > 0) this.ws.sendToUsers(participants, event);
-          else this.ws.broadcast(event);
         },
         // 第七刀 C7-A：A2A 投递也产生 WU 身份（§16：一次投递 = 一个 WU，owner=发送方）。
         // `transition` 在这里包成 service 的业务路径版（`tryTransition`）：记账失败
@@ -1443,6 +1478,7 @@ export class APIServer {
         senderName: string,
         replyToId?: string,
         chain?: { chainId?: string; depth?: number },
+        crossChannelReason?: string,
       ) => {
         // Trace-style propagation: a message sent while answering an exchange
         // inherits that exchange's chainId and increments the hop count. A new
@@ -1464,7 +1500,7 @@ export class APIServer {
         }
 
         // Reject raw tool commands and slash commands — agent should use the actual tool.
-        const TOOL_CMD_RE = /^\s*\/?(?:recall_context|memory_search|memory_save|memory_update|task_get|task_list|task_comment|requirement_get|requirement_comment|file_read|agent_send_message|agent_send_group_message|check_mailbox|notebook_upsert|notebook_clear|defer_mailbox_item|drop_mailbox_item|prioritize_mailbox_item|notify_user|recall_activity)\b/i;
+        const TOOL_CMD_RE = /^\s*\/?(?:recall_context|memory_search|memory_save|memory_update|task_get|task_list|task_comment|requirement_get|requirement_comment|file_read|agent_send_group_message|check_mailbox|notebook_upsert|notebook_clear|defer_mailbox_item|drop_mailbox_item|prioritize_mailbox_item|notify_user|recall_activity)\b/i;
         const SLASH_CMD_RE = /^\s*\/(?:history|help|status|list|search|get|set|info|ping|who|whois|me|join|leave|invite|kick|ban|mute|unmute|clear|purge|poll|remind|note|todo|roll|flip|ask)\b/i;
         const blockedLines = cleanText.split('\n').filter(line => TOOL_CMD_RE.test(line) || SLASH_CMD_RE.test(line));
         if (blockedLines.length > 0) {
@@ -1484,6 +1520,21 @@ export class APIServer {
 
         const orgId = 'default';
 
+        // 频道成员必须在**落库之前**解析：跨频道发言的判定点就是「发送者是不是这个
+        // 频道的成员」（唯一判定在 cross-channel-post.ts）。
+        let allAgentIds: string[] = [];
+        if (channelKey.startsWith('group:custom:') && this.storage?.groupChatRepo) {
+          allAgentIds = this.storage.groupChatRepo.getAgentMemberIds(channelKey);
+        } else if (channelKey.startsWith('group:')) {
+          const teamId = channelKey.replace(/^group:/, '');
+          const team = this.orgService.getTeam(teamId);
+          allAgentIds = team?.memberAgentIds ?? [];
+        }
+        const crossChannel = judgeCrossChannelPost({
+          channelKey, senderId, memberAgentIds: allAgentIds, reason: crossChannelReason,
+        });
+        if (crossChannel.kind === 'blocked') throw new Error(crossChannel.error);
+
         // Persist agent message
         let persistedMsgId: string | undefined;
         if (this.storage) {
@@ -1495,6 +1546,8 @@ export class APIServer {
             senderName,
             text: cleanText,
             replyToId,
+            // 非成员发言：理由随消息一起落库（留痕），历史里自己带着交代。
+            ...(crossChannel.kind === 'ok-cross-channel' ? { metadata: crossChannel.metadata } : {}),
           });
           persistedMsgId = saved.id;
           this.ws.broadcastUnreadUpdate(`channel:${channelKey}`, saved.id);
@@ -1526,118 +1579,61 @@ export class APIServer {
           else this.ws.broadcast(channelEvent);
         }
 
-        // Resolve all agent members in this channel
-        let allAgentIds: string[] = [];
-        if ((channelKey.startsWith('group:custom:') || channelKey.startsWith('dm:a2a:')) && this.storage?.groupChatRepo) {
-          allAgentIds = this.storage.groupChatRepo.getAgentMemberIds(channelKey);
-        } else if (channelKey.startsWith('group:')) {
-          const teamId = channelKey.replace(/^group:/, '');
-          const team = this.orgService.getTeam(teamId);
-          allAgentIds = team?.memberAgentIds ?? [];
-        }
-
+        // 成员名单已在落库前解析（见上），这里只用它做通知范围。
         // Notify peer agents in the channel
         const peerAgentIds = allAgentIds.filter(id => id !== senderId);
         if (peerAgentIds.length > 0) {
           const agentManager = this.orgService.getAgentManager();
-          const isDmChannel = channelKey.startsWith('dm:a2a:');
+          const nameMap = this.buildAgentNameMap(allAgentIds, agentManager);
+          const mentionedNames = this.parseAgentMentions(cleanText, [...nameMap.keys()]);
+          const filteredMentions = mentionedNames.filter(n => {
+            const id = nameMap.get(n);
+            return id && id !== senderId;
+          });
 
-          if (isDmChannel) {
-            // DM channels: auto-trigger peer agent via processGroupChatReply
-            // (same IM-style auto-reply as group chat — agent's response is
-            //  persisted to channel and the other party is auto-triggered).
-            for (const peerId of peerAgentIds) {
+          if (filteredMentions.length > 0) {
+            // Targeted: trigger A2A chain for @mentioned agents
+            let channelContext: Array<{ role: string; content: string }> = [];
+            if (this.storage) {
               try {
-                // ── 投递 = mailbox item（唯一机制，见 docs/architecture/a2a-communication.md §11.1.1）
-                //
-                // 旧实现在这里用 30 秒墙钟冷却 `continue` 掉「唤醒」：消息留在了
-                // channel_messages 里，但对方永远不会被唤醒，而 agent_send_message
-                // 仍返回 "dispatched"。实测（2026-10-25）：12 条 DM → 12 行记录、
-                // **1 次唤醒**、11 次静默丢弃 → 发送方以为已送达，重复发送。
-                //
-                // 现在：每条消息都作为 a2a_message 进对方 mailbox；同一 channelKey
-                // 的突发会在 enqueue 时合并成一个 item（§14），风暴控制交给合并，
-                // 不再有任何"丢弃但不告知"的分支。
-                // 投递经唯一执行点（AgentDelivery.deliver，§11.1.1）。
-                // 合并由 mailbox 负责，这里不做任何时间窗/配额判断。
-                const outcome = this.delivery.deliver({
-                  orgId, channelKey,
-                  fromAgentId: senderId, fromAgentName: senderName,
-                  content: cleanText,
-                  targetAgentIds: [peerId],
-                  addressedTargetIds: [peerId],
-                  replyToMsgId: persistedMsgId,
-                  chainId,
-                  depth: chainDepth,
-                  collectReply: true,
-                });
-
-                for (const replyPromise of outcome.replies ?? []) {
-                  void replyPromise
-                    .then(reply => this.delivery.postReply({
-                      orgId, channelKey, agentId: peerId, text: reply, replyToMsgId: persistedMsgId,
-                    }))
-                    .catch(() => { /* 回复写回尽力而为；消息本身已投递 */ });
-                }
-              } catch { /* agent may not exist */ }
+                const recent = await this.storage.channelMessageRepo.getMessages(channelKey, CHANNEL_CONTEXT_MESSAGES);
+                channelContext = (recent.messages ?? []).map((m: ChannelMsg) => ({
+                  role: m.senderType === 'agent' ? 'assistant' : 'user',
+                  content: m.senderType === 'agent' ? stripInternalBlocks(m.text) : `[${m.senderName}]: ${m.text}`,
+                }));
+              } catch { /* best-effort */ }
             }
-          } else {
-            const nameMap = this.buildAgentNameMap(allAgentIds, agentManager);
-            const mentionedNames = this.parseAgentMentions(cleanText, [...nameMap.keys()]);
-            const filteredMentions = mentionedNames.filter(n => {
-              const id = nameMap.get(n);
-              return id && id !== senderId;
+            // @提及：只投递，不替 agent 决定是否回复（所有者 2026-10-25 裁定：
+            // agent 自己决定要不要回、要不要继续下一轮）。
+            //
+            // 因此**不传 `collectReply`、也不做 postReply 自动回写**：与人类群消息
+            // （T8）同一口径 —— 频道里的唯一写者是 agent 主动调用的
+            // `agent_send_group_message`。旧写法对被 @ 的 agent 收回文字后再贴回频道，
+            // 而提示词告诉它「文字不会投递、必须调工具」⇒ 同一条回复会发两遍。
+            const mentionTargets = filteredMentions
+              .map(n => nameMap.get(n))
+              .filter((id): id is string => !!id);
+            this.delivery.deliver({
+              orgId, channelKey,
+              fromAgentId: senderId, fromAgentName: senderName,
+              content: `[From @${senderName}]: ${cleanText}`,
+              targetAgentIds: mentionTargets,
+              mentions: filteredMentions,
+              addressedTargetIds: mentionTargets,
+              replyToMsgId: persistedMsgId,
+              chainId,
+              depth: chainDepth,
             });
-
-            if (filteredMentions.length > 0) {
-              // Targeted: trigger A2A chain for @mentioned agents
-              let channelContext: Array<{ role: string; content: string }> = [];
-              if (this.storage) {
-                try {
-                  const recent = await this.storage.channelMessageRepo.getMessages(channelKey, CHANNEL_CONTEXT_MESSAGES);
-                  channelContext = (recent.messages ?? []).map((m: ChannelMsg) => ({
-                    role: m.senderType === 'agent' ? 'assistant' : 'user',
-                    content: m.senderType === 'agent' ? stripInternalBlocks(m.text) : `[${m.senderName}]: ${m.text}`,
-                  }));
-                } catch { /* best-effort */ }
-              }
-              // @提及：只投递，不替 agent 决定是否回复（所有者 2026-10-25 裁定：
-              // agent 自己决定要不要回、要不要继续下一轮）。
-              const mentionTargets = filteredMentions
-                .map(n => nameMap.get(n))
-                .filter((id): id is string => !!id);
-              const mentionOutcome = this.delivery.deliver({
-                orgId, channelKey,
-                fromAgentId: senderId, fromAgentName: senderName,
-                content: `[From @${senderName}]: ${cleanText}`,
-                targetAgentIds: mentionTargets,
-                mentions: filteredMentions,
-                addressedTargetIds: mentionTargets,
-                replyToMsgId: persistedMsgId,
-                chainId,
-                depth: chainDepth,
-                collectReply: true,
-              });
-              mentionOutcome.deliveredTo.forEach((targetId, i) => {
-                const replyPromise = mentionOutcome.replies?.[i];
-                if (!replyPromise) return;
-                void replyPromise
-                  .then(reply => this.delivery.postReply({
-                    orgId, channelKey, agentId: targetId, text: reply, replyToMsgId: persistedMsgId,
-                  }))
-                  .catch(() => { /* 回复写回尽力而为；消息本身已投递 */ });
-              });
-            } else {
-              // No @mentions: 投递为 a2a_message（同 channelKey 由 mailbox 合并），不延伸链
-              this.delivery.deliver({
-                orgId, channelKey,
-                fromAgentId: senderId, fromAgentName: senderName,
-                content: `[Group chat message from ${senderName}]:\n${cleanText}`,
-                targetAgentIds: peerAgentIds,
-                chainId,
-                depth: chainDepth,
-              });
-            }
+          } else {
+            // No @mentions: 投递为 a2a_message（同 channelKey 由 mailbox 合并），不延伸链
+            this.delivery.deliver({
+              orgId, channelKey,
+              fromAgentId: senderId, fromAgentName: senderName,
+              content: `[Group chat message from ${senderName}]:\n${cleanText}`,
+              targetAgentIds: peerAgentIds,
+              chainId,
+              depth: chainDepth,
+            });
           }
         }
 
@@ -1723,27 +1719,6 @@ export class APIServer {
           })),
           hasMore: result.hasMore,
         };
-      },
-      ensureDmChannel: async (
-        channelKey: string,
-        member1: { id: string; name: string },
-        member2: { id: string; name: string },
-      ) => {
-        if (!this.storage?.groupChatRepo) return { channelKey };
-        const existing = this.storage.groupChatRepo.getByChannelKey(channelKey);
-        if (existing) return { channelKey: existing.channelKey };
-        const gc = this.storage.groupChatRepo.create({
-          orgId: 'default',
-          name: `DM: ${member1.name} ↔ ${member2.name}`,
-          creatorId: member1.id,
-          creatorName: member1.name,
-          members: [
-            { id: member1.id, type: 'agent', name: member1.name },
-            { id: member2.id, type: 'agent', name: member2.name },
-          ],
-          channelKey,
-        });
-        return { channelKey: gc.channelKey };
       },
     });
 
@@ -2341,6 +2316,9 @@ export class APIServer {
     // 与 workUnits 同样惰性读 storage："暂时没有" 不是事实，晚到的依赖不能冻成 null。
     manager.setFactService(this.storage?.factService ?? null);
     // C9-E：同一份写者交给 TaskService —— 两个终态钩子（提交评审 / 打回）在它是**唯一**执行点。
+    // T5：这条装配现在**承载一个 fail-closed 闸**——`task-submit-evidence` 在端口未接时拒绝提交
+    // （见 TaskService.assertCompletionEvidence）。因此「在这里漏接」不再等于「闸静默打开」，
+    // 而是等于「提交被拒 + 运维指引」，故障可见、可修。
     this.taskService.setFactService(this.storage?.factService ?? null);
     // `work_status()` 自省端口：答案来自 work_units 对象查询，不从 payload 推断。
     manager.setWorkUnitStatusProvider((agentId, opts) => units.workStatus(agentId, opts));
@@ -3245,6 +3223,23 @@ export class APIServer {
     return channelKey;
   }
 
+  /**
+   * D4 · 这个频道的 owner（无 `@` 时唯一欠回合的 agent）。
+   *
+   * **判定不在这个方法里** —— 全部在 `channel-owner.ts` 的 `resolveChannelOwner`。
+   * 这里只把真实的 storage / orgService 装配成那份函数所需的只读 lookup，
+   * 这样「谁该回」全仓只有一份实现，投递侧（T8）与界面侧（T11）复用同一个答案。
+   */
+  private resolveChannelOwner(channelKey: string): string | null {
+    return resolveChannelOwner(
+      channelKey,
+      createChannelOwnerLookup({
+        getTeam: teamId => this.orgService.getTeam(teamId),
+        groupChatRepo: this.storage?.groupChatRepo,
+      })
+    );
+  }
+
   /** Resolve human member IDs for a group channel (custom or team-based) */
   private resolveChannelHumanIds(channelKey: string): string[] {
     if (channelKey.startsWith('group:custom:') && this.storage?.groupChatRepo) {
@@ -3268,6 +3263,34 @@ export class APIServer {
   }
 
   /**
+   * D3：频道花名册（含**结构角色**）—— @ 解析与投递读结构的**唯一**取值点。
+   *
+   * - 自建群（`group:custom:<id>`）→ `group_chat_members.role`（owner/member/guest 结构承载）。
+   * - 团队群（`group:<teamId>`）   → team 派生：`manager`=owner，其余 agent 成员=member；
+   *   团队群里没有 guest（guest 不可进团队频道），故不需要成员表。
+   *
+   * 人类成员只用于「名字→成员」命中（可被 @ 但不产生 mailbox 投递）；guest 会被
+   * `resolveMentions` 明确拒绝。「能不能被 @ / 能不能投」只看 role，不看 agent.type。
+   */
+  private buildChannelRoster(channel: string): ChannelRosterMember[] {
+    if (channel.startsWith('group:custom:')) {
+      const members: Array<{ memberId: string; memberType: 'human' | 'agent'; memberName: string; role: ChannelRosterMember['role'] }> =
+        this.storage?.groupChatRepo?.listMembers(channel) ?? [];
+      return members.map(m => ({ id: m.memberId, name: m.memberName, role: m.role, type: m.memberType }));
+    }
+    const team = this.orgService.getTeam(channel.replace(/^group:/, ''));
+    if (!team) return [];
+    const manager = this.orgService.getAgentManager();
+    const roster: ChannelRosterMember[] = [];
+    for (const id of team.memberAgentIds ?? []) {
+      let name = id;
+      try { name = manager.getAgent(id).config.name; } catch { /* 已删 agent 仍按 id 兜底 */ }
+      roster.push({ id, name, role: id === team.managerId ? 'owner' : 'member', type: 'agent' });
+    }
+    return roster;
+  }
+
+  /**
    * Process a single agent's reply in a group chat broadcast.
    * Each agent decides independently whether to respond.
    * Replies are persisted and broadcast via WebSocket.
@@ -3279,7 +3302,7 @@ export class APIServer {
    * 为什么不在这里链式触发下一次回复：DM 自动回复链正是 2026-10
    * 「43 回合 / 35 分钟 / 103 条 DM」风暴的来源（互相主动 sendMessage 每跳把
    * depth 重置为 1，`DM_MAX_DEPTH` 单独挡不住）。投递统一到 mailbox 之后，
-   * 对端若真需要再说一句，由它自己调 `agent_send_message` —— 那是一次**有意的
+   * 对端若真需要再说一句，由它自己在频道里主动开口 —— 那是一次**有意的
    * 动作**，而不是被自动链推着说。这删掉了整个"回复风暴"的可能。
    */
 
@@ -5168,55 +5191,68 @@ export class APIServer {
         }
       }
 
-      // ── Group chat broadcast: all team members respond independently ──
+      // ── 人类群消息：点名制投递（D4 / T8）──
+      //
+      // 一条人类群消息**最多唤醒一个 agent**：
+      //   · 有（解析成功的）@   → 只投被点名的人                        （'mentions'）
+      //   · 没有 @、频道有 owner → 只投那个 owner（一个，不按团队数乘）   （'channel_owner'）
+      //   · 都没有               → 谁也不投，只落频道历史 + 未读          （'no_recipient'）
+      //
+      // 未命中的人**没有丢消息**：用户消息在上面已经落 channel_messages 并广播未读，
+      // 他们在频道里看得见，只是不欠这一回合。「谁欠回合」的判定只有两个来源 ——
+      // 这里解析出的 @ 结果，与 `channel-owner.ts` 的 owner；不再有第三个（成员表不是名单）。
+      //
+      // 刻意**不传 `collectReply`、也不再有逐目标 `postReply` 回写**：群聊里「回不回、
+      // 回什么」是 agent 自己的决定（`postReply` 是唯一写点，由 agent 主动调用）。
+      // 旧实现 `collectReply: true` + 逐目标回写 = 平台替 agent 决定「你必须回，我替你写回去」，
+      // 一条人类消息因此稳定产出 N 个回合 + N 条自动回写。
       if (!isHumanChannel && channel.startsWith('group:')) {
-        let allAgentIds: string[];
-        if (channel.startsWith('group:custom:')) {
-          allAgentIds = this.storage?.groupChatRepo?.getAgentMemberIds(channel) ?? [];
-        } else {
-          const teamId = channel.replace(/^group:/, '');
-          const team = this.orgService.getTeam(teamId);
-          allAgentIds = team?.memberAgentIds ?? [];
-        }
+        // D3：花名册（含结构角色）—— @ 解析与投递读结构的**唯一**取值点。
+        const roster = this.buildChannelRoster(channel);
 
-        if (allAgentIds.length === 0) {
-          this.json(res, 200, { userMessage: enrichedUserMsg, agentMessage: null });
-          return;
-        }
+        // 人类 @ 了谁：名字 → 成员，按结构角色的 `canBeMentioned` 决定投递 / 可解释拒绝。
+        // guest 被 @ ⇒ 明确拒绝（带理由），不再静默丢弃；不在花名册的名字仍不算点名。
+        const resolution = resolveMentions(mentions, roster);
+        const roleById = new Map(roster.map(m => [m.id, m.role] as const));
+        const ownerAgentId = this.resolveChannelOwner(channel);
 
-        const senderInfo = this.orgService.resolveHumanIdentity(senderId);
-
-        // 人类 @ 了谁：名字 → id。只有被 @ 的人收到 [MENTIONED]，
-        // 其余成员收到的是开放式消息（围观者不该以为自己被点名）。
-        const nameMap = this.buildAgentNameMap(allAgentIds, this.orgService.getAgentManager());
-        const mentionIds = mentions
-          .map(n => nameMap.get(n))
-          .filter((id): id is string => !!id && id !== senderId);
-
-        // 人类消息：投递给每个成员；回复与否由 agent 自己决定
-        // （所有者 2026-10-25 裁定：人类发的 agent 会回，但**也有权不回**）。
-        const outcome = this.delivery.deliver({
-          orgId, channelKey: channel,
-          fromAgentId: senderId, fromAgentName: senderInfo?.name ?? 'Human',
-          content: text,
-          origin: 'human',
-          targetAgentIds: allAgentIds,
-          ...(mentions.length > 0 ? { mentions } : {}),
-          ...(mentionIds.length > 0 ? { addressedTargetIds: mentionIds } : {}),
-          chainId: newChainId(),
-          depth: 1,
-          collectReply: true,
+        const plan = planGroupDelivery({
+          mentionAgentIds: resolution.deliverableAgentIds,
+          ownerAgentId,
+          senderId,
+          // 投递也读结构角色：guest / 非成员 ⇒ 不投；owner 由 roster 标出（团队群 owner 派生自
+          // team.manager_id，不在成员表时按 ownerAgentId 兜底成 'owner'）。
+          roleOf: (id) => roleById.get(id) ?? (id === ownerAgentId ? 'owner' : null),
+          // 存在性护栏：结构说能投 ≠ 真能投（成员行可能指向已删 agent）。
+          isAgent: (id) => {
+            try { return Boolean(this.orgService.getAgentManager().getAgent(id)); } catch { return false; }
+          },
         });
-        outcome.deliveredTo.forEach((agentId, i) => {
-          const replyPromise = outcome.replies?.[i];
-          if (!replyPromise) return;
-          void replyPromise
-            .then(reply => this.delivery.postReply({ orgId, channelKey: channel, agentId, text: reply }))
-            .catch(() => { /* 回复写回尽力而为；消息本身已投递 */ });
-        });
+
+        if (plan.targetAgentIds.length > 0) {
+          const senderInfo = this.orgService.resolveHumanIdentity(senderId);
+          this.delivery.deliver({
+            orgId, channelKey: channel,
+            fromAgentId: senderId, fromAgentName: senderInfo?.name ?? 'Human',
+            content: text,
+            origin: 'human',
+            targetAgentIds: plan.targetAgentIds,
+            ...(mentions.length > 0 ? { mentions } : {}),
+            // 两个标记位互斥且都由 plan 给出：被点名 ⇒ [MENTIONED]；owner 兜底 ⇒ [CHANNEL OWNER]。
+            ...(plan.addressedTargetIds.length > 0 ? { addressedTargetIds: plan.addressedTargetIds } : {}),
+            ...(plan.ownerTargetIds.length > 0 ? { ownerTargetIds: plan.ownerTargetIds } : {}),
+            chainId: newChainId(),
+            depth: 1,
+          });
+        }
 
         // Return immediately with only the user message
-        this.json(res, 200, { userMessage: enrichedUserMsg, agentMessage: null });
+        this.json(res, 200, {
+          userMessage: enrichedUserMsg,
+          agentMessage: null,
+          // guest 被 @：明确告知发送方原因，不静默丢弃（消息仍已落频道历史/未读）。
+          ...(resolution.rejected.length > 0 ? { rejectedMentions: resolution.rejected } : {}),
+        });
         return;
       }
 
@@ -5652,7 +5688,7 @@ export class APIServer {
       return;
     }
 
-    if (path.match(/^\/api\/agents\/[^/]+\/(start|stop|cancel-processing|daily-report|a2a|message)$/) && req.method === 'POST') {
+    if (path.match(/^\/api\/agents\/[^/]+\/(start|stop|cancel-processing|daily-report|message)$/) && req.method === 'POST') {
       const authUser = await this.requireAuth(req, res);
       if (!authUser) return;
       const parts = path.split('/');
@@ -5690,38 +5726,6 @@ export class APIServer {
         const agent = this.orgService.getAgentManager().getAgent(agentId!);
         const report = await agent.generateDailyReport();
         this.json(res, 200, { agentId: agentId!, report });
-        return;
-      }
-      if (action === 'a2a') {
-        const body = await this.readBody(req);
-        const fromAgentId = body['fromAgentId'] as string;
-        const messageText = body['message'] as string;
-        const fromAgent = this.orgService.getAgentManager().getAgent(fromAgentId);
-        // 唯一投递点（docs/architecture/a2a-communication.md §11.1.1）。
-        // 这里曾经直接 targetAgent.sendMessage(...)：绕过 deliver() 就成了
-        // 一条「没有来源标记、不走 mailbox 合并、不记统一投递日志」的旁路，
-        // 而文档却声称本层只有一个投递出口。
-        const orgId = (body['orgId'] as string)
-          ?? (authUser as { orgId?: string }).orgId
-          ?? 'default';
-        const outcome = this.delivery.deliver({
-          orgId,
-          channelKey: `dm:a2a:${[fromAgentId, agentId!].sort().join(':')}`,
-          fromAgentId,
-          fromAgentName: fromAgent.config.name,
-          content: messageText,
-          targetAgentIds: [agentId!],
-          addressedTargetIds: [agentId!],
-          chainId: newChainId(),
-          depth: 1,
-        });
-        // 投递即返回，不等回复（a2a-communication.md §11.2：A2A 永远异步）。
-        // 旧实现在这里同步等交对端回答，与异步契约直接矛盾：对端选择不回复时，
-        // 请求就只能靠超时结束，调用方分不清「对方在思考」和「对方不回」。
-        this.json(res, 200, {
-          from: fromAgentId, to: agentId,
-          deliveryId: outcome.deliveryId, state: outcome.state,
-        });
         return;
       }
       if (action === 'message') {
@@ -6064,6 +6068,8 @@ export class APIServer {
         teamId: t.id,
         memberCount: t.members.length,
         channelKey: `group:${t.id}`,
+        // D4：团队群的 owner 由 team.manager_id 派生（不落群成员表）。这里只是把它读出来给 UI。
+        ownerId: this.resolveChannelOwner(`group:${t.id}`),
       }));
       const customChats = this.storage?.groupChatRepo
         ? (isAdmin
@@ -6077,6 +6083,8 @@ export class APIServer {
             creatorName: c.creatorName,
             memberCount: c.memberCount,
             channelKey: c.channelKey,
+            // D4：自建群的 owner 来自 group_chat_members.role='owner'。
+            ownerId: this.resolveChannelOwner(c.channelKey),
           }))
         : [];
       this.json(res, 200, { chats: [...teamChats, ...customChats] });
@@ -6114,7 +6122,15 @@ export class APIServer {
       if (creatorId && !members.some(m => m.id === creatorId)) {
         members.unshift({ id: creatorId, type: 'human', name: creatorName ?? 'Unknown' });
       }
-      const gc = this.storage.groupChatRepo.create({ orgId, name, creatorId, creatorName, members });
+      // D4：owner 可在建群时指定；不指定 = 没人兜底（不猜、不默认 creator）。
+      const ownerId = typeof body['ownerId'] === 'string' && (body['ownerId'] as string).length > 0
+        ? (body['ownerId'] as string)
+        : undefined;
+      if (ownerId && !members.some(m => m.id === ownerId && m.type === 'agent')) {
+        this.json(res, 400, { error: 'ownerId must be an agent member of this group' });
+        return;
+      }
+      const gc = this.storage.groupChatRepo.create({ orgId, name, creatorId, creatorName, members, ownerId });
       this.ws?.broadcast({
         type: 'chat:group_created',
         payload: { chatId: gc.channelKey, name, creatorId, creatorName },
@@ -6140,22 +6156,60 @@ export class APIServer {
         chat: {
           id: gc.id, name: gc.name, type: 'custom', channelKey: gc.channelKey,
           creatorId: gc.creatorId, creatorName: gc.creatorName,
-          members: gc.members.map((m: any) => ({ id: m.memberId, name: m.memberName, type: m.memberType })),
+          // D4：谁该回 —— 读的是 role 列本身，不是再算一遍。
+          ownerId: this.storage.groupChatRepo.getOwner(gc.id),
+          members: gc.members.map((m: any) => ({ id: m.memberId, name: m.memberName, type: m.memberType, role: m.role })),
         },
       });
       return;
     }
 
-    // PATCH /api/group-chats/:id — update group chat name
+    // PATCH /api/group-chats/:id — update group chat name / channel owner (D4)
     if (path.match(/^\/api\/group-chats\/[^/]+$/) && req.method === 'PATCH') {
       const authUser = await this.requireAuth(req, res);
       if (!authUser) return;
       const gcId = path.split('/').pop()!;
       if (!this.storage?.groupChatRepo) { this.json(res, 500, { error: 'Storage not initialized' }); return; }
+      const repo = this.storage.groupChatRepo;
       const body = await this.readBody(req);
+
+      // 频道归属：role 列唯一的写入口，且只写这一列。
+      //
+      // 团队群的 owner **不在**这张表里 —— 它由 teams.manager_id 派生（一个事实一个写者）。
+      // 所以对 group:<teamId> 的 owner 请求必须显式拒绝，而不是在群成员表里再存一份
+      // 「覆盖值」：那样团队设置说 A、群成员表说 B，没有任何一方是权威。
+      if ('ownerId' in body) {
+        if (gcId.startsWith('group:') && !gcId.startsWith('group:custom:')) {
+          this.json(res, 400, {
+            error: 'team channel owner is derived from the team manager; change the team manager instead',
+            channelKey: gcId,
+            ownerId: this.resolveChannelOwner(gcId),
+          });
+          return;
+        }
+        const gc = repo.getById(gcId);
+        if (!gc) { this.json(res, 404, { error: 'Group chat not found' }); return; }
+        const rawOwnerId = body['ownerId'];
+        const ownerId = typeof rawOwnerId === 'string' && rawOwnerId.length > 0 ? rawOwnerId : null;
+        if (ownerId === null) {
+          repo.clearOwner(gcId);
+        } else if (!repo.setOwner(gcId, ownerId)) {
+          // owner 必须是群里的 agent 成员 —— 否则库里会留下一个指不到人的 owner。
+          this.json(res, 400, { error: 'ownerId must be an agent member of this group' });
+          return;
+        }
+        this.ws?.broadcast({
+          type: 'chat:group_updated',
+          payload: { chatId: gc.channelKey, ownerId },
+          timestamp: new Date().toISOString(),
+        });
+      }
+
       const newName = body['name'] as string;
-      if (newName) this.storage.groupChatRepo.updateName(gcId, newName);
-      this.json(res, 200, { ok: true });
+      if (newName) repo.updateName(gcId, newName);
+      const gcAfter = repo.getById(gcId);
+      if (!gcAfter) { this.json(res, 404, { error: 'Group chat not found' }); return; }
+      this.json(res, 200, { ok: true, channelKey: gcAfter.channelKey, ownerId: repo.getOwner(gcAfter.id) });
       return;
     }
 
@@ -6178,8 +6232,21 @@ export class APIServer {
       const gcId = path.split('/')[3]!;
       if (!this.storage?.groupChatRepo) { this.json(res, 500, { error: 'Storage not initialized' }); return; }
       const body = await this.readBody(req);
-      const memberId = body['memberId'] as string;
-      const memberType = (body['memberType'] as 'human' | 'agent') ?? 'agent';
+      // 入口闭集校验：`as 'human'|'agent'` 是盲 cast，不是校验。不校验的话 `{memberType:'robot'}`
+      // 会原样进 repo：旧 `INSERT OR IGNORE` 吞掉 CHECK 违反 ⇒ 假 200，现 `ON CONFLICT` 会真抛 ⇒ 500。
+      // 客户端传错是 400，不是 500。
+      const rawMemberId = body['memberId'];
+      if (typeof rawMemberId !== 'string' || rawMemberId.trim() === '') {
+        this.json(res, 400, { error: 'memberId is required' });
+        return;
+      }
+      const rawMemberType = body['memberType'] ?? 'agent';
+      if (rawMemberType !== 'human' && rawMemberType !== 'agent') {
+        this.json(res, 400, { error: 'memberType must be human|agent' });
+        return;
+      }
+      const memberId = rawMemberId;
+      const memberType: 'human' | 'agent' = rawMemberType;
       let memberName = body['memberName'] as string ?? memberId;
       if (memberType === 'agent') {
         try { memberName = this.orgService.getAgentManager().getAgent(memberId)?.config?.name ?? memberName; } catch { /* */ }
@@ -7401,7 +7468,9 @@ export class APIServer {
       try {
         const agent = this.orgService.getAgentManager().getAgent(agentId);
         const mem = agent.getMemory();
-        const entries = mem.getEntries(undefined, 50);
+        // T10b：记忆只有一个读口。管理员视图要看**含 draft 的全量最近条目**（观察池里
+        // 迁为 draft 的观察仍属「本 agent 看到的记忆」），所以显式索取 draft。
+        const entries = mem.readMemory({ limit: 50, states: ['active', 'draft'] });
         const sessions = mem.listSessions(agentId);
         const dailyLog = mem.getDailyLog();
         const recentDailyLogs = mem.getRecentDailyLogs(7);
@@ -7464,22 +7533,20 @@ export class APIServer {
         })();
         this.json(res, 200, {
           entries: entries.map(e => ({
-            type: e.type,
+            // T10b：记忆条目现在带来源（curated | observation | claims），
+            // 旧的 type 字段已随三个同池读口一起删除。
+            provenance: e.provenance,
             content: e.content,
+            // 行状态（claims 行 = active|draft；非 claims 行 = null）。消费方不再需要
+            // 靠前端猜 draft/active。
+            state: e.state,
+            // null = 该来源没有单一时间（curated 段）。诚实缺席，不是空串。
             timestamp: e.timestamp,
-            importance: (e as unknown as Record<string, unknown>).importance,
+            // 原 `importance` 键已删除：`MemoryEntry` 从来没有该列，后端的唯一“生产者”
+            // 是这里的一行 cast，值永远是 undefined。恢复它需要先在 `MemoryEntry` 上
+            // 落真实来源（另卡），而不是把 cast 加回来。
           })),
-          sessions: sessions.map(s => ({
-            id: s.id,
-            agentId: s.agentId,
-            messageCount: s.messages.length,
-            createdAt:
-              ((s as unknown as Record<string, unknown>).createdAt as string) ??
-              new Date().toISOString(),
-            updatedAt:
-              ((s as unknown as Record<string, unknown>).updatedAt as string) ??
-              new Date().toISOString(),
-          })),
+          sessions: toSessionsResponse(sessions),
           dailyLog: dailyLog ?? null,
           recentDailyLogs: recentDailyLogs ?? null,
           longTermMemory: longTermMemory ?? null,
@@ -7544,21 +7611,25 @@ export class APIServer {
       return;
     }
 
-    // Agent memory: update long-term memory
+    // Agent memory: update long-term memory — **SEALED**（T9 6a）
+    //
+    // knowledge.md 是导出物（设计稿 §5.6.3）：它是 claims 的投影，不是存储。这条 admin
+    // REST 是它的第二个写者（绕过 FactService 直接写 md），所以入口关掉 —— 不是让它
+    // 「先补一刀」。人的修改走声明入口（memory_save / fact_assert / memory_update），
+    // 写者仍然只有 SqliteFactService 一个。
+    //
+    // 410 而不是 404：404 让人以为路径写错、去猜另一个端点；410 明确告诉调用方
+    // 「这条路永久关闭 + 正确替代是什么」。
     if (path.match(/^\/api\/agents\/[^/]+\/memory\/longterm$/) && req.method === 'PUT') {
       const authUser = await this.requireAuth(req, res);
       if (!authUser) return;
       const agentId = path.split('/')[3]!;
-      try {
-        const agent = this.orgService.getAgentManager().getAgent(agentId);
-        const body = await this.readBody(req);
-        const key = (body['key'] as string) ?? '';
-        const content = (body['content'] as string) ?? '';
-        const writeResult = await agent.updateLongTermMemory(key, content);
-        this.json(res, 200, { ok: writeResult.ok, reason: writeResult.reason });
-      } catch {
-        this.json(res, 404, { error: `Agent not found: ${agentId}` });
-      }
+      this.json(res, 410, {
+        error:
+          'knowledge.md is a derived export of claims (T9 6a): this endpoint no longer writes it. ' +
+          'Assert the conclusion instead (fact_assert / memory_save: agent.focus.* / agent.procedure.* / agent.conclusion.*).',
+        agentId,
+      });
       return;
     }
 
@@ -7920,11 +7991,14 @@ EXPLANATION_END`;
         let lastSummaryAt: string | undefined;
         try {
           const mem = agent.getMemory();
-          const results = mem.search('heartbeat:summary');
+          // T10b：单读口（语义与 T15b 卡面一致 —— 取最新一条）。
+          const results = mem.readMemory({ text: 'heartbeat:summary', limit: 5 });
           if (results.length > 0) {
             const latest = results[results.length - 1];
             lastSummary = latest?.content;
-            lastSummaryAt = latest?.timestamp;
+            // `MemoryReadEntry.timestamp` 现在是 `string | null`：null（无单一时间）
+            // 不能出现在 `/heartbeat` 响应里（wire 契约不变 ⇒ 缺键 = undefined）。
+            lastSummaryAt = latest?.timestamp ?? undefined;
           }
         } catch { /* ok */ }
 
@@ -7991,20 +8065,32 @@ EXPLANATION_END`;
     // Manual heartbeat trigger
     if (path.match(/^\/api\/agents\/[^/]+\/heartbeat\/trigger$/) && req.method === 'POST') {
       const agentId = path.split('/')[3]!;
+      // 曾经的写法是读 `(agent as unknown as { heartbeat: { trigger(); isRunning() } }).heartbeat`
+      // —— `Agent` 上从来没有 `heartbeat` 对象（调度器已被删除，巡检收敛到
+      // `triggerHeartbeat()`）。于是 `hb.isRunning()` 抛 TypeError，被下面那个裸 catch
+      // 兜成 404：对一个**真实存在**的 agent 报告「Agent not found」。
+      // 两件事一起修：① 调真实入口 `triggerHeartbeat()`（与 conservator / 定时心跳同一出口）；
+      // ② 「找不到」与「触发器坏了」分开表达——只有 getAgent() 抛异常才是 404，
+      // 绝不把内部 TypeError 伪装成 404（那正是本 bug 的成因）。
+      let agent: { triggerHeartbeat?: () => void; getState?: () => { lastHeartbeat?: string } };
       try {
-        const agent = this.orgService.getAgentManager().getAgent(agentId);
-        const hb = (
-          agent as unknown as { heartbeat: { trigger(): void; isRunning(): boolean } }
-        ).heartbeat;
-        if (!hb.isRunning()) {
-          this.json(res, 400, { error: 'Heartbeat scheduler is not running' });
-          return;
-        }
-        hb.trigger();
-        this.json(res, 200, { status: 'triggered', message: 'Heartbeat triggered. Check activity logs for results.' });
+        agent = this.orgService.getAgentManager().getAgent(agentId) as unknown as typeof agent;
       } catch {
         this.json(res, 404, { error: `Agent not found: ${agentId}` });
+        return;
       }
+      if (typeof agent.triggerHeartbeat !== 'function') {
+        this.json(res, 500, { error: 'Agent does not expose triggerHeartbeat()' });
+        return;
+      }
+      agent.triggerHeartbeat();
+      const lastHeartbeat = typeof agent.getState === 'function' ? (agent.getState().lastHeartbeat ?? null) : null;
+      this.json(res, 200, {
+        status: 'triggered',
+        agentId,
+        lastHeartbeat,
+        message: 'Heartbeat patrol dispatched. Results appear in the activity logs.',
+      });
       return;
     }
 
@@ -8164,7 +8250,6 @@ EXPLANATION_END`;
           proficiency: agent.getSkillProficiency(),
           config: {
             llmConfig: agent.config.llmConfig,
-            channels: agent.config.channels,
             heartbeatIntervalMs: agent.config.heartbeatIntervalMs,
             orgId: agent.config.orgId,
             teamId: agent.config.teamId,
@@ -9449,6 +9534,11 @@ EXPLANATION_END`;
         predicate: url.searchParams.get('predicate') ?? undefined,
         predicatePrefix: url.searchParams.get('predicatePrefix') ?? undefined,
         activeOnly: url.searchParams.get('includeSuperseded') === '1' ? false : true,
+        // 审计页是给人看「全部发生过什么」的地方：草稿（没被判断过的观察）、
+        // 历史（superseded）、过期（ttl 到）都必须能看到 —— `queryActive` 的缺省
+        // 只读 active，这里显式要全量。否则 82 行 draft 遗留谓词会静默从审计页消失。
+        states: ['active', 'draft', 'superseded', 'expired'],
+        includeExpired: true,
         createdAfter: url.searchParams.get('since') ?? undefined,
         createdBefore: url.searchParams.get('until') ?? undefined,
         limit,
@@ -9480,6 +9570,15 @@ EXPLANATION_END`;
         labelCache.set(key, label);
         return label;
       };
+      // D1 第 6 步：拉取计数按 fact_id 一次性取回（避免每行一次查询）。
+      const pullCounts = factService.queryPullCounts?.({ factIds: auditRows.map(r => r.id) }) ?? [];
+      const pullMap = new Map<string, Record<string, number>>();
+      for (const p of pullCounts) {
+        const cur = pullMap.get(p.factId) ?? {};
+        cur[p.kind] = p.count;
+        pullMap.set(p.factId, cur);
+      }
+      const pullsOf = (id: string): Record<string, number> => pullMap.get(id) ?? {};
       this.json(res, 200, {
         facts: auditRows.map(r => ({
           id: r.id,
@@ -9506,6 +9605,9 @@ EXPLANATION_END`;
           createdAt: r.createdAt,
           supersededBy: r.supersededBy ?? null,
           supersededAt: r.supersededAt ?? null,
+          // D1 第 6 步：拉取率 —— 本行被注入 prompt / 被 memory_search 命中的累计次数。
+          // 「被隐藏 / 被遗忘」的结论靠它被发现；空对象 = 一次都没被拉取过。
+          pulls: pullsOf(r.id),
         })),
         truncated: rows.length >= limit,
       });
@@ -14221,6 +14323,25 @@ EXPLANATION_END`;
       return;
     }
 
+    // 成本 / 回合口径（T2）：唯一口径 + 自带定义说明。
+    // 为什么不是散在各面板自己算：见 metrics-service.ts 头部与 docs/architecture/mailbox-system.md §「一个回合」。
+    if (path === '/api/metrics/cost' && req.method === 'GET') {
+      try {
+        const url = new URL(req.url ?? '', 'http://localhost');
+        const rawDays = url.searchParams.get('days');
+        const days = rawDays === null ? 7 : Number(rawDays);
+        if (!Number.isFinite(days) || days <= 0) {
+          this.json(res, 400, { error: 'days must be a positive number' });
+          return;
+        }
+        const report = new MetricsService(this.storage ?? {}).costReport({ days });
+        this.json(res, 200, report);
+      } catch (err) {
+        this.json(res, 500, { error: String(err) });
+      }
+      return;
+    }
+
     // Evolution metrics (LEARNING-LOOP §6 / C-metrics-api)
     if (path === '/api/evolution/metrics' && req.method === 'GET') {
       try {
@@ -14914,6 +15035,9 @@ EXPLANATION_END`;
           source: 'user',
           createdBy: authUser.userId,
           tags: tagsCheck.tags,
+          // D2：判据必填；受理人可选（缺省解析为组织 manager，且不得等于创建者）。
+          completionCriteria: body['completionCriteria'] as string | undefined,
+          acceptor: body['acceptor'] as string | undefined,
         });
         this.json(res, 201, { requirement });
       } catch (e) {
@@ -14966,14 +15090,27 @@ EXPLANATION_END`;
       }
       const body = await this.readBody(req);
       try {
-        const requirement = this.requirementService.updateRequirementStatus(
-          reqId,
-          body['status'] as string as RequirementStatus,
-          authUser.userId
-        );
+        // D2：`proposed_completion` 不是需求状态（RequirementStatus 里没有这个值），
+        // 它是「提议完成」这个**动作**的名字（与 agent 工具 requirement_update_status 同名）。
+        // 在这里映射到 proposeCompletion：它做的事比 `status:'review'` 多一步 —— 给
+        // acceptor 投一条带判据与接受/驳回指令的 action_required 信箱，并记录 reason。
+        // 若直接 POST status:'review'，需求会静默进 review、受理人毫不知情。
+        const requestedStatus = body['status'] as string;
+        const requirement =
+          requestedStatus === 'proposed_completion'
+            ? this.requirementService.proposeCompletion(
+                reqId,
+                authUser.userId,
+                typeof body['reason'] === 'string' ? (body['reason'] as string) : undefined,
+              )
+            : this.requirementService.updateRequirementStatus(
+                reqId,
+                requestedStatus as RequirementStatus,
+                authUser.userId
+              );
         this.json(res, 200, { requirement });
       } catch (e) {
-        this.json(res, 400, { error: String(e) });
+        this.json(res, 400, { error: String(e).replace(/^Error: /, '') });
       }
       return;
     }
@@ -15831,7 +15968,7 @@ EXPLANATION_END`;
       regex(/^\/api\/sessions\/[^/]+\/model-override$/, 'PUT'),
       regex(/^\/api\/sessions\/[^/]+\/title$/, 'PATCH'),/** Start agent */
 
-      regex(/^\/api\/agents\/[^/]+\/(start|stop|cancel-processing|daily-report|a2a|message|evolve-from-message)$/, 'POST'),
+      regex(/^\/api\/agents\/[^/]+\/(start|stop|cancel-processing|daily-report|message|evolve-from-message)$/, 'POST'),
       regex(/^\/api\/agents\/[^/]+\/evolve-from-message$/, 'POST'),/** Get agent details */
 
       regex(/^\/api\/agents\/[^/]+$/, 'GET', 'DELETE'),/** Get agent mind state (attention, focus, mailbox, notebook) */
@@ -16203,7 +16340,9 @@ EXPLANATION_END`;
 
       // ── System ───────────────────────────────────────────────────────────
       exact('/api/health', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'),
-      exact('/api/evolution/metrics', 'GET'),/** Emergency stop */
+      exact('/api/evolution/metrics', 'GET'),/** 成本/回合口径（T2，唯一口径 + 自带定义） */
+
+      exact('/api/metrics/cost', 'GET'),/** Emergency stop */
 
       exact('/api/system/emergency-stop', 'POST'),/** Global status (paused/emergency mode) */
 

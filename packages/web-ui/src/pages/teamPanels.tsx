@@ -96,6 +96,13 @@ export interface GroupMemberPanelProps {
   candidates: PanelCandidate[];
   currentUserId?: string;
   memberCount: number;
+  /**
+   * 「谁该回这个群」——后端 `resolveChannelOwner` 的答案（GroupChatInfo.ownerId）。
+   * `null`/缺失 = 本群没有负责人，这是一个**合法状态**，界面必须显式提示，
+   * 绝不静默兜底成「全员」或某个默认成员。唯一写入口是 onSetOwner → 后端 PATCH。
+   */
+  ownerId?: string | null;
+  onSetOwner: (ownerId: string | null) => void;
   onClose: () => void;
   onRemoveMember: (memberId: string) => void;
   onAddMember: (candidateId: string) => void;
@@ -103,9 +110,12 @@ export interface GroupMemberPanelProps {
 
 export function GroupMemberPanel({
   members, candidates, currentUserId, memberCount,
-  onClose, onRemoveMember, onAddMember,
+  ownerId, onSetOwner, onClose, onRemoveMember, onAddMember,
 }: GroupMemberPanelProps) {
   const { t } = useTranslation(['team', 'common']);
+  // 只有 agent 能当负责人（human 不欠 agent 回合，后端 role='owner' 亦只允许 agent）。
+  const agentMembers = members.filter(m => m.type === 'agent');
+  const effectiveOwner = ownerId ?? null;
   return (
     <div className="bg-surface-secondary/80 px-4 py-3 flex flex-col gap-2">
       <div className="flex items-center justify-between">
@@ -114,6 +124,26 @@ export function GroupMemberPanel({
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
         </button>
       </div>
+      {/* 负责人选择器：写 group_chat_members.role，值取自后端 ownerId（唯一事实源）。 */}
+      <div className="flex items-center gap-2">
+        <span className="text-[11px] font-medium text-fg-secondary shrink-0">{t('page.ownerLabel')}</span>
+        <select
+          data-testid="group-owner-select"
+          className="flex-1 bg-surface-primary border border-border-default rounded-lg px-2.5 py-1.5 text-xs text-fg-primary outline-none focus:ring-1 focus:ring-brand-500/50"
+          value={effectiveOwner ?? ''}
+          onChange={e => onSetOwner(e.target.value === '' ? null : e.target.value)}
+        >
+          <option value="">{t('page.ownerNone')}</option>
+          {agentMembers.map(m => (
+            <option key={m.id} value={m.id}>{m.name}</option>
+          ))}
+        </select>
+      </div>
+      {!effectiveOwner && (
+        <div data-testid="group-owner-empty" className="text-[11px] text-amber-600 dark:text-amber-400">
+          {t('page.noOwner')}
+        </div>
+      )}
       <div className="flex flex-wrap gap-1.5">
         {members.map(m => (
           <span key={m.id} className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-medium ${
@@ -121,6 +151,11 @@ export function GroupMemberPanel({
           }`}>
             <Avatar name={m.name} size={16} bgClass={m.type === 'agent' ? 'bg-brand-500/15 text-brand-500' : 'bg-green-500/15 text-green-600'} />
             {m.name}
+            {m.id === effectiveOwner && (
+              <span data-testid="group-owner-badge" className="px-1 py-0.5 rounded bg-brand-500/20 text-[9px] font-semibold text-brand-600">
+                {t('page.ownerBadge')}
+              </span>
+            )}
             {m.id !== currentUserId && (
               <button
                 onClick={() => onRemoveMember(m.id)}

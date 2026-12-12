@@ -14,6 +14,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Logger } from '@markus/shared';
 import { TaskService } from '../src/task-service.js';
+import { withPermissiveFacts } from './test-facts.js';
 
 const AGENT_A = 'agent-a';
 const AGENT_B = 'agent-b';
@@ -87,6 +88,7 @@ function createService() {
   });
   svc.setAgentManager(agentManager as never);
   svc.setWSBroadcaster({ broadcast: vi.fn(), broadcastTaskCreate: vi.fn(), broadcastTaskUpdate: vi.fn() } as never);
+  withPermissiveFacts(svc); // 生产 setStorage() 恒接 facts 端口；T5 后证据闸 fail-closed
   return { svc, agentManager };
 }
 

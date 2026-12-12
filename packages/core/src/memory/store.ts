@@ -2,7 +2,7 @@
  * MemoryStore — the agent's file-system-based memory.
  *
  * Covers two of Tulving's three memory systems:
- * - Semantic Memory: knowledge.md SSOT (curated sections + ## _observations buffer)
+ * - Semantic Memory: knowledge.md SSOT (curated sections) + observations.json (observation log)
  * - Episodic Memory: conversation sessions (sessions/*.json)
  *
  * Additionally exports Notebook (NOTEBOOK.md) parse/serialize for the cognitive workspace.
@@ -12,9 +12,9 @@
  * 记忆读写遵循单一策略：**读取端容忍一切历史格式，写入端只发一种规范格式**。
  * 遗留数据不删除，而是在加载时被**读入并迁移**为规范形态（无损、可检索）：
  *   来源（读）                               → 归宿（写，唯一规范）
- *   1. `memories.json`                       → knowledge.md `## _observations`，源消费
+ *   1. `memories.json`                       → observations.json，源消费
  *   2. `MEMORY.md`                           → knowledge.md（源保留；仅当 knowledge 不存在时并入）
- *   3. `state.md`（已退场介质）              → knowledge.md `## _observations`，源改名 `.migrated`
+ *   3. `state.md`（已退场介质）              → observations.json，源改名 `.migrated`
  *   4. 旧 `<!-- type: x, tags: a, b -->` 行  → 加载时收敛为单 `data-meta` JSON 行
  * 不变量：任一次落盘后，knowledge.md 内不再残留旧格式（`, tags: ` 行）。读取端的
  * 容忍只为让旧数据**能进来**，不是长期形态。清退条件：线上所有 agent 目录均无上述
@@ -22,6 +22,13 @@
  */
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, appendFileSync, statSync, unlinkSync, renameSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import {
+  toReadEntry,
+  type MemoryProvenance,
+  type MemoryReadEntry,
+  type MemoryReadQuery,
+  type MemoryReadSource,
+} from './read-source.js';
 import {
   createLogger,
   getTextContent,
@@ -43,6 +50,8 @@ import {
   NOTEBOOK_TTL_MS_AGENT,
   NOTEBOOK_TTL_MS_SYSTEM,
   SESSION_STORAGE_COMPACT_TRIGGER,
+  CONTEXT_TOOL_RESULT_KEEP_RECENT,
+  CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
   CONTEXT_SLOT_MAX_CHARS,
   DEFAULT_KNOWLEDGE_INJECTION_CAP_CHARS,
 } from '@markus/shared';
@@ -50,9 +59,22 @@ import type { IMemoryStore, MemoryEntry, ConversationSession, CompactResult, Mem
 // DR3 — the legacy-record migration must key the old instant with the SAME function the
 // dream writer uses, so the migrated record and a live record speak one window vocabulary.
 import { dayWindowKey } from './dream-trigger.js';
-import { ensureKnowledgeFile, knowledgePath, retiredStatePath } from './taxonomy.js';
+import { ensureKnowledgeFile, knowledgePath, retiredStatePath, writeKnowledge, writeKnowledgeViewAt } from './taxonomy.js';
+import {
+  isKnowledgeMigrationDone,
+  migrateKnowledgeFromMarkdown,
+  readKnowledgePreamble as readKnowledgePreambleFromFacts,
+  readKnowledgeSection as readKnowledgeSectionFromFacts,
+  removeKnowledgeSection as removeKnowledgeSectionFromFacts,
+  renderKnowledgeForSubject,
+  writeKnowledgePreamble,
+  writeKnowledgeSection,
+  type KnowledgeFactsBinding,
+  type KnowledgeMigrationReadings,
+} from './knowledge-facts.js';
 import { indexArchiveBodies, healStubLines, accumulateResidue } from './residue-repair.js';
 import { writeFileAtomic } from '../atomic-write.js';
+import { elideForStorage } from '../tool-result-elision.js';
 import { buildSlotSegment, buildSummarySegment, sanitizeSlotKey, type SlotEntry } from '../context-slot.js';
 import { DEFAULT_COMPACT_KEEP_LAST } from '../context-budget.js';
 // DR5 — the injection measurement must be the injector's own, so the store imports the
@@ -136,8 +158,8 @@ export interface ResidueRepairReport {
 }
 
 // NOTE (H12, updated by H25): there is deliberately NO "per-entry overhead" constant here.
-// The observation buffer has exactly ONE size definition, shared by the writer, the trimmer
-// and the health report. Since H24 the buffer is a JSON record file, and since H25 that
+// The observation buffer has exactly ONE size definition, shared by the writer, the hard-ceiling
+// check and the health report. Since H24 the buffer is a JSON record file, and since H25 that
 // definition is the **payload** (sum of entry bodies) — NOT the container's serialized
 // length. Measuring the container made capacity depend on the format: moving markdown →
 // pretty-printed JSON inflated the same knowledge by ~37% (indentation + repeated keys) and
@@ -514,7 +536,6 @@ export class MemoryStore implements IMemoryStore {
    * record boundary; the H13/H17/H18/H22 family is gone by construction, not by another heuristic.
    */
   private observationFile: string;
-  private observationArchiveFile: string;
   /**
    * H16 — session compaction fragments live in their OWN pool + file, never mixed
    * with `this.entries` (agent-authored observations). See MEMORY_FRAGMENTS_MAX_CHARS.
@@ -522,6 +543,78 @@ export class MemoryStore implements IMemoryStore {
   private fragments: MemoryEntry[] = [];
   private fragmentFile: string;
   private fragmentArchiveFile: string;
+  /**
+   * D1 主体（第 5 轮返工 a）：facts 写口绑定。装配方（agent-manager）注入后，
+   * knowledge.md 的每次 curated 写入都先落 facts 行、再由 facts 重渲染覆盖 md；
+   * 未注入（离线 / 单测）时保留磁盘语义 —— 生产路径只有一个写者。
+   */
+  private knowledgeFacts?: KnowledgeFactsBinding;
+
+  /** 绑定 knowledge.md 的 facts 写口（生产装配点唯一：agent-manager `applyFactsCapability`）。 */
+  setKnowledgeFacts(binding: KnowledgeFactsBinding): void {
+    this.knowledgeFacts = binding;
+  }
+
+  /** facts 写口是否已接线（未接线 = 磁盘就是存储，派生视图 provider 也不会覆盖）。 */
+  hasKnowledgeFacts(): boolean {
+    return this.knowledgeFacts !== undefined;
+  }
+
+  /** 是否已完成 knowledge.md → facts 的一次性导入（marker 落盘才算）。 */
+  isKnowledgeMigrated(): boolean {
+    return isKnowledgeMigrationDone(this.dataDir);
+  }
+
+  /**
+   * 一次性幂等导入存量 knowledge.md → facts（返工 b）。
+   * 未接线时明确拒绝，**不回退直写 md** —— 迁移只経 facts 一条路路。
+   */
+  migrateKnowledgeToFacts(): KnowledgeMigrationReadings {
+    if (!this.knowledgeFacts) {
+      return {
+        ok: false,
+        alreadyMigrated: false,
+        importedSections: 0,
+        importedPreambleChars: 0,
+        mdBytesBefore: 0,
+        mdBytesAfter: 0,
+        failures: ['knowledge facts port not wired'],
+      };
+    }
+    return migrateKnowledgeFromMarkdown(this.dataDir, this.knowledgeFacts);
+  }
+
+  /**
+   * 派生视图落盘：从 facts 重渲染 → 硬上限先判后写（校验整体先于落盘）。
+   * md 的**唯一**产生处：只有 facts 能改变它的内容。
+   */
+  private rerenderKnowledgeFromFacts(): { ok: boolean; reason?: string; bytes?: number } {
+    if (!this.knowledgeFacts) return { ok: false, reason: 'knowledge facts port not wired' };
+    const rendered = renderKnowledgeForSubject(this.knowledgeFacts);
+    const curatedChars = splitKnowledgeSections(rendered).curated.length;
+    if (curatedChars > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
+      return {
+        ok: false,
+        reason: `Curated knowledge would reach ${curatedChars} chars, over the hard ceiling of `
+          + `${MEMORY_MD_CURATED_HARD_MAX_CHARS}. facts 行已写入，knowledge.md 未覆盖。`,
+      };
+    }
+    writeKnowledgeViewAt(this.longTermFile, rendered);
+    return { ok: true, bytes: Buffer.byteLength(rendered, 'utf8') };
+  }
+
+  /**
+   * 写前预判：curated 规模 = 现值 - 旧段 + 新段（校验在第一条 UPDATE 之前）。
+   * `sectionName === null` ⇒ 前言（`agent.procedure.__preamble`）。
+   */
+  private projectedCuratedChars(sectionName: string | null, body: string): number | null {
+    if (!this.knowledgeFacts) return null;
+    const rendered = renderKnowledgeForSubject(this.knowledgeFacts);
+    const current = sectionName === null
+      ? readKnowledgePreambleFromFacts(this.knowledgeFacts).length
+      : readKnowledgeSectionFromFacts(this.knowledgeFacts, sectionName).length;
+    return splitKnowledgeSections(rendered).curated.length - current + body.trim().length;
+  }
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;
@@ -536,7 +629,6 @@ export class MemoryStore implements IMemoryStore {
     this.longTermArchiveFile = join(dataDir, 'knowledge-archive.json');
     this.longTermArchiveScaffoldingFile = join(dataDir, 'knowledge-archive-scaffolding.json');
     this.observationFile = join(dataDir, 'observations.json');
-    this.observationArchiveFile = join(dataDir, 'observations-archive.json');
     this.fragmentFile = join(dataDir, 'session-fragments.json');
     this.fragmentArchiveFile = join(dataDir, 'session-fragments-archive.json');
     this.loadFromDisk();
@@ -561,6 +653,11 @@ export class MemoryStore implements IMemoryStore {
 
   getStoreFileName(): string {
     return basename(this.longTermFile);
+  }
+
+  /** Real landing file for observations (JSON records since H24) — `memory_save` reports this. */
+  getObservationStoreFileName(): string {
+    return basename(this.observationFile);
   }
 
   /**
@@ -595,6 +692,21 @@ export class MemoryStore implements IMemoryStore {
   }
 
   setLongTermPreamble(text: string): { ok: boolean; reason?: string } {
+    // 返工 a：前言也落 facts（`agent.procedure.__preamble`），md 仅投影。
+    if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
+      const projected = this.projectedCuratedChars(null, text ?? '');
+      if (projected !== null && projected > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
+        return {
+          ok: false,
+          reason: `Curated knowledge would reach ${projected} chars, over the hard ceiling of `
+            + `${MEMORY_MD_CURATED_HARD_MAX_CHARS}. Nothing was written.`,
+        };
+      }
+      const written = writeKnowledgePreamble(this.knowledgeFacts, text ?? '');
+      if (!written.ok) return { ok: false, reason: written.reason };
+      const view = this.rerenderKnowledgeFromFacts();
+      return view.ok ? { ok: true } : { ok: false, reason: view.reason };
+    }
     let content = '';
     try { if (existsSync(this.longTermFile)) content = readFileSync(this.longTermFile, 'utf-8'); } catch { /* empty */ }
     const { curated } = splitKnowledgeSections(content);
@@ -688,23 +800,24 @@ export class MemoryStore implements IMemoryStore {
     try {
       if (existsSync(this.longTermFile)) content = readFileSync(this.longTermFile, 'utf-8');
     } catch { /* unreadable — treat as empty */ }
-    // H24 — "archived chars" is the TOTAL lossless overflow across EVERY archive (curated sections,
-    // observations, fragments), which is exactly what the banner's "已归档 N 字符" claims.
+    // H24/§24 — "archived chars" is the total size of the archives that still EXIST: curated
+    // section overflow, prompt scaffolding and session fragments. Observations have NO archive
+    // (the buffer REFUSES at its ceiling), so they are deliberately absent from this sum.
     let archiveChars = 0;
-    for (const f of [this.longTermArchiveFile, this.longTermArchiveScaffoldingFile, this.observationArchiveFile, this.fragmentArchiveFile]) {
+    for (const f of [this.longTermArchiveFile, this.longTermArchiveScaffoldingFile, this.fragmentArchiveFile]) {
       try {
         if (existsSync(f)) archiveChars += readFileSync(f, 'utf-8').length;
       } catch { /* archive optional */ }
     }
 
     // H12: observations are reported via the SAME canonical measure the writer and
-    // the trimmer enforce (`observationPayloadChars`, H25: payload — NOT container size), not the raw on-disk slice —
+    // the hard-ceiling check enforce (`observationPayloadChars`, H25: payload — NOT container size), not the raw on-disk slice —
     // otherwise a file with content after `## _observations` makes the banner
     // disagree with the very cap it is supposed to represent.
     const { curated } = splitKnowledgeSections(content);
     const curatedChars = curated.length;
     // H24 — observations live in a JSON record file; report the canonical serialized size so the
-    // banner, the trigger and the trimmer all speak about ONE quantity.
+    // banner, the trigger and the hard-ceiling check all speak about ONE quantity.
     const observationChars = this.observationPayloadChars();
 
     // DR5 — ONE predicate, ONE question: the injected payload vs the injection ceiling.
@@ -1040,7 +1153,8 @@ export class MemoryStore implements IMemoryStore {
     return { ok: true };
   }
 
-  getEntries(type?: MemoryEntry['type'], limit?: number): MemoryEntry[] {
+  /** 遗留池原样取数（私有）：只供 `readMemory` 的遗留分支用。 */
+  private rawEntries(type?: MemoryEntry['type'], limit?: number): MemoryEntry[] {
     // Fragments are a separate pool (H16) — a `conversation_fragment` query must read
     // the fragment pool, not the observation entries.
     const source = type === 'conversation_fragment' ? this.fragments : this.entries;
@@ -1054,14 +1168,14 @@ export class MemoryStore implements IMemoryStore {
     return [...this.fragments];
   }
 
-  getEntriesByTag(tag: string, limit?: number): MemoryEntry[] {
+  private taggedEntries(tag: string, limit?: number): MemoryEntry[] {
     const tagged = this.entries.filter(e =>
       Array.isArray(e.metadata?.tags) && (e.metadata!.tags as string[]).includes(tag)
     );
     return limit ? tagged.slice(-limit) : tagged;
   }
 
-  search(query: string): MemoryEntry[] {
+  private searchPool(query: string): MemoryEntry[] {
     const tokens = tokenizeSearchQuery(query);
     if (tokens.length === 0) return [];
 
@@ -1117,15 +1231,10 @@ export class MemoryStore implements IMemoryStore {
       }
     } catch { /* archive missing/unreadable — non-fatal */ }
 
-    // H24 — observation archive (JSON records): memory_search must still find trimmed observations.
-    try {
-      if (existsSync(this.observationArchiveFile)) {
-        for (const e of parseRecords(readFileSync(this.observationArchiveFile, 'utf-8')).entries) {
-          const score = scoreKeywordHaystack(`${e.content}\n${formatTags(e.metadata)}`, tokens, fullLower);
-          if (score > 0) scored.push({ entry: e, score });
-        }
-      }
-    } catch { /* archive missing/unreadable — non-fatal */ }
+    // §24 — observations have NO second on-disk medium. The platform never moves an observation
+    // out of the buffer (it REFUSES at the hard ceiling instead), and no overflow archive is ever
+    // written or read: reading one was a promise to the model that a file nobody produces still
+    // holds its data. The single retrieval entry point is search() (surfaced as memory_search).
 
     scored.sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id));
     return scored.map((s) => s.entry);
@@ -1421,6 +1530,22 @@ export class MemoryStore implements IMemoryStore {
       };
     }
 
+    // 返工 a：facts 写口接线后，curated 写入只落 facts 行；md 由 facts 重渲染覆盖。
+    if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
+      const projected = this.projectedCuratedChars(key, truncatedContent);
+      if (projected !== null && projected > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
+        return {
+          ok: false,
+          reason: `Curated knowledge would reach ${projected} chars, over the hard ceiling of `
+            + `${MEMORY_MD_CURATED_HARD_MAX_CHARS}. Nothing was written.`,
+        };
+      }
+      const written = writeKnowledgeSection(this.knowledgeFacts, key, truncatedContent);
+      if (!written.ok) return { ok: false, reason: written.reason };
+      const view = this.rerenderKnowledgeFromFacts();
+      return view.ok ? { ok: true } : { ok: false, reason: view.reason };
+    }
+
     let existing = '';
     if (existsSync(this.longTermFile)) {
       existing = readFileSync(this.longTermFile, 'utf-8');
@@ -1496,9 +1621,90 @@ export class MemoryStore implements IMemoryStore {
     return obsIdx >= 0 ? content.slice(0, obsIdx).trimEnd() : content;
   }
 
-  /** Get the raw ## _observations section content for dream cycle / search. */
-  getObservations(): MemoryEntry[] {
+  /**
+   * 观察池原文 —— **写路径专用**（见 `IMemoryStore.observationPool` 的契约说明）：
+   * dream 循环 / `memory_organize` / `memory_delete` 的移动源与 `memory_stats` 的度量。
+   * 它不是检索口：提示词组装与 `memory_search` 一律走 `readMemory`（T10b）。
+   */
+  observationPool(): MemoryEntry[] {
     return [...this.entries];
+  }
+
+  /**
+   * 唯一读源（生产形态 = `ClaimsMemoryReadSource`）。未挂接时 `readMemory` 走遗留池分支。
+   */
+  private readSource?: MemoryReadSource;
+
+  setReadSource(source: MemoryReadSource | undefined): void {
+    this.readSource = source;
+  }
+
+  getReadSourceKind(): 'claims' | 'legacy-observations' {
+    return this.readSource?.kind ?? 'legacy-observations';
+  }
+
+  // ─── 兼容访问器（**仅实现类**，不在 `IMemoryStore` 生产面上） ─────────────
+  // 生产消费者（agent / 工具 / 控制面）只能拿到 `IMemoryStore` ⇒ 对它们而言记忆
+  // 只有一个读口（`readMemory`）。这四个方法留给测试与写路径诊断，它们没有自己的
+  // 实现：全部委派到上面那条唯一路径，所以不会出现「第四种读法」。
+  getEntries(type?: MemoryEntry['type'], limit?: number): MemoryEntry[] {
+    return this.rawEntries(type, limit);
+  }
+  getEntriesByTag(tag: string, limit?: number): MemoryEntry[] {
+    return this.taggedEntries(tag, limit);
+  }
+  search(query: string): MemoryEntry[] {
+    return this.searchPool(query);
+  }
+  getObservations(): MemoryEntry[] {
+    return this.observationPool();
+  }
+
+  /**
+   * 记忆检索**唯一**入口（T10b）。分支只有两个：挂了读源就完全交给它（一个源，一个答案），
+   * 没挂就读遗留池（旧部署与 mock）。两条分支都返回带 `provenance` 的条目。
+   */
+  readMemory(query: MemoryReadQuery = {}): MemoryReadEntry[] {
+    if (this.readSource) return this.readSource.read(query);
+    return this.readLegacyMemory(query);
+  }
+
+  /**
+   * 遗留池分支 —— 行为与旧 `getEntries` / `search` 逐条等价，只多一个 `provenance` 字段：
+   * `this.entries` 与观察归档 = `observation`；knowledge.md 策展段与知识归档 = `curated`。
+   * 它不是第三个口：这是 `readMemory` 在「没有 claims」时的实现。
+   */
+  private readLegacyMemory(query: MemoryReadQuery): MemoryReadEntry[] {
+    const limit = typeof query.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0
+      ? Math.floor(query.limit)
+      : 10;
+    const allowed = (p: MemoryProvenance): boolean =>
+      !query.provenance || query.provenance.length === 0 || query.provenance.includes(p);
+    const text = (query.text ?? '').trim();
+
+    if (text === '') {
+      const raw = query.tag ? this.taggedEntries(query.tag) : this.rawEntries(undefined, limit);
+      return raw
+        .map((e) => toReadEntry(e, 'observation'))
+        .filter((e) => allowed(e.provenance))
+        .slice(0, limit);
+    }
+
+    // 关键词分支复用的仍是同一个打分实现（searchPool）：观察/策展段/归档都在里面，
+    // 但**来源被标在结果上**，调用方不用再按 id 前缀猜。
+    const matched = this.searchPool(text);
+    const tagged = query.tag ? matched.filter((e) =>
+      Array.isArray(e.metadata?.tags) && (e.metadata!.tags as string[]).includes(query.tag!)) : matched;
+    return tagged
+      .map((e) => {
+        const source = String(e.metadata?.source ?? '');
+        const provenance: MemoryProvenance = source === 'curated' || source === 'archive'
+          ? 'curated'
+          : 'observation';
+        return toReadEntry(e, provenance);
+      })
+      .filter((e) => allowed(e.provenance))
+      .slice(0, limit);
   }
 
   getLongTermMemoryExcluding(sections: string[]): string {
@@ -1516,6 +1722,10 @@ export class MemoryStore implements IMemoryStore {
   }
 
   getLongTermSection(sectionName: string): string {
+    // 读口也走 facts（读写同源）：md 只是投影，不能当存储读。
+    if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
+      return readKnowledgeSectionFromFacts(this.knowledgeFacts, sectionName);
+    }
     const content = this.getLongTermMemory();
     if (!content) return '';
     const escaped = sectionName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1542,6 +1752,15 @@ export class MemoryStore implements IMemoryStore {
         reason: 'The `_observations` buffer is not a curated section — delete individual observations by id instead.',
         removedChars: 0,
       };
+    }
+    // 返工 a / C 缺陷：删除是 facts 的**墓碑事件**（retract：state→superseded + deleted_at），
+    // 不再 supersede 成空正文（那会被 validateProse 拒），也不直改 md。
+    if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
+      const removed = removeKnowledgeSectionFromFacts(this.knowledgeFacts, name);
+      if (!removed.ok) return { ok: false, reason: removed.reason, removedChars: 0 };
+      const view = this.rerenderKnowledgeFromFacts();
+      if (!view.ok) return { ok: false, reason: view.reason, removedChars: 0 };
+      return { ok: true, removedChars: removed.removedChars };
     }
     if (!existsSync(this.longTermFile)) {
       return { ok: false, reason: 'knowledge.md does not exist.', removedChars: 0 };
@@ -1909,26 +2128,82 @@ export class MemoryStore implements IMemoryStore {
   // --- Disk persistence ---
 
   private checkAndCompact(session: ConversationSession): void {
-    // Cache-safety: do NOT rewrite already-archived history in place. In-place
-    // mutation of a middle tool message breaks the implicit prefix-cache (the
-    // whole replayed prefix) for every subsequent turn until it ages out.
-    // Per-request packing (`shrinkOversizedMessages`) already bounds each tool
-    // result transiently, so storage stays a byte-stable full transcript until
-    // the deliberate safety compact below (which archives with a summary).
-    if (session.messages.length <= SESSION_STORAGE_COMPACT_TRIGGER) return;
+    // ── Lever 1 (cheap, keeps every message): elide stale tool results ──────
+    //
+    // R6 (design review, 2026-12-10): a stored transcript was append-only with a
+    // SINGLE control — compact at 2 000 messages, keep 1 000 — so the 40–1 000 band
+    // had no constraint whatsoever, while every appended message is replayed on
+    // EVERY later LLM request (`requestHistory` returns the whole transcript).
+    //
+    // Ordered BEFORE compaction on purpose: elision keeps every message, every
+    // assistant reasoning step and every `toolCallId`, and the stub names its own
+    // size and how to get the data back. Compaction archives turns into a summary
+    // and is strictly lossier, so it must be the LAST lever, never the first.
+    //
+    // This DOES rewrite already-stored history, which the previous version of this
+    // method called forbidden. The rule still holds where the cache is actually
+    // measured — the live request path, which is byte-stable per turn and elides
+    // separately (`elideForRequest`). For DURABLE history the trade-off flips: one
+    // task turn can issue 250+ tool calls, and the 240 results before the newest 8
+    // were being replayed verbatim forever. Past this size a stable byte prefix is
+    // worth less than the payload it keeps alive.
+    if (session.messages.length > MemoryStore.SESSION_ELIDE_AT) {
+      const { messages, elided, freedChars } = elideForStorage(session.messages, {
+        keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+        minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+      });
+      if (elided > 0) {
+        // Same array identity is kept (`elideStaleToolResults` copies once), so a
+        // reader holding the session sees the elided form too — one writer, one
+        // stored truth. `toolCallId` survives by construction (spread).
+        session.messages = messages;
+        this.debouncedSaveSession(session);
+        log.info('Elided stale tool results from stored session', {
+          sessionId: session.id,
+          elided,
+          freedChars,
+          keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+          minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+          messageCount: messages.length,
+        });
+      }
+    }
 
-    // Keep half the trigger, DERIVED rather than a second constant: two
-    // independent numbers made it possible to set keep >= trigger, which would
-    // compact forever without shrinking. One number cannot disagree with itself.
-    const keepLast = Math.floor(SESSION_STORAGE_COMPACT_TRIGGER / 2);
+    // ── Lever 2 (lossy, deliberate): compact a transcript that outgrew the cap ──
+    if (session.messages.length <= MemoryStore.SESSION_MESSAGE_CAP) return;
+
+    // Keep half the cap, DERIVED rather than a second constant: two independent
+    // numbers made it possible to set keep >= cap, which would compact forever
+    // without shrinking. One number cannot disagree with itself.
+    const keepLast = Math.floor(MemoryStore.SESSION_MESSAGE_CAP / 2);
     log.info('Auto-compacting session by safety count threshold', {
       sessionId: session.id,
       messageCount: session.messages.length,
       keepLast,
-      trigger: SESSION_STORAGE_COMPACT_TRIGGER,
+      cap: MemoryStore.SESSION_MESSAGE_CAP,
     });
     this.compactSession(session.id, keepLast);
   }
+
+  /**
+   * Message-count ceiling for ONE stored session.
+   *
+   * Derived from the platform's single shared ceiling instead of a second number:
+   * `SESSION_STORAGE_COMPACT_TRIGGER` (2 000) is the absolute trigger, the cap is
+   * half of it (1 000) and `keepLast` half of the cap (500). Editing one constant
+   * can therefore never produce keep >= cap >= trigger.
+   */
+  private static readonly SESSION_MESSAGE_CAP = Math.floor(SESSION_STORAGE_COMPACT_TRIGGER / 2);
+
+  /**
+   * From this message count on, every append re-runs the stale-tool-result pass.
+   *
+   * 40 = the band R6 named as unconstrained. Below it a session is working memory
+   * and is left completely alone; above it, the newest `CONTEXT_TOOL_RESULT_KEEP_RECENT`
+   * results stay verbatim and only ≥ `CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS` blobs older
+   * than that window are replaced by their visible stub.
+   */
+  private static readonly SESSION_ELIDE_AT = 40;
 
   private static readonly MAX_MEMORY_ENTRIES = 500;
 
@@ -2166,7 +2441,7 @@ export class MemoryStore implements IMemoryStore {
 
     // ── Budget 2: observation buffer (NOT injected, searched on demand) ────
     // Measured by the CANONICAL payload size (see `observationPayloadChars`) so
-    // the trigger, the trimmer and the health banner all speak about ONE quantity.
+    // the trigger, the hard-ceiling check and the health banner all speak about ONE quantity.
     // The old trigger read the on-disk slice while the trimmer used a hand-rolled
     // per-entry estimate; the two straddled the cap and the trim became a no-op (H12).
     // §24 (R2+R4) — REPORT ONLY. The platform no longer evicts or archives on the agent's
@@ -2379,8 +2654,8 @@ export class MemoryStore implements IMemoryStore {
 
     // H27 — persist through the CANONICAL writers only.
     //
-    // The old code did `writeFileAtomic(knowledge.md, curated + serializeObservationBuffer(entries))`,
-    // i.e. it re-serialized the RETIRED in-band container. Two consequences, both real:
+    // The old code re-serialized the RETIRED in-band container together with the curated region.
+    // Two consequences, both real:
     //   1. it resurrected the very `## _observations` region the H24/H26 migration had just
     //      removed from knowledge.md (observed: after a load, a legacy region reappeared next to
     //      a fresh observations.json — two containers for one fact);
@@ -2709,7 +2984,8 @@ export class MemoryStore implements IMemoryStore {
    */
   private writeKnowledgeMd(text: string): void {
     const curated = splitKnowledgeSections(text).curated.trimEnd();
-    writeFileAtomic(this.longTermFile, curated ? `${curated}\n` : '');
+    // 经 taxonomy.writeKnowledgeFile 的同一底层原语落盘（一个事实一个写者）。
+    writeKnowledge(this.dataDir, curated ? `${curated}\n` : '');
   }
 
   private saveSessionToDisk(session: ConversationSession): void {
@@ -2751,22 +3027,6 @@ function formatTags(metadata?: Record<string, unknown>): string {
   return Array.isArray(tags) ? tags.map(String).join(' ') : '';
 }
 
-/**
- * Split a `knowledge.md` body into its two budgeted parts.
- *
- * Invariant (see `saveToDisk`): `## _observations` is always LAST, so everything
- * from that marker onward is the observation buffer and everything before it is
- * the curated (injected) part. Measuring the two together is what made the health
- * percentage read >100% for a healthy agent — see `MemoryHealth`.
- */
-/**
- * Serialize the `## _observations` section EXACTLY as it is written to disk.
- *
- * This is THE canonical definition of the observation buffer's size — the writer,
- * the trimmer and the health report all measure `serializeObservationBuffer(entries).length`,
- * so the number shown to an agent and the number enforced can never drift apart.
- * (H12: `OBSERVATION_ENTRY_OVERHEAD_CHARS` was exactly such a drift.)
- */
 /** Header line of the session-fragment region — fragments live in their OWN file (H16). */
 export const FRAGMENT_REGION_HEADER = '## _session_fragments';
 
@@ -2828,24 +3088,6 @@ function serializeEntryLines(entries: MemoryEntry[]): string[] {
   return lines;
 }
 
-/**
- * LEGACY markdown serialization of the `## _observations` region (the retired H24 container).
- *
- * NOT a production path: since H24 observations are written as JSON records, and H27 removed the
- * last caller that re-serialized this region. It is kept ONLY because the migration reader still
- * has to parse historical markdown, and the regression suites use it to build legacy fixtures.
- * Delete together with `parseObservationsFromMemoryMd` once every agent has migrated (docs §20).
- */
-export function serializeObservationBuffer(entries: MemoryEntry[]): string {
-  return [
-    '## _observations',
-    '<!-- This section is the observation buffer. Searched on-demand, NOT always injected into prompt. -->',
-    '<!-- Dream cycle consolidates recurring patterns into curated sections above. -->',
-    '',
-    ...serializeEntryLines(entries),
-  ].join('\n');
-}
-
 /** Serialize the `## _session_fragments` region EXACTLY as it is written to disk. */
 export function serializeFragmentRegion(entries: MemoryEntry[]): string {
   return [
@@ -2867,6 +3109,13 @@ export function extractFragmentRegion(content: string): string {
   return content;
 }
 
+/**
+ * Split a `knowledge.md` body into curated vs the LEGACY observation region.
+ *
+ * `## _observations` is read-only migration input: since H24 observations live in
+ * observations.json, and the single writer (`writeKnowledgeMd`) drops the region on every save.
+ * Kept so pre-H24 files still parse losslessly; nothing re-serializes the region any more.
+ */
 export function splitKnowledgeSections(content: string): { curated: string; observations: string } {
   const idx = content.indexOf('\n## _observations');
   if (idx >= 0) return { curated: content.slice(0, idx), observations: content.slice(idx) };

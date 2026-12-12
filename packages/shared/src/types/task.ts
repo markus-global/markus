@@ -1,4 +1,4 @@
-import type { TaskDeliverable } from './governance.js';
+import type { ApprovalTier, TaskDeliverable } from './governance.js';
 
 export type ItemStatus =
   | 'pending'
@@ -153,6 +153,14 @@ export interface Task {
   updatedBy?: string;
   /** How this task was approved ('auto', 'manager', 'human', 'plan_approval') */
   approvedVia?: string;
+  /**
+   * D5: 建卡时由「治理政策 × 该 agent 的信任层级」解析出的审批档位。
+   * `auto`/`manager` 都直接进入执行（`manager` 的验收责任已写在 `reviewerId` 上），
+   * 只有 `human` 停在 `pending` 等人类批准。它是**已经做出的决定**，写入点唯一
+   * （createTask），读取点唯一（approveTask 判定「谁有权批」）。本列引入前的历史卡
+   * 为 undefined。
+   */
+  approvalTier?: ApprovalTier;
   /** Report ID if created from an approved plan */
   planReportId?: string;
   /** Agent or human assigned to review deliverables (required at creation) */

@@ -49,8 +49,11 @@ describe('A2A 自主回复：平台不自动产生下一轮', () => {
     expect(code).not.toContain('this.processGroupChatReply(');
   });
 
-  it('回复只有一个写点：postReply', () => {
-    expect(code).toContain('this.delivery.postReply(');
+  it('频道回写只有一个写者：agent 主动调用的 agent_send_group_message', () => {
+    // 平台**不**替 agent 回写（2026-10-25 裁定 + T8）：投递只入队，回复由 agent 自己发。
+    expect(code).not.toContain('this.delivery.postReply(');
+    expect(code).not.toContain('collectReply: true');
+    expect(code).toContain('this.delivery.deliver(');
   });
 
   it('投递只有一个入口：delivery.deliver', () => {

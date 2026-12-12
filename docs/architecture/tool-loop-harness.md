@@ -1,5 +1,7 @@
 # Tool Loop Harness & Scenario Assembly
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 > **Scope (this file)**: how one LLM call actually *runs* — the tool-loop harness and its variants, tool execution, loop detection, task-completion reminders, reflection nudges — and how each scenario assembles its prompt, tool face, and callback replay (scenario × context matrix, scenario × tool face, async callback scenario replay).
 > **Split out of** [prompt-engineering.md](./prompt-engineering.md) §4 + §5 on **2026-11-15**. Section numbers (§4.x, §5.x) are unchanged, so an existing `prompt-engineering.md §4.x/§5.x` reference resolves to the same number here.
 > **Siblings**: [prompt-engineering.md](./prompt-engineering.md) — call taxonomy, cache-scope layout, system-prompt architecture (§1–§2), output-token resolution (§6); [context-assembly.md](./context-assembly.md) — token budget, compression pipeline, ContextOS anchors (§3).
@@ -156,6 +158,8 @@ The heartbeat user prompt is assembled inline; the system prompt still comes fro
 
 **Notebook Guidelines** (in mailbox checklists / system prompt when queue context is present): use `notebook_upsert` to save priorities, context, decisions, and blockers; `notebook_clear` when context becomes irrelevant. Do not store raw message content — use `memory_save` for durable observations.
 
+> **SUPERSEDED（2026-12-10，T12）**：下列 reflex 白名单中的 `agent_send_message` 已删除，见文首横幅。
+
 Tool whitelist = **reflex allowlist** (`REFLEX_CORE_TOOLS` + manager `team_status`):
 `task_list`, `task_get`, `memory_save`, `memory_search`, `notify_user`, `request_user_input`,
 `schedule_wakeup`, `cancel_wakeup`, `set_heartbeat_interval`, `discover_tools`, `check_mailbox`,
@@ -178,9 +182,13 @@ Agent communication guidance (heartbeat context):
 | Need to review past execution details | `recall_activity` | `recall_activity({ task_id: "tsk_abc" })` to find what happened |
 | Routine heartbeat, nothing notable | Neither | Agent responds with `HEARTBEAT_OK` |
 
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
+
 **Reaching agents** — use `agent_send_message` to send to a peer agent's mailbox.
 
 Retry: 3 retries with exponential backoff (3s base).
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### 5.4 A2A Chat
 

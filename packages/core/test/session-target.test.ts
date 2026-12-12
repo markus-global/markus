@@ -128,15 +128,6 @@ describe('resolveTarget — 有归属的信号：会话 id 确定', () => {
 });
 
 describe('resolveTarget — a2a：会话身份按「对话」而不是「消息」绑定', () => {
-  it('回复原会话优先于一切（in-session 委托继续在原线程）', () => {
-    const t = resolveTarget(sig({
-      sourceType: 'a2a_message',
-      conversationId: 'conv_1',
-      a2aOriginSessionId: 'sess_delegator',
-      channelSessionId: 'cs_channel',
-    }));
-    expect(t!.sessionId).toBe('sess_delegator');
-  });
 
   it('无原会话时用频道会话（同一任务经 DM 与群聊到达不分裂）', () => {
     const t = resolveTarget(sig({

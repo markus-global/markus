@@ -279,6 +279,8 @@ export async function handleTasksRoutes(
             subjectKind: 'task',
             subjectId: task.id,
             activeOnly: true,
+            // 阶段派生读的是「证据行在不在」，draft 也算：queryActive 缺省只读 active。
+            states: ['active', 'draft'],
           }) as FactRecord[])
         : [];
       const pendingHumanNeeds = pendingHumanNeedsForTask(server, task.id);

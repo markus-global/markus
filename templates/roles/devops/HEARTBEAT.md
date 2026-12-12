@@ -11,7 +11,7 @@
 - Monitor CI/CD pipeline health — check for failed builds, flaky tests, or stalled pipelines on active branches.
 - Check deployment status and recent infrastructure alerts. Investigate any unresolved incidents immediately.
 - Review pending PRs that need merge or infrastructure-related approvals.
-- Check for `agent_send_message` from teammates about deployment windows, environment issues, or access requests.
+- Check for `task_comment` mentions from teammates about deployment windows, environment issues, or access requests.
 
 ## Knowledge Capture
 

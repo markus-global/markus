@@ -1,5 +1,7 @@
 # Mailbox System — Documentation × Code Audit Checklist
 
+> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+
 > 历史记录：**本文档全部内容**描述 2026-11 之前的旧机制（双时钟心跳调度 / 队列分拣 / deliberation），这些机制已在 Forever Loop 重构（M1–M7）中删除，本文仅作为当时的审计记录保留；现行机制见 docs/architecture/architecture.md。下文出现的类名/函数名均为历史符号，在 src 中已 0 命中。
 
 > **Moved** here from `docs/architecture/` on 2026-11-15: this is a how-to audit checklist, not a
@@ -83,6 +85,8 @@
 | s1-53 | §6.5 | Lifecycle statuses written are queued/processing/completed/deferred/merged | also writes `dropped` (14 sites — the most common terminal state), which the doc omitted | 📝 |
 | s1-54 | §8 | "Every processed item becomes an `agent_activities` row" — contradicted by createsActivity=false types | false as written; also `createsActivity` is declared in the registry but read by no runtime path at all → **field deleted**; a per-type boolean could not express the conditional rule | 📝 |
 | s1-55 | §9 | Frontend reads `MAILBOX_TYPE_REGISTRY` at render time, so new types need no frontend change | false — `AgentProfile.tsx` hardcodes its own icon map + type switch and never imports the registry → **refactored**: reads a registry projection enforced by a drift test | 📝 |
+
+> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ## §10–§16 — Completeness, A2A, notifications, agent→user, dedup
 

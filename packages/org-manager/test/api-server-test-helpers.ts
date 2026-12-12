@@ -184,6 +184,17 @@ export function createMockAgent(id: string, overrides: Record<string, unknown> =
     heartbeatIntervalMs: 1800000,
     ...(overrides.config as object),
   };
+  // 稳定记忆桩：`getMemory()` 每次返回**同一个对象**，方法都是 `vi.fn()`，
+  // 于是用例既能 `mockReturnValue`（handler 与断言看到同一实例）也能 `toHaveBeenCalledWith`。
+  const memory = {
+    readMemory: vi.fn((): unknown[] => []),
+    listSessions: vi.fn((): unknown[] => []),
+    getDailyLog: vi.fn(() => null),
+    getRecentDailyLogs: vi.fn((): unknown[] => []),
+    getLongTermMemory: vi.fn(() => null),
+    getSession: vi.fn(() => null),
+    updateDailyLog: vi.fn(), updateLongTermMemory: vi.fn(), writeDailyLog: vi.fn(), addLongTermMemory: vi.fn(),
+  };
   return {
     id,
     config,
@@ -208,11 +219,10 @@ export function createMockAgent(id: string, overrides: Record<string, unknown> =
       taskMetrics: { completed: 2, failed: 0, cancelled: 0, averageCompletionTimeMs: 1000 },
       averageResponseTimeMs: 500, errorRate: 0, totalInteractions: 10,
     })),
-    getMemory: vi.fn(() => ({
-      getEntries: () => [], listSessions: () => [], getDailyLog: () => null,
-      getRecentDailyLogs: () => [], getLongTermMemory: () => null, getSession: () => null,
-      updateDailyLog: vi.fn(), updateLongTermMemory: vi.fn(), writeDailyLog: vi.fn(), addLongTermMemory: vi.fn(),
-    })),
+    // T10b：记忆唯读口 = `readMemory()`（旧 `getEntries` / `getObservations` / `search`
+    // 已删除）。假对象必须跟着契约走，否则 `/api/agents/:id/memory` 会抛错被吞成 404。
+    // 单例来自上面的 `memory`（vi.fn 方法），用例可改返回值/断言调用实参。
+    getMemory: vi.fn(() => memory),
     updateLongTermMemory: vi.fn(async () => ({ ok: true })),
     getMemorySessionIdForDbSession: vi.fn(() => null),
     getUsageStats: vi.fn(() => ({
@@ -383,6 +393,11 @@ export function createMockStorage(): StorageBridge {
       getById: vi.fn((id: string) => id === 'gc-1' ? { id: 'gc-1', name: 'Custom Chat', channelKey: 'group:custom:abc', creatorId: 'anonymous', creatorName: 'Anon', members: [{ memberId: AGENT_A, memberName: 'Agent A', memberType: 'agent' }] } : null),
       updateName: vi.fn(), delete: vi.fn(), getAgentMemberIds: vi.fn(() => [AGENT_A]),
       addMember: vi.fn(), removeMember: vi.fn(),
+      // D4/T7：频道 owner 的读写入口（role 列）。缺了它们，群聊 GET/PATCH 路由会在
+      // `repo.getOwner(...)` / `createChannelOwnerLookup` 的 getGroupOwner 上抛 TypeError，
+      // 表现为 500 —— 是夹具漂移，不是产品 500。
+      getOwner: vi.fn(() => null), setOwner: vi.fn(() => true), clearOwner: vi.fn(),
+      getByChannelKey: vi.fn(() => undefined),
     },
     mailboxRepo: { getHistory: vi.fn(() => []), getStatusCounts: vi.fn(() => ({})), getSourceTypeCounts: vi.fn(() => ({})) },
     decisionRepo: { getByMailboxItemIds: vi.fn(() => new Map()), getByAgent: vi.fn(() => []) },

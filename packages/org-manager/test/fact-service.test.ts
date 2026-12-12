@@ -154,12 +154,13 @@ describe('supersede — one call, history preserved', () => {
     expect(res.status).toBe('asserted');
     if (res.status !== 'asserted') return;
 
-    const old = svc.queryActive({ factId: first.fact.id, activeOnly: false })[0];
+    // 被取代的行状态是 superseded：读口缺省只读 active，这里显式要历史。
+    const old = svc.queryActive({ factId: first.fact.id, activeOnly: false, states: ['superseded', 'active'] })[0];
     expect(old.supersededBy).toBe(res.fact.id);
     expect(old.supersededAt).toBe(NOW);
     expect((old.value as { summary: string }).summary).toBe('facts layer landed');
 
-    const active = svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1' });
+    const active = svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1', states: ['active', 'draft'] });
     expect(active).toHaveLength(1);
     expect((active[0].value as { summary: string }).summary).toBe('newer evidence');
   });
@@ -196,7 +197,13 @@ describe('supersede — one call, history preserved', () => {
     const first = svc.assert(input());
     if (first.status !== 'asserted') throw new Error('setup failed');
     const res = svc.supersede({
-      ...input({ predicate: 'work.defect_class', value: { class: 'R1', instances: [] } }),
+      ...input({
+        predicate: 'work.defect_class',
+        value: { class: 'R1', instances: [] },
+        // team 可见性必须说清 scope（否则可见范围退化成全组织，validate 拒绝）。
+        scopeKind: 'team',
+        scopeId: 'team_x',
+      }),
       supersededFactId: first.fact.id,
       reason: 'r',
     });
@@ -227,7 +234,7 @@ describe('supersede — one call, history preserved', () => {
       reason: 'r',
     });
     expect(res.status).toBe('rejected');
-    const still = svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1' });
+    const still = svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1', states: ['active', 'draft'] });
     expect(still).toHaveLength(1);
     expect(still[0].id).toBe(first.fact.id);
     expect(still[0].supersededBy).toBeUndefined();
@@ -241,6 +248,8 @@ describe('queryActive — exact matching only', () => {
       input({
         predicate: 'work.defect_class',
         value: { class: 'R1', instances: ['two writers'] },
+        scopeKind: 'team',
+        scopeId: 'team_x',
       }),
     );
     svc.assert(
@@ -254,19 +263,157 @@ describe('queryActive — exact matching only', () => {
   });
 
   it('filters by subject, predicate and predicate prefix', () => {
-    expect(svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1' })).toHaveLength(2);
-    expect(svc.queryActive({ predicate: 'work.defect_class' })).toHaveLength(1);
-    expect(svc.queryActive({ predicatePrefix: 'task.' })).toHaveLength(1);
-    expect(svc.queryActive({ subjectKind: 'requirement' })).toHaveLength(1);
+    // 夹具行是 draft（task.* / requirement.* 族需第二核验）：读口缺省只给 active，
+    // 所以这里显式要回 draft —— 本用例测的是匹配，不是状态默认。
+    const drafts = ['active', 'draft'];
+    expect(svc.queryActive({ subjectKind: 'task', subjectId: 'tsk_a1', states: drafts })).toHaveLength(2);
+    expect(svc.queryActive({ predicate: 'work.defect_class', states: drafts })).toHaveLength(1);
+    expect(svc.queryActive({ predicatePrefix: 'task.', states: drafts })).toHaveLength(1);
+    expect(svc.queryActive({ subjectKind: 'requirement', states: drafts })).toHaveLength(1);
   });
 
   it('does not do fuzzy matching: a partial predicate name matches nothing', () => {
-    expect(svc.queryActive({ predicate: 'completion' })).toHaveLength(0);
+    expect(svc.queryActive({ predicate: 'completion', states: ['active', 'draft'] })).toHaveLength(0);
   });
 
   it('respects the limit', () => {
-    expect(svc.queryActive({ subjectKind: 'task', limit: 1 })).toHaveLength(1);
+    expect(svc.queryActive({ subjectKind: 'task', states: ['active', 'draft'], limit: 1 })).toHaveLength(1);
   });
 });
+
+// ─── 写侧核验归属（T-8e7a）：verified_at 只能由写者打戳 ─────────────────────
+//
+// 判据：把 insert() 里的 `verified_at: forcedAt ?? this.now()` 换成原样落库，
+// 或把 validate() 里对内联 verification 的白名单/证据检查删掉，下面必红。
+// 这一组锁的是「同一列只有一个时钟来源」和「无 pointer 的 pass 进不来」。
+describe('inline verification — writer owns verified_at (T-8e7a)', () => {
+  const base = {
+    result: 'pass' as const,
+    verified_by: 'agt_verifier',
+    evidence_refs: ['c1'],
+  };
+
+  function factsCount(): number {
+    return (db.prepare('SELECT COUNT(*) c FROM facts').get() as { c: number }).c;
+  }
+
+  it('rejects a caller-supplied verified_at (path /verification/verified_at), writes nothing', () => {
+    const res = svc.assert(
+      input({
+        verification: { ...base, verified_at: '2020-01-01T00:00:00.000Z' },
+      }),
+    );
+    expect(res.status).toBe('rejected');
+    if (res.status !== 'rejected') return;
+    expect(res.code).toBe('schema_violation');
+    expect(res.path).toBe('/verification/verified_at');
+    expect(res.message).toMatch(/clock|写者|verified_at/);
+    expect(factsCount()).toBe(0);
+  });
+
+  it('rejects a caller-supplied work_unit_ref (verifier turn is unknowable at assert time), writes nothing', () => {
+    const res = svc.assert(
+      input({
+        verification: { ...base, work_unit_ref: 'task:other:r9' },
+      }),
+    );
+    expect(res.status).toBe('rejected');
+    if (res.status !== 'rejected') return;
+    expect(res.code).toBe('schema_violation');
+    expect(res.path).toBe('/verification/work_unit_ref');
+    expect(factsCount()).toBe(0);
+  });
+
+  it('rejects unknown keys (whitelist is result|verified_by|evidence_refs)', () => {
+    const res = svc.assert(
+      input({
+        verification: { ...base, verifier_note: 'looks good' } as unknown as never,
+      }),
+    );
+    expect(res.status).toBe('rejected');
+    if (res.status !== 'rejected') return;
+    expect(res.code).toBe('schema_violation');
+    expect(res.path).toBe('/verification/verifier_note');
+    expect(factsCount()).toBe(0);
+  });
+
+  it('rejects an inline verdict with no pointer (evidence_refs empty) — no "pass without a pointer"', () => {
+    // 红的时候（T9 tip）：行被建成且 state=active —— 绕过第二核验要求。
+    const res = svc.assert(input({ verification: { ...base, evidence_refs: [] } }));
+    expect(res.status).toBe('rejected');
+    if (res.status !== 'rejected') return;
+    expect(res.code).toBe('schema_violation');
+    expect(res.path).toBe('/verification/evidence_refs');
+    expect(factsCount()).toBe(0);
+  });
+
+  it('rejects an inline verdict whose result is not pass|fail', () => {
+    const res = svc.assert(
+      input({ verification: { ...base, result: 'maybe' } as unknown as never }),
+    );
+    expect(res.status).toBe('rejected');
+    if (res.status !== 'rejected') return;
+    expect(res.code).toBe('schema_violation');
+    expect(res.path).toBe('/verification/result');
+    expect(factsCount()).toBe(0);
+  });
+
+  it('accepts exactly {result, verified_by, evidence_refs}: verified_at ∈ [t0,t1] on the real clock, work_unit_ref absent', () => {
+    // 用真实时钟的实例：要断言的是「写者打戳且落在本次调用的时间窗内」，固定 NOW 测不出来。
+    const realSvc = new SqliteFactService(db);
+    const t0 = new Date().toISOString();
+    const res = realSvc.assert(input({ verification: { ...base } }));
+    const t1 = new Date().toISOString();
+    expect(res.status).toBe('asserted');
+    if (res.status !== 'asserted') return;
+    const v = res.fact.verification;
+    expect(v).toBeDefined();
+    expect(v?.result).toBe('pass');
+    expect(v?.verified_by).toBe('agt_verifier');
+    expect(v?.evidence_refs).toEqual(['c1']);
+    // 写者打戳：ISO 且落在 [t0,t1] 闭区间。
+    expect(typeof v?.verified_at).toBe('string');
+    expect(Date.parse(v!.verified_at!)).not.toBeNaN();
+    expect(v!.verified_at! >= t0).toBe(true);
+    expect(v!.verified_at! <= t1).toBe(true);
+    // verifier 的回合在 assert 那一刻不可知 —— 诚实留空，不用 row 的回合顶替。
+    expect(v?.work_unit_ref).toBeUndefined();
+    // 落库的那一列也必须是打戳后的值，不是内存里补的。
+    const row = db.prepare('SELECT verification_json, work_unit_ref, state FROM facts').get() as {
+      verification_json: string;
+      work_unit_ref: string;
+      state: string;
+    };
+    const stored = JSON.parse(row.verification_json);
+    expect(stored.verified_at).toBe(v?.verified_at);
+    expect(stored.work_unit_ref).toBeUndefined();
+    expect(row.work_unit_ref).toBe('task:tsk_a1:r1'); // row 级 provenance 不受影响
+    expect(row.state).toBe('active'); // 已带独立核验的行直接 active（既有语义）
+  });
+
+  it('verify() path is unchanged: stamps its own clock and keeps the verifier turn', () => {
+    // 真实时钟：断言打戳落在本次调用窗口内（固定 NOW 的夹具测不出时钟语义）。
+    const realSvc = new SqliteFactService(db);
+    const asserted = realSvc.assert(input());
+    expect(asserted.status).toBe('asserted');
+    if (asserted.status !== 'asserted') return;
+    const t0 = new Date().toISOString();
+    const verified = realSvc.verify({
+      factId: asserted.fact.id,
+      result: 'pass',
+      verifiedBy: 'agt_reviewer',
+      evidenceRefs: ['c1'],
+      workUnitRef: 'task:tsk_a1:review',
+    });
+    const t1 = new Date().toISOString();
+    expect(verified.status).toBe('asserted');
+    if (verified.status !== 'asserted') return;
+    expect(verified.fact.verification?.work_unit_ref).toBe('task:tsk_a1:review');
+    expect(verified.fact.verification?.verified_at! >= t0).toBe(true);
+    expect(verified.fact.verification?.verified_at! <= t1).toBe(true);
+    expect(verified.fact.state).toBe('active'); // draft → active 提升仍在 verify() 里
+  });
+});
+
 
 

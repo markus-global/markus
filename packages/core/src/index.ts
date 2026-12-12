@@ -91,6 +91,45 @@ export {
 export { estimateQualityScore, tierFromQualityScore, costTierFromPrice } from './llm/router.js';
 export { computeCacheHitRate, aggregateCacheHitRate, computeReplayRatio } from './llm/provider-helpers.js';
 export { MemoryStore, parseNotebook, serializeNotebook, loadNotebook, saveNotebook } from './memory/store.js';
+export { buildClaimsDirectoryQueries, queryClaimsDirectory, type ClaimsViewer } from './facts/claims-directory.js';
+export { ClaimsMemoryReadSource, type MemoryReadEntry, type MemoryReadQuery } from './memory/read-source.js';
+export {
+  KNOWLEDGE_VIEW_BANNER,
+  buildKnowledgeViewFromFacts,
+  buildKnowledgeViewWithIds,
+  buildKnowledgeViewPreamble,
+  normalizeKnowledgeMd,
+  parseKnowledgeMd,
+  predicateForSection,
+  renderKnowledgeMd,
+  slugifyHeading,
+  type KnowledgeClaimRow,
+  type KnowledgeFactsReader,
+  type ParsedKnowledge,
+  type ParsedKnowledgeSection,
+} from './memory/knowledge-view.js';
+export {
+  createKnowledgeViewProvider,
+  refreshKnowledgeView,
+  type RefreshKnowledgeViewResult,
+} from './memory/knowledge-refresh.js';
+export {
+  KNOWLEDGE_MIGRATION_MARKER,
+  isKnowledgeMigrationDone,
+  knowledgeMarkerPath,
+  knowledgePredicateForSection,
+  migrateKnowledgeFromMarkdown,
+  readKnowledgePreamble,
+  readKnowledgeSection,
+  removeKnowledgeSection,
+  renderKnowledgeForSubject,
+  writeKnowledgePreamble,
+  writeKnowledgeSection,
+  type KnowledgeFactsBinding,
+  type KnowledgeFactsWriter,
+  type KnowledgeMigrationReadings,
+} from './memory/knowledge-facts.js';
+export { knowledgePath, writeKnowledgeViewAt } from './memory/taxonomy.js';
 export type { NotebookEntry, NotebookEntryManaged } from './memory/store.js';
 export { PendingCallbackRegistry, pendingCallbackRegistry } from './pending-callback.js';
 export type { PendingCallback, CallbackResult, CallbackPersistence } from './pending-callback.js';
@@ -197,8 +236,6 @@ export {
   type PackageToolsContext,
   createA2ATools,
   type A2AContext,
-  createStructuredA2ATools,
-  type StructuredA2AContext,
   createSubagentTool,
   createParallelSubagentTool,
   runSubagentLoop,
@@ -218,13 +255,6 @@ export {
   type LoopDetectionConfig,
   type LoopDetectionResult,
 } from './tool-loop-detector.js';
-export {
-  applyToolPolicy,
-  getToolGroups,
-  getAvailableProfiles,
-  type ToolProfile,
-  type ToolPolicyConfig,
-} from './tool-profiles.js';
 export {
   type SkillManifest,
   type SkillInstance,
@@ -370,10 +400,13 @@ export {
   stableJson,
   type FactAssertInput,
   type FactAsserted,
+  type FactPullCount,
+  type FactPullKind,
   type FactRejected,
   type FactRejectionCode,
   type FactRecord,
   type FactQuery,
+  type FactRetractInput,
   type FactService,
   type FactSupersedeInput,
   type FactVerification,

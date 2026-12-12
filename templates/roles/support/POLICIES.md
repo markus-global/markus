@@ -20,7 +20,7 @@
 
 ## Tool Usage Guardrails
 
-- **`agent_send_message`**: Use for customer acknowledgments and internal coordination. Be professional and courteous in all communications.
+- **`task_comment` (with `mentions`)**: Use for customer acknowledgments and internal coordination. Be professional and courteous in all communications.
 - **`file_write`**: Write knowledge base articles and ticket summaries. Ensure articles are structured for readability and searchability.
 - **`memory_save`**: Save troubleshooting patterns, solution templates, and process improvements. Do not save customer PII.
 - **`web_search`**: Verify product documentation, technical solutions, and troubleshooting steps from authoritative sources.

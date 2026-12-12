@@ -219,11 +219,29 @@ export interface GroupChat {
   createdAt: Date;
 }
 
+/**
+ * 频道成员角色。D3：成员边界由**这张表的结构**承载，不由 agent 身份字段分支决定。
+ *
+ * 与 `memberType`（agent vs human，「它是什么」）正交 —— `role` 回答「它在这个频道里能做什么」：
+ *
+ * - `owner`  —— 该频道的兜底责任人（无 `@` 时唯一该回的人）。D4：一条消息最多一个 owner 义务。
+ * - `member` —— 正式成员：可被 `@`、参与扇出/兜底、可进团队频道。
+ * - `guest`  —— 外部人（访客）：只单点直聊、**不可被 `@`**、**不可进团队频道**；
+ *               变 member 只能走显式邀请（`setMemberRole`）。
+ *
+ * 「谁该回」只有一个判定入口：`resolveChannelOwner`（org-manager）。
+ * 「能不能被 @ / 能不能进团队频道」只有一个判定入口：`capabilitiesForRole`（org-manager 的
+ * `channel-membership.ts`，读这一列）。团队群的 owner 不落这张表，由 `team.manager_id` 派生
+ * —— 一个事实一个写者。
+ */
+export type GroupChatMemberRole = 'owner' | 'member' | 'guest';
+
 export interface GroupChatMember {
   groupChatId: string;
   memberId: string;
   memberType: 'human' | 'agent';
   memberName: string;
+  role: GroupChatMemberRole;
   addedAt: Date;
 }
 

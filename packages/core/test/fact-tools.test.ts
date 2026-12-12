@@ -37,6 +37,9 @@ function fakeService() {
       superseded.push(input);
       return { status: 'rejected' as const, code: 'not_found' as const, message: 'fake' };
     }),
+    retract: vi.fn(() => {
+      return { status: 'rejected' as const, code: 'not_found' as const, message: 'fake' };
+    }),
     queryActive: vi.fn((q: FactQuery) => {
       queries.push(q);
       return [];
@@ -63,12 +66,16 @@ const VALID_ARGS = {
 };
 
 describe('tool surface', () => {
-  it('exposes exactly the four agreed tools (three writers/readers + the verifier)', () => {
+  it('exposes exactly the five agreed tools (three writers + the read pair + the verifier)', () => {
     const { svc } = fakeService();
+    // `claim_get` is the pull channel: without it, deleting `active_only` would leave the
+    // model no legitimate way to reach superseded history, and a truncated `[FACTS:]` row
+    // would have no way to be read in full.
     expect(tools(svc, 'task:tsk_a1:r1').map(t => t.name)).toEqual([
       'fact_assert',
       'fact_supersede',
       'fact_query',
+      'claim_get',
       'fact_verify',
     ]);
   });
@@ -184,27 +191,43 @@ describe('argument shaping', () => {
 });
 
 describe('fact_query stays exact', () => {
-  it('maps the query fields one-to-one and defaults to active-only', async () => {
+  it('maps the query fields one-to-one and injects the runtime viewer', async () => {
     const { svc, queries } = fakeService();
     await byName(tools(svc, 'task:tsk_a1:r1'), 'fact_query').execute({
       subject_kind: 'task',
       subject_id: 'tsk_a1',
       predicate_prefix: 'task.',
     });
-    expect(queries[0]).toEqual({
+    expect(queries[0]).toMatchObject({
       subjectKind: 'task',
       subjectId: 'tsk_a1',
-      predicate: undefined,
       predicatePrefix: 'task.',
-      factId: undefined,
-      activeOnly: true,
       limit: undefined,
     });
+    // No `activeOnly` knob: the port defaults to `states: ['active']`. Viewer IS injected —
+    // `queryActive` filters only when a viewer is present, so omitting it read every
+    // agent's private rows.
+    expect(queries[0]).not.toHaveProperty('activeOnly');
+    expect(typeof queries[0].viewer?.agentId).toBe('string');
+    expect(queries[0].viewer?.teamIds).toEqual([]);
   });
 
-  it('passes active_only:false through (history is readable on demand)', async () => {
-    const { svc, queries } = fakeService();
-    await byName(tools(svc, 'task:tsk_a1:r1'), 'fact_query').execute({ active_only: false });
-    expect(queries[0].activeOnly).toBe(false);
+  it('exposes exactly the six frozen keys — no states / viewer / orderBy / active_only', () => {
+    const { svc } = fakeService();
+    const spec = byName(tools(svc, 'task:tsk_a1:r1'), 'fact_query');
+    expect(Object.keys(spec.inputSchema.properties ?? {}).sort()).toEqual([
+      'fact_id',
+      'limit',
+      'predicate',
+      'predicate_prefix',
+      'subject_id',
+      'subject_kind',
+    ]);
+  });
+
+  it('history is reachable through claim_get, not through a widen-the-read knob', () => {
+    const { svc } = fakeService();
+    const names = tools(svc, 'task:tsk_a1:r1').map(t => t.name);
+    expect(names).toContain('claim_get');
   });
 });

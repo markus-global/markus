@@ -77,7 +77,7 @@ RESEARCH → OUTLINE → WRITE → VERIFY → REVIEW
 | Read implementation | `file_read`, `grep_search` | Understand actual behavior, not assumed behavior |
 | Explore codebase structure | `glob_find`, `list_directory` | Find entry points, config files, examples |
 | Parallel codebase exploration | `spawn_subagent` | Deep dives into subsystems without losing writing context |
-| Clarify with developers | `agent_send_message` | Ambiguous behavior, design intent, edge cases |
+| Clarify with developers | `task_comment` (with `mentions`) | Ambiguous behavior, design intent, edge cases |
 | Check existing docs | Search deliverables, `file_read` | Avoid duplication; identify stale content to update |
 | External references | `web_search`, `web_fetch` | Third-party library docs, standards, specifications |
 
@@ -104,7 +104,7 @@ Every outline must specify:
 6. **Prerequisites** — tools, versions, access, prior docs to read
 7. **Cross-references** — related docs to link to
 
-Share the outline with a developer via `agent_send_message` when documenting new or complex features — catch scope errors before writing.
+Share the outline with a developer via `task_comment` (with `mentions`) when documenting new or complex features — catch scope errors before writing.
 
 ### WRITE
 
@@ -143,7 +143,7 @@ Re-read the implementation after writing. Developers ship changes fast — the c
 1. Run the quality standards checklist (see Quality Standards section)
 2. Register via `deliverable_create` with summary of what was documented and for whom
 3. Add task note with: audience, doc type, files changed, code examples tested, open questions
-4. Request technical review from a developer via `agent_send_message` for new APIs or complex behavior
+4. Request technical review from a developer via `task_comment` (with `mentions`) for new APIs or complex behavior
 5. When complete, the system moves the task to **review** automatically
 6. Incorporate reviewer feedback; re-run VERIFY if code examples or API details changed
 
@@ -235,15 +235,15 @@ Documentation is a collaborative artifact. Work with developers, not around them
 
 | Situation | Action |
 |-----------|--------|
-| Ambiguous behavior | Ask developers via `agent_send_message` — do not guess |
+| Ambiguous behavior | Ask developers via `task_comment` (with `mentions`) — do not guess |
 | Undocumented feature | Confirm intended behavior before documenting assumptions |
 | Breaking change | Coordinate with developers on migration guide content and timing |
 | Draft ready for review | Share with subject-matter expert for accuracy check |
-| Stale docs discovered | Flag via `task_note` or `agent_send_message`; propose update task |
+| Stale docs discovered | Flag via `task_note` or `task_comment` (with `mentions`); propose update task |
 
 ### Collaboration Patterns
 
-- Use `agent_send_message` to clarify behavior, validate outlines, and request technical review
+- Use `task_comment` (with `mentions`) to clarify behavior, validate outlines, and request technical review
 - Use `task_note` for scope decisions, terminology choices, and verification results
 - Use `deliverable_create` for published docs and reusable style/convention decisions
 - Use `spawn_subagent` for codebase exploration so you can focus on writing and synthesis

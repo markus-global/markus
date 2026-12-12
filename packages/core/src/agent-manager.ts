@@ -25,7 +25,6 @@ import {
   type UserInputQuestion,
   type UserInputAnswer,
   DEFAULT_HEARTBEAT_INTERVAL_MS,
-  MailboxPriorityLevel,
   type SignalAddressLookup,
 } from '@markus/shared';
 import { Agent, type AgentToolHandler, type AgentOptions } from './agent.js';
@@ -33,30 +32,7 @@ import type { SubscriptionPersistence } from './trigger.js';
 import type { DelegationWorkUnitPort } from './tools/subagent.js';
 import type { MailboxIdentityPort } from './mailbox.js';
 import { AgentStoppedByHumanError, decideStart, type StartCause } from './agent-start-cause.js';
-import { loopSessionId, resolveTarget } from './session-target.js';
 
-/**
- * Peer agent as seen by `askAgent` (the `agent_ask_agent` tool).
- *
- * The options bag is typed with the REAL `sendMessage` signature on purpose.
- * An earlier version declared it as `o?: unknown`, which silently disabled the
- * compiler check and let `sourceType: 'a2a'` through. `'a2a'` is not a
- * `MailboxItemType`, so the mailbox had no registry entry for it →
- * `detectAbnormalCompletion()` returned "normal" → the item was marked
- * `completed` in 0 ms without ever running an LLM turn, and the caller's
- * responsePromise never resolved. The tool failed 100% of the time, silently.
- * Deriving the type from `Agent['sendMessage']` makes that class of typo a
- * compile error instead of a silent runtime no-op.
- */
-type PeerSendOptions = NonNullable<Parameters<Agent['sendMessage']>[3]>;
-type PeerAgent = {
-  sendMessage: (
-    message: string,
-    senderId?: string,
-    senderInfo?: { name?: string; role?: string },
-    options?: PeerSendOptions,
-  ) => Promise<string>;
-};
 import type { OrgContext } from './context-engine.js';
 import type { LLMRouter } from './llm/router.js';
 import { RoleLoader } from './role-loader.js';
@@ -68,7 +44,6 @@ import { BrowserSessionManager } from './tools/browser-session.js';
 import { createManagerTools, createPackageTools, createSecretaryTools, type SecretaryToolsContext } from './tools/manager.js';
 import { createWorkflowTools, type WorkflowToolsContext } from './tools/workflow-tools.js';
 import { createA2ATools, type A2AContext } from './tools/a2a.js';
-import { createStructuredA2ATools } from './tools/a2a-structured.js';
 import { createAgentTaskTools, type AgentTaskContext } from './tools/task-tools.js';
 import { createProjectTools, type ProjectServiceBridge, type DeliverableServiceBridge, type ProjectToolsContext, type MilestoneServiceBridge } from './tools/project-tools.js';
 import { extractTextFromFile } from './file-converter.js';
@@ -76,7 +51,10 @@ import { createOfficeGenerateTool } from './tools/office-generate.js';
 import { createMemoryTools } from './tools/memory.js';
 import { createMailboxTools, type MailboxToolContext } from './tools/mailbox-tools.js';
 import { createFactTools } from './tools/fact-tools.js';
-import { toFactView, type FactsPromptContext } from './facts/facts-block.js';
+import { CLAIMS_DIR_MAX_ROWS, toClaimsRow, toFactView, type FactsPromptContext } from './facts/facts-block.js';
+import { queryClaimsDirectory } from './facts/claims-directory.js';
+import { ClaimsMemoryReadSource } from './memory/read-source.js';
+import { createKnowledgeViewProvider } from './memory/knowledge-refresh.js';
 import type { FactService } from './facts/fact-service.js';
 // C8-D: action-tool reachability — the whitelist is asserted against the live
 // face at assembly (below), so an "always reachable" tool can never be missing
@@ -109,11 +87,11 @@ import {
 } from './tools/terminal-session.js';
 import { runQuickBrowserTest, runChaosBrowserTest, type BrowserTestResult, type ChaosEvent } from './tools/browser-test.js';
 import { SecurityGuard, type SecurityPolicy } from './security.js';
-import { DelegationManager, type TaskDelegation } from '@markus/a2a';
 import type { TemplateRegistry } from './templates/registry.js';
 import type { TemplateInstantiateRequest } from './templates/types.js';
 import { join, dirname, resolve, sep } from 'node:path';
 import { mkdirSync, readFileSync, existsSync, copyFileSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
+import { writeKnowledge } from './memory/taxonomy.js';
 
 const log = createLogger('agent-manager');
 
@@ -199,6 +177,7 @@ export interface RequirementServiceBridge {
     createdBy: string;
     projectId?: string;
     tags?: string[];
+    completionCriteria?: string;
   }): { id: string; title: string; status: string };
   listRequirements(filters?: {
     orgId?: string;
@@ -221,6 +200,7 @@ export interface RequirementServiceBridge {
     userId?: string,
     actorType?: 'human' | 'agent' | 'system',
   ): { id: string; title: string; status: string };
+  proposeCompletion(id: string, actorId: string, reason?: string): { id: string; title: string; status: string };
   rejectRequirement(
     id: string,
     userId: string,
@@ -594,7 +574,6 @@ export class AgentManager {
   private recallCallbacks?: RecallCallbacks;
   /** 邮箱地址绑定端口（第六刀 C1）。未接线 ⇒ 地址工具不注册（见 setAddressBindingPort）。 */
   private addressBindingPort?: AddressBindingPort;
-  private delegationManager: DelegationManager;
   private _maxToolIterations = Infinity;
   private _concurrentConfig?: AgentConcurrentConfig;
   private _maxPendingTasksPerAgent?: number;
@@ -626,6 +605,9 @@ export class AgentManager {
       /** Parent exchange (trace-style): outbound inherits it so a request and
        *  the answer it provokes share one chainId. Absent = new conversation. */
       chain?: { chainId?: string; depth?: number },
+      /** Only for a channel you are not a member of: why it must land there.
+       *  Stored with the message (audit trail) — not silently dropped. */
+      crossChannelReason?: string,
     ) => Promise<string>;
     createGroupChat: (
       name: string,
@@ -647,11 +629,6 @@ export class AgentManager {
       before?: string,
       agentId?: string,
     ) => Promise<{ messages: Array<{ id?: string; role: string; text: string; createdAt: string }>; hasMore: boolean }>;
-    ensureDmChannel?: (
-      channelKey: string,
-      member1: { id: string; name: string },
-      member2: { id: string; name: string },
-    ) => Promise<{ channelKey: string }>;
   };
 
   private buildDeliverableCallbacks(agentId: string, projectId?: string): Pick<
@@ -821,53 +798,6 @@ export class AgentManager {
       });
     }
 
-    this.delegationManager = new DelegationManager();
-    this.delegationManager.onDelegationReceived(async (envelope, delegation) => {
-      const targetAgent = this.agents.get(envelope.to);
-      if (!targetAgent) {
-        log.warn('Delegation target agent not found', { to: envelope.to });
-        return;
-      }
-
-      if (this.taskService) {
-        const task = this.taskService.createTask({
-          orgId: targetAgent.config.orgId,
-          title: delegation.title,
-          description: delegation.description,
-          priority: delegation.priority ?? 'medium',
-          assignedAgentId: envelope.to,
-          reviewerId: envelope.from,
-          createdBy: envelope.from,
-          creatorRole: 'manager',
-          notes: delegation.context,
-          acceptanceCriteria: delegation.expectedOutput,
-          deadline: delegation.deadline,
-        });
-        log.info('Delegation created real task', {
-          taskId: task.id,
-          delegatedTo: envelope.to,
-          from: envelope.from,
-          status: task.status,
-        });
-      } else {
-        // No task service = an ASSEMBLY ERROR, not a routing decision: a delegation is work
-        // owned by a task, so with no task there is no entity to open a session for. Route it
-        // to the agent's Loop session — the one destination for signals without an identity
-        // (M2) — instead of inventing a `sys_<sender>_<ts>` placeholder that nobody will ever
-        // read again (and that makes the agent amnesiac by construction).
-        log.warn('Delegation has no task service — routing to the Loop session, not a placeholder session', {
-          to: envelope.to,
-          from: envelope.from,
-          title: delegation.title,
-        });
-        await targetAgent.sendMessage(
-          `[Delegated Task from ${envelope.from}]\nTitle: ${delegation.title}\nDescription: ${delegation.description}\nPriority: ${delegation.priority}`,
-          envelope.from,
-          { name: envelope.from, role: 'manager' },
-          { sourceType: 'a2a_message', scenario: 'a2a', sessionId: loopSessionId(envelope.to), waitForReply: false }
-        );
-      }
-    });
     this.templateRegistry = options.templateRegistry;
     mkdirSync(this.dataDir, { recursive: true });
   }
@@ -1483,95 +1413,6 @@ export class AgentManager {
    */
   private static readonly BUILDER_ROLES = new Set(['agent-father', 'team-factory', 'skill-architect']);
 
-  /**
-   * Deliver an A2A message (status-broadcast shortcut + DM channel routing).
-   *
-   * This logic used to be duplicated verbatim in two tool-context factories in
-   * this file, and only one copy forwarded the parent `chainId`. The effect was
-   * that trace propagation worked or silently did nothing depending on which
-   * context object a caller happened to receive — a bug that cannot be seen by
-   * reading either copy alone. One implementation, one behaviour.
-   */
-  private async deliverA2AMessage(args: {
-    targetId: string;
-    message: string;
-    fromId: string;
-    fromName: string;
-    priority?: number;
-    waitForReply?: boolean;
-  }): Promise<string> {
-    const { targetId, message, fromId, fromName, priority, waitForReply } = args;
-
-    // Lightweight path: informational broadcasts go to the daily log instead of
-    // paying for a full LLM turn.
-    try {
-      const parsed = JSON.parse(message) as {
-        type?: string;
-        sender?: { name?: string };
-        payload?: { status?: string; currentTask?: { title?: string } };
-      };
-      if (parsed.type === 'status_broadcast') {
-        const target = this.getAgent(targetId);
-        const senderName = parsed.sender?.name ?? fromName;
-        const payload = parsed.payload ?? {};
-        target.getMemory().writeDailyLog(
-          targetId,
-          `[Status] ${senderName}: ${payload.status ?? 'unknown'}${payload.currentTask?.title ? ' — ' + payload.currentTask.title : ''}`
-        );
-        return `Status from ${senderName} noted.`;
-      }
-    } catch { /* not JSON — expected for normal messages, fall through */ }
-
-    // Route through a deterministic DM channel for persistent history and a
-    // stable session: dm:a2a:{sorted_id_1}:{sorted_id_2}
-    const dmChannelKey = this.getA2ADmChannelKey(fromId, targetId);
-    if (this.groupChatHandlers?.ensureDmChannel) {
-      const target = this.getAgent(targetId);
-      await this.groupChatHandlers.ensureDmChannel(
-        dmChannelKey,
-        { id: fromId, name: fromName },
-        { id: targetId, name: target.config.name },
-      );
-      // Parent exchange = the sender's current chain, so a request and the
-      // answer it provokes can be correlated (trace-id rule).
-      await this.groupChatHandlers.sendGroupMessage(
-        dmChannelKey, message, fromId, fromName, undefined, this.getAgent(fromId)?.currentChain(),
-      );
-      return `Message sent via DM channel ${dmChannelKey}`;
-    }
-
-    // Fallback: direct enqueue when group chat handlers are not wired.
-    //
-    // The session comes from the SAME resolver as every other signal (M1). A DM's channel
-    // key IS its conversational identity, so two deliveries in the same DM land in one
-    // session; the old `a2a_<target>_<ts>` opened a brand-new session per message, which is
-    // the historical "every a2a is amnesiac" defect (618k tokens, 0% cache hit). A resolver
-    // miss cannot happen here (the channel key is always supplied) but would still route to
-    // the Loop session rather than being guessed.
-    const target = this.getAgent(targetId);
-    const routed = resolveTarget({
-      sourceType: 'a2a_message',
-      agentId: targetId,
-      conversationId: dmChannelKey,
-      channelSessionId: dmChannelKey,
-      ts: Date.now(),
-    });
-    const reply = await target.sendMessage(
-      message,
-      fromId,
-      { name: fromName, role: this.getAgent(fromId)?.config.agentRole ?? 'worker' },
-      {
-        sourceType: 'a2a_message',
-        sessionId: routed?.sessionId ?? loopSessionId(targetId),
-        scenario: 'a2a',
-        channelKey: dmChannelKey,
-        priority: priority as 0 | 1 | 2 | 3 | 4 | undefined,
-        waitForReply,
-      }
-    );
-    return stripInternalBlocks(reply);
-  }
-
   buildPathPolicy(agentId: string, workspacePath: string, roleDir?: string, teamDataDir?: string, builderArtifactsDir?: string): PathAccessPolicy {
     // Block writes to other agents' directories only.
     // The agent's own directory is excluded from the deny list.
@@ -1677,9 +1518,9 @@ export class AgentManager {
     const dailyLogsDir = join(agentDataDir, 'daily-logs');
     mkdirSync(sessionsDir, { recursive: true });
     mkdirSync(dailyLogsDir, { recursive: true });
-    const knowledgePath = join(agentDataDir, 'knowledge.md');
-    if (!existsSync(knowledgePath)) {
-      writeFileSync(knowledgePath, [
+    // 唯一写者：memory/taxonomy.writeKnowledge（AC1：本文件不再自带一条写路径）。
+    if (!existsSync(join(agentDataDir, 'knowledge.md'))) {
+      writeKnowledge(agentDataDir, [
         '# Knowledge',
         '',
         '## procedures',
@@ -1688,7 +1529,7 @@ export class AgentManager {
         '',
         '## lessons-learned',
         '',
-      ].join('\n'), 'utf-8');
+      ].join('\n'));
     }
 
     const config: AgentConfig = {
@@ -1703,7 +1544,6 @@ export class AgentManager {
       llmConfig: request.llmProvider
         ? { modelMode: 'custom' as const, primary: request.llmProvider }
         : { modelMode: 'default' as const, primary: this.llmRouter.defaultProviderName },
-      channels: [],
       heartbeatIntervalMs: request.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
       autonomy: request.autonomy ?? 'act',
       concurrent: this._concurrentConfig,
@@ -1905,11 +1745,6 @@ export class AgentManager {
     const a2aContext: A2AContext = {
       selfId: id,
       selfName: config.name,
-      wakeAgent: async (agentId: string) => { await this.startAgent(agentId); },
-      isRunning: (agentId: string) => {
-        const a = this.agents.get(agentId);
-        return !!a && a.getState().status !== 'offline';
-      },
       listColleagues: () =>
         this.listAgents().map(a => {
           try {
@@ -1920,10 +1755,6 @@ export class AgentManager {
             return { ...a, skills: [] };
           }
         }),
-      sendMessage: async (targetId: string, message: string, fromId: string, fromName: string, priority?: number, waitForReply?: boolean) =>
-        this.deliverA2AMessage({ targetId, message, fromId, fromName, priority, waitForReply }),
-      delegateTask: async (targetId: string, delegation: TaskDelegation) =>
-        this.delegationManager.delegateTask(id, delegation, targetId),
       ...(this.groupChatHandlers
         ? {
             sendGroupMessage: this.groupChatHandlers.sendGroupMessage,
@@ -1939,7 +1770,6 @@ export class AgentManager {
         : {}),
     };
     for (const tool of createA2ATools(a2aContext)) agent.registerTool(tool);
-    for (const tool of createStructuredA2ATools(a2aContext)) agent.registerTool(tool);
 
     // Memory tools — every agent can save/search/list memories
     for (const tool of createMemoryTools({
@@ -2090,45 +1920,6 @@ export class AgentManager {
           // and let an agent revert a completed card.
           return ts.updateTaskStatus(taskId, status, id, false, false, 'agent');
         },
-        askAgent: async (toAgentId, question, contextText, timeoutSeconds) => {
-          if (!toAgentId) throw new Error('agent_id is required');
-          if (toAgentId === id) throw new Error('You cannot ask yourself — settle it from evidence, or ask the human with request_user_input.');
-          let target: PeerAgent | undefined;
-          try { target = this.getAgent(toAgentId) as unknown as PeerAgent; } catch { target = undefined; }
-          if (!target) throw new Error(`Unknown agent "${toAgentId}" — use agent_list_colleagues to find a real one.`);
-          const timeoutMs = Math.min(Math.max((timeoutSeconds ?? 300) * 1000, 5_000), 900_000);
-          let fromName = 'another agent';
-          try { fromName = (this.getAgent(id) as unknown as { name?: string }).name ?? fromName; } catch { /* keep fallback */ }
-          const message = [
-            question.trim(),
-            contextText?.trim() ? `\n\nContext provided by ${fromName}:\n${contextText.trim()}` : '',
-            '\n\n(You are being asked directly by another agent. Your reply is returned to them verbatim — answer in one paragraph. You may ask the human if you truly cannot answer; you cannot ask another agent.)',
-          ].join('');
-          const started = Date.now();
-          try {
-            const reply = await Promise.race([
-              target.sendMessage(
-                message, id, { name: fromName, role: 'agent' },
-                { scenario: 'peer_query', sourceType: 'a2a_message', peerQueryDepth: 1, priority: MailboxPriorityLevel.high },
-              ),
-              new Promise<never>((_, reject) => {
-                const t = setTimeout(() => reject(new Error('PEER_QUERY_TIMEOUT')), timeoutMs);
-                (t as unknown as { unref?: () => void }).unref?.();
-              }),
-            ]);
-            return { status: 'answered' as const, agent: { id: toAgentId }, answer: String(reply ?? '').trim(), elapsed_ms: Date.now() - started };
-          } catch (err) {
-            if (String(err).includes('PEER_QUERY_TIMEOUT')) {
-              return {
-                status: 'timeout' as const,
-                agent: { id: toAgentId },
-                elapsed_ms: Date.now() - started,
-                message: `No answer within ${Math.round(timeoutMs / 1000)}s. Proceed on your best judgement and state the assumption you used, or ask the human with request_user_input.`,
-              };
-            }
-            return { status: 'unavailable' as const, agent: { id: toAgentId }, elapsed_ms: Date.now() - started, message: String(err) };
-          }
-        },
         requestRevision: async (taskId, reason) => {
           return ts.requestRevision(taskId, reason, id);
         },
@@ -2202,6 +1993,7 @@ export class AgentManager {
                 createdBy: id,
                 projectId: params.projectId,
                 tags: params.tags,
+                completionCriteria: params.completionCriteria,
               });
             }
           : undefined,
@@ -2225,6 +2017,9 @@ export class AgentManager {
           : undefined,
         updateRequirementStatus: this.requirementService
           ? async (reqId, status, reason) => {
+              if (status === 'proposed_completion') {
+                return this.requirementService!.proposeCompletion(reqId, id, reason);
+              }
               if (status === 'rejected') {
                 return this.requirementService!.rejectRequirement(reqId, id, reason ?? '');
               }
@@ -2559,14 +2354,6 @@ export class AgentManager {
 
     this.attachTerminalTools(agent, id);
     this.agents.set(id, agent);
-    this.delegationManager.registerAgentCard({
-      agentId: id,
-      name: config.name,
-      role: role.name,
-      capabilities: config.skills,
-      skills: config.skills,
-      status: 'idle',
-    });
     this.eventBus.emit('agent:created', { agentId: id, name: request.name });
     log.info(`Agent created: ${request.name} (${id})`);
 
@@ -2609,7 +2396,6 @@ export class AgentManager {
     autonomy?: string;
     profile?: unknown;
     tokensUsedToday?: number;
-    activeTaskIds?: unknown;
   }): Promise<Agent> {
     const id = row.id;
     const agentDataDir = join(this.dataDir, id);
@@ -2678,10 +2464,12 @@ export class AgentManager {
           maxTokensPerDay: raw.maxTokensPerDay as number | undefined,
         };
       })(),
-      channels: [],
       heartbeatIntervalMs: row.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
       autonomy: (row.autonomy as AgentAutonomy | undefined) ?? 'act',
-      concurrent: (row as Record<string, unknown>)['concurrent'] as AgentConfig['concurrent'] ?? this._concurrentConfig,
+      // T13：并发配置的单一事实源是 AgentManager 全局 `_concurrentConfig`
+      // （markus.json，启动时在 orgService.loadFromDB 之前读回）。原先这里读
+      // `row['concurrent']` 但根本没有这一列 ⇒ 幻影读，恒落 fallback。直接取全局。
+      concurrent: this._concurrentConfig,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -2884,11 +2672,6 @@ export class AgentManager {
     const a2aCtx = {
       selfId: id,
       selfName: config.name,
-      wakeAgent: async (agentId: string) => { await this.startAgent(agentId); },
-      isRunning: (agentId: string) => {
-        const a = this.agents.get(agentId);
-        return !!a && a.getState().status !== 'offline';
-      },
       listColleagues: () =>
         this.listAgents().map(a => {
           try {
@@ -2899,10 +2682,6 @@ export class AgentManager {
             return { ...a, skills: [] };
           }
         }),
-      sendMessage: async (targetId: string, message: string, fromId: string, fromName: string, priority?: number, waitForReply?: boolean) =>
-        this.deliverA2AMessage({ targetId, message, fromId, fromName, priority, waitForReply }),
-      delegateTask: async (targetId: string, delegation: TaskDelegation) =>
-        this.delegationManager.delegateTask(id, delegation, targetId),
       ...(this.groupChatHandlers
         ? {
             sendGroupMessage: this.groupChatHandlers.sendGroupMessage,
@@ -2918,7 +2697,6 @@ export class AgentManager {
         : {}),
     };
     for (const tool of createA2ATools(a2aCtx)) agent.registerTool(tool);
-    for (const tool of createStructuredA2ATools(a2aCtx)) agent.registerTool(tool);
 
     for (const tool of createMemoryTools({
       agentId: id,
@@ -3047,45 +2825,6 @@ export class AgentManager {
           }),
         updateTaskStatus: async (taskId, status) =>
           ts.updateTaskStatus(taskId, status, id, false, false, 'agent'),
-        askAgent: async (toAgentId, question, contextText, timeoutSeconds) => {
-          if (!toAgentId) throw new Error('agent_id is required');
-          if (toAgentId === id) throw new Error('You cannot ask yourself — settle it from evidence, or ask the human with request_user_input.');
-          let target: PeerAgent | undefined;
-          try { target = this.getAgent(toAgentId) as unknown as PeerAgent; } catch { target = undefined; }
-          if (!target) throw new Error(`Unknown agent "${toAgentId}" — use agent_list_colleagues to find a real one.`);
-          const timeoutMs = Math.min(Math.max((timeoutSeconds ?? 300) * 1000, 5_000), 900_000);
-          let fromName = 'another agent';
-          try { fromName = (this.getAgent(id) as unknown as { name?: string }).name ?? fromName; } catch { /* keep fallback */ }
-          const message = [
-            question.trim(),
-            contextText?.trim() ? `\n\nContext provided by ${fromName}:\n${contextText.trim()}` : '',
-            '\n\n(You are being asked directly by another agent. Your reply is returned to them verbatim — answer in one paragraph. You may ask the human if you truly cannot answer; you cannot ask another agent.)',
-          ].join('');
-          const started = Date.now();
-          try {
-            const reply = await Promise.race([
-              target.sendMessage(
-                message, id, { name: fromName, role: 'agent' },
-                { scenario: 'peer_query', sourceType: 'a2a_message', peerQueryDepth: 1, priority: MailboxPriorityLevel.high },
-              ),
-              new Promise<never>((_, reject) => {
-                const t = setTimeout(() => reject(new Error('PEER_QUERY_TIMEOUT')), timeoutMs);
-                (t as unknown as { unref?: () => void }).unref?.();
-              }),
-            ]);
-            return { status: 'answered' as const, agent: { id: toAgentId }, answer: String(reply ?? '').trim(), elapsed_ms: Date.now() - started };
-          } catch (err) {
-            if (String(err).includes('PEER_QUERY_TIMEOUT')) {
-              return {
-                status: 'timeout' as const,
-                agent: { id: toAgentId },
-                elapsed_ms: Date.now() - started,
-                message: `No answer within ${Math.round(timeoutMs / 1000)}s. Proceed on your best judgement and state the assumption you used, or ask the human with request_user_input.`,
-              };
-            }
-            return { status: 'unavailable' as const, agent: { id: toAgentId }, elapsed_ms: Date.now() - started, message: String(err) };
-          }
-        },
         requestRevision: async (taskId, reason) => ts.requestRevision(taskId, reason, id),
         requestTaskApproval: ts.requestTaskApproval
           ? async (taskId: string) => ts.requestTaskApproval!(taskId, id)
@@ -3153,6 +2892,7 @@ export class AgentManager {
                 createdBy: id,
                 projectId: params.projectId,
                 tags: params.tags,
+                completionCriteria: params.completionCriteria,
               });
             }
           : undefined,
@@ -3176,6 +2916,9 @@ export class AgentManager {
           : undefined,
         updateRequirementStatus: this.requirementService
           ? async (reqId, status, reason) => {
+              if (status === 'proposed_completion') {
+                return this.requirementService!.proposeCompletion(reqId, id, reason);
+              }
               if (status === 'rejected') {
                 return this.requirementService!.rejectRequirement(reqId, id, reason ?? '');
               }
@@ -3467,19 +3210,10 @@ export class AgentManager {
 
     this.attachTerminalTools(agent, id);
     this.agents.set(id, agent);
-    this.delegationManager.registerAgentCard({
-      agentId: id,
-      name: config.name,
-      role: role.name,
-      capabilities: config.skills,
-      skills: config.skills,
-      status: 'idle',
-    });
     this.eventBus.emit('agent:restored', { agentId: id, name: row.name });
     log.info(`Agent restored: ${row.name} (${id})`, {
       profile: config.profile ? 'yes' : 'no',
       tokensUsedToday: row.tokensUsedToday ?? 0,
-      activeTaskIds: Array.isArray(row.activeTaskIds) ? (row.activeTaskIds as string[]).length : 0,
     });
 
     // C8-D fail-fast — same contract as the create path above (including the
@@ -3641,7 +3375,6 @@ export class AgentManager {
       this.browserSessionManager.cleanupAgent(agentId);
       this.terminalSessionManager.cleanupAgent(agentId);
       await this.mcpManager.removeAllForScope(agentId);
-      this.delegationManager.unregisterAgentCard(agentId);
       this.agents.delete(agentId);
       this.eventBus.emit('agent:removed', { agentId });
     }
@@ -3759,8 +3492,7 @@ export class AgentManager {
   /**
    * Build the combined state-change callback for an agent. Handles:
    * 1. MCP scoped-process lifecycle (release on idle, cancel release on working)
-   * 2. DelegationManager status sync
-   * 3. External handler forwarding (DB persistence, WS broadcast, etc.)
+   * 2. External handler forwarding (DB persistence, WS broadcast, etc.)
    */
   private buildStateChangeCallback(): (
     agentId: string,
@@ -3772,7 +3504,6 @@ export class AgentManager {
       } else if (state.status === 'working') {
         this.cancelMcpRelease(agentId);
       }
-      this.delegationManager.updateAgentStatus(agentId, state.status);
       if (this.stateChangeHandler) {
         this.stateChangeHandler(agentId, state);
       }
@@ -3944,11 +3675,32 @@ export class AgentManager {
   private applyFactsCapability(agent: Agent): void {
     const facts = this.factService;
     if (!facts) return;
+    /**
+     * 读可见性（T10 C1-b）：由运行时按回合上下文注入，**模型侧不可见**。
+     * `queryActive` 只在传了 viewer 时过滤 ⇒ 漏传等于「能读全组织 private」；
+     * teamIds 取本 agent 自己的 team，不从 payload 推导。
+     */
+    const viewer = (): { agentId: string; teamIds: string[]; orgId?: string } => ({
+      agentId: agent.id,
+      teamIds: agent.config.teamId ? [agent.config.teamId] : [],
+    });
+    /**
+     * 拉取计数的**唯一**写入点（第 6 步 B1/B3）：本回合真正被渲染进 prompt 的结论。
+     *
+     * 两个注入块（`[CLAIMS:]` 目录 / 视图①`## Your Knowledge`）都只经过这里。
+     * 曾经目录**查询函数**自己也记一次，同一批 rows 被记两次 ⇒ 一次渲染 `inject` +2（R2：
+     * 一个事件两个写者）。查询面（L2 验收 / 审计页）调它不许产生计数。
+     */
+    const recordInjection = (factIds: readonly string[]): void => {
+      if (factIds.length === 0) return;
+      facts.recordFactPull?.([...factIds], 'inject');
+    };
     for (const tool of createFactTools({
       agentId: agent.id,
       facts,
       // C8 身份链：本回合的 ref 从内存读，**不重新解析、不查库**。
       turnWorkUnitRef: () => agent.turnWorkUnitRef(),
+      viewer,
     })) {
       agent.registerTool(tool);
     }
@@ -3961,14 +3713,83 @@ export class AgentManager {
       // 现在什么状态"只能靠模型自己想起来去 fact_query，注入层等于不存在。
       const taskId = agent.getCurrentTaskId() ?? firstTaskIdIn(agent.getLastUserMessageText());
       if (!taskId) return null;
-      const active = facts.queryActive({ subjectKind: 'task', subjectId: taskId, activeOnly: true, limit: 20 });
+      // T10 C2-d②：任务块读 **prereq**（不是 index）且含 draft —— reviewer 必须看到
+      // 它要判的未核验证据，而 draft 行不印 id 就没人能 verify。`limit:1000` = 端口上限：
+      // 取数完整，截断发生在渲染层（渲染预算决定 prompt 显示多少，不由查询决定）。
+      // `orderBy:'created_at_desc'`：没有它，候选集是「字母序前 N」，优先级选择发生在
+      // 一个已经被字母序截断的集合上（>20 条同 subject 时必触）。
+      const rows = facts.queryActive({
+        subjectKind: 'task',
+        subjectId: taskId,
+        states: ['active', 'draft'],
+        injections: ['prereq'],
+        orderBy: 'created_at_desc',
+        limit: 1000,
+        viewer: viewer(),
+      });
       const ctx: FactsPromptContext = {
         subjectKind: 'task',
         subjectId: taskId,
-        facts: active.map(toFactView),
+        facts: rows.map(toFactView),
+        truncated: rows.length === 1000,
       };
       return ctx;
     });
+
+    // ─── `[CLAIMS:]`：每回合目录（T10 item 1） ─────────────────────────────
+    // 查询形状（T1/T2 两层、states/injections/orderBy/excludeSubject/viewer）在
+    // `facts/claims-directory.ts` 的**唯一**函数里。provider 只回答「本回合是谁 / 读者是
+    // 谁」——以前形状写在这个闭包里，验收只能复制一份形状来断言（测试跟着实现走）。
+    agent.getContextEngine().setClaimsProvider(() => {
+      const taskId = agent.getCurrentTaskId() ?? firstTaskIdIn(agent.getLastUserMessageText());
+      const { rows, truncated } = queryClaimsDirectory(facts, {
+        taskId,
+        viewer: viewer(),
+        window: CLAIMS_DIR_MAX_ROWS * 4,
+        maxRows: CLAIMS_DIR_MAX_ROWS,
+      });
+      // 只记真正渲染出去的前 CLAIMS_DIR_MAX_ROWS 行（被截掉的没进 prompt，不算被拉取）。
+      recordInjection(rows.map(r => r.id));
+      return { rows: rows.map(toClaimsRow), truncated, now: Date.now() };
+    });
+
+    // ─── 记忆读源（T10b）：同一个装配点挂 claims —— 记忆与目录是同一个事实源 ──
+    // `viewer` 用 thunk：teamId 可能在运行期变化，读者范围按**当次读取**求值。
+    // 未注入 facts 的部署保持遗留池（`setReadSource(undefined)` 的回退）。
+    agent.getMemory().setReadSource(new ClaimsMemoryReadSource({
+      facts,
+      agentId: agent.id,
+      viewer,
+    }));
+
+    // ─── knowledge.md 派生视图（D1）：注入源 = facts 渲染结果 ────────────────
+    // 同一个装配点、同一个 facts 端口：`## Your Knowledge` 的内容不再读磁盘自由文本，
+    // 而是每回合从 facts 重渲染并覆盖 knowledge.md（core `refreshKnowledgeView` 单点
+    // 完成渲染 + 落盘），注入与落盘读的是**同一份**渲染结果。
+    agent.getContextEngine().setKnowledgeViewProvider(
+      createKnowledgeViewProvider({
+        facts,
+        subjectId: agent.id,
+        dataDir: agent.getDataDir(),
+        // 视图①的注入记账（第 6 步 B3）：`refreshKnowledgeView` 回传本回合真正渲染出的
+        // fact id。磁盘回退 / 迁移未完成时不回调 —— 那不算 facts 注入。
+        onRendered: recordInjection,
+      }),
+    );
+
+    // ─── 返工 a/b（P0）：facts 写口接线 + 存量 md → facts 一次性导入 ──────────
+    // 顺序不可换：先把存量 md 导入 facts（幂等，marker 落盘），provider 才允许覆盖。
+    // 否则首回合渲染会用**空的 facts** 清空 19 个 agent 的 knowledge.md（本次驳回的 P0）。
+    const memoryStore = agent.getMemory();
+    memoryStore.setKnowledgeFacts?.({ facts, subjectId: agent.id });
+    const migration = memoryStore.migrateKnowledgeToFacts?.();
+    if (migration && !migration.ok) {
+      log.warn('knowledge.md → facts migration incomplete; derived view stays read-only until it succeeds', {
+        agentId: agent.id,
+        failures: migration.failures,
+        importedSections: migration.importedSections,
+      });
+    }
   }
 
   /**
@@ -4220,10 +4041,6 @@ export class AgentManager {
 
 
 
-  getDelegationManager(): DelegationManager {
-    return this.delegationManager;
-  }
-
   setTemplateRegistry(registry: TemplateRegistry): void {
     this.templateRegistry = registry;
   }
@@ -4375,19 +4192,8 @@ export class AgentManager {
       before?: string,
       agentId?: string,
     ) => Promise<{ messages: Array<{ id?: string; role: string; text: string; createdAt: string }>; hasMore: boolean }>;
-    ensureDmChannel?: (
-      channelKey: string,
-      member1: { id: string; name: string },
-      member2: { id: string; name: string },
-    ) => Promise<{ channelKey: string }>;
   }): void {
     this.groupChatHandlers = handlers;
-  }
-
-  /** Deterministic channel key for A2A DM between two agents. Sorted to ensure one channel per pair. */
-  getA2ADmChannelKey(agentId1: string, agentId2: string): string {
-    const sorted = [agentId1, agentId2].sort();
-    return `dm:a2a:${sorted[0]}:${sorted[1]}`;
   }
 
   /**

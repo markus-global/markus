@@ -50,7 +50,9 @@ function evidenceInput(over: Partial<FactAssertInput> = {}): FactAssertInput {
 }
 
 function activeFacts(): FactRecord[] {
-  return svc.queryActive({ subjectKind: 'task', subjectId: task.id });
+  // 卡证据行是 draft（task 族需第二核验），而 queryActive 缺省只读 active：
+  // 阶段派生要的是「证据行在不在」，所以显式要回 draft。
+  return svc.queryActive({ subjectKind: 'task', subjectId: task.id, states: ['active', 'draft'] });
 }
 
 describe('evidence drives the stage end to end', () => {
@@ -65,7 +67,8 @@ describe('evidence drives the stage end to end', () => {
   });
 
   it('turns done only when the verification is an independent pass', () => {
-    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer' } }));
+    // 内联裁决必须带 pointer（T-8e7a）：空 evidence_refs 的 pass 与散文一样不可证伪，写入即拒。
+    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer', evidence_refs: ['c1'] } }));
     expect(deriveTaskThreadStage(task, { facts: activeFacts() })).toBe('done');
   });
 
@@ -99,7 +102,7 @@ describe('evidence drives the stage end to end', () => {
 
 describe('structural inputs beat facts', () => {
   it('a pending human need wins over complete evidence', () => {
-    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer' } }));
+    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer', evidence_refs: ['c1'] } }));
     const stage = deriveTaskThreadStage(task, {
       facts: activeFacts(),
       pendingHumanNeeds: [{ kind: 'approval', status: 'pending' }],
@@ -108,7 +111,7 @@ describe('structural inputs beat facts', () => {
   });
 
   it('a running work unit wins over complete evidence', () => {
-    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer' } }));
+    svc.assert(evidenceInput({ verification: { result: 'pass', verified_by: 'agt_reviewer', evidence_refs: ['c1'] } }));
     expect(deriveTaskThreadStage(task, { facts: activeFacts(), runningWorkUnits: 1 })).toBe('running');
   });
 
@@ -132,7 +135,13 @@ describe('structural inputs beat facts', () => {
 
 describe('evidence projection', () => {
   it('never exposes a superseded row and keeps the newest first', () => {
-    svc.assert(evidenceInput({ predicate: 'work.defect_class', value: { class: 'R1', instances: ['x'] } }));
+    svc.assert(evidenceInput({
+      predicate: 'work.defect_class',
+      value: { class: 'R1', instances: ['x'] },
+      // team 可见的行必须说清 scope（否则可见范围退化成全组织，validate 拒）。
+      scopeKind: 'team',
+      scopeId: 'team_c',
+    }));
     svc.assert(evidenceInput());
     const view = toEvidenceView(activeFacts());
     expect(view.length).toBe(2);

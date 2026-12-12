@@ -424,7 +424,7 @@ export interface AgentOptions {
   handbookPath?: string;
 }
 
-import { createSessionWorkspace, sessionWorkspaceStore, asAgentScenario, SCENARIO_ACTIVITY_TYPE, type AgentScenario, type SessionWorkspace } from './session-workspace.js';
+import { createSessionWorkspace, sessionWorkspaceStore, asAgentScenario, SCENARIO_ACTIVITY_TYPE, SCENARIO_ACTIVITY_LABEL, type AgentScenario, type SessionWorkspace } from './session-workspace.js';
 // re-export 保持 agent.js 的既有导出契约（attention.ts 等从 agent.js 引用类型的地方无需改动）。
 export { createSessionWorkspace, sessionWorkspaceStore, type AgentScenario, type SessionWorkspace } from './session-workspace.js';
 import { resolveTarget, loopSessionId, isLoopSession, type SignalTargetInput, type SessionTarget } from './session-target.js';
@@ -499,14 +499,6 @@ interface HandleMessageOptions {
   waitForReply?: boolean;
   /** Whether this agent was directly @mentioned in the message. */
   directMention?: boolean;
-  /**
-   * Depth of the peer-query chain this turn is answering (0 = not answering one).
-   * Set to 1 when the turn was started by `agent_ask_agent`. While > 0 the
-   * `agent_ask_agent` tool is REMOVED from this turn's toolset — that is what makes
-   * agent→agent ask chains structurally impossible, so two agents can never wait
-   * on each other. An answering agent can still ask the HUMAN (request_user_input).
-   */
-  peerQueryDepth?: number;
   /**
    * 第七刀 C7-A：本次入队产生的 mailbox item 身份，入队后**立刻**回调给入口。
    *
@@ -1143,13 +1135,6 @@ export class Agent {
    *
    * 存在形态见上方【回合级事实】：它不是实例字段，而是工作区上的 per-turn 状态。
    */
-  /**
-   * 0 = normal turn; >0 = this turn is ANSWERING another agent's peer query.
-   * While >0 `agent_ask_agent` is filtered out of the toolset, so ask chains
-   * cannot nest and two agents can never wait on each other (deadlock-free by
-   * construction). An answering agent can still ask the HUMAN.
-   */
-  private peerQueryDepth = 0;
   /**
    * Monotonic counter of **turn-terminating tool** invocations (`end_turn`, `rest`).
    * The AttentionDelegate wrapper snapshots it around one mailbox turn: an increase
@@ -2102,7 +2087,6 @@ export class Agent {
         toolEventCollector: options?.toolEventCollector,
         waitForReply: options?.waitForReply,
         directMention: options?.directMention,
-        peerQueryDepth: options?.peerQueryDepth,
         sessionRestore: options?.sessionRestore,
       },
     };
@@ -2996,11 +2980,6 @@ export class Agent {
       if (ex.allowedTools !== undefined) {
         opts.allowedTools = new Set(ex.allowedTools as string[]);
       }
-      // Peer-query depth must survive the mailbox hop: it is what removes
-      // `agent_ask_agent` from an answering turn's toolset.
-      if (ex.peerQueryDepth !== undefined) {
-        opts.peerQueryDepth = Number(ex.peerQueryDepth) || 0;
-      }
       return opts;
     };
 
@@ -3089,11 +3068,6 @@ export class Agent {
           const channelSessionId = channelSessionKey
             ? channelMemorySessionId(this.id, channelSessionKey)
             : undefined;
-          // In-session A2A delegation: if this message replies to a conversation the
-          // agent is awaiting inline (registered via agent_send_message reply_in_session),
-          // route the reply into the ORIGIN session so the delegating thread continues
-          // where it left off, instead of a disconnected a2a_* session.
-          let awaitOriginSessionId: string | undefined;
           // A2A 会话身份按「对话」而不是「消息」绑定：同一条 [conversation:x] 往来的多条
           // 消息必须落在同一个会话里。旧实现把时间戳当默认会话 id，等于每条消息都开一个
           // 新会话 —— 多轮 a2a 协作会彼此失忆（与 human_chat 那个 bug 同源）。
@@ -3102,24 +3076,19 @@ export class Agent {
           if (item.sourceType === 'a2a_message') {
             const convMatch = /\[conversation:([^\]]+)\]/.exec(item.payload.content);
             a2aConversationId = convMatch?.[1];
-            if (convMatch?.[1]) {
-              const cb = pendingCallbackRegistry.findByCorrelation(this.id, convMatch[1]);
-              if (cb && cb.type === 'a2a_reply' && (cb.deliveryMode ?? 'in_session') === 'in_session') {
-                awaitOriginSessionId = cb.originSessionId || undefined;
-                pendingCallbackRegistry.resolve(cb.id);
-                log.info('Resolved in-session A2A await', { agentId: this.id, conversationId: convMatch[1], originSessionId: awaitOriginSessionId });
-              }
-            }
           }
           // 此处位于 `case 'a2a_message'`，回合形状是确定的 'a2a'（查表可得）；
           // 三个分支都必须带上它，否则就会漏给下游的 `?? 'chat'`。
           const defaults: HandleMessageOptions = {
             scenario: mailboxScenario(item.sourceType),
-            ...(awaitOriginSessionId || channelSessionId || a2aConversationId
+            // 本回合所在的频道 key 必须原样交给引擎：`ContextEngine` 只用它判定
+            // 「这是不是一个群频道」（`isGroupChannel`）。漏传 ⇒ 群消息回合被渲染成
+            // 「Humans do NOT see this conversation … to reach a human use notify_user」
+            // 的 A2A 段 ⇒ agent 把回复送进私聊而不是频道（2026-12-11 实测事故）。
+            channelKey: extra.channelKey as string | undefined,
+            ...(channelSessionId || a2aConversationId
               ? {
-                  sessionId: awaitOriginSessionId
-                    ?? channelSessionId
-                    ?? `a2a_${this.id}_${a2aConversationId}`,
+                  sessionId: channelSessionId ?? `a2a_${this.id}_${a2aConversationId}`,
                 }
               : {}),
           };
@@ -3301,12 +3270,32 @@ export class Agent {
         case 'mention': {
           // M1：会话身份由唯一判据 `resolveTarget` 给（不再在此拼模板）。
           // 带 taskId 的 @ 落在该任务的评论会话；无归属时回退系统会话（M3 起交给 Loop）。
-          const mentionSessionId = targetSessionId(item, this.id, ts);
+          //
+          // 2026-12-11：群频道投递的类型由 `a2a_message` 改为 `mention` 之后，这一支
+          // 必须和 a2a 分支一样把频道身份透传下去（channelKey + 由 sessionHint 派生的
+          // 频道会话 id）。历史事故：channelKey 丢了 ⇒ `isGroupChannel` 恒 false ⇒
+          // 群回合被渲染成 1:1 A2A 段（"Humans do NOT see this … use notify_user"）。
+          const mentionExtra = (item.payload.extra ?? {}) as {
+            channelKey?: string;
+            sessionHint?: TurnSessionHint;
+          };
+          const mentionHint = mentionExtra.sessionHint;
+          const mentionChannelSessionKey =
+            mentionHint?.kind === 'system' && mentionHint.role === 'channel' && mentionHint.key
+              ? mentionHint.key
+              : mentionExtra.channelKey;
+          const mentionSessionId = mentionChannelSessionKey
+            ? channelMemorySessionId(this.id, mentionChannelSessionKey)
+            : targetSessionId(item, this.id, ts);
           let reply = await this.handleMessage(
             item.payload.content,
             item.metadata?.senderId,
             senderInfo,
-            buildHandleOpts({ sessionId: mentionSessionId, scenario: mailboxScenario(item.sourceType) }),
+            buildHandleOpts({
+              sessionId: mentionSessionId,
+              scenario: mailboxScenario(item.sourceType),
+              channelKey: mentionExtra.channelKey,
+            }),
           );
           if (needsTurnCompletion) reply = this.acceptTurnReply(await this.ensureTurnCompleted(reply, mentionSessionId), item);
           resolveResponse(reply);
@@ -3883,7 +3872,7 @@ export class Agent {
 
     switch (hint.kind) {
       case 'memory':
-        // 回调回到发起轮（background_exec / a2a_reply 的 originSessionId）——正是
+        // 回调回到发起轮（background_exec 的 originSessionId）——正是
         // 2026-10-22 那次「回调与聊天回合并发写同一会话」的入口。
         return this.memory.getSession(hint.memorySessionId)
           ? hint.memorySessionId
@@ -6008,9 +5997,6 @@ export class Agent {
 
     // Per-turn reset: the end_turn signal never carries over between turns.
     this.endTurnRequested = false;
-    // Peer-query depth is per turn: 0 = free agent, >0 = answering another agent.
-    this.peerQueryDepth = options?.peerQueryDepth ?? 0;
-
     // `scenario` 在类型上是必填的（见 HandleMessageOptions）；只有“整个 options 都没传”
     // 才会走到这个分支。生产路径全部经 `buildHandleOpts(...)` 或显式 scenario 表态，
     // 能落到这里的只剩「直接调 handleMessage 且一个字都不说」的调用方。
@@ -6036,39 +6022,13 @@ export class Agent {
       // SCENARIO_ACTIVITY_TYPE). Labels stay here because they depend on the
       // peer's name — i.e. on data, not on the scenario alone.
       const actType: AgentActivity['type'] = SCENARIO_ACTIVITY_TYPE[scenario];
-      let actLabel: string;
-      const peerName = senderInfo?.name || senderId || undefined;
-      switch (scenario) {
-        case 'a2a':
-          actLabel = peerName ? `Chat from ${peerName}` : 'Agent Message';
-          break;
-        case 'heartbeat':
-          actLabel = userMessage.includes('DAILY REPORT') ? 'Daily Report'
-            : userMessage.includes('MEMORY FLUSH') ? 'Memory Flush'
-            : 'Internal Operation';
-          break;
-        case 'comment_response':
-          actLabel = peerName ? `Comment reply to ${peerName}` : 'Comment Reply';
-          break;
-        case 'review':
-          actLabel = peerName ? `Reviewing task from ${peerName}` : 'Task Review';
-          break;
-        case 'memory_consolidation':
-          actLabel = 'Memory Consolidation';
-          break;
-        case 'distillation':
-          actLabel = 'Post-Task Distillation';
-          break;
-        case 'requirement_action':
-          actLabel = peerName ? `Requirement action from ${peerName}` : 'Requirement Action';
-          break;
-        case 'workflow_action':
-          actLabel = 'Workflow Action';
-          break;
-        default:
-          actLabel = peerName ? `Chat with ${peerName}` : 'Human Chat';
-          break;
-      }
+      // Label 也走**一张穷举表**（SCENARIO_ACTIVITY_LABEL），不在这里 switch：
+      // 这个 switch 以前留了 `default` 桶，于是新增的 `loop` 场景静默继承了
+      // 'Human Chat'（type 却正确是 'internal'）。见 session-workspace.ts 的表头注释。
+      const actLabel: string = SCENARIO_ACTIVITY_LABEL[scenario]({
+        peerName: senderInfo?.name || senderId || undefined,
+        userMessage,
+      });
       // taskId 来自**回合作用域**（taskAsyncContext），不是 agent 实例字段：
       // 同一 agent 的并发回合各自读到自己的 taskId，不会互相污染；
       // 评审回合、任务执行回合走同一个机制，不再为前端关掉关联能力。
@@ -8838,8 +8798,6 @@ export class Agent {
    * After a tool executes, register any async callbacks implied by its result so
    * their eventual completion routes back to the agent:
    * - `background_exec` → a background-session callback (origin-session routing + heartbeat timeout surfacing).
-   * - `agent_send_message` with `reply_in_session` → an `a2a_reply` callback so the
-   *   recipient's reply resumes the ORIGIN session (in-session delegation).
    */
   private registerAsyncCallbacksFromToolResult(
     toolName: string,
@@ -8870,31 +8828,7 @@ export class Agent {
       } catch { /* non-JSON tool result — nothing to register */ }
       return;
     }
-
-    if (toolName === 'agent_send_message' && (args['reply_in_session'] === true || args['await_in_session'] === true)) {
-      try {
-        const parsed = JSON.parse(result) as { status?: string; conversation_id?: string };
-        if (parsed.status === 'dispatched' && parsed.conversation_id) {
-          pendingCallbackRegistry.register({
-            id: `a2a_${this.id}_${parsed.conversation_id}`,
-            agentId: this.id,
-            originSessionId,
-            type: 'a2a_reply',
-            deliveryMode: 'in_session',
-            correlationId: parsed.conversation_id,
-            originScenario: this.activeScenario,
-            note: `Awaiting reply from ${String(args['agent_id'] ?? 'peer')}`,
-            registeredAt: Date.now(),
-            // Cap so a never-answered delegate can't wedge the session forever;
-            // heartbeat's getTimedOut/expireTimedOut surfaces it after this.
-            timeoutMs: 30 * 60 * 1000,
-          });
-          log.info('Registered in-session A2A await', { agentId: this.id, conversationId: parsed.conversation_id, originSessionId });
-        }
-      } catch { /* non-JSON tool result — nothing to register */ }
-    }
   }
-
 
   /**
    * Fire any scheduled wakeups that are due for this agent. Each due wakeup is
@@ -9284,6 +9218,11 @@ export class Agent {
     return this.eventBus;
   }
 
+  /** agent home 目录（knowledge.md / NOTEBOOK.md 等派生视图的落盘位置）。只读。 */
+  getDataDir(): string {
+    return this.dataDir;
+  }
+
   getMemory(): IMemoryStore {
     return this.memory;
   }
@@ -9546,13 +9485,6 @@ export class Agent {
       // discover_tools activations (sticky for the session)
       activatedToolNames: context?.ignoreSticky ? undefined : sticky.activated,
     });
-
-    // Deadlock protection (structural, single execution point): a turn that is
-    // answering a peer query cannot ask another agent. Chains therefore never
-    // nest — A→B only. B may still ask the human (request_user_input).
-    if (this.peerQueryDepth > 0) {
-      return tools.filter(t => t.name !== 'agent_ask_agent');
-    }
 
     return tools;
   }
@@ -9948,14 +9880,11 @@ export class Agent {
     close_terminal:  { domain: 'terminal', arg: ['terminal_id', 'terminalId', 'id'] },
     select_terminal: { domain: 'terminal' },
     // ── 对外消息 / 通知：按目标细分
-    agent_send_message:       { domain: 'a2a-out', arg: ['agent_id', 'agentId', 'to'] },
     agent_send_group_message: { domain: 'a2a-out', arg: ['channelKey', 'channel_key', 'group_id'] },
-    agent_delegate_task:      { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_stop:               { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_start:              { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_update:             { domain: 'a2a-out', arg: ['agent_id', 'agentId'] },
     agent_create_group_chat:  { domain: 'a2a-out' },
-    agent_broadcast_status:   { domain: 'a2a-out' },
     delegate_message:         { domain: 'a2a-out', arg: ['agent_id', 'agentId', 'to'] },
     feishu_send_message:      { domain: 'a2a-out', arg: ['chat_id', 'chatId', 'receive_id', 'receiveId'] },
     feishu_send_image:        { domain: 'a2a-out', arg: ['chat_id', 'chatId', 'receive_id', 'receiveId'] },
@@ -10819,7 +10748,7 @@ export class Agent {
   private hasTodayDailyReport(): boolean {
     const todayTag = `daily-report:${new Date().toISOString().slice(0, 10)}`;
     try {
-      const results = this.memory.search(todayTag);
+      const results = this.memory.readMemory({ text: todayTag, limit: 5 });
       return results.length > 0;
     } catch { return false; }
   }
@@ -11007,7 +10936,9 @@ export class Agent {
 
     let lastHeartbeatSummary = '';
     try {
-      const results = this.memory.search('heartbeat:summary');
+      // 标签检索仍只对遗留池有意义（claims 行没有 metadata.tags）；写入侧切 claims
+      // 是 T15/T16 的卡，本卡不改写路径 —— 未命中就是未命中，不伪造。
+      const results = this.memory.readMemory({ text: 'heartbeat:summary', limit: 5 });
       if (results.length > 0) {
         const latest = results[results.length - 1];
         if (latest) {
@@ -11267,13 +11198,13 @@ export class Agent {
         'The conversation context is approaching its limit and will be compacted soon.',
         'Review the recent conversation and save any important information that should be remembered long-term.',
         '',
-        'Use `memory_save` once per observation to knowledge.md (## _observations):',
+        'Use `memory_save` once per observation to the observation store (observations.json):',
         '- Key decisions or conclusions reached',
         '- Important facts learned about the project or user preferences',
         '- Task outcomes or status changes',
         '- Technical details that would be costly to rediscover',
         '',
-        'Call shape: `{ content, type?, tags? }` — never an array. Verify `{ status:"saved", store:"knowledge.md" }`.',
+        'Call shape: `{ content, type?, tags? }` — never an array. Verify `{ status:"saved", store:"observations.json" }`.',
         'Also use `notebook_upsert` for current working state.',
         '',
         'Only save genuinely important information. Skip routine exchanges.',
@@ -11323,7 +11254,8 @@ export class Agent {
       const now = new Date();
       // Memory dream: prune, deduplicate, merge.
       // Runs once per day normally, but up to 4x/day when memory is heavily bloated.
-      const entries = this.memory.getObservations();
+      // dream 是**写路径**循环（执整理工具），读的是「移动源」不是检索口。
+      const entries = this.memory.observationPool();
       // Trigger on the SAME measure the health banner uses — buffer pressure by CHARS —
       // not the entry COUNT. See shouldRunDreamCycle / docs §11 (H14): counting entries
       // made the dream structurally dead for buffers of a few LARGE entries (≈31 real
@@ -11442,7 +11374,7 @@ export class Agent {
     const prompt = [
       '[MEMORY CONSOLIDATION — Dream Cycle]',
       '',
-      `You have ${batch.length} observation entries from knowledge.md ## _observations${truncated ? ` (showing most recent ${MAX_ENTRIES_FOR_LLM} of ${entries.length} total)` : ''}.`,
+      `You have ${batch.length} observation entries from the observation store (observations.json)${truncated ? ` (showing most recent ${MAX_ENTRIES_FOR_LLM} of ${entries.length} total)` : ''}.`,
       '',
       'Consolidate them **by calling the memory tools you have in this turn** — those calls are the only way your decisions take effect. Your text output is not a plan anyone executes: plain prose, and any JSON you write inside it, changes nothing.',
       '',
@@ -11455,7 +11387,7 @@ export class Agent {
       '**How to act (each one is a tool call, by entry id):**',
       '- `memory_search` / `memory_list` / `memory_stats` — look before you cut: what is actually in the buffer, what the curated sections already say, and how close the injected payload is to its ceiling.',
       '- `memory_delete` — remove observations you are confident are redundant or outdated: `{ ids: ["...", "..."] }`.',
-      '- `memory_organize` — merge a cluster of observations into one curated section in a single call: `{ ids: [...], target_section: "procedures" }` (or `{ query, target_section }`). The merged text lands in the section and the source observations are archived out of the buffer.',
+      '- `memory_organize` — merge a cluster of observations into one curated section in a single call: `{ ids: [...], target_section: "procedures" }` (or `{ query, target_section }`). The merged text lands in the section and the source observations are removed from the observation buffer.',
       '- `memory_update` / `memory_update_longterm` — write or reword the synthesized insight into a curated section yourself; `memory_update` with `mode: "forget"` drops a section that is no longer true.',
       '',
       '**Rules:**',
@@ -11495,12 +11427,19 @@ export class Agent {
         agentId: this.id,
         windowKey,
         entriesBefore: entries.length,
-        entriesAfter: this.memory.getEntries().length,
+        entriesAfter: this.memory.observationPool().length,
         // 纯文本回复不做任何解析：它不携带结构（这正是本回合改成工具驱动的原因）。
         replyPreview: response.slice(0, 200),
       });
     } catch (error) {
-      log.warn('Dream cycle failed', { agentId: this.id, error: String(error) });
+      // DR3 invariant 2 — a FAILED dream must not be remembered as done. Rethrowing lets
+      // `consolidateMemory` skip `recordDream(windowKey)`, so the window stays un-armed and the
+      // next tick RETRIES. Swallowing here is what recorded a failure as "completed" and burned
+      // the window (it used to be one warn and an armed window).
+      log.warn('Dream cycle failed — window NOT recorded, next tick will retry', {
+        agentId: this.id, windowKey, error: String(error),
+      });
+      throw error instanceof Error ? error : new Error(String(error));
     }
   }
 }

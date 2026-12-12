@@ -61,7 +61,6 @@ function seedBase(db: ReturnType<typeof openSqlite>) {
     agentRole: 'worker',
     skills: ['code'],
     llmConfig: { model: 'gpt-4' },
-    computeConfig: { cpu: 2 },
     heartbeatIntervalMs: 30000,
   });
   agentRepo.create({
@@ -150,9 +149,19 @@ describe('SqliteAgentRepo extended', () => {
     const db = openSqlite(dbPath);
     const { orgRepo, agentRepo } = seedBase(db);
 
-    agentRepo.updateConfig('agent-1', { agentRole: 'specialist', computeConfig: { mem: 8 } });
+    agentRepo.updateConfig('agent-1', { agentRole: 'specialist' });
     expect(agentRepo.findById('agent-1')?.agentRole).toBe('specialist');
-    expect(agentRepo.findById('agent-1')?.computeConfig).toEqual({ mem: 8 });
+    // T13: the three dead columns are absent from the FRESH schema (they were
+    // removed from SCHEMA_SQL; zero reader/writer). This is a fresh-DB shape
+    // check only — it does NOT exercise the upgrade path and therefore CANNOT
+    // go red if the DROP COLUMN migration is removed. The migration itself is
+    // proven by t13-drop-dead-columns.test.ts (a DB that actually carries the
+    // columns) and by c10-a-identity-columns.test.ts:100 (fresh-vs-upgraded
+    // full-column parity, whose legacy fixture now re-adds the four columns).
+    const agentCols = (db.prepare('PRAGMA table_info(agents)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(agentCols).not.toContain('compute_config');
+    expect(agentCols).not.toContain('channels');
+    expect(agentCols).not.toContain('active_task_ids');
 
     agentRepo.updateAvatarUrl('agent-1', null);
     expect(agentRepo.findById('agent-1')?.avatarUrl).toBeNull();

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { TaskService } from '../src/task-service.js';
+import { withPermissiveFacts } from './test-facts.js';
+import { withPermissiveFacts } from './test-facts.js';
 
 /**
  * 回归验证（tsk_1920780cb2af9064f77e133f）
@@ -49,7 +51,7 @@ function mockAgentManager() {
 }
 
 function buildService() {
-  const ts = new TaskService();
+  const ts = withPermissiveFacts(new TaskService());
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ts.setAgentManager(mockAgentManager() as any);
   ts.setGovernancePolicy({

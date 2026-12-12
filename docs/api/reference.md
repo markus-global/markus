@@ -17,7 +17,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 - [Auth](#auth) — 8
 - [Avatars](#avatars) — 2
 - [Uploads](#uploads) — 3
-- [Agents](#agents) — 46
+- [Agents](#agents) — 45
 - [Sessions / Channels](#sessions-channels) — 5
 - [Group Chats](#group-chats) — 7
 - [Teams](#teams) — 15
@@ -51,7 +51,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 - [Templates](#templates) — 4
 - [Team Templates](#team-templates) — 4
 - [Governance / Workflows](#governance-workflows) — 12
-- [System](#system) — 18
+- [System](#system) — 19
 - [Files](#files) — 7
 - [External Agents](#external-agents) — 3
 - [Handled in route(), previously missing from this table](#handled-in-route-previously-missing-from-this-table) — 16
@@ -101,7 +101,6 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 | POST | `/api/agents/:id/stop` | admin | Start agent |
 | POST | `/api/agents/:id/cancel-processing` | admin | Start agent |
 | POST | `/api/agents/:id/daily-report` | admin | Start agent |
-| POST | `/api/agents/:id/a2a` | admin | Start agent |
 | POST | `/api/agents/:id/message` | admin | Start agent |
 | POST | `/api/agents/:id/evolve-from-message` | admin | Start agent |
 | GET | `/api/agents/:id` | member | Get agent details |
@@ -591,7 +590,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 | Method | Path | Min role | Description |
 |---|---|---|---|
 | GET | `/api/governance/policy` | member | View governance policy |
-| PUT | `/api/governance/policy` | member | View governance policy |
+| PUT | `/api/governance/policy` | admin | View governance policy |
 | GET | `/api/teams/:id/workflows` | member |  |
 | POST | `/api/teams/:id/workflows` | admin |  |
 | GET | `/api/teams/:id/workflows/:id` | member |  |
@@ -614,6 +613,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 | DELETE | `/api/health` | member | Health check (returns `{ status, version, agents }`) |
 | OPTIONS | `/api/health` | member | Health check (returns `{ status, version, agents }`) |
 | GET | `/api/evolution/metrics` | member |  |
+| GET | `/api/metrics/cost` | member | 成本/回合口径（T2，唯一口径 + 自带定义） |
 | POST | `/api/system/emergency-stop` | admin | Emergency stop |
 | GET | `/api/system/status` | member | Global status (paused/emergency mode) |
 | GET | `/api/browser/tab-ownership` | member |  |

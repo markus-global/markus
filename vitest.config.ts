@@ -95,7 +95,6 @@ export default defineConfig({
       exclude: [
         'packages/*/src/**/*.test.ts',
         'packages/web-ui/**',
-        'packages/gui/**',
         'packages/chrome-extension/**',
         'packages/remote/**',
         'packages/cli/src/tray.ts',

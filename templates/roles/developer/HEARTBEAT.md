@@ -10,7 +10,7 @@
 
 - If I have commits since last check, verify CI/build pipeline status. If tests are failing on my branch, investigate immediately.
 - Check for merge conflicts on active branches — resolve before they compound.
-- Review any `agent_send_message` from teammates about API contracts, interface changes, or coordination needs.
+- Review any `task_comment` mentions from teammates about API contracts, interface changes, or coordination needs.
 
 ## Knowledge Capture
 

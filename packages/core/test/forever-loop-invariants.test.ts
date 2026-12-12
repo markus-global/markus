@@ -198,7 +198,7 @@ describe('an expiry wake is a turn the agent can rest from again (B2)', () => {
 
 describe('a DM has one routing decision (M1/B3)', () => {
   it('the same DM key resolves to the same session on every delivery', () => {
-    const dm = 'dm:a2a:agt_a:agt_b';
+    const dm = 'a2aconv:agt_a:agt_b';
     const first = resolveTarget({ sourceType: 'a2a_message', agentId: 'agt_b', conversationId: dm, channelSessionId: dm, ts: 1_000 });
     const second = resolveTarget({ sourceType: 'a2a_message', agentId: 'agt_b', conversationId: dm, channelSessionId: dm, ts: 9_999_999 });
     expect(first!.sessionId).toBe(dm);
@@ -208,12 +208,13 @@ describe('a DM has one routing decision (M1/B3)', () => {
   it('agent-manager has no fallback path that manufactures a session from a timestamp', () => {
     // Both historical bypasses (`sys_<sender>_<ts>`, `a2a_<target>_<ts>`) built a fresh
     // session per delivery = the "a2a amnesia" defect. Assert on the source: re-adding one
-    // must turn this red, and the routing must go through the import below.
+    // must turn this red.
     const src = readFileSync(join(__dirname, '..', 'src', 'agent-manager.ts'), 'utf8');
     expect(src).not.toMatch(/sessionId:\s*`sys_\$\{[^}]+\}_\$\{Date\.now\(\)\}`/);
     expect(src).not.toMatch(/sessionId:\s*`a2a_\$\{[^}]+\}_\$\{Date\.now\(\)\}`/);
-    expect(src).toContain("import { loopSessionId, resolveTarget } from './session-target.js'");
-    expect(src).toContain('sessionId: routed?.sessionId ?? loopSessionId(targetId)');
-    expect(src).toContain('sessionId: loopSessionId(envelope.to)');
+    // 委派 handler（原 `sessionId: loopSessionId(envelope.to)` 所在处）随 packages/a2a 整包删除；
+    // 「a2a/DM 信号无话题时落 loop 会话、绝不造时间戳会话」这条兜底契约的活落点现只在 agent.ts。
+    const agentSrc = readFileSync(join(__dirname, '..', 'src', 'agent.ts'), 'utf8');
+    expect(agentSrc).toContain('loopSessionId(agentId)');
   });
 });
