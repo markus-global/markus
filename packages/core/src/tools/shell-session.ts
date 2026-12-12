@@ -142,6 +142,30 @@ function makeSentinel(): string {
  * Wraps a long-lived shell process, routing commands through it and detecting
  * completion via sentinel lines.
  */
+/**
+ * Startup markers, one per stream.
+ *
+ * `echo <marker>` is written to the shell's stdin right after the init line; from
+ * then on each pipe carries its marker at the end of its startup noise. The
+ * nonce keeps a marker from ever colliding with command output.
+ */
+const INIT_MARKER_PREFIX = '__MARKUS_INIT_';
+
+function makeInitMarkers(): { stdout: string; stderr: string } {
+  const nonce = randomBytes(8).toString('hex');
+  return {
+    stdout: `${INIT_MARKER_PREFIX}OUT_${nonce}_`,
+    stderr: `${INIT_MARKER_PREFIX}ERR_${nonce}_`,
+  };
+}
+
+/**
+ * Startup window ceiling. A shell that emits this much without ever running the
+ * init line is broken; the window is then abandoned so the session still works
+ * (visible noise beats a session that answers every command with nothing).
+ */
+const INIT_WINDOW_MAX_CHARS = 64 * 1024;
+
 class ManagedSession {
   readonly id: string;
   readonly agentId: string;
@@ -155,6 +179,16 @@ class ManagedSession {
 
   private pending: PendingCommand | null = null;
   private dataBuffer = '';
+  /**
+   * Per-stream startup window. Non-null ⇒ that stream is still emitting startup
+   * noise and everything up to (and including) its own marker is discarded.
+   * Closed by the marker, never by "is a command pending?". See
+   * `admitStartupData()`.
+   */
+  private startupWindow: Record<
+    'stdout' | 'stderr',
+    { marker: string; buffer: string; seen: number } | null
+  > = { stdout: null, stderr: null };
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(id: string, agentId: string, proc: ChildProcess, isolatedGroup = false) {
@@ -163,8 +197,8 @@ class ManagedSession {
     this.process = proc;
     this.isolatedGroup = isolatedGroup;
 
-    proc.stdout?.on('data', (chunk: Buffer) => this.onData(chunk.toString()));
-    proc.stderr?.on('data', (chunk: Buffer) => this.onData(chunk.toString()));
+    proc.stdout?.on('data', (chunk: Buffer) => this.onData(chunk.toString(), 'stdout'));
+    proc.stderr?.on('data', (chunk: Buffer) => this.onData(chunk.toString(), 'stderr'));
     proc.stdin?.on('error', () => { /* suppress EPIPE when shell exits before write */ });
 
     proc.on('exit', () => {
@@ -179,7 +213,106 @@ class ManagedSession {
     this.resetIdleTimer();
   }
 
-  private onData(data: string) {
+  /**
+   * Open the startup window on both streams and write the init sequence that
+   * closes it.
+   *
+   * WHY THIS EXISTS (2026-12-12, CI run 48771400532)
+   * -----------------------------------------------
+   * `bash -i` on Linux without a tty writes startup banners to **stderr**
+   * ("cannot set terminal process group", "no job control in this shell") and,
+   * before `set +o emacs` takes effect, echoes the init line itself. The previous
+   * code discarded that noise by assuming it always arrived *before* the first
+   * command existed (`onData` returned early when nothing was pending). That is a
+   * timing assumption, and it is false: stdout and stderr are two independent
+   * pipes, so a banner written before a command's sentinel on one pipe can be
+   * DELIVERED to Node after that sentinel resolved on the other pipe — landing in
+   * the next command's window and being returned to the agent as its output.
+   *
+   * So the window is closed by a marker written **on the same pipe**: a pipe is
+   * FIFO, therefore everything written before its marker is delivered before it.
+   * Noise is dropped structurally; no ordering bet, no pending-command test.
+   */
+  openStartupWindow(markers: { stdout: string; stderr: string } | null) {
+    if (markers) {
+      this.startupWindow = {
+        stdout: { marker: markers.stdout, buffer: '', seen: 0 },
+        stderr: { marker: markers.stderr, buffer: '', seen: 0 },
+      };
+    }
+
+    // Two interactive-mode behaviours must be neutralised at session start.
+    //
+    // 1. Job control (`set +m`). `bash -i` turns on monitor mode (`set -m`),
+    //    which puts every command — including `cmd &` — in its OWN process
+    //    group. The session group then no longer contains the real work, so
+    //    `kill(-pgid)` reaps only the shell and the actual command keeps running
+    //    (observed: `sleep` grandchildren alive minutes after a timeout fired).
+    //    `set +m` keeps every descendant inside the session's group.
+    //
+    // 2. Input echo (`set +o emacs`). GNU bash 5 — the version on Linux/CI —
+    //    ECHOES every command it reads back to **stderr** when interactive with
+    //    a non-tty stdin (bash 3.2 on macOS does not). ManagedSession merges
+    //    stderr into the sentinel-parsing buffer (see the stderr handler in the
+    //    constructor), so the echoed command leaked into the result `stdout` —
+    //    e.g. `echo $X` came back as "echo $X\n<value>\n" instead of "<value>".
+    //    Disabling emacs readline mode (neither emacs nor vi active) makes bash
+    //    read plainly and stop echoing. Reproduced 2026-10-02 on bash 5.2;
+    //    absent on bash 3.2.
+    const init = 'set +m 2>/dev/null; set +o emacs 2>/dev/null\n';
+    // ONE write: init line + both markers, so nothing can be interleaved between
+    // the neutralisation and the windows that follow it.
+    const payload = markers
+      ? `${init}echo ${markers.stdout}\necho ${markers.stderr} >&2\n`
+      : init;
+    try {
+      this.process.stdin?.write(payload);
+    } catch {
+      /* best effort: worst case we fall back to the per-process kill */
+    }
+  }
+
+  /**
+   * Drop everything a stream emitted before its own startup marker.
+   *
+   * Returns the part of `data` that belongs to real command output. A pipe is
+   * FIFO, so "before the marker" is a structural fact about that stream, not a
+   * guess about scheduling or about what the caller happened to be waiting for.
+   */
+  private admitStartupData(stream: 'stdout' | 'stderr', data: string): string {
+    const win = this.startupWindow[stream];
+    if (!win) return data;
+
+    win.seen += data.length;
+    const buf = win.buffer + data;
+    const at = buf.indexOf(win.marker);
+    if (at < 0) {
+      // No marker yet ⇒ everything so far is startup noise. Keep only enough of
+      // the tail to recognise a marker split across chunk boundaries.
+      win.buffer = buf.slice(-(win.marker.length - 1));
+      if (win.seen > INIT_WINDOW_MAX_CHARS) this.startupWindow[stream] = null;
+      return '';
+    }
+
+    // Marker found ⇒ drop through the end of its line.
+    const rest = buf.slice(at + win.marker.length);
+    const nl = rest.indexOf('\n');
+    this.startupWindow[stream] = null;
+    return nl < 0 ? '' : rest.slice(nl + 1);
+  }
+
+  /** Command write point (was an inline `stdin.write` in execute()). */
+  private writeCommand(payload: string) {
+    try {
+      this.process.stdin?.write(payload);
+    } catch {
+      /* EPIPE: shell already exited; the 'exit' handler will resolve */
+    }
+  }
+
+  private onData(raw: string, stream: 'stdout' | 'stderr') {
+    const data = this.admitStartupData(stream, raw);
+    if (!data) return;
     if (!this.pending) return;
 
     const p = this.pending;
@@ -340,7 +473,7 @@ class ManagedSession {
 
       const script = `${command}\necho ${sentinel}_$?_\n`;
       try {
-        this.process.stdin?.write(script);
+        this.writeCommand(script);
       } catch {
         /* EPIPE: shell already exited; the 'exit' handler will resolve */
       }
@@ -552,7 +685,16 @@ export class ShellSessionManager {
       ? (process.env['COMSPEC'] || 'cmd.exe')
       : resolvePosixShell();
     const isBashLike = !isWin && /\b(bash|zsh)\b/.test(shell);
-    const args = isWin ? ['/Q'] : (isBashLike ? ['--norc', '--noprofile', '-i'] : []);
+    // NOT `-i`: interactive mode is the root cause of this whole noise class.
+    // With a pipe stdin + no tty, `bash -i` prints startup banners
+    // ("cannot set terminal process group", "no job control in this shell") AND
+    // echoes **every input line** back to stderr (measured 2026-12-12 on bash
+    // 5.2.21: `set +o emacs` does NOT stop that echo). Since stderr is merged
+    // into the result buffer, both leaked into command output — and because the
+    // two pipes deliver independently, the leak also *jumped windows* (CI run
+    // 48771400532). State (cd/env) persists identically without `-i`, and job
+    // control is off by default, so the `set +m` below stays a no-op fallback.
+    const args = isWin ? ['/Q'] : (isBashLike ? ['--norc', '--noprofile'] : []);
     const child = spawn(shell, args, {
       cwd: cwd ?? process.cwd(),
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -584,14 +726,13 @@ export class ShellSessionManager {
     //    read plainly and stop echoing. Reproduced 2026-10-02 on bash 5.2;
     //    absent on bash 3.2.
     //
-    // Both are written before any user command; their own echo and bash's
-    // startup banners arrive before the first `pending` command exists, so
-    // `onData` (which returns early when nothing is pending) drops them.
-    try {
-      child.stdin?.write('set +m 2>/dev/null; set +o emacs 2>/dev/null\n');
-    } catch {
-      /* best effort: worst case we fall back to the per-process kill */
-    }
+    // Both are written before any user command. Their own echo and bash's
+    // startup banners are NOT assumed to arrive before the first `pending`
+    // command exists — that was a timing bet across two independent pipes and
+    // it failed in CI (run 48771400532). Instead the init write also carries a
+    // marker per stream, and each pipe's startup window stays closed until its
+    // own marker shows up (see ManagedSession.openStartupWindow).
+    const startupMarkers = isWin ? null : makeInitMarkers();
 
     const session = new ManagedSession(
       sessionId,
@@ -605,6 +746,10 @@ export class ShellSessionManager {
       // only" and every descendant leaks. See process-group.ts for the full note.
       !isWin,
     );
+    // Handlers are attached by the constructor, so the init write (and the two
+    // startup markers it carries) can never be missed. Windows passes null: the
+    // `cmd /Q` branch keeps the legacy init line and no window.
+    session.openStartupWindow(startupMarkers);
     this.sessions.set(sessionId, session);
 
     const agentSet = this.agentSessions.get(agentId) ?? new Set();
