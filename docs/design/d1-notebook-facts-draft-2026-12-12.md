@@ -60,12 +60,23 @@ NOTEBOOK.md 落盘改由渲染器产出（原子写），**仅作为导出**；�
 
 演练：全部在 `sqlite3 .backup` 副本 + 109 个 agent 的真实 md 上跑，服役库只读；产出「已迁移 / 未迁移（形态原因）」清单。
 
-## 6. observations / memory_save 降 draft
+## 6. observations / memory_save：**不加 state，只收口「提炼路径」**（Owner 2026-12-12 15:50 修正）
 
-1. observation 条目加 `state`（`'draft'` | `'promoted'`）；`memory_save` 落 `draft`。
-2. 默认读**过滤 draft**；`memory_search` 对外契约不变（仍能搜到 draft）。
-3. **转正唯一路径 = 写成 fact**；不存在「晋升到 knowledge.md」的第二条。
-4. **数据兼容裁定（关键取舍）**：存量 observation 无 `state` ⇒ 迁移时判为 `draft`，于是**默认注入不再自动带出全部旧观察**——数据仍在盘上、仍可搜到，不丢；这是本需求刻意要的行为变化，不是缺陷。迁移前后各留一次读数（条数 / 被过滤条数）写进验收。
+### 6.0 先说清 draft 到底是什么（代码事实，非措辞）
+
+`facts.state` 的闭集是 `draft|active|superseded|expired`（`packages/storage/src/sqlite-storage.ts:748`），状态机只能 draft → active → superseded|expired（`:1005-1009`）。但**它的真实判据是结构轴，不是审批轴**——存量回填时（`:1489-1515`）写得很直白：
+
+> 「**登记在闭集里**的谓词（含开放族形状）→ active；未登记的遗留谓词（实测 `memory.consolidation_suggestion` 82 行，是 dream 产物）→ draft。这是设计稿 D1「梦的整理建议不占结论表」的落实：**数据不删，但不进目录**。」
+
+⇒ draft = 「**不进结论目录、只给审计页看**」（injection 同时被置 `audit_only`）。它从来不表示「等别的 agent 认可」。Owner 的判断成立：agent 自己的观察是私有的，不存在验证者。
+
+### 6.1 因此本节的裁定
+
+1. **observations 不加 `state`**。它们住 `observations.json`（`packages/core/src/memory/store.ts:535-658`，H24 起是 JSON 记录文件），与 facts 表是两个介质：观察 = 原始记录（自己用、**不自动注入**、`memory_search` 可检索），结论 = facts（带证据、进目录）。把 facts 的状态轴套到 observations 上是**同一判据两套度量**（R2），加了也不会被消费。
+2. **「转正 / 晋升」这个词换掉**，改成「**提炼**」：观察被提炼成结论时才写 fact 行；**唯一提炼路径 = 写 fact**，不存在第二条「晋升到 knowledge.md」。观察本身**不需要转正也有价值**——它一直被检索到。
+3. `memory_save` 的产物就是原始记录，**不进 facts**（现状即如此，工具文档原文：observations.json「not auto-injected — retrieve later via memory_search」）。
+4. **数据兼容结论**：observations 侧**零迁移**——条数不变、落盘格式不变、`memory_search` 契约不变。上一版设计的「存量判 draft ⇒ 默认注入不再带出旧观察」这条行为变化**取消**（它本来就不自动注入，没有东西可过滤）。
+5. draft 只在 facts 侧保留既有语义（未登记谓词 / dream 产物不进结论目录），**不用来表达「私有观察待审」**。
 
 ## 7. 验收矩阵 + 证伪
 
@@ -76,7 +87,7 @@ NOTEBOOK.md 落盘改由渲染器产出（原子写），**仅作为导出**；�
 | 3 | 嵌套/碰撞/emoji 形态 | fail-closed：不写 marker、不覆盖 md、报形态原因 |
 | 4 | 迁移重复跑 | 无重复 fact 行（幂等） |
 | 5 | `file_write` 直写 NOTEBOOK.md | 仍被拒（write-guard 不变） |
-| 6 | observations 存量 | 条数不丢；默认注入被过滤；`memory_search` 仍可搜到 |
+| 6 | observations 存量 | **零迁移**：条数与落盘格式不变；不自动注入（现状即如此）；`memory_search` 仍可搜到 |
 | 7 | 多实例并发写 | facts 为唯一真源，md 由渲染产生；不再整文件 last-writer-wins 覆盖 facts |
 
 **证伪**：把写侧退回「写 md 不写 facts」⇒ 第 1、7 格必红；把 cap/evict 留在 `pruneNotebookEntries` 而渲染层再算一遍 ⇒ 第 2 格出现两套读数即红。
@@ -85,7 +96,7 @@ NOTEBOOK.md 落盘改由渲染器产出（原子写），**仅作为导出**；�
 
 | 卡 | 内容 | 负责人建议 | 依赖 |
 |---|---|---|---|
-| D1-N1 | observations / memory_save 降 draft（含存量 state 裁定 + 读数） | 数据与治理 | — |
+| D1-N1 | 收口「观察 → 结论」的**唯一提炼路径**（删掉第二条「晋升到 knowledge.md」）+ 措辞改「转正」为「提炼」；observations 侧零迁移 | 数据与治理 | — |
 | D1-N2 | NOTEBOOK.md → facts 写侧 + 三处读侧收口 + 存量迁移（§3–§5） | 数据与治理 | 与 N1 同负责人 ⇒ 天然串行 |
 | D1-N3 | 独立验收：形状矩阵 + 证伪 + 109 agent 副本演练 | 生态与集成 | N1、N2 |
 
