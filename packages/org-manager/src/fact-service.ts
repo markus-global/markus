@@ -21,6 +21,7 @@
 import {
   FACT_PREDICATES,
   FACT_VISIBILITY_POLICIES,
+  CURRENT_FACT_ROW_PREDICATE,
   describeFamily,
   generateId,
   nearestFactPredicates,
@@ -454,7 +455,7 @@ export class SqliteFactService implements FactService {
       this.db
         .prepare(
           "UPDATE facts SET state = 'superseded', superseded_at = ?, deleted_at = ? " +
-            'WHERE id = ? AND superseded_by IS NULL AND deleted_at IS NULL',
+            `WHERE id = ? AND ${CURRENT_FACT_ROW_PREDICATE}`,
         )
         .run(at, at, fact.id);
       this.db.exec('COMMIT');
@@ -614,7 +615,7 @@ export class SqliteFactService implements FactService {
       params.push(`${query.predicatePrefix}%`);
     }
     // C 缺陷（2026-12-12）：删除 = 墓碑事件（deleted_at）。「当前行」= 未被取代 且 未删除。
-    if (query.activeOnly !== false) where.push('superseded_by IS NULL AND deleted_at IS NULL');
+    if (query.activeOnly !== false) where.push(CURRENT_FACT_ROW_PREDICATE);
     // ─── T9 6a：目录（index）的读过滤器 —— 只在 SQL 构造这一处定义 ──────────
     //
     // 缺省 **fail-closed**：不传 states 就只读 `active`（= 当前结论）。
@@ -1041,7 +1042,7 @@ export class SqliteFactService implements FactService {
     const row = this.db
       .prepare(
         `SELECT * FROM facts
-          WHERE subject_kind = ? AND subject_id = ? AND predicate = ? AND superseded_by IS NULL AND deleted_at IS NULL`,
+          WHERE subject_kind = ? AND subject_id = ? AND predicate = ? AND ${CURRENT_FACT_ROW_PREDICATE}`,
       )
       .get(subjectKind, subjectId, predicate) as FactRow | undefined;
     return row ? this.toRecord(row) : undefined;

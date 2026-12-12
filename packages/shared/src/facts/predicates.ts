@@ -104,6 +104,24 @@ export type FactState = 'draft' | 'active' | 'superseded' | 'expired';
 
 export type FactInjection = 'index' | 'pull' | 'prereq' | 'audit_only';
 
+/**
+ * 「当前行」谓词 —— 「一条事实此刻仍未失效」的**唯一** SQL 判据。
+ *
+ * 语义：未被取代（`superseded_by IS NULL`）且未被删除（`deleted_at IS NULL`）。
+ * 删除是墓碑事件（C 缺陷：`retract` 只盖 `deleted_at`、保留 `superseded_by IS NULL`），
+ * 所以两个条件缺一不可 —— 只看 `superseded_by` 会把墓碑行数成「当前」。
+ *
+ * **一个事实一个写者**：这条字面量只在这里定义一次。凡是 SQL 里要判「当前行」的地方
+ * （唯一索引 `ux_facts_active` 的谓词 / `findActive` / `queryActive` 的 activeOnly /
+ * 审计规则 #9）都必须引用它，禁止再抄一份字面量 —— 漏一处、或某处少一个 `AND`，
+ * 判据就分叉，删掉的行会「活过来」或被审计误报。
+ *
+ * ⚠️ `sqlite-storage.ts` 的 `SCHEMA_SQL` 里那条建 `ux_facts_active` 的语句**保持旧谓词**
+ * （只 `WHERE superseded_by IS NULL`）：旧库打开时 `deleted_at` 列还没经过 `ALTER` 补上，
+ * 在那里写新谓词会 `no such column`。真正的当前行唯一索引在列迁移之后由升级块用它重建。
+ */
+export const CURRENT_FACT_ROW_PREDICATE = 'superseded_by IS NULL AND deleted_at IS NULL';
+
 /** 谁可写：owner-agent = 只能写关于自己的（asserted_by 必须等于 subject_id）。 */
 export type FactAssertorRule = 'owner-agent' | 'team-member' | 'review-gate' | 'any';
 

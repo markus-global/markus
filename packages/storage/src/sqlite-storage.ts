@@ -15,6 +15,7 @@ import {
   assertWorkUnitTransition,
   checkOrgSlug, MARKUS_MAIL_DOMAIN,
   resolveFactPredicate,
+  CURRENT_FACT_ROW_PREDICATE,
   type AddressBindOutcome, type AddressResolution, type AddressRevokeOutcome,
   type MailAddressRef,
   type MailboxItemType, type MailboxPayload, type UserInputQuestion, type UserInputAnswer,
@@ -1064,6 +1065,131 @@ BEGIN
 END;
 `;
 
+// ─── facts「当前行」唯一索引：存量库升级健壮性（R12-A） ──────────────────────
+// 设计：docs/design/r12-facts-upgrade-compat-2026-12-12.md §2.2。
+// 这是**存量兼容**路径，不是功能：任何形状的库都必须能打开（P1），升级永不静默破坏（P2），
+// 形状判定一律用结构读数（pragma / 规划器），不嗅探 sqlite_master 的 SQL 文本（P3）。
+
+/** 按给定「当前行」谓词分组统计同 triple 的重复行（>1 组即为冲突）。 */
+function findDuplicateFactGroups(
+  db: DatabaseSync,
+  rowPredicate: string,
+): Array<{ subject_kind: string; subject_id: string; predicate: string; n: number }> {
+  return db
+    .prepare(
+      `SELECT subject_kind, subject_id, predicate, COUNT(*) AS n
+         FROM facts WHERE ${rowPredicate}
+        GROUP BY 1, 2, 3 HAVING n > 1`,
+    )
+    .all() as Array<{ subject_kind: string; subject_id: string; predicate: string; n: number }>;
+}
+
+type FactsActiveIndexShape = 'absent' | 'current' | 'legacy' | 'unexpected';
+
+/**
+ * 结构读数判 `ux_facts_active` 形状（P3：不嗅探 SQL 文本）。
+ *
+ * - `absent`：无该索引；
+ * - `current`：唯一/部分索引，列正是 `(subject_kind, subject_id, predicate)`，且部分谓词**含**
+ *   `deleted_at IS NULL`（新谓词）——判据是「只按 `superseded_by IS NULL` 过滤的查询**无法**
+ *   用该索引」（规划器 `no query solution`，因为部分索引谓词比查询更严，查询不蕴含它）；
+ * - `legacy`：同列，但部分谓词只含 `superseded_by IS NULL`（旧谓词）——该查询**能**用该索引；
+ * - `unexpected`：同名但不是我们建的那种形状（非唯一 / 非部分 / 列不符）——交由重建覆盖。
+ *
+ * 用「规划器可用性」而不是读回索引 SQL：这正是 `includes('deleted_at')` 要替掉的东西——
+ * 从可执行语义判结构，而不是从载荷文本推断。
+ */
+export function factsActiveIndexShape(db: DatabaseSync): FactsActiveIndexShape {
+  const list = db.prepare("PRAGMA index_list('facts')").all() as Array<{
+    name: string;
+    unique: number;
+    partial: number;
+  }>;
+  const entry = list.find(r => r.name === 'ux_facts_active');
+  if (!entry) return 'absent';
+  if (!entry.unique || !entry.partial) return 'unexpected';
+  const cols = (db.prepare("PRAGMA index_info('ux_facts_active')").all() as Array<{ name: string }>).map(c => c.name);
+  if (cols.join(',') !== 'subject_kind,subject_id,predicate') return 'unexpected';
+  // 谓词版本：旧谓词索引能服务「只按 superseded_by IS NULL 过滤」的查询；新谓词索引不能
+  // （它多要求 deleted_at IS NULL，查询不蕴含它，规划器给 `no query solution`）。
+  try {
+    db.prepare(
+      'EXPLAIN QUERY PLAN SELECT 1 FROM facts INDEXED BY ux_facts_active WHERE superseded_by IS NULL',
+    ).all();
+    return 'legacy';
+  } catch {
+    return 'current';
+  }
+}
+
+/**
+ * 原子重建 `ux_facts_active` 为新谓词唯一索引（自动含 DROP + CREATE，收进同一 SAVEPOINT）。
+ * 失败 `ROLLBACK TO` 回滚到「旧索引仍在」的可用态，绝不留「DROP 成功、CREATE 失败」的中间态。
+ * 调用方负责先做判重前置（有重复时不得调用本函数）。
+ */
+export function rebuildFactsActiveIndex(db: DatabaseSync): { ok: boolean; error?: string } {
+  db.exec('SAVEPOINT ux_facts_active_rebuild');
+  try {
+    db.exec('DROP INDEX IF EXISTS ux_facts_active');
+    db.exec(
+      `CREATE UNIQUE INDEX ux_facts_active ON facts(subject_kind, subject_id, predicate) ` +
+        `WHERE ${CURRENT_FACT_ROW_PREDICATE}`,
+    );
+    db.exec('RELEASE ux_facts_active_rebuild');
+    return { ok: true };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK TO ux_facts_active_rebuild');
+      db.exec('RELEASE ux_facts_active_rebuild');
+    } catch { /* savepoint 可能已随事务整体回滚 */ }
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** 该语句是否是我们自己 emit 的 `ux_facts_active` 唯一索引建表 DDL（用于单独护栏）。 */
+function isFactsActiveIndexDdl(stmt: string): boolean {
+  return /CREATE\s+UNIQUE\s+INDEX/i.test(stmt) && stmt.includes('ux_facts_active');
+}
+
+/**
+ * SCHEMA_SQL 阶段建 `ux_facts_active`（**旧谓词** `WHERE superseded_by IS NULL`）的护栏。
+ *
+ * 这一步是 open 的第一道真正可能失败的 DDL，且早于列迁移与升级块 —— 一旦库里已存在
+ * 重复「当前行」（索引曾缺失/被 DROP，或 retract 后重写产生墓碑+活跃同 triple 对），
+ * 它直接 `UNIQUE constraint failed`（exit=19），应用**永久起不来**。事务化升级块修不到它。
+ *
+ * 处置（P1/P2）：先按这条 DDL **自己的**旧谓词判重；命中 ⇒ 跳过建索引（保持可打开态）+
+ * 结构化 warn 列出冲突 triple 与计数（绝不静默删行）；未命中才建，建失败也只降级不抛。
+ * 真正的「当前行」唯一索引在列迁移之后由升级块按新谓词判重后原子重建。
+ */
+function createFactsActiveIndexAtSchemaStage(db: DatabaseSync, ddl: string): void {
+  let dups: ReturnType<typeof findDuplicateFactGroups> = [];
+  try {
+    // 旧谓词判据（此刻 `deleted_at` 可能还不存在，按这条 DDL 自身的谓词判才准）。
+    dups = findDuplicateFactGroups(db, 'superseded_by IS NULL');
+  } catch {
+    dups = []; // facts 表尚未就绪（理论不该发生：CREATE TABLE 在本 DDL 之前）——按 0 处理，交给出错降级
+  }
+  if (dups.length > 0) {
+    log.warn(
+      `Schema: skipped creating ux_facts_active (legacy predicate) — DB already has ` +
+        `${dups.length} duplicate superseded_by-IS-NULL group(s); keeping DB openable (no rows deleted). ` +
+        `Conflicts: ${JSON.stringify(dups.slice(0, 20))}${dups.length > 20 ? ` …(+${dups.length - 20})` : ''}. ` +
+        `The current-row unique index will be (re)built after column migration by the upgrade block.`,
+    );
+    return;
+  }
+  try {
+    db.exec(ddl);
+  } catch (err) {
+    // 兜底：即便判重通过仍建失败（并发写入 / 极端形状），也只降级、绝不 wedge。
+    log.warn(
+      `Schema: creating ux_facts_active (legacy predicate) failed — degrading to openable-without-index: ` +
+        `${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 // ─── Open / close ────────────────────────────────────────────────────────────
 
 let _db: DatabaseSync | null = null;
@@ -1099,6 +1225,18 @@ export function openSqlite(dbPath: string): DatabaseSync {
     for (const stmt of SCHEMA_SQL.split(';')
       .map(s => s.trim())
       .filter(Boolean)) {
+      // R12-A：`ux_facts_active` 的唯一索引 DDL 是**旧谓词**（`WHERE superseded_by IS NULL`），
+      // 旧库打开时 `deleted_at` 列还不存在，所以必须保持旧（见 SCHEMA_SQL 注释）。
+      // 但任一形状的库都必须能打开（P1）：这条 DDL 是 open 的第一道真正可能失败的 DDL ——
+      // 若库里已存在重复「当前行」（索引曾缺失/被 DROP，含 retract 后重写产生的
+      // 墓碑+活跃同 triple 对），它直接 `UNIQUE constraint failed`（exit=19），应用永久起不来。
+      // 处置：这条 DDL 单独护栏 —— 先判重（按它自己的旧谓词），命中则跳过并结构化 warn；
+      // 未命中才建，失败也只降级不抛（P2：不静默破坏、不打不开）。真正的「当前行」唯一索引
+      // 在列迁移之后的升级块按新谓词判重后原子重建。
+      if (isFactsActiveIndexDdl(stmt)) {
+        createFactsActiveIndexAtSchemaStage(_db, stmt);
+        continue;
+      }
       _db.exec(stmt);
     }
 
@@ -1528,21 +1666,41 @@ export function openSqlite(dbPath: string): DatabaseSync {
     // ALTER 补完；放在 SCHEMA_SQL 阶段会让旧库直接 no such column。
     _db.exec(FACTS_CLAIMS_GUARDS_SQL);
     _db.exec(FACTS_CLAIM_INDEX_SQL);
-    // C 缺陷（2026-12-12）：`ux_facts_active` 是「当前行」的唯一约束，必须排除已删行，
+    // C 缺陷（2026-12-12）+ R12-A：`ux_facts_active` 是「当前行」的唯一约束，必须排除已删行，
     // 否则「删段后再写同一 predicate」会撞 UNIQUE（已删行仍 superseded_by IS NULL）。
     // SCHEMA_SQL 里那条建的是旧谓词（旧库打开时该列还不存在），所以在这里——列迁移已补完
-    // ——按库内实况幂等升级：索引定义缺 deleted_at 才 DROP+重建，重复打开库零动作。
+    // ——按库内实况幂等升级。R12-A 把它改成存量库安全的形状：
+    //   · 形状判定走 pragma + 规划器可用性（P3，不再 `includes('deleted_at')` 嗅探 SQL 文本）；
+    //   · 判重前置：库里已有重复「当前行」⇒ 默认跳过重建、保持可用态、结构化 warn（禁止静默删行）；
+    //   · 原子重建：DROP + CREATE 收进同一 SAVEPOINT，失败回滚到「旧索引仍在」；
+    //   · 降级不楔死：任一失败只 log.warn，绝不让 open 抛错。
     {
-      const idx = _db
-        .prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='ux_facts_active'")
-        .get() as { sql: string | null } | undefined;
-      if (idx && idx.sql && !idx.sql.includes('deleted_at')) {
-        _db.exec('DROP INDEX ux_facts_active');
-        _db.exec(
-          'CREATE UNIQUE INDEX ux_facts_active ON facts(subject_kind, subject_id, predicate) ' +
-            'WHERE superseded_by IS NULL AND deleted_at IS NULL',
-        );
-        log.info('Migration: ux_facts_active rebuilt to exclude deleted_at rows');
+      const shape = factsActiveIndexShape(_db);
+      if (shape === 'current') {
+        // 已是「当前行」新谓词索引：重复打开库零动作。
+      } else {
+        // 判重前置（新谓词口径）：库里已有同 triple 的两条当前行 ⇒ 唯一索引建不起来。
+        const dups = findDuplicateFactGroups(_db, CURRENT_FACT_ROW_PREDICATE);
+        if (dups.length > 0) {
+          log.warn(
+            `Migration: skipped rebuilding ux_facts_active to the current-row predicate — DB already has ` +
+              `${dups.length} duplicate current-row group(s) (${CURRENT_FACT_ROW_PREDICATE}); keeping DB openable, ` +
+              `no rows deleted. Conflicts: ${JSON.stringify(dups.slice(0, 20))}` +
+              `${dups.length > 20 ? ` …(+${dups.length - 20})` : ''}. ` +
+              `Resolve duplicates explicitly to enable the unique index (audit rule #9 surfaces them in the meantime).`,
+          );
+        } else {
+          const rebuilt = rebuildFactsActiveIndex(_db);
+          if (rebuilt.ok) {
+            log.info(`Migration: ux_facts_active (re)built to exclude deleted_at rows (was: ${shape})`);
+          } else {
+            // 原子回滚已把旧索引恢复：保持可打开态 + 可读日志，绝不 wedge。
+            log.warn(
+              `Migration: rebuilding ux_facts_active failed and was rolled back — keeping prior index state, ` +
+                `DB stays openable: ${rebuilt.error ?? 'unknown error'}`,
+            );
+          }
+        }
       }
     }
     // 2026-12-11 事故后加：requirements/tasks 的行被删除时必须留痕（谁删、删了哪条、当时状态）。
