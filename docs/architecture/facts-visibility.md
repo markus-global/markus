@@ -109,8 +109,20 @@ uri 台账失真 —— 这正是本卡要收口的那类缺陷。
 删除路径写空正文，准入路径拒空正文，只要迁移完成，生产上删段就会被自己的校验器拒掉。
 
 **一个写者 / 一处判据**：
-- 「当前行」= `superseded_by IS NULL AND deleted_at IS NULL`。该读判据同时出现在三处（唯一索引
-  `ux_facts_active`、`findActive`、`queryActive(activeOnly)` 的 where）——三处同字面值，改一处就一起改。
+- 「当前行」的唯一定义 = 常量 `CURRENT_FACT_ROW_PREDICATE`
+  （`packages/shared/src/facts/predicates.ts`，取值 `superseded_by IS NULL AND deleted_at IS NULL`）。
+  **只允许引用，不允许再手写一份谓词**；四个读点全部引用它：
+  | 读点 | 位置 | 用途 |
+  |---|---|---|
+  | 唯一索引 `ux_facts_active` | `storage/src/sqlite-storage.ts` 的 post-migration 重建块 | 库层执行点 |
+  | `findActive` | 同上 | 单条当前行 |
+  | `queryActive({ activeOnly })` | `org-manager/src/fact-service.ts` | 读口过滤 |
+  | 审计判据 #9 | `shared/src/identity-audit.ts` | 「同一 subject+predicate 不得有两条当前值」 |
+- **例外且必须留在旧谓词的只有一处**：`SCHEMA_SQL` 里 `CREATE UNIQUE INDEX ... ux_facts_active`
+  的 DDL 文本。它跑在 migrations **之前**——旧库那时还没有 `deleted_at` 列，写进新谓词就是
+  `no such column`，打开即失败。升级块随后按 `sqlite_master` 实况幂等 DROP+CREATE 换成新谓词
+  （见 R12-A 设计 `docs/design/r12-facts-upgrade-compat-2026-12-12.md` §2.3）。**这不是第二份语义，
+  是同一份语义在「列还不存在」时刻的执行形态。**
 - `deleted_at` 列是**迁移形状**（可空、无 DEFAULT）：旧库靠 ALTER 补列，旧行全 NULL = 未删除，
   与引入该列前**逐行等价**，零数据换算。唯一索引的谓词升级由 post-migration 块按 `sqlite_master`
   实况幂等 DROP+CREATE（SCHEMA_SQL 跑在 migrations 之前，那时旧库还没有该列）。
@@ -125,8 +137,44 @@ uri 台账失真 —— 这正是本卡要收口的那类缺陷。
 - `fact_assert` 仍然拒绝空正文（证明没靠放宽 `validateProse` 糊过去）；
 - 删段后重写同名段不撞 UNIQUE（墓碑行不占「当前行」槽）。
 
+## 四之四、审计判据 #9 的「当前行」口径（R2 收口 + 双向回归锁）
+
+**缺陷形态**：判据 #9「同一 subject+predicate 多条 active（结论有两个当前值）」原先只用
+`WHERE superseded_by IS NULL`。而 `retract()` 的墓碑行 **`superseded_by` 仍为 NULL**（见四之三），
+于是「删段 → 重写同名 predicate」这个**合法**操作会让墓碑行与新当前行同时被算作当前值 ⇒
+对做过删段的库**报假违规**。同一个不变量「当前行」有两套判据 = R2。
+
+**收口**：判据 #9 改为引用 `CURRENT_FACT_ROW_PREDICATE`，与索引 / 读口同口径；
+老库靠 `requiresColumn: { table: 'facts', column: 'deleted_at' }` 降级跳过。
+
+**双向回归锁**（`packages/shared/test/identity-audit-rule9-current-row.test.ts`，真实 SQLite；
+夹具**故意不建**唯一索引 —— 审计正是索引之外的第二道闸，索引在夹具里会先把样本拒之门外）：
+
+| 守卫 | 断言 | 靶向变异 ⇒ 只有它红 |
+|---|---|---|
+| A 假违规必须消 | assert → retract（墓碑）→ 重写同名 predicate ⇒ 判据 = 0；同一夹具旧谓词 = 1 | 判据退回旧谓词 ⇒ A 红（`expected 1 to be +0`） |
+| B 本职不能丢 | 两条真当前值（绕过索引）⇒ 判据 = 1；正确取代其一 ⇒ 0 | `HAVING n > 9999`（永不咬人）⇒ 只有 B 红 |
+| C 单一来源 | 判据 SQL 引用常量，且整条 SQL 里 `superseded_by IS NULL` 只出现一次 | 手搓第二份谓词 ⇒ 只有 C 红（`expected 2 to be 1`） |
+| D 老库降级 | 声明 `requiresColumn`；老形状表直跑新 SQL 必抛 `no such column` | 摘掉 `requiresColumn` ⇒ 只有 D 红 |
+
+A 的失效模式必然连带 C/D 红（旧谓词既不引用常量、也不含 `deleted_at`）—— 那不是冗余，
+是同一回归在三层（行为 / 单一来源 / 降级）分别被抓住；而 C、D 各自能在 A 绿时单独红，
+证明它们不是 A 的同义重复。
+
+**同文件其余规则的逐条扫描结论**（只改有实际证据的项）：
+
+- 判据 1/2/5/11/14/15 读 `mailbox_items`、判据 3 读 `work_units`，不涉及 facts 的当前行。
+- 判据 6（无来源身份）/ 7（无 `source_refs`）/ 8、12、13（`verification_json`）/ 10（谓词闭集）
+  读 `work_unit_ref` / `source_refs_json` / `verification_json` / `predicate` ——
+  **`retract()` 一个都不改**（只改 `state` / `superseded_at` / `deleted_at`）。
+  墓碑行仍是「必须可追溯、可解释」的历史事实，把这些列上的残缺算违规是对的，故**不改**。
+- 结论：本文件里唯一依赖「当前行」语义的规则就是 #9，已收口。
+
 ## 五、验收
 
+- 「当前行」单一来源：`git grep -n "superseded_by IS NULL" -- 'packages/*/src/**'` 只应命中
+  `facts/predicates.ts` 的常量声明与 `SCHEMA_SQL` 的迁移前形态（附注释），其余全是引用。
+- 判据 #9 双向锁：`npx vitest run packages/shared/test/identity-audit-rule9-current-row.test.ts`。
 - `git grep -n "visibility" -- 'packages/*/src/**'`：读过滤只在 `buildVisibilityPredicate`。
   其余命中是类型 / 族策略数据 / 迁移 / 写侧 scope 派生（「谁拥有这行」，不是「谁能读」）。
 - 行为用例（`packages/org-manager/test/facts-visibility-pull.test.ts`）：
