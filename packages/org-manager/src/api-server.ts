@@ -7633,6 +7633,24 @@ export class APIServer {
       return;
     }
 
+    // Agent memory: notebook — **SEALED**（R13-T3）
+    //
+    // NOTEBOOK.md 是 agent.focus.* facts 的只读派生导出：渲染（renderFocusNotebook）
+    // 是它的唯一写者；这条直写入口曾经是绕过 FactService 的第二个写者，所以关掉 ——
+    // 410 而不是 404：告诉调用方「这条路永久关闭 + 正确替代是什么」。
+    if (path.match(/^\/api\/agents\/[^/]+\/memory\/notebook$/) && req.method === 'PUT') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      const agentId = path.split('/')[3]!;
+      this.json(res, 410, {
+        error:
+          'NOTEBOOK.md is a derived export of agent.focus.* facts (R13-T3): this endpoint no longer writes it. ' +
+          'Update the notebook instead (notebook_upsert / notebook_clear; the single writer is SqliteFactService).',
+        agentId,
+      });
+      return;
+    }
+
     // Agent role/prompt files: list
     if (path.match(/^\/api\/agents\/[^/]+\/files$/) && req.method === 'GET') {
       const agentId = path.split('/')[3]!;
@@ -15984,6 +16002,7 @@ EXPLANATION_END`;
       regex(/^\/api\/agents\/[^/]+\/memory\/sessions\/[^/]+$/, 'GET'),
       regex(/^\/api\/agents\/[^/]+\/memory\/daily$/, 'PUT'),
       regex(/^\/api\/agents\/[^/]+\/memory\/longterm$/, 'PUT'),
+      regex(/^\/api\/agents\/[^/]+\/memory\/notebook$/, 'PUT'),
       regex(/^\/api\/agents\/[^/]+\/files$/, 'GET'),
       regex(/^\/api\/agents\/[^/]+\/files\/[^/]+$/, 'PUT'),
       regex(/^\/api\/agents\/[^/]+\/system-prompt$/, 'PUT'),

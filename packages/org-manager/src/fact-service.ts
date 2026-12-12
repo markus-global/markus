@@ -381,7 +381,9 @@ export class SqliteFactService implements FactService {
     // does only one half. FK checks are deferred to COMMIT because the new id
     // does not exist yet at the moment the old row points at it.
     const newId = generateId('fact');
-    const at = this.now();
+    // R13-T3: supersede 尊重调用方回填时钟（迁移重跑保留原 updatedAt，不重置时钟）；
+    // 常规写入不传 createdAt ⇒ now()。
+    const at = input.createdAt !== undefined && input.createdAt.trim().length > 0 ? input.createdAt : this.now();
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.exec('PRAGMA defer_foreign_keys = ON');
@@ -777,6 +779,42 @@ export class SqliteFactService implements FactService {
       };
     }
 
+    // 行级 TTL（R13-T3）：只许收窄 —— 可以缩短族策略，不能放大。
+    // 写口传层级 ttl（agent.focus 96h / system 24h）；校验器保证它不越过族策略，
+    // 否则「策略」就不再是策略。
+    if (input.ttlMs !== undefined && input.ttlMs !== null) {
+      if (!Number.isInteger(input.ttlMs) || input.ttlMs <= 0) {
+        return {
+          status: 'rejected',
+          code: 'schema_violation',
+          path: '/ttl_ms',
+          message: `ttl_ms must be a positive integer number of milliseconds (got ${input.ttlMs}).`,
+        };
+      }
+      if (resolved.ttlMs !== null && input.ttlMs > resolved.ttlMs) {
+        return {
+          status: 'rejected',
+          code: 'schema_violation',
+          path: '/ttl_ms',
+          message: `ttl_ms ${input.ttlMs} exceeds the family ceiling ${resolved.ttlMs} — a row-level ttl may narrow the family policy, never widen it.`,
+        };
+      }
+    }
+    // 时钟覆盖（仅迁移/导入）：必须是可解析的时间戳。
+    if (
+      input.createdAt !== undefined &&
+      input.createdAt !== null &&
+      input.createdAt.trim().length > 0 &&
+      Number.isNaN(Date.parse(input.createdAt))
+    ) {
+      return {
+        status: 'rejected',
+        code: 'schema_violation',
+        path: '/created_at',
+        message: `created_at "${input.createdAt}" is not a valid ISO timestamp.`,
+      };
+    }
+
     // 证据：族策略说必填就必须有指针；说建议则允许空数组，但不允许「不是数组」。
     const evidenceRefs = (Array.isArray(input.sourceRefs) ? input.sourceRefs : [])
       .filter(r => trimmed(r).length > 0);
@@ -945,7 +983,13 @@ export class SqliteFactService implements FactService {
     const resolved = resolveFactPredicate(input.predicate);
     if (!resolved) throw new Error(`fact insert without a registered predicate: ${input.predicate}`);
     const id = forcedId ?? generateId('fact');
-    const createdAt = forcedAt ?? this.now();
+    // 时钟一个列、三种出处、单点仲裁：forcedAt（supersede 事务）> 调用方回填时钟
+    // （迁移导入，R13-T3）> now。回填时钟只来自 input —— validate 已验过格式。
+    const backfill =
+      input.createdAt !== undefined && input.createdAt !== null && input.createdAt.trim().length > 0
+        ? input.createdAt
+        : undefined;
+    const createdAt = forcedAt ?? backfill ?? this.now();
     // verified_at 归写者：调用方既不能供（validate 拒），也不会被静默丢失 ——
     // 内联核验与 verify() 两个入口由同一处打戳，一个列只有一个时钟来源。
     // work_unit_ref 不补：那是 verifier 的回合，assert 这一刻不可知；留空是诚实，
@@ -991,7 +1035,8 @@ export class SqliteFactService implements FactService {
         scopeId,
         resolved.visibility,
         state,
-        resolved.ttlMs,
+        // 行级 ttl（R13-T3）：validate 已保证只许收窄（≤ 族策略）。
+        input.ttlMs !== undefined && input.ttlMs !== null ? input.ttlMs : resolved.ttlMs,
         resolved.injection,
       );
     const row = this.getById(id);

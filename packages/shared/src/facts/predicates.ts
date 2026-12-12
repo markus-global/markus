@@ -11,6 +11,8 @@
  * JSON key names.
  */
 
+import { NOTEBOOK_MAX_CHARS_PER_ENTRY } from '../limits.js';
+
 export type FactSubjectKind =
   | 'task'
   | 'requirement'
@@ -482,7 +484,10 @@ export const FACT_OPEN_FAMILIES: readonly FactOpenFamily[] = [
     family: 'agent.focus',
     prefix: 'agent.focus.',
     subjectKinds: ['agent'],
-    maxChars: 2000,
+    // R13-T3: notebook 条目最长 NOTEBOOK_MAX_CHARS_PER_ENTRY（6000）字符。2000 是
+    // 「族还没有写者」时代的占位 —— 写者落地后上限与条目上限对齐：写口按 6000
+    // 截断，校验器不再按 2000 拒收合法条目。
+    maxChars: NOTEBOOK_MAX_CHARS_PER_ENTRY,
     summary: 'Agent 的工作焦点条目（notebook 视图的数据源）。',
   },
   {

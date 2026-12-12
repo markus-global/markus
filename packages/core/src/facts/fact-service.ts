@@ -97,6 +97,17 @@ export interface FactAssertInput {
    * 那是**族策略**，不能由调用方的 payload 指定（否则策略就不是数据了）。
    */
   scopeKind?: 'agent' | 'team' | 'org';
+  /**
+   * 行级 TTL 覆盖（R13-T3）—— **只许收窄**：必须 ≤ 族策略的 ttlMs。
+   * `agent.focus.*` 的 agent 条目（96h）与 system 条目（24h）同族，层级差由这个
+   * 行级列表达，不新增族。不传 ⇒ 族策略。
+   */
+  ttlMs?: number | null;
+  /**
+   * 时钟覆盖（仅迁移/导入）：回填行保留原 `createdAt`，TTL 过期按原时钟算 ——
+   * 迁移重跑不重置时钟。常规写入不传：时钟归写者。
+   */
+  createdAt?: string;
   scopeId?: string;
 }
 

@@ -3704,6 +3704,11 @@ export class AgentManager {
     })) {
       agent.registerTool(tool);
     }
+    // R13-T3: NOTEBOOK → agent.focus.* —— 写者随 facts 能力唯一装配点接线
+    // （createAgent / restoreAgent / setFactService re-apply 都经过这里）。
+    // setFocusFacts 先 flush 挂起的 Map 落盘，再跑一次性存量迁移（marker 幂等；
+    // fail-closed：marker 未落地 ⇒ 读写两侧回 Map 路径）。
+    agent.setFocusFacts(facts);
     // `[FACTS:<subject>]` —— 只注入**当前 subject**（本回合正在做的那个 task）。
     // 没有 task 的回合（chat / 心跳）不注入任何 facts：没有终态就不该有事实。
     agent.getContextEngine().setFactsProvider(() => {

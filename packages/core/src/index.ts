@@ -129,6 +129,28 @@ export {
   type KnowledgeFactsWriter,
   type KnowledgeMigrationReadings,
 } from './memory/knowledge-facts.js';
+export {
+  FOCUS_MIGRATION_MARKER,
+  FOCUS_PREDICATE_PREFIX,
+  clearFocusEntries,
+  enforceFocusInvariants,
+  focusMarkerPath,
+  focusPredicateFor,
+  isFocusMigrationDone,
+  managedFromTtlMs,
+  migrateNotebookFromMarkdown,
+  queryFocusEntries,
+  removeFocusEntry,
+  renderFocusNotebook,
+  upsertFocusEntry,
+  type FocusEntryView,
+  type FocusEnforceResult,
+  type FocusFactsBinding,
+  type FocusFactsWriter,
+  type FocusMigrationReadings,
+  type FocusUpsertOptions,
+  type FocusUpsertResult,
+} from './memory/focus-facts.js';
 export { knowledgePath, writeKnowledgeViewAt } from './memory/taxonomy.js';
 export type { NotebookEntry, NotebookEntryManaged } from './memory/store.js';
 export { PendingCallbackRegistry, pendingCallbackRegistry } from './pending-callback.js';

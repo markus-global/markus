@@ -77,6 +77,16 @@ import { AgentClock } from './clock.js';
 import type { LLMRouter } from './llm/router.js';import { stripToolNoise, computeCacheHitRate } from './llm/provider-helpers.js';
 import { stabilizeToolOrder } from './tool-order.js';
 import { MemoryStore, loadNotebook, saveNotebook, pruneNotebookEntries, normalizeNotebookKey, type NotebookEntry, type NotebookEntryManaged } from './memory/store.js';
+import {
+  clearFocusEntries,
+  migrateNotebookFromMarkdown,
+  queryFocusEntries,
+  removeFocusEntry,
+  renderFocusNotebook,
+  upsertFocusEntry,
+  type FocusFactsBinding,
+} from './memory/focus-facts.js';
+import type { FactService } from './facts/fact-service.js';
 import type { IMemoryStore, MemoryEntry } from './memory/types.js';
 import type { SemanticMemorySearch } from './memory/semantic-search.js';
 import { AgentMetricsCollector, type AgentMetricsSnapshot } from './agent-metrics.js';
@@ -1095,6 +1105,13 @@ export class Agent {
   private notebookSaveTimer?: ReturnType<typeof setTimeout>;
   /** Earliest time the debounced notebook write may be deferred to (maxWait). */
   private notebookSaveDeadline?: number;
+  /**
+   * R13-T3: agent.focus.* facts 写者 —— 由 agent-manager.applyFactsCapability（facts 能力
+   * 唯一装配点）注入。Undefined ⇒ legacy workingMemory Map 路径（未接 facts 的部署/单测）。
+   */
+  private focusFactService?: FactService;
+  /** 迁移 marker 已落地？fail-closed：未落地 ⇒ 读写两侧都走 Map 路径，NOTEBOOK.md 仍是权威介质。 */
+  private focusFactsReady = false;
   /** Ring buffer of recent activity summaries for triage context. */
   private recentActivityRing: string[] = [];
   private static readonly ACTIVITY_RING_SIZE = 8;
@@ -1772,18 +1789,28 @@ export class Agent {
 
     // Load persistent notebook (NOTEBOOK.md)
     try {
-      const loaded = loadNotebook(this.dataDir);
-      for (const [key, entry] of loaded) {
-        this.workingMemory.set(key, entry);
+      if (this.ensureFocusFacts()) {
+        // R13-T3: facts 是唯一事实源 —— 一次性存量导入（三门禁、幂等）+ 渲染导出。
+        // NOTEBOOK.md 此后是只读派生导出：write-guard 仍拒直写，PUT 端点回 410。
+        renderFocusNotebook(this.focusBinding!);
+        const visible = queryFocusEntries(this.focusBinding!);
+        if (visible.length > 0) {
+          log.info(`Loaded ${visible.length} notebook entries from agent.focus.* facts`);
+        }
+      } else {
+        const loaded = loadNotebook(this.dataDir);
+        for (const [key, entry] of loaded) {
+          this.workingMemory.set(key, entry);
+        }
+        if (loaded.size > 0) {
+          log.info(`Loaded ${loaded.size} notebook entries from NOTEBOOK.md`);
+        }
+        // Normalize on load: a notebook that was written by an older build (or by a
+        // writer that bypassed the cap) must not be able to stay oversized. Persist
+        // the trimmed result immediately so disk and memory agree.
+        const normalization = this.enforceNotebookLimits();
+        if (normalization.changed) this.persistNotebookSync();
       }
-      if (loaded.size > 0) {
-        log.info(`Loaded ${loaded.size} notebook entries from NOTEBOOK.md`);
-      }
-      // Normalize on load: a notebook that was written by an older build (or by a
-      // writer that bypassed the cap) must not be able to stay oversized. Persist
-      // the trimmed result immediately so disk and memory agree.
-      const normalization = this.enforceNotebookLimits();
-      if (normalization.changed) this.persistNotebookSync();
       // One-time migration: the retired state.md store (situational short-lived state with
       // no write tool) folds into the notebook's `system` tier — the layer that actually
       // has a writer, per-tier TTL and an entry cap. Content is preserved rather than
@@ -5144,10 +5171,20 @@ export class Agent {
     // one, because the model reads it as current fact. (Measured on 2026-09-16: an
     // 18-day-old triage decision and a 57-day-old CPP output were being re-sent
     // every turn.)
-    const normalization = this.enforceNotebookLimits();
-    if (normalization.changed) this.scheduleNotebookPersist();
+    // R13-T3: 条目来源 = 唯一查询函数。接了 facts 时，cap/evict/TTL 在
+    // queryFocusEntries 内部执行（唯一执行点）—— 渲染层只做预算与截断，
+    // 不再重算不变量。未接 facts（部署/单测）时，legacy Map 路径自带规范化。
+    const focusBinding = this.focusBinding;
+    let wmEntries: Array<{ key: string; text: string; updatedAt: number; managed: NotebookEntryManaged }>;
+    if (focusBinding) {
+      wmEntries = queryFocusEntries(focusBinding);
+    } else {
+      const normalization = this.enforceNotebookLimits();
+      if (normalization.changed) this.scheduleNotebookPersist();
+      wmEntries = [...this.workingMemory.entries()].map(([key, v]) => ({ key, ...v }));
+    }
 
-    if (this.workingMemory.size > 0) {
+    if (wmEntries.length > 0) {
       const wmLines = ['## Notebook'];
       wmLines.push(`Your cognitive workspace (max ${NOTEBOOK_MAX_ENTRIES} entries, ${Agent.NOTEBOOK_PROMPT_MAX_ENTRIES} shown). Persists across sessions. Update via \`notebook_upsert\`. System entries are auto-managed and expire on their own. Choose keys wisely — the oldest entry is evicted when full.`);
       wmLines.push('');
@@ -5158,8 +5195,8 @@ export class Agent {
       //      identically, otherwise every assembly dirties the volatile tail and
       //      re-bills those tokens (implicit prefix caching keys on exact bytes).
       // Map insertion order satisfied neither (evict + re-insert permutes the block).
-      const ordered = [...this.workingMemory.entries()]
-        .sort((a, b) => (b[1].updatedAt - a[1].updatedAt) || a[0].localeCompare(b[0]))
+      const ordered = [...wmEntries]
+        .sort((a, b) => (b.updatedAt - a.updatedAt) || a.key.localeCompare(b.key))
         .slice(0, Agent.NOTEBOOK_PROMPT_MAX_ENTRIES);
 
       const header = `${wmLines.join('\n')}\n`;
@@ -5167,7 +5204,8 @@ export class Agent {
       const dropped: string[] = [];
       const blocks: string[] = [];
 
-      for (const [key, entry] of ordered) {
+      for (const entry of ordered) {
+        const key = entry.key;
         const ageMs = Date.now() - entry.updatedAt;
         // Quantized age buckets to reduce prompt churn and improve cache hit rates.
         // Precise timestamps ("3s ago" vs "45s ago") change every call, preventing
@@ -5224,7 +5262,14 @@ export class Agent {
     if (activity.length > 0) {
       parts.push('Recent activity:', ...activity.map((a) => `- ${a}`));
     }
-    if (this.workingMemory.size > 0) {
+    const focusBinding = this.focusBinding;
+    if (focusBinding) {
+      const entries = queryFocusEntries(focusBinding);
+      if (entries.length > 0) {
+        const keys = entries.slice(0, 8).map(e => e.key).join(', ');
+        parts.push(`Working memory: ${entries.length} entries (${keys})`);
+      }
+    } else if (this.workingMemory.size > 0) {
       const keys = [...this.workingMemory.keys()].slice(0, 8).join(', ');
       parts.push(`Working memory: ${this.workingMemory.size} entries (${keys})`);
     }
@@ -8598,6 +8643,22 @@ export class Agent {
     const key = normalizeNotebookKey(rawKey);
     if (!key) return { status: 'error', key: '' };
 
+    // R13-T3: 接了 facts 时，唯一写口 = upsertFocusEntry —— facts 是存储，
+    // NOTEBOOK.md 是派生导出（persist 时渲染）。
+    const focusBinding = this.focusBinding;
+    if (focusBinding) {
+      const res = upsertFocusEntry(focusBinding, key, content, { managed });
+      this.scheduleNotebookPersist();
+      return res.status === 'error'
+        ? { status: 'error', key: res.key }
+        : {
+            status: 'updated',
+            key: res.key,
+            ...(res.evicted !== undefined ? { evicted: res.evicted } : {}),
+            ...(res.expired !== undefined ? { expired: res.expired } : {}),
+          };
+    }
+
     const truncated = content.slice(0, NOTEBOOK_MAX_CHARS_PER_ENTRY);
     this.workingMemory.set(key, { text: truncated, updatedAt: Date.now(), managed });
 
@@ -8671,6 +8732,13 @@ export class Agent {
   }
 
   clearWorkingMemory(key?: string): { status: string; cleared: number } {
+    // R13-T3: 接了 facts 时，清除 = 墓碑化 fact 行（retract 事件）。
+    const focusBinding = this.focusBinding;
+    if (focusBinding) {
+      const res = key ? removeFocusEntry(focusBinding, key) : clearFocusEntries(focusBinding);
+      if (res.removed > 0) this.scheduleNotebookPersist();
+      return { status: 'cleared', cleared: res.removed };
+    }
     if (key) {
       const result = { status: 'cleared', cleared: this.workingMemory.delete(key) ? 1 : 0 };
       if (result.cleared > 0) this.scheduleNotebookPersist();
@@ -8683,7 +8751,65 @@ export class Agent {
   }
 
   getWorkingMemorySnapshot(): Array<{ key: string; text: string; updatedAt: number; managed?: string }> {
+    // R13-T3: 接了 facts 时，快照来自唯一查询函数 —— notebook_read 与分身快照
+    // （context-engine `cc.notebook`）共用。
+    const focusBinding = this.focusBinding;
+    if (focusBinding) {
+      return queryFocusEntries(focusBinding).map(({ key, text, updatedAt, managed }) => ({ key, text, updatedAt, managed }));
+    }
     return [...this.workingMemory.entries()].map(([key, v]) => ({ key, ...v }));
+  }
+
+  // ─── R13-T3: agent.focus.* facts 接线 ──────────────────────────────────────
+
+  /**
+   * 注入 agent.focus.* 的 facts 写者。唯一接线点 = agent-manager 的
+   * applyFactsCapability（facts 能力唯一装配点）。先 flush 挂起的 Map 落盘 ——
+   * 一次性存量迁移读的是最新文件；随后跑迁移（marker 幂等）。
+   */
+  setFocusFacts(service: FactService): void {
+    this.flushNotebook();
+    this.focusFactService = service;
+    this.focusFactsReady = this.runNotebookFactsMigration();
+  }
+
+  /** start() 的入口：未就绪时重试迁移（如 service 在 start 之后才接上）。 */
+  private ensureFocusFacts(): boolean {
+    if (!this.focusFactService) return false;
+    if (!this.focusFactsReady) this.focusFactsReady = this.runNotebookFactsMigration();
+    return this.focusFactsReady;
+  }
+
+  /**
+   * 跑存量迁移（NOTEBOOK.md → facts）并记录结果。marker 落地前 fail-closed：
+   * 返回 false ⇒ 读写两侧都回退 Map 路径，NOTEBOOK.md 仍是权威介质
+   * （knowledge.md 迁移先例：「fail-closed 只读磁盘、失败回退 + log.warn」）。
+   */
+  private runNotebookFactsMigration(): boolean {
+    const binding = this.focusBindingRaw;
+    if (!binding) return false;
+    if (this.focusFactsReady) return true;
+    const r = migrateNotebookFromMarkdown(binding);
+    if (!r.ok) {
+      log.warn('NOTEBOOK.md → agent.focus.* migration incomplete; notebook stays on the markdown path', {
+        agentId: this.id,
+        entriesIn: r.entriesIn,
+        rowsLanded: r.rowsLanded,
+        failures: r.failures,
+      });
+    }
+    return r.ok;
+  }
+
+  /** 对外可见 binding = 写者已注入 **且** 迁移 marker 已落地（fail-closed）。 */
+  private get focusBinding(): FocusFactsBinding | undefined {
+    const raw = this.focusBindingRaw;
+    return raw !== undefined && this.focusFactsReady ? raw : undefined;
+  }
+
+  private get focusBindingRaw(): FocusFactsBinding | undefined {
+    if (!this.focusFactService) return undefined;
+    return { facts: this.focusFactService, subjectId: this.id, dataDir: this.dataDir };
   }
 
   /**
@@ -8719,6 +8845,13 @@ export class Agent {
   /** Synchronous write of the notebook to disk. */
   private persistNotebookSync(): void {
     try {
+      const focusBinding = this.focusBinding;
+      if (focusBinding) {
+        // R13-T3: NOTEBOOK.md 是只读派生导出 —— 渲染（enforce → serialize → 落盘）
+        // 是它的唯一写者。
+        renderFocusNotebook(focusBinding);
+        return;
+      }
       saveNotebook(this.dataDir, this.workingMemory);
     } catch (err) {
       log.warn('Failed to persist NOTEBOOK.md', { error: String(err) });
