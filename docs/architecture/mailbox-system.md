@@ -1590,7 +1590,7 @@ what the queue is for, and there is no protocol by which the agent can declare o
 
 ## 26. Future Work
 
-- **Proactive messaging scheduler** *(implemented)*: Agents schedule time-based follow-ups via `schedule_wakeup` (one-shot or recurring); a coarse per-agent sweep fires due wakeups into the mailbox. See [a2a-communication.md](./a2a-communication.md) §11.3.
+- **Proactive messaging scheduler** *(implemented)*: Agents schedule time-based follow-ups via `schedule_wakeup` (one-shot or recurring). The per-agent due-sweep (`Agent.sweepDueWakeups`) claims each wakeup before delivering it — exactly one process fires it — and routes it through `Agent.deliverCallback`: `in_session` resumes the originating session directly; `mailbox` (the default) delivers a `system_event` that wakes the attention loop into a turn — the mailbox is the carrier, not a waiting queue. Subscription waits (`rest` with a wake condition / deadline) ride the R9 wait line instead: a matched wait pokes the idle loop without creating a mailbox row; an expired one is delivered by `wakeForTriggerExpiry` as a `REST EXPIRED` item that opens the turn with a stated reason. See [a2a-communication.md](./a2a-communication.md) §11.3.
 - **Cross-agent priority coordination**: Allow a manager agent to influence subordinate agents' mailbox priorities.
 - **Decision pattern learning**: Use long-term decision history to adaptively tune heuristic thresholds.
 - **Working memory persistence**: Persist keyed working memory across agent restarts (currently volatile).

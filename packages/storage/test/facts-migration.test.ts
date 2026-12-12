@@ -109,12 +109,38 @@ describe('旧库升级', () => {
     expect(claim['ttl_ms']).toBeNull();
   });
 
-  it('leaves unregistered legacy predicates as draft + audit_only (dream output does not occupy the table)', () => {
-    seedOldDb([['f_dream', 'agent', 'agt_a', 'memory.consolidation_suggestion', 'agt_a']]);
+  it('retires dream-artifact rows back to the dream pipeline; other unregistered predicates stay draft + audit_only', () => {
+    // R13-T2 裁定 = 退回 dream 流水：写者机制已随 C9-E 整体删除、零读点，draft 的 dream
+    // 行退出结论表（facts_delete_audit 逐行留痕）；其它未登记谓词的回填兜底不变。
+    seedOldDb([
+      ['f_dream', 'agent', 'agt_a', 'memory.consolidation_suggestion', 'agt_a'],
+      ['f_other', 'agent', 'agt_a', 'memory.future_thing', 'agt_a'],
+    ]);
     const db = openSqlite(dbPath);
-    const row = rowOf(db, 'f_dream');
-    expect(row['state']).toBe('draft');
-    expect(row['injection']).toBe('audit_only');
+    // dream 行已退回：表里不再有它，且 audit_logs 留有删除痕迹（含载荷）。
+    expect(rowOf(db, 'f_dream')).toBeUndefined();
+    const audit = db
+      .prepare("SELECT metadata FROM audit_logs WHERE event_type = 'row_deleted' AND details = 'facts:f_dream'")
+      .get() as { metadata: string } | undefined;
+    expect(audit).toBeDefined();
+    const meta = JSON.parse(audit!.metadata);
+    expect(meta['predicate']).toBe('memory.consolidation_suggestion');
+    expect(meta['state']).toBe('draft');
+    expect(typeof meta['valueJson']).toBe('string');
+    // 其它未登记谓词：回填兜底不变（draft + audit_only）。
+    const other = rowOf(db, 'f_other');
+    expect(other['state']).toBe('draft');
+    expect(other['injection']).toBe('audit_only');
+    // 幂等：第二次 open 不再新增审计行。
+    const auditCountBefore = (
+      db.prepare("SELECT COUNT(*) c FROM audit_logs WHERE details = 'facts:f_dream'").get() as { c: number }
+    ).c;
+    closeSqlite();
+    const db2 = openSqlite(dbPath);
+    const auditCountAfter = (
+      db2.prepare("SELECT COUNT(*) c FROM audit_logs WHERE details = 'facts:f_dream'").get() as { c: number }
+    ).c;
+    expect(auditCountAfter).toBe(auditCountBefore);
   });
 
   it('is idempotent: a second open backfills nothing and rewrites no row', () => {

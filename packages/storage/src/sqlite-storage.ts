@@ -110,6 +110,22 @@ function toDate(v: string | null): Date | null {
 
 // ─── Schema creation ─────────────────────────────────────────────────────────
 
+/**
+ * R13-T2 · `ux_facts_active`「当前行」唯一索引的**旧谓词口径** —— 单一定义。
+ *
+ * 索引生命周期有两个口径，各自恰好一个定义（判据 ②：一个事实一个写者）：
+ * · 本常量（bootstrap 口径）—— 仅供 SCHEMA_SQL 第一道 DDL、建索引护栏的判重、
+ *   形状判定探针三处引用：旧库打开时 `deleted_at` 列还没被 ALTER 出来，这三处
+ *   写不了新谓词。
+ * · `CURRENT_FACT_ROW_PREDICATE`（predicates.ts）—— 最终口径。真索引的唯一写者 =
+ *   `rebuildFactsActiveIndex`（列迁移之后的升级块）；sqlite_master 里读回的索引 SQL
+ *   文本必须由该常量生成（facts-upgrade-compat.test.ts 锁定）。
+ *
+ * 三条选择性部分索引（ix_facts_subject / ix_facts_predicate / idx_facts_claim_scope）
+ * 同样带旧谓词，但它们是选择性索引、不是「当前行」唯一性这个事实，保持手写。
+ */
+const LEGACY_FACT_ACTIVE_INDEX_PREDICATE = 'superseded_by IS NULL';
+
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS organizations (
   id TEXT PRIMARY KEY,
@@ -755,7 +771,7 @@ CREATE TABLE IF NOT EXISTS facts (
 -- 注：这里建的是旧谓词（不含 deleted_at）—— 旧库打开时该列还不存在，写进去会 no such column。
 -- 真正的「当前行」唯一索引在 migrations 之后按库内实况幂等升级（见 openSqlite）。
 CREATE UNIQUE INDEX IF NOT EXISTS ux_facts_active
-  ON facts(subject_kind, subject_id, predicate) WHERE superseded_by IS NULL;
+  ON facts(subject_kind, subject_id, predicate) WHERE ${LEGACY_FACT_ACTIVE_INDEX_PREDICATE};
 CREATE INDEX IF NOT EXISTS ix_facts_subject
   ON facts(subject_kind, subject_id) WHERE superseded_by IS NULL;
 CREATE INDEX IF NOT EXISTS ix_facts_predicate
@@ -1063,6 +1079,27 @@ BEGIN
     datetime('now')
   );
 END;
+
+-- R13-T2：facts 行被删除同样必须留痕（谁删、删的哪条、当时状态、载荷是什么）。
+-- 第一次大规模删除 = dream 产物退回（memory.consolidation_suggestion 的 draft 行）；
+-- 载荷整体进 audit_logs ⇒ 退还可复原。
+CREATE TRIGGER IF NOT EXISTS facts_delete_audit
+AFTER DELETE ON facts
+BEGIN
+  INSERT INTO audit_logs (id, event_type, agent_id, user_id, details, metadata, created_at)
+  VALUES (
+    'aud_' || lower(hex(randomblob(8))),
+    'row_deleted',
+    NULL,
+    NULL,
+    'facts:' || OLD.id,
+    json_object('table', 'facts', 'id', OLD.id, 'predicate', OLD.predicate,
+                'state', OLD.state, 'injection', OLD.injection,
+                'subjectKind', OLD.subject_kind, 'subjectId', OLD.subject_id,
+                'workUnitRef', OLD.work_unit_ref, 'valueJson', OLD.value_json),
+    datetime('now')
+  );
+END;
 `;
 
 // ─── facts「当前行」唯一索引：存量库升级健壮性（R12-A） ──────────────────────
@@ -1114,7 +1151,7 @@ export function factsActiveIndexShape(db: DatabaseSync): FactsActiveIndexShape {
   // （它多要求 deleted_at IS NULL，查询不蕴含它，规划器给 `no query solution`）。
   try {
     db.prepare(
-      'EXPLAIN QUERY PLAN SELECT 1 FROM facts INDEXED BY ux_facts_active WHERE superseded_by IS NULL',
+      `EXPLAIN QUERY PLAN SELECT 1 FROM facts INDEXED BY ux_facts_active WHERE ${LEGACY_FACT_ACTIVE_INDEX_PREDICATE}`,
     ).all();
     return 'legacy';
   } catch {
@@ -1166,7 +1203,7 @@ function createFactsActiveIndexAtSchemaStage(db: DatabaseSync, ddl: string): voi
   let dups: ReturnType<typeof findDuplicateFactGroups> = [];
   try {
     // 旧谓词判据（此刻 `deleted_at` 可能还不存在，按这条 DDL 自身的谓词判才准）。
-    dups = findDuplicateFactGroups(db, 'superseded_by IS NULL');
+    dups = findDuplicateFactGroups(db, LEGACY_FACT_ACTIVE_INDEX_PREDICATE);
   } catch {
     dups = []; // facts 表尚未就绪（理论不该发生：CREATE TABLE 在本 DDL 之前）——按 0 处理，交给出错降级
   }
@@ -1706,6 +1743,32 @@ export function openSqlite(dbPath: string): DatabaseSync {
     // 2026-12-11 事故后加：requirements/tasks 的行被删除时必须留痕（谁删、删了哪条、当时状态）。
     // 触发器失败 ⇒ 删除被拒：宁可不删，也不要再出现一次「不知道谁删的」。
     _db.exec(ROW_DELETE_AUDIT_SQL);
+
+    // R13-T2：dream 产物退回（裁定 = 退回 dream 流水，见卡面 / 设计文档 §2-T2）。
+    // 服役库实测 82 行 memory.consolidation_suggestion（8 current + 74 superseded ·
+    // 8 agents · 27 dream 窗 · 全 draft + audit_only）：写者机制已随 C9-E 方案 A 整体
+    // 删除、零读点；留在结论表里 = 一份没人写的契约。dream 流水 = 活动 / 工具调用审计
+    // + observation store，不依赖结论表。
+    // · 守卫 = state='draft'：只退未登记的隔离产物；谓词若将来重新登记并写 active 行，保留。
+    // · 留痕：上面的 facts_delete_audit 逐行落 audit_logs（载荷在内）⇒ 可复原。
+    // · 幂等：第二次 open 命中 0 行。失败只降级 warn，绝不 wedge open。
+    try {
+      const retired = _db
+        .prepare("DELETE FROM facts WHERE predicate = 'memory.consolidation_suggestion' AND state = 'draft'")
+        .run();
+      const retiredCount = Number(retired.changes);
+      if (retiredCount > 0) {
+        log.info(
+          `Migration: retired ${retiredCount} dream-artifact fact row(s) back to the dream pipeline ` +
+            `(predicate=memory.consolidation_suggestion, state=draft; payloads preserved in audit_logs).`,
+        );
+      }
+    } catch (err) {
+      log.warn(
+        `Migration: retiring dream-artifact facts rows failed — keeping them in place, DB stays openable: ` +
+          `${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
 
     // Indexes that depend on migrated columns (must run AFTER column migrations)
     _db.exec('CREATE INDEX IF NOT EXISTS idx_agent_activities_mailbox ON agent_activities(mailbox_item_id)');

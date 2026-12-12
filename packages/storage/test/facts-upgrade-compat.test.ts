@@ -16,7 +16,7 @@
  * （open 抛 UNIQUE）；把 rule #9 谓词改回 `superseded_by IS NULL` ⇒ 最后一组必红。
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -259,5 +259,60 @@ describe('R12-A · 当前行谓词单一常量（rule #9 同口径）', () => {
 
   it('rule #9 的 SQL 引用的是当前行常量（单一来源，无第三套字面量）', () => {
     expect(rule9Sql()).toContain(CURRENT_FACT_ROW_PREDICATE);
+  });
+});
+
+describe('R13-T2 · ux_facts_active 索引 SQL 与「当前行」常量同源', () => {
+  const indexSqlOf = (db: DatabaseSync) =>
+    (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'ux_facts_active'").get() as {
+      sql: string;
+    }).sql;
+  const expectedSql = `CREATE UNIQUE INDEX ux_facts_active ON facts(subject_kind, subject_id, predicate) WHERE ${CURRENT_FACT_ROW_PREDICATE}`;
+
+  it('fresh 库：sqlite_master 里的索引 SQL 文本 == 常量生成的 DDL', () => {
+    const db = openSqlite(dbPath);
+    expect(indexSqlOf(db)).toBe(expectedSql);
+  });
+
+  it('upgraded 库（带旧谓词索引）：openSqlite 后同样由常量生成', () => {
+    seedOldDb(true);
+    const db = openSqlite(dbPath);
+    expect(indexSqlOf(db)).toBe(expectedSql);
+  });
+
+  it('墓碑共存：retract 后重写同一 triple 成功，当前行 = 1', () => {
+    const db = openSqlite(dbPath);
+    insertMigratedFact(db, 'f1', 'task.goal', null);
+    // retract 形状：state→superseded + 盖 deleted_at（superseded_by 保持 NULL —— 删与取代是两个操作）。
+    db.prepare(`UPDATE facts SET state = 'superseded', deleted_at = ? WHERE id = 'f1'`).run(NOW);
+    insertMigratedFact(db, 'f2', 'task.goal', null); // 新谓词下墓碑不占位 ⇒ 不得撞 UNIQUE
+    expect(factsCount(db)).toBe(2);
+    const current = db
+      .prepare(`SELECT COUNT(*) AS c FROM facts WHERE ${CURRENT_FACT_ROW_PREDICATE}`)
+      .get() as { c: number };
+    expect(current.c).toBe(1);
+  });
+
+  it('控制组：同一夹具换回旧谓词索引 ⇒ 重写同 triple 必撞 UNIQUE', () => {
+    const db = openSqlite(dbPath);
+    insertMigratedFact(db, 'f1', 'task.goal', null);
+    db.prepare(`UPDATE facts SET state = 'superseded', deleted_at = ? WHERE id = 'f1'`).run(NOW);
+    db.exec('DROP INDEX ux_facts_active');
+    db.exec(`CREATE UNIQUE INDEX ux_facts_active ON facts(subject_kind, subject_id, predicate) WHERE superseded_by IS NULL`);
+    expect(() => insertMigratedFact(db, 'f2', 'task.goal', null)).toThrow(/UNIQUE/);
+  });
+
+  it('单一定义：旧谓词字面量在 sqlite-storage.ts 恰好一处（LEGACY 常量声明）', () => {
+    const src = readFileSync(new URL('../src/sqlite-storage.ts', import.meta.url), 'utf8');
+    const quoted = src.match(/'superseded_by IS NULL'/g) ?? [];
+    // 只剩 LEGACY_FACT_ACTIVE_INDEX_PREDICATE 的声明；DDL / 探针 / 护栏判重全部引用常量。
+    expect(quoted).toHaveLength(1);
+    expect(src).toContain("const LEGACY_FACT_ACTIVE_INDEX_PREDICATE = 'superseded_by IS NULL'");
+    // 索引生命周期的三个消费点全部引用常量（无手写副本）。
+    expect(src).toContain('ON facts(subject_kind, subject_id, predicate) WHERE ${LEGACY_FACT_ACTIVE_INDEX_PREDICATE};');
+    expect(src).toContain('INDEXED BY ux_facts_active WHERE ${LEGACY_FACT_ACTIVE_INDEX_PREDICATE}');
+    expect(src).toContain('findDuplicateFactGroups(db, LEGACY_FACT_ACTIVE_INDEX_PREDICATE)');
+    // 最终索引的唯一写者 = rebuildFactsActiveIndex，由当前行常量生成。
+    expect(src).toContain('WHERE ${CURRENT_FACT_ROW_PREDICATE}');
   });
 });

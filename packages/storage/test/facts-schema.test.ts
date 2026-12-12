@@ -100,7 +100,10 @@ describe('facts table exists in the shipped schema', () => {
     const triggers = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'facts'")
       .all() as Array<{ name: string }>;
+    // R13-T2 后清单含 facts_delete_audit（行删除留痕，与 requirements/tasks 同模式）——
+    // 逐字清单断言只变严不弱化：少一个触发器同样红。
     expect(triggers.map(t => t.name).sort()).toEqual([
+      'facts_delete_audit',
       'facts_no_rewrite',
       'facts_require_claim_columns',
       'facts_require_provenance',

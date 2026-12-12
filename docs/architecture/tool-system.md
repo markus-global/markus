@@ -1,6 +1,6 @@
 # Tool System
 
-> Last updated: 2026-07
+> Last updated: 2026-12
 
 How Markus decides **which tools an agent can see**, how tool results are shaped and
 returned, how the **tool-execution loop** drives the model until it is done, and how

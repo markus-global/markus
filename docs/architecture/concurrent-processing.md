@@ -466,7 +466,10 @@ argument so that *different* resources run in parallel:
 > carry `{ domain: 'agent-memory', resource: 'knowledge' | 'notebook' }`, and
 > `Agent.resourceLocksFor(toolCall, opts)` rewrites an `fs`-domain lock into the memory
 > resource lock when the path names an agent memory file (`knowledge.md`, `NOTEBOOK.md`,
-> `state.md`, `role/ROLE.md`, `role/HEARTBEAT.md`).
+> `state.md`, `role/ROLE.md`, `role/HEARTBEAT.md`). Note: `state.md` has **retired** as a
+> supported medium — it was folded into the `NOTEBOOK.md` `system` tier (2026-09-16, see
+> [memory-system.md](./memory-system.md) §10.2); the lock mapping remains only to cover
+> legacy files still on disk (one-shot migration writes).
 > Invariant pinned by `packages/core/test/lock-resource-keys.test.ts`: **same resource ⇒ same lock key**
 > (incl. aliases and the `file_write` route), while distinct
 > resources still run in parallel.
