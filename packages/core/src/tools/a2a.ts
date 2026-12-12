@@ -76,13 +76,34 @@ export function createA2ATools(ctx: A2AContext): AgentToolHandler[] {
         required: ['channel_key', 'message'],
       },
       async execute(args: Record<string, unknown>): Promise<string> {
-        const channelKey = args['channel_key'] as string;
-        const message = args['message'] as string;
-        const replyToId = args['reply_to_message_id'] as string | undefined;
-        const crossChannelReason = args['cross_channel_reason'] as string | undefined;
+        // 参数校验先于任何副作用：缺参必须给出「缺了什么 + 你实际传了什么」，
+        // 不能让 undefined 流到下游变成裸 TypeError（2026-12-11 实测事故：传 content 得 undefined.replace）。
+        const channelKey = typeof args['channel_key'] === 'string' && args['channel_key'].trim() !== ''
+          ? args['channel_key'] as string : undefined;
+        const message = typeof args['message'] === 'string' ? args['message'] as string : undefined;
+        const replyToId = typeof args['reply_to_message_id'] === 'string' ? args['reply_to_message_id'] as string : undefined;
+        const crossChannelReason = typeof args['cross_channel_reason'] === 'string' ? args['cross_channel_reason'] as string : undefined;
+        const missing: string[] = [];
+        if (!channelKey) missing.push('channel_key');
+        if (message === undefined) missing.push('message');
+        if (missing.length > 0) {
+          const provided = Object.keys(args);
+          const hint = message === undefined && typeof args['content'] === 'string'
+            ? 'You passed "content"; this tool expects the parameter named "message".'
+            : channelKey === undefined && typeof args['channelKey'] === 'string'
+              ? 'You passed "channelKey"; this tool expects the parameter named "channel_key".'
+              : undefined;
+          return JSON.stringify({
+            status: 'error',
+            error: `Missing or invalid required parameter(s): ${missing.join(', ')}. Required: channel_key (non-empty string), message (string).`,
+            missing,
+            provided,
+            ...(hint ? { hint } : {}),
+          });
+        }
         try {
           const result = await ctx.sendGroupMessage!(
-            channelKey, message, ctx.selfId, ctx.selfName, replyToId,
+            channelKey as string, message as string, ctx.selfId, ctx.selfName, replyToId,
             undefined, // chain：由服务端串联，工具层不参与
             crossChannelReason,
           );
