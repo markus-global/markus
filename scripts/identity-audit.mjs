@@ -84,7 +84,11 @@ CREATE TABLE facts (
   id TEXT PRIMARY KEY, subject_kind TEXT, subject_id TEXT, predicate TEXT,
   value_json TEXT, work_unit_ref TEXT, asserted_by TEXT, source_refs_json TEXT,
   verification_json TEXT, confidence REAL DEFAULT 1.0, created_at TEXT,
-  superseded_by TEXT, superseded_at TEXT
+  superseded_by TEXT, superseded_at TEXT,
+  -- R12-A：判据 9 的「当前行」= 未取代 AND 未删除（墓碑事件 deleted_at）。
+  -- 夹具必须带上这一列，否则引用它的判据在自检里直接 no such column ——
+  -- 那是**量具**坏了，不是产品坏了（CI run 48934372462 实测红点即此）。
+  deleted_at TEXT
 );
 -- C9-A：G11 的夹具表（带 work_unit_ref，因为门禁要求它）。
 CREATE TABLE agent_decisions (
@@ -104,11 +108,21 @@ INSERT INTO facts (id, subject_kind, subject_id, predicate, value_json, work_uni
   ('fact_g7','task','t1','work.defect_class','{}','task:t1:r1','a1','[]',NULL,'${POST_EPOCH}'),
   ('fact_g8','task','t2','task.completion_evidence','{}','task:t2:r1','a1','["d1"]','{"result":"pass","verified_by":"a1"}','${POST_EPOCH}'),
   ('fact_g9a','task','t3','task.completion_evidence','{}','task:t3:r1','a1','["d1"]',NULL,'${POST_EPOCH}'),
-  ('fact_g9b','task','t3','task.completion_evidence','{}','task:t3:r2','a1','["d2"]',NULL,'${POST_EPOCH}'),  ('fact_g10','task','t4','custom.made_up','{}','task:t4:r1','a1','["d1"]',NULL,'${POST_EPOCH}'),
+  ('fact_g9b','task','t3','task.completion_evidence','{}','task:t3:r2','a1','["d2"]',NULL,'${POST_EPOCH}'),
+  ('fact_g10','task','t4','custom.made_up','{}','task:t4:r1','a1','["d1"]',NULL,'${POST_EPOCH}'),
+  -- R12-A：判据 9 的**假违规**样本（双向证据的另一半）。
+  -- t7 这一对：一条当前行 + 一条**墓碑**（deleted_at 非空、superseded_by 仍 NULL）。
+  -- 旧谓词（只看 superseded_by）会把它们数成「同一结论两个当前值」= 假违规；
+  -- 新谓词（CURRENT_FACT_ROW_PREDICATE）必须只看到 1 行、不计数。
+  ('fact_g9c','task','t7','task.completion_evidence','{}','task:t7:r1','a1','["d1"]',NULL,'${POST_EPOCH}'),
+  ('fact_g9d','task','t7','task.completion_evidence','{}','task:t7:r2','a1','["d2"]',NULL,'${POST_EPOCH}'),
   -- C9-E：G12（无证据的验证）/ G13（无作者的验证）
   ('fact_g12','task','t5','task.completion_evidence','{}','task:t5:r1','a1','["d1"]','{"result":"pass","verified_by":"a2","evidence_refs":[]}','${POST_EPOCH}'),
   ('fact_g13','task','t6','task.completion_evidence','{}','task:t6:r1','a1','["d1"]','{"result":"pass","verified_by":"","evidence_refs":["c1"]}','${POST_EPOCH}');
 INSERT INTO agent_decisions VALUES ('dec_g11','a1',NULL,'${POST_EPOCH}');
+-- R12-A：让 fact_g9d 成为真墓碑（deleted_at 非空、superseded_by 仍 NULL）。
+-- 不能写在上面那条 INSERT 里：那条的列清单不含 deleted_at（其它样本必须是当前行）。
+UPDATE facts SET deleted_at='${POST_EPOCH}' WHERE id='fact_g9d';
 -- C10-B：G14（未验证外部带权威 intent）/ G15（external_signal ref 非构造器形状）各一条。
 -- mbx_g14 的 ref 合形状（G15 不咬）、envelope 违规（G14 咬）；mbx_g15 反之。
 INSERT INTO mailbox_items VALUES
@@ -180,6 +194,26 @@ function selfTest() {
       if (!ok) failed += 1;
       console.log(`${ok ? '✓' : '✗'} 判据 ${g.id} 能抓到违规样本  ${g.name}  [count=${g.count}]`);
     }
+
+    // ── R12-A：判据 9 的「当前行」口径对拍（假违规消）──────────────────────────
+    // 同一夹具，两种谓词必须得出**不同**答案：
+    //   旧谓词（仅 superseded_by IS NULL）把 t3 真重复 + t7 墓碑对都数成重复 ⇒ 2 组；
+    //   判据 9（引用 CURRENT_FACT_ROW_PREDICATE）只该看到 t3 真重复 ⇒ 1 组。
+    // 有人把判据 9 改回旧谓词，这里必红（c9 = 2，预期 1）。
+    const dupGroups = (where) =>
+      db
+        .prepare(
+          `SELECT COUNT(*) c FROM (SELECT subject_kind, subject_id, predicate, COUNT(*) n
+             FROM facts WHERE ${where} GROUP BY 1,2,3 HAVING n > 1)`,
+        )
+        .get().c;
+    const legacyDup = dupGroups('superseded_by IS NULL');
+    const c9 = dirty.find(g => g.id === 9)?.count;
+    const pairOk = legacyDup === 2 && c9 === 1;
+    if (!pairOk) failed += 1;
+    console.log(
+      `${pairOk ? '✓' : '✗'} 判据 9 口径对拍：旧谓词谓词=${legacyDup}组（含墓碑假违规）/ 判据=${c9}组（不含）`,
+    );
 
     // ── 双向咬人：纪元**前**的同形违规不得改变任何计数 ──────────────────────
     // 只验「能咬人」的门禁有两种失效方式：①永远红（历史行也算违规）②只咬旧账。
