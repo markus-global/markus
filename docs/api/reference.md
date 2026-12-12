@@ -7,7 +7,7 @@
 > Flow, trade-offs and "which of these do I want" live in `docs/api/guides/`,
 > which is hand-written on purpose — the code cannot answer those questions.
 
-Routes: **406** · with a description: **107** · groups: **41**
+Routes: **407** · with a description: **107** · groups: **41**
 
 Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or `Authorization: Bearer <token>`.
 `min role` is the lowest org role that may call the route (`member` < `admin` < `owner`).
@@ -17,7 +17,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 - [Auth](#auth) — 8
 - [Avatars](#avatars) — 2
 - [Uploads](#uploads) — 3
-- [Agents](#agents) — 45
+- [Agents](#agents) — 46
 - [Sessions / Channels](#sessions-channels) — 5
 - [Group Chats](#group-chats) — 7
 - [Teams](#teams) — 15
@@ -116,6 +116,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 | GET | `/api/agents/:id/memory/sessions/:id` | member |  |
 | PUT | `/api/agents/:id/memory/daily` | admin |  |
 | PUT | `/api/agents/:id/memory/longterm` | admin |  |
+| PUT | `/api/agents/:id/memory/notebook` | admin |  |
 | GET | `/api/agents/:id/files` | member |  |
 | PUT | `/api/agents/:id/files/:id` | admin |  |
 | PUT | `/api/agents/:id/system-prompt` | admin |  |
