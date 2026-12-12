@@ -100,22 +100,6 @@ describe('ContextEngine identity and trust', () => {
     expect(result.text).toContain('vim');
   });
 
-  it('renders all trust level guidance strings', async () => {
-    const memory = new MemoryStore(tempDir);
-    const engine = makeEngine();
-    const levels = ['probation', 'standard', 'trusted', 'senior'] as const;
-
-    for (const level of levels) {
-      const result = await engine.buildSystemPrompt({
-        agentId: 'agt_1',
-        agentName: 'Agent',
-        role: MOCK_ROLE,
-        memory,
-        trustLevel: { level, score: 50 },
-      });
-      expect(result.text).toContain(`**${level}**`);
-    }
-  });
 });
 
 describe('ContextEngine task board and mailbox', () => {

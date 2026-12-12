@@ -552,7 +552,6 @@ export class ContextEngine {
       title: string;
       content: string;
     }>;
-    trustLevel?: { level: string; score: number };
     projectDeliverables?: Array<{
       category: string;
       title: string;
@@ -1036,20 +1035,6 @@ export class ContextEngine {
         }
       } catch {
         // Silently ignore — file may not exist yet
-      }
-    }
-
-    if (opts.trustLevel) {
-      semiStable.push('\n## Your Trust Level');
-      semiStable.push(`- Level: **${opts.trustLevel.level}** (score: ${opts.trustLevel.score})`);
-      if (opts.trustLevel.level === 'probation') {
-        semiStable.push('- You are on probation. All your task creations require human approval. Focus on quality to build trust.');
-      } else if (opts.trustLevel.level === 'standard') {
-        semiStable.push('- You are a standard-level agent. Routine tasks may auto-approve; significant tasks need manager approval.');
-      } else if (opts.trustLevel.level === 'trusted') {
-        semiStable.push('- You are a trusted agent. You have a proven track record and higher autonomy.');
-      } else if (opts.trustLevel.level === 'senior') {
-        semiStable.push('- You are a senior agent. You have the highest autonomy. Routine tasks auto-approve.');
       }
     }
 

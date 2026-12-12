@@ -428,7 +428,6 @@ describe('buildSystemPrompt extended scenarios', () => {
         availableWorkflows: [{ name: 'Release', description: 'Release pipeline', stepCount: 4 }],
       },
       cognitiveContext: 'Prior attempt failed on tests.',
-      trustLevel: { level: 'trusted', score: 85 },
       announcements: [{
         type: 'info',
         priority: 'normal',
