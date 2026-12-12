@@ -64,6 +64,7 @@
 - 把「启动噪声丢弃」从时序假设改为**结构决定**：显式初始化窗口——首条哨兵前的所有数据一律丢弃；窗口由哨兵/标志位关闭，不依赖「有没有 pending」。
 - 必带无 tty 复现：先在无 tty（Linux 容器 / `setsid`）下复现 banner 进 `stdout` 的红，再修绿；断言不得放宽 `shell-session-tools.test.ts`。
 - 不动 `detached: !isWin`（setsid）语义与 Windows `cmd /Q` 分支。
+- 实测（2026-12-12，bash 5.2.21 无 tty）：噪声的另一半来自 `-i` 本身（banner + 逐行输入回显，`set +o emacs` 无效）⇒ POSIX 分支同时去掉 `-i`（`--norc --noprofile`），窗口保留作纵深防御。
 
 ## 3. 兼容性验收矩阵（卡 4，独立验证；全部在 `.backup` 副本上）
 

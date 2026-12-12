@@ -15,11 +15,12 @@
  *     (the over-correction that would silently break every session).
  *
  * They are real subprocesses, not stubs. The banner assertions are scoped to
- * Linux on purpose: they are the exact strings GNU bash 5 prints, and macOS's
- * bash 3.2 emits a different startup notice ("The default interactive shell is
- * now zsh") *after* the handshake, i.e. after the window has legitimately
- * closed — that one is registered in the startup-output list of the delivery
- * report, not fixed here (scope: R12-B).
+ * Linux on purpose: they are the exact strings GNU bash 5 prints. macOS's bash
+ * 3.2 prints a different notice ("The default interactive shell is now zsh") —
+ * that one comes from `-i` as well: `printf 'echo hi\n' | /bin/bash --norc
+ * --noprofile -i` prints it, the same command without `-i` prints nothing
+ * (measured 2026-12-12, bash 3.2.57). Removing `-i` removes it too; it is NOT
+ * an outstanding item.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { ShellSessionManager } from '../src/tools/shell-session.js';

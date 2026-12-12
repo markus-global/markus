@@ -139,10 +139,6 @@ function makeSentinel(): string {
 }
 
 /**
- * Wraps a long-lived shell process, routing commands through it and detecting
- * completion via sentinel lines.
- */
-/**
  * Startup markers, one per stream.
  *
  * `echo <marker>` is written to the shell's stdin right after the init line; from
@@ -166,6 +162,10 @@ function makeInitMarkers(): { stdout: string; stderr: string } {
  */
 const INIT_WINDOW_MAX_CHARS = 64 * 1024;
 
+/**
+ * Wraps a long-lived shell process, routing commands through it and detecting
+ * completion via sentinel lines.
+ */
 class ManagedSession {
   readonly id: string;
   readonly agentId: string;
@@ -256,9 +256,10 @@ class ManagedSession {
     //    stderr into the sentinel-parsing buffer (see the stderr handler in the
     //    constructor), so the echoed command leaked into the result `stdout` —
     //    e.g. `echo $X` came back as "echo $X\n<value>\n" instead of "<value>".
-    //    Disabling emacs readline mode (neither emacs nor vi active) makes bash
-    //    read plainly and stop echoing. Reproduced 2026-10-02 on bash 5.2;
-    //    absent on bash 3.2.
+    //    `set +o emacs` does NOT stop that echo (measured 2026-12-12, bash
+    //    5.2.21: the init line itself is echoed before the flag takes effect).
+    //    The echo class is removed by NOT using `-i`; this init line below is
+    //    kept only as an explicit fallback if interactive mode ever returns.
     const init = 'set +m 2>/dev/null; set +o emacs 2>/dev/null\n';
     // ONE write: init line + both markers, so nothing can be interleaved between
     // the neutralisation and the windows that follow it.
@@ -722,9 +723,10 @@ export class ShellSessionManager {
     //    stderr into the sentinel-parsing buffer (see the stderr handler in the
     //    constructor), so the echoed command leaked into the result `stdout` —
     //    e.g. `echo $X` came back as "echo $X\n<value>\n" instead of "<value>".
-    //    Disabling emacs readline mode (neither emacs nor vi active) makes bash
-    //    read plainly and stop echoing. Reproduced 2026-10-02 on bash 5.2;
-    //    absent on bash 3.2.
+    //    `set +o emacs` does NOT stop that echo (measured 2026-12-12, bash
+    //    5.2.21: the init line itself is echoed before the flag takes effect).
+    //    The echo class is removed by NOT using `-i`; this init line below is
+    //    kept only as an explicit fallback if interactive mode ever returns.
     //
     // Both are written before any user command. Their own echo and bash's
     // startup banners are NOT assumed to arrive before the first `pending`
