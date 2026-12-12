@@ -4044,6 +4044,16 @@ export class TaskService implements ApprovalTargetPort {
     // Skip system-managed transitions (cancel token / auto-start does the work).
     if (TaskService.SILENT_TRANSITIONS.has(`${from}->${to}`)) return;
 
+    // R13-T4（评审稿 §6.2「三个噪音产物」）：纯通知不进队列 —— 状态变更的事实
+    // 已经在卡面上（statusHistory / timeline / notes），record 类不过 LLM 就
+    // auto-complete，却仍在 mailbox_items / agent_decisions / agent_activities
+    // 三张表各写一行（§0.2「三表三答案」）。仍投递的只有**前提终结类**迁移
+    // （cancelled / failed / completed / archived）：它们携带 invalidatesPremise +
+    // workUnitRef，是 turn-delta 矛盾分支的唯一生产者（2026-11-14 实测修复）。
+    // 另两个非噪音生产者不受影响：trigger_execution（agent.ts sendTaskExecution，
+    // 过回合）与 gateway 回执（gateway-task-receipt.ts，C2 身份契约）。
+    if (!TaskService.PREMISE_INVALIDATING.has(to)) return;
+
     if (!task.assignedAgentId || !this.agentManager) return;
     try {
       const agent = this.agentManager.getAgent(task.assignedAgentId);
