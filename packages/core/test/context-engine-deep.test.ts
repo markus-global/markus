@@ -96,8 +96,9 @@ describe('ContextEngine identity and trust', () => {
       agentWorkspace: { primaryWorkspace: join(tempDir, 'ws'), sharedWorkspace: shared },
     });
 
-    expect(result.text).toContain('About the Owner');
-    expect(result.text).toContain('vim');
+    // R13-T5: About the Owner rides the volatile tail, not the cached system text.
+    expect(result.volatile).toContain('About the Owner');
+    expect(result.volatile).toContain('vim');
   });
 
 });

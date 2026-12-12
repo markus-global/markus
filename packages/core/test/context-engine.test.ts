@@ -93,8 +93,9 @@ describe('buildSystemPrompt', () => {
       }],
     });
 
-    expect(result.text).toContain('Acme Corp');
-    expect(result.text).toContain('Platform');
+    // R13-T5: org context rides the volatile tail, not the cached system text.
+    expect(result.volatile).toContain('Acme Corp');
+    expect(result.volatile).toContain('Platform');
     expect(result.volatile).toContain('Fix bug');
   });
 
@@ -132,7 +133,8 @@ describe('buildSystemPrompt', () => {
       contextMdPath: contextPath,
     });
 
-    expect(result.text).toContain('pnpm');
+    // R13-T5: CONTEXT.md feeds the Organization Context section → volatile tail.
+    expect(result.volatile).toContain('pnpm');
   });
 
   it('uses memory consolidation scenario without task workflow sections', async () => {
@@ -603,9 +605,10 @@ describe('context budget overhaul', () => {
       memory,
       scenario: 'task_execution',
     });
-    expect(result.text).toContain('## Task & Requirement Workflow');
-    expect(result.text).toContain('## Quality Gates');
-    expect(result.text).toContain('## Error Recovery');
+    // R13-T5: the L3 scenario-policy blocks ride the volatile tail.
+    expect(result.volatile).toContain('## Task & Requirement Workflow');
+    expect(result.volatile).toContain('## Quality Gates');
+    expect(result.volatile).toContain('## Error Recovery');
   });
 
   it('caps colleague roster in identity and points to team_list', async () => {

@@ -899,14 +899,14 @@ export class ContextEngine {
 
     // ═══════════════════════════════════════════════════════════════════════
     // TIER 2 — SEMI-STABLE
-    // Changes with org/config/session, not per query. Identity, org
-    // structure, workspace paths, long-term memory.
-    // Scenario section is placed LAST here so that identity/org/memory
-    // content forms a stable prefix within Tier 2. On OpenAI (implicit
-    // prefix caching), this means a chat→heartbeat mode switch only
-    // invalidates the tail of the second system message, not the whole
-    // thing. On Anthropic, Tier 2 is a single cache_control block so
-    // internal ordering doesn't affect cache hits.
+    // Changes with agent/config events, not per query: identity, workspace
+    // paths. R13-T5 moved the per-turn mutable sections OUT of this tier
+    // (org structure, owner profile, environment, scenario policy →
+    // `perTurnTail`; team docs and knowledge were already tail-bound),
+    // because "changes on org/config events" turned out to mean "changes per
+    // turn" for them — and every change invalidated the whole cached prefix.
+    // On Anthropic, Tier 2 is a single cache_control block so internal
+    // ordering doesn't affect cache hits.
     // ═══════════════════════════════════════════════════════════════════════
     const semiStable: string[] = [
       // ── SCOPE A (AGENT) head: persona + policies (see Tier 1 note above) ──
@@ -920,6 +920,16 @@ export class ContextEngine {
     // `## Current Interaction Mode` — also tail-bound, and additionally exempt
     // from the tail's change-gating (it carries behavioural instructions).
     const scenarioTail: string[] = [];
+    // R13-T5: the five per-turn mutable sections (org context, owner profile,
+    // environment, L3 scenario policy, activated skills) are collected here and
+    // spliced into the volatile tail once it exists — same pattern as
+    // teamDocsTail / scenarioTail. They used to sit in `semiStable` (the
+    // byte-stable system message) on the premise that they "change on
+    // org/config events (rare)"; measured, they change per turn (a single
+    // discover_tools, a USER.md edit, a scenario switch), and every change
+    // invalidated the WHOLE cached prefix. See the placement notes at each
+    // push site below.
+    const perTurnTail: string[] = [];
 
     semiStable.push(this.buildIdentitySection({
       agentId: opts.agentId,
@@ -929,8 +939,11 @@ export class ContextEngine {
       availableSkillCount: opts.availableSkills?.length ?? 0,
     }));
 
+    // R13-T5 · tail-bound: org structure changes per turn (setOrgContext /
+    // membership events), so it must not sit in the cached prefix — collected
+    // into `perTurnTail`, spliced into the volatile tail below.
     const orgCtx = this.buildOrgContextSection(opts.orgContext, opts.contextMdPath);
-    if (orgCtx) semiStable.push(orgCtx);
+    if (orgCtx) perTurnTail.push(orgCtx);
 
     // ── Team docs are AGENT-WRITABLE → they belong in the volatile tail ─────
     //
@@ -1023,14 +1036,17 @@ export class ContextEngine {
         if (existsSync(userMdPath)) {
           const userProfile = readFileSync(userMdPath, 'utf-8').trim();
           if (userProfile) {
-            semiStable.push('\n## About the Owner');
+            // R13-T5 · tail-bound: USER.md is owner/Secretary-written and can
+            // change any turn — collected into `perTurnTail`, spliced into the
+            // volatile tail below (never the cached prefix).
+            perTurnTail.push('\n## About the Owner');
             if (userProfile.length > SYSTEM_USER_PROFILE_CHARS) {
-              semiStable.push(userProfile.slice(0, SYSTEM_USER_PROFILE_CHARS));
-              semiStable.push(`_[USER.md truncated — \`file_read\` \`${userMdPath}\` for full text]_`);
+              perTurnTail.push(userProfile.slice(0, SYSTEM_USER_PROFILE_CHARS));
+              perTurnTail.push(`_[USER.md truncated — \`file_read\` \`${userMdPath}\` for full text]_`);
             } else {
-              semiStable.push(userProfile);
+              perTurnTail.push(userProfile);
             }
-            semiStable.push('\n_This profile is maintained by the Secretary. If you notice new preferences or patterns from the owner, mention them to the Secretary via \`agent_send_group_message\`._');
+            perTurnTail.push('\n_This profile is maintained by the Secretary. If you notice new preferences or patterns from the owner, mention them to the Secretary via \`agent_send_group_message\`._');
           }
         }
       } catch {
@@ -1039,7 +1055,10 @@ export class ContextEngine {
     }
 
     if (opts.environment) {
-      semiStable.push(this.buildEnvironmentSection(opts.environment));
+      // R13-T5 · tail-bound: the environment probe re-runs per session and its
+      // tool list shifts with installs — collected into `perTurnTail`, spliced
+      // into the volatile tail below.
+      perTurnTail.push(this.buildEnvironmentSection(opts.environment));
     }
 
     // NOTE: `## Your Knowledge` (knowledge.md) and `## Current State (short)`
@@ -1085,8 +1104,11 @@ export class ContextEngine {
     // comment_response) must not carry Error Recovery / Quality Gates — those
     // previously blew the 8k converse budget and forced destructive trim.
     if (isExecuteLike) {
+      // R13-T5 · tail-bound: the policy blocks are scenario-derived, and the
+      // scenario already rides the tail — collected into `perTurnTail`,
+      // spliced into the volatile tail below (order: after team docs).
       const scenarioPolicies = this.buildScenarioPolicyBlocks(scenario);
-      if (scenarioPolicies) semiStable.push(scenarioPolicies);
+      if (scenarioPolicies) perTurnTail.push(scenarioPolicies);
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1108,6 +1130,11 @@ export class ContextEngine {
       // team docs. Both are tail-bound — see the placement notes above.
       ...scenarioTail,
       ...teamDocsTail,
+      // R13-T5: per-turn mutable sections (org context, owner profile,
+      // environment, L3 scenario policy) — after the behavioural sections,
+      // before the knowledge/FACTS pushes below (FACTS/CLAIMS stay last so the
+      // priority truncation never pushes these out of the tail).
+      ...perTurnTail,
     ];
     // Tier-3 "dynamic" context ALIASES volatile. Keeping `dynamic === volatile`
     // drains every existing dynamic.push(...) (project context, announcements,
@@ -1129,9 +1156,11 @@ export class ContextEngine {
     // (and they are reference material the model re-reads anyway); the saving is
     // one full-history re-bill per memory write. See docs/architecture/prompt-engineering.md §2.1.1.
     //
-    // Deliberately NOT moved: trust level, org/team context, workspace paths, team
-    // announcements/norms, `## About the Owner`. Those change on org/config events
-    // (rare), which is exactly what Tier 2's cache-then-invalidate trade-off is for.
+    // Deliberately NOT moved: workspace paths and the team data-directory paths
+    // (paths do not change per turn). History: trust level was deleted in R13-T4;
+    // org/team context, team announcements/norms and `## About the Owner` moved
+    // to the tail in R13-T5 — they change per turn, not on rare org/config
+    // events, which is what Tier 2's cache-then-invalidate trade-off assumes.
     const knowledgeTokCap = isReflex
       ? KNOWLEDGE_PROMPT_MAX_TOKENS_REFLEX
       : isConverse
@@ -1416,8 +1445,11 @@ export class ContextEngine {
 
     // Activated skills: full bodies (progressive disclosure already gated by discover_tools).
     // Must NOT share the converse dynamicContext char cap — that was self-defeating.
+    // R13-T5 · tail-bound: every discover_tools call rewrites this block, so it
+    // goes straight into the volatile tail (dynamic === volatile) instead of the
+    // byte-stable system message.
     if (opts.activatedSkills) {
-      semiStable.push(opts.activatedSkills);
+      dynamic.push(opts.activatedSkills);
     }
 
     if (opts.dynamicContext) {
@@ -1545,13 +1577,19 @@ export class ContextEngine {
       localStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(mFloor)}`;
       offsetLabel = `UTC${sign}${absH}:${absM}`;
     }
-    volatile.push(`\n---\nCurrent date and time: ${localStr} (${tz}${offsetLabel ? `, ${offsetLabel}` : ''})`);
+    // R13-T5: the `##` heading makes the tail's change-gating (splitVolatileSections)
+    // key on THIS section alone — a 5-minute clock tick then invalidates only the
+    // time section, not the section it used to be glued onto.
+    volatile.push(`\n## Current Date and Time\nCurrent date and time: ${localStr} (${tz}${offsetLabel ? `, ${offsetLabel}` : ''})`);
     if (!isDream && (viewerLocale || viewerTz)) {
       const langName = viewerLocale ? this.describeLocale(viewerLocale) : undefined;
       const bits: string[] = [];
       if (langName) bits.push(`Their preferred language is **${langName}** (${viewerLocale}).`);
       if (viewerTz) bits.push(`Their timezone is **${viewerTz}**.`);
+      // R13-T5: `## User Locale` heading — same change-gating rationale as the
+      // time line above.
       dynamic.push(
+        `\n## User Locale\n` +
         `User locale: ${bits.join(' ')} ` +
         `Use this language for chat **and** for every user-visible field you write via tools ` +
         `(task/requirement/deliverable/goal/project titles & descriptions, comments, notifications, report body text). ` +
@@ -1562,6 +1600,7 @@ export class ContextEngine {
     } else if (!isDream) {
       // No saved locale — still forbid English-default artifacts when the user writes in another language.
       dynamic.push(
+        '\n## User Language\n' +
         'User language: Match the language of the user\'s recent messages for chat replies **and** for user-visible ' +
         'tool fields (task/requirement/deliverable/goal titles & descriptions, comments, notifications). ' +
         'Do not default those fields to English merely because these instructions are in English.'
