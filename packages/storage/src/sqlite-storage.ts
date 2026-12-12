@@ -5027,6 +5027,21 @@ const ACTIVITY_CURRENT_SELECT = `SELECT a.id, a.agent_id, a.mailbox_item_id, a.t
        ${ACTIVITY_DERIVED_COLS}
 ${ACTIVITY_DERIVED_FROM}`;
 
+// ─── 「回合」的唯一定义（R13-T1，2026-12-12）────────────────────────────────────
+//
+// 一个回合 = 窗口 [since, until) 内的一行 agent_activities。定义只存在这一条 SQL：
+// mailbox / decision 的 windowCounts 各挂一个 turnCount 读口，三张表的「窗口内几回合」
+// 跑的是同一段文本 —— 三个读口，一个数。各表自己的行数（投递数、pick 数）留在各自
+// 字段里，作为 costReport.turns.proxies 的旁证（带 delta 与成因）。
+// 为什么不是 work unit：work_units 无时间列、无法开窗；为什么不是 pick：requeue/preempt
+// 会产生重复 pick，且 heartbeat/loop 根本不走 pick。完整叙述：docs/architecture/mailbox-system.md §6。
+const WINDOW_TURN_COUNT_SQL = `SELECT COUNT(*) AS n FROM agent_activities WHERE started_at >= ? AND started_at < ?`;
+
+function countWindowTurns(db: DatabaseSync, since: string, until: string): number {
+  const r = db.prepare(WINDOW_TURN_COUNT_SQL).get(since, until) as { n: number } | undefined;
+  return Number(r?.['n'] ?? 0);
+}
+
 /**
  * 窗口内的活动用量汇总 —— **只读派生视图**，与 `queryActivities` 用同一个
  * `ACTIVITY_DERIVED_COLS`（见上方常量块的说明）。
@@ -5069,6 +5084,49 @@ export interface LlmUsageWindow {
   failedCalls: number;
   /** 没有 promptTokens 明细的调用数：告诉读者均值的分母有多大 */
   callsWithoutPromptDetail: number;
+}
+
+/** 逐回合 token 明细行（tokenRollup.byTurn）—— 窗口内每个活动一行，含 0 调用回合。 */
+export interface TurnTokenRow {
+  activityId: string;
+  agentId: string;
+  type: string;
+  label: string;
+  startedAt: string;
+  llmCalls: number;
+  promptTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+}
+
+/** token rollup 分组（按 agent / 按活动类型）—— 从同一批 byTurn 行汇总，不是第二条 SQL。 */
+export interface TokenRollupGroup {
+  key: string;
+  /** 组内回合数（含 0 调用回合） */
+  turns: number;
+  /** 组内有 ≥1 次 llm_request 调用的回合数 —— 逐回合均值的分母 */
+  turnsWithLlm: number;
+  llmCalls: number;
+  promptTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+}
+
+/**
+ * 按回合 / 按 agent / 按活动类型的 token rollup（R13-T1）。介质与 `llmUsage` 相同：
+ * `agent_activity_logs` 的 llm_request 行。一次分组查询（GROUP BY activity）拿到
+ * byTurn，byAgent / byType 由**同一批行**在 JS 里汇总 —— 三个分组，一条 SQL。
+ *
+ * 归属口径：回合的 token **跟着回合走** —— 日志按 activity_id 连接，不再按日志自身
+ * created_at 二次过滤（否则跨窗口边缘的一个回合会被拆成两个读数）。
+ * `turns` 必须等于 `windowTotals().activities`（canonical 回合数，测试锁死）。
+ */
+export interface TokenRollupWindow {
+  turns: number;
+  turnsWithLlm: number;
+  byTurn: TurnTokenRow[];
+  byAgent: TokenRollupGroup[];
+  byType: TokenRollupGroup[];
 }
 
 export class SqliteActivityRepo {
@@ -5144,6 +5202,66 @@ export class SqliteActivityRepo {
       avgCacheHitRate: num(r?.['avg_cache_hit']),
       failedCalls: Number(r?.['failed'] ?? 0),
       callsWithoutPromptDetail: Number(r?.['no_prompt'] ?? 0),
+    };
+  }
+
+  /**
+   * 按回合 / 按 agent / 按类型的 token rollup（R13-T1）—— 口径与归属见 `TokenRollupWindow`
+   * 的注释。一次分组查询拿 byTurn（含 0 调用回合 ⇒ `byTurn.length === turns`），
+   * byAgent / byType 由同一批行在 JS 里汇总。
+   */
+  tokenRollup(opts: { since: string; until: string }): TokenRollupWindow {
+    const rows = this.db.prepare(
+      `SELECT a.id AS activity_id, a.agent_id, a.type, a.label, a.started_at,
+              COUNT(l.id) AS calls,
+              CAST(COALESCE(SUM(json_extract(l.metadata, '$.promptTokens')), 0) AS INTEGER) AS prompt,
+              CAST(COALESCE(SUM(json_extract(l.metadata, '$.outputTokens')), 0) AS INTEGER) AS output,
+              CAST(COALESCE(SUM(json_extract(l.metadata, '$.cacheReadTokens')), 0) AS INTEGER) AS cache_read
+       FROM agent_activities a
+       LEFT JOIN agent_activity_logs l
+         ON l.activity_id = a.id AND l.type = 'llm_request'
+       WHERE a.started_at >= ? AND a.started_at < ?
+       GROUP BY a.id, a.agent_id, a.type, a.label, a.started_at
+       ORDER BY a.started_at, a.id`,
+    ).all(opts.since, opts.until) as Record<string, unknown>[];
+
+    const byTurn: TurnTokenRow[] = rows.map(r => ({
+      activityId: String(r['activity_id']),
+      agentId: String(r['agent_id']),
+      type: String(r['type']),
+      label: String(r['label']),
+      startedAt: String(r['started_at']),
+      llmCalls: Number(r['calls'] ?? 0),
+      promptTokens: Number(r['prompt'] ?? 0),
+      outputTokens: Number(r['output'] ?? 0),
+      cacheReadTokens: Number(r['cache_read'] ?? 0),
+    }));
+
+    const rollup = (keyOf: (t: TurnTokenRow) => string): TokenRollupGroup[] => {
+      const groups = new Map<string, TokenRollupGroup>();
+      for (const t of byTurn) {
+        const key = keyOf(t);
+        let g = groups.get(key);
+        if (!g) {
+          g = { key, turns: 0, turnsWithLlm: 0, llmCalls: 0, promptTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+          groups.set(key, g);
+        }
+        g.turns += 1;
+        if (t.llmCalls > 0) g.turnsWithLlm += 1;
+        g.llmCalls += t.llmCalls;
+        g.promptTokens += t.promptTokens;
+        g.outputTokens += t.outputTokens;
+        g.cacheReadTokens += t.cacheReadTokens;
+      }
+      return [...groups.values()].sort((a, b) => b.promptTokens - a.promptTokens || a.key.localeCompare(b.key));
+    };
+
+    return {
+      turns: byTurn.length,
+      turnsWithLlm: byTurn.filter(t => t.llmCalls > 0).length,
+      byTurn,
+      byAgent: rollup(t => t.agentId),
+      byType: rollup(t => t.type),
     };
   }
 
@@ -6057,12 +6175,18 @@ export class SqliteMailboxRepo {
    * 所以它的全量行数天然比 `agent_decisions` / `agent_activities` 小一个量级。
    * 读数必须带上"这是被清理过的窗口计数"这一事实，否则会被误读成"少了 53 倍回合"。
    * 口径见 `docs/architecture/mailbox-system.md` §「一个回合」。
+   *
+   * `turnCount`（R13-T1）= 窗口的 canonical 回合数，与 `activityRepo.windowTotals().activities`
+   * 同源（跑同一段 `WINDOW_TURN_COUNT_SQL`）—— **不是本表行数**。本表行数是保留期清理过的
+   * 投递计数，继续走 `total`，在 costReport 里当旁证。
    */
   windowCounts(opts: { since: string; until: string }): {
     total: number;
     bySourceType: Array<{ sourceType: string; n: number }>;
     byStatus: Array<{ status: string; n: number }>;
     distinctWorkUnits: number;
+    /** 窗口 canonical 回合数（`WINDOW_TURN_COUNT_SQL` 同源读口，≠ 本表行数） */
+    turnCount: number;
   } {
     const total = Number(
       (this.db.prepare('SELECT COUNT(*) AS n FROM mailbox_items WHERE queued_at >= ? AND queued_at < ?')
@@ -6088,7 +6212,7 @@ export class SqliteMailboxRepo {
           WHERE queued_at >= ? AND queued_at < ? AND work_unit_ref IS NOT NULL`,
       ).get(opts.since, opts.until) as Record<string, unknown> | undefined)?.['n'] ?? 0,
     );
-    return { total, bySourceType, byStatus, distinctWorkUnits };
+    return { total, bySourceType, byStatus, distinctWorkUnits, turnCount: countWindowTurns(this.db, opts.since, opts.until) };
   }
 
   countStaleProcessing(agentId: string, currentOwnerId?: string): number {
@@ -6529,6 +6653,9 @@ export class SqliteDecisionRepo {
    *   1. `mailbox_items` 有保留期（终态行会被 `db-maintenance.ts` 清掉），本表不清；
    *   2. 同一条 item 可以因 requeue/preempt 被 **pick 多次**（`overrode` 记录被推翻的那次）。
    *     `countDistinctPickedItems` 就是为这条准备的：pick 次数 − 去重项数 = 重复 pick 数。
+   *
+   * `turnCount`（R13-T1）= 窗口的 canonical 回合数，与 `activityRepo.windowTotals().activities`
+   * 同源（跑同一段 `WINDOW_TURN_COUNT_SQL`）—— **不是本表行数，也不是 pick 数**。
    */
   windowCounts(opts: { since: string; until: string }): {
     total: number;
@@ -6536,6 +6663,8 @@ export class SqliteDecisionRepo {
     /** `pick` 涉及的**去重** mailbox_item_id 数（0 表示没有 pick） */
     countDistinctPickedItems: number;
     bySource: Array<{ source: string; n: number }>;
+    /** 窗口 canonical 回合数（`WINDOW_TURN_COUNT_SQL` 同源读口，≠ 本表行数 / pick 数） */
+    turnCount: number;
   } {
     const byType = (
       this.db.prepare(
@@ -6558,7 +6687,7 @@ export class SqliteDecisionRepo {
           GROUP BY k ORDER BY n DESC, k ASC`,
       ).all(opts.since, opts.until) as Record<string, unknown>[]
     ).map(r => ({ source: String(r['k']), n: Number(r['n'] ?? 0) }));
-    return { total, byType, countDistinctPickedItems, bySource };
+    return { total, byType, countDistinctPickedItems, bySource, turnCount: countWindowTurns(this.db, opts.since, opts.until) };
   }
 
   getByAgent(agentId: string, limit = 50, offset = 0): DecisionRow[] {

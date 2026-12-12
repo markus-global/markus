@@ -20,7 +20,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { DatabaseSync } from 'node:sqlite';
-import { openSqlite, closeSqlite, SqliteActivityRepo } from '../src/sqlite-storage.js';
+import { openSqlite, closeSqlite, SqliteActivityRepo, SqliteMailboxRepo, SqliteDecisionRepo } from '../src/sqlite-storage.js';
 
 let tempDir: string;
 let db: DatabaseSync;
@@ -201,5 +201,106 @@ describe('SqliteActivityRepo.llmUsage — 明细唯一介质（T2）', () => {
     startActivity('l2', '2026-12-10T00:00:00.000Z');
     logLlm('l2', 1, { promptTokens: 10, outputTokens: 1, success: false });
     expect(repo.llmUsage(NOW_WINDOW).failedCalls).toBe(1);
+  });
+});
+
+describe('SqliteActivityRepo.tokenRollup — 按回合/agent/类型 rollup（R13-T1）', () => {
+  function logLlm(activityId: string, seq: number, metadata: Record<string, unknown>): void {
+    repo.insertActivityLog({ activityId, seq, type: 'llm_request', content: 'call', metadata });
+  }
+
+  /** 多测试共用种子：agt_x 两个 chat 回合（k1 两次调用、k2 一次）、agt_y 一个 internal 回合无调用。 */
+  function seed(): void {
+    repo.insertActivity({ id: 'k1', agentId: 'agt_x', type: 'chat', label: 'Human Chat', startedAt: '2026-12-10T00:01:00.000Z', workUnitRef: 'wu_k1' });
+    repo.insertActivity({ id: 'k2', agentId: 'agt_x', type: 'chat', label: 'Human Chat', startedAt: '2026-12-10T00:02:00.000Z', workUnitRef: 'wu_k2' });
+    repo.insertActivity({ id: 'k3', agentId: 'agt_y', type: 'internal', label: 'Autonomous Loop', startedAt: '2026-12-10T00:03:00.000Z', workUnitRef: 'wu_k3' });
+    logLlm('k1', 1, { promptTokens: 1000, outputTokens: 100, cacheReadTokens: 800 });
+    logLlm('k1', 2, { promptTokens: 3000, outputTokens: 300 });
+    logLlm('k2', 1, { promptTokens: 500, outputTokens: 50 });
+  }
+
+  it('byTurn = 每回合一行（含 0 调用回合）；turns === windowTotals.activities（canonical 同源）', () => {
+    seed();
+    const roll = repo.tokenRollup(WINDOW);
+    expect(roll.turns).toBe(3);
+    expect(roll.turns).toBe(repo.windowTotals(WINDOW).activities);
+    expect(roll.turnsWithLlm).toBe(2);
+    expect(roll.byTurn).toHaveLength(3);
+    const k1 = roll.byTurn.find(t => t.activityId === 'k1');
+    expect(k1).toMatchObject({ agentId: 'agt_x', type: 'chat', llmCalls: 2, promptTokens: 4000, outputTokens: 400, cacheReadTokens: 800 });
+    const k3 = roll.byTurn.find(t => t.activityId === 'k3');
+    expect(k3).toMatchObject({ agentId: 'agt_y', llmCalls: 0, promptTokens: 0, outputTokens: 0, cacheReadTokens: 0 });
+  });
+
+  it('byAgent / byType 由同一批 byTurn 行汇总 —— 三个分组总量自洽', () => {
+    seed();
+    const roll = repo.tokenRollup(WINDOW);
+    expect(roll.byAgent.reduce((a, g) => a + g.turns, 0)).toBe(roll.turns);
+    expect(roll.byType.reduce((a, g) => a + g.promptTokens, 0)).toBe(roll.byTurn.reduce((a, t) => a + t.promptTokens, 0));
+    const agtX = roll.byAgent.find(g => g.key === 'agt_x');
+    expect(agtX).toMatchObject({ turns: 2, turnsWithLlm: 2, llmCalls: 3, promptTokens: 4500, outputTokens: 450 });
+    const agtY = roll.byAgent.find(g => g.key === 'agt_y');
+    expect(agtY).toMatchObject({ turns: 1, turnsWithLlm: 0, llmCalls: 0, promptTokens: 0 });
+    const chat = roll.byType.find(g => g.key === 'chat');
+    expect(chat).toMatchObject({ turns: 2, turnsWithLlm: 2, promptTokens: 4500 });
+  });
+
+  it('回合的 token 跟着回合走：日志按 activity_id 连接、不按日志时间二次过滤', () => {
+    seed();
+    // 日志的 created_at 全是真实 now()，与日历 WINDOW 天然错相；
+    // 若将来有人给 join 加了 created_at 过滤，这条先红（LLM 明细会整体掉出窗口）。
+    expect(repo.tokenRollup(WINDOW).turnsWithLlm).toBe(2);
+  });
+
+  it('窗口左闭右开：窗口外的回合不进 byTurn', () => {
+    repo.insertActivity({ id: 'o1', agentId: 'agt_x', type: 'chat', label: 'Human Chat', startedAt: '2026-12-09T23:59:59.999Z', workUnitRef: 'wu_o1' });
+    repo.insertActivity({ id: 'o2', agentId: 'agt_x', type: 'chat', label: 'Human Chat', startedAt: '2026-12-11T00:00:00.000Z', workUnitRef: 'wu_o2' });
+    logLlm('o1', 1, { promptTokens: 11 });
+    logLlm('o2', 1, { promptTokens: 22 });
+    expect(repo.tokenRollup(WINDOW).byTurn).toHaveLength(0);
+  });
+
+  it('空窗口：turns=0、三个分组是空数组（不是 null/NaN）', () => {
+    const roll = repo.tokenRollup(WINDOW);
+    expect(roll).toMatchObject({ turns: 0, turnsWithLlm: 0 });
+    expect(roll.byTurn).toEqual([]);
+    expect(roll.byAgent).toEqual([]);
+    expect(roll.byType).toEqual([]);
+  });
+});
+
+describe('三表 turnCount 同源（R13-T1）', () => {
+  function mbRow(id: string, queuedAt: string): void {
+    db.prepare(
+      "INSERT INTO mailbox_items (id, agent_id, source_type, status, queued_at, work_unit_ref) VALUES (?, 'agt_test', 'human_chat', 'completed', ?, ?)",
+    ).run(id, queuedAt, `wu_${id}`);
+  }
+  function decRow(id: string, type: string, itemId: string, createdAt: string): void {
+    db.prepare(
+      "INSERT INTO agent_decisions (id, agent_id, decision_type, mailbox_item_id, context, reasoning, created_at) VALUES (?, 'agt_test', ?, ?, '{}', 'r', ?)",
+    ).run(id, type, itemId, createdAt);
+  }
+
+  it('三表行数各不相同，同窗口 turnCount 相同 —— 且 ≠ 各表自己的行数', () => {
+    startActivity('s1', '2026-12-10T00:01:00.000Z');
+    startActivity('s2', '2026-12-10T00:02:00.000Z');
+    mbRow('m1', '2026-12-10T00:00:00.000Z');
+    mbRow('m2', '2026-12-10T00:03:00.000Z');
+    mbRow('m3', '2026-12-10T00:04:00.000Z');
+    decRow('d1', 'pick', 'm1', '2026-12-10T00:00:30.000Z');
+    decRow('d2', 'pick', 'm2', '2026-12-10T00:03:30.000Z');
+    decRow('d3', 'pick', 'm2', '2026-12-10T00:05:00.000Z'); // requeue 重复 pick
+    decRow('d4', 'drop', 'm3', '2026-12-10T00:04:30.000Z');
+
+    const actN = repo.windowTotals(WINDOW).activities;
+    const mb = new SqliteMailboxRepo(db).windowCounts(WINDOW);
+    const dec = new SqliteDecisionRepo(db).windowCounts(WINDOW);
+    expect(actN).toBe(2);
+    expect(mb.turnCount).toBe(2);
+    expect(dec.turnCount).toBe(2);
+    // 旁证仍是各表自己的行数 —— turnCount 不是「各算各的」
+    expect(mb.total).toBe(3);
+    expect(dec.total).toBe(4);
+    expect(dec.countDistinctPickedItems).toBe(2);
   });
 });

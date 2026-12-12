@@ -19,6 +19,7 @@
  * 这里不重复造定义：读数与文档必须能被对方逐项对上。
  */
 import { createLogger } from '@markus/shared';
+import type { TokenRollupGroup, TokenRollupWindow } from '@markus/storage';
 
 const log = createLogger('metrics-service');
 
@@ -44,6 +45,8 @@ export interface ActivityTotalsPort {
     failedCalls: number;
     callsWithoutPromptDetail: number;
   };
+  /** 按回合 / 按 agent / 按类型的 token rollup（R13-T1）—— 介质与 llmUsage 相同：llm_request 明细 */
+  tokenRollup(o: { since: string; until: string }): TokenRollupWindow;
 }
 
 export interface MailboxCountPort {
@@ -52,6 +55,8 @@ export interface MailboxCountPort {
     bySourceType: Array<{ sourceType: string; n: number }>;
     byStatus: Array<{ status: string; n: number }>;
     distinctWorkUnits: number;
+    /** 窗口 canonical 回合数（与 windowTotals().activities 同源）—— 不是本表行数（R13-T1） */
+    turnCount: number;
   };
 }
 
@@ -61,6 +66,8 @@ export interface DecisionCountPort {
     byType: Array<{ decisionType: string; n: number }>;
     countDistinctPickedItems: number;
     bySource: Array<{ source: string; n: number }>;
+    /** 窗口 canonical 回合数（与 windowTotals().activities 同源）—— 不是本表行数 / pick 数（R13-T1） */
+    turnCount: number;
   };
 }
 
@@ -107,6 +114,19 @@ export interface CostReport {
     withTokens: number;
     byType: Array<{ type: string; activities: number; totalTokens: number; totalTools: number; notClosed: number }>;
   };
+  /** token rollup（R13-T1）：按回合 / 按 agent / 按活动类型 —— 介质 = llm_request 明细（与 llm 段同源） */
+  tokens: {
+    /** 有 ≥1 次 llm 调用的回合数 —— perTurn 统计的分母（0 调用回合不拉低均值） */
+    turnsWithLlm: number;
+    byAgent: TokenRollupGroup[];
+    byType: TokenRollupGroup[];
+    perTurn: {
+      avgPromptTokensPerTurn: number | null;
+      medianPromptTokensPerTurn: number | null;
+      p90PromptTokensPerTurn: number | null;
+      avgOutputTokensPerTurn: number | null;
+    };
+  };
   /** 回合口径：canonical 一个 + 旁证若干（每条带 delta 与成因） */
   turns: {
     /** canonical 值 = ledger.activities */
@@ -115,6 +135,11 @@ export interface CostReport {
     turnSource: 'agent_activities';
     /** 旁证读数：全部同一窗口 */
     proxies: TurnProxyReading[];
+    /** 三表读口 · 同窗口 · 同定义（WINDOW_TURN_COUNT_SQL）：必须同数。
+     *  null = 该 repo 未装配（"没接线"≠"0"）。（R13-T1） */
+    threeTableReadings: { agentActivities: number | null; mailboxItems: number | null; agentDecisions: number | null };
+    /** 已装配的读数全部相等；全为 null 时空洞为真（读数里能看到 null） */
+    threeTableAgreement: boolean;
   };
   /** token 自校验：台账派生求和 vs 明细求和 */
   checks: {
@@ -138,6 +163,23 @@ export interface CostReport {
 
 const DAY_MS = 86_400_000;
 
+/** 算术均值；空数组 = null（"没明细"≠0）。（R13-T1） */
+function mean(xs: number[]): number | null {
+  return xs.length === 0 ? null : xs.reduce((a, b) => a + b, 0) / xs.length;
+}
+
+/** nearest-rank 分位数（p ∈ (0,1]）：升序第 ⌈p·n⌉ 个；空数组 = null。（R13-T1） */
+function percentile(sortedAsc: number[], p: number): number | null {
+  if (sortedAsc.length === 0) return null;
+  const idx = Math.max(0, Math.min(sortedAsc.length - 1, Math.ceil(p * sortedAsc.length) - 1));
+  return sortedAsc[idx] ?? null;
+}
+
+/** 读数取整到 2 位小数（可读性）；null 透传。（R13-T1） */
+function r2(v: number | null): number | null {
+  return v === null ? null : Number(v.toFixed(2));
+}
+
 /**
  * 口径定义（随响应下发）。改动这里等于改动团队对"回合/成本"的共识，
  * 必须同一次编辑改 `docs/architecture/mailbox-system.md`。
@@ -145,7 +187,10 @@ const DAY_MS = 86_400_000;
 const DEFINITIONS: Record<string, string> = {
   turn:
     '一个回合 = 一行 agent_activities（start→可选 activity_end）。它是唯一 durable 的逐回合载体：'
-    + 'agent_activities / agent_activity_logs 无保留期，mailbox_items 的终态行会被 db-maintenance 清理。',
+    + 'agent_activities / agent_activity_logs 无保留期，mailbox_items 的终态行会被 db-maintenance 清理。'
+    + '「窗口内几回合」有三个读口：windowTotals().activities、mailbox.windowCounts().turnCount、'
+    + 'decision.windowCounts().turnCount —— 跑同一段 SQL（WINDOW_TURN_COUNT_SQL），同窗口必须同数；'
+    + 'turns.threeTableReadings 给出三读数 + threeTableAgreement。（R13-T1）',
   pick:
     'agent_decisions.pick = 注意力控制器的「选中」判定次数。同一条 mailbox item 可因 requeue/preempt 被多次 pick，'
     + '也有心跳/时钟巡逻的回合根本不经过 pick ⇒ pick 既不是回合数也不是投递数。',
@@ -158,6 +203,11 @@ const DEFINITIONS: Record<string, string> = {
   llmCalls:
     'LLM 调用次数来自 agent_activity_logs.type=llm_request，是唯一逐次明细；'
     + '一个回合内可包含多次调用（工具循环每步重发一次）。',
+  tokenRollup:
+    '按回合 / 按 agent / 按活动类型的 token rollup：llm_request 明细按 activity 分组求和（一条 SQL），'
+    + 'byAgent / byType 由同一批行汇总，不是第二条口径。回合的 token 跟着回合走 —— 日志按 activity_id 连接，'
+    + '不按日志时间二次过滤（跨窗口边缘的回合不被拆成两个读数）。byTurn 逐回合明细（含 0 调用回合）由 '
+    + 'SqliteActivityRepo.tokenRollup() 提供；perTurn 统计只覆盖有 ≥1 次调用的回合（分母 = turnsWithLlm）。（R13-T1）',
   window: '窗口左闭右开 [since, until)，按各表自己的时间列：activities.started_at / logs.created_at / mailbox_items.queued_at / decisions.created_at。',
 };
 
@@ -189,6 +239,7 @@ export class MetricsService {
           sumOutputTokens: 0, sumCacheReadTokens: 0, avgCacheHitRate: null,
           failedCalls: 0, callsWithoutPromptDetail: 0,
         };
+    const rollup = actRepo ? actRepo.tokenRollup({ since, until }) : null;
     const mb = mbRepo ? mbRepo.windowCounts({ since, until }) : null;
     const dec = decRepo ? decRepo.windowCounts({ since, until }) : null;
 
@@ -250,6 +301,19 @@ export class MetricsService {
 
     if (!actRepo) log.warn('MetricsService.costReport: activityRepo not wired — ledger/llm sections are empty');
 
+    // perTurn 统计只覆盖有调用的回合：0 调用回合拉低均值，但不是"便宜的回合"（R13-T1）。
+    const measuredTurns = rollup ? rollup.byTurn.filter(t => t.llmCalls > 0) : [];
+    const promptPerTurnAsc = measuredTurns.map(t => t.promptTokens).sort((a, b) => a - b);
+    const outputPerTurn = measuredTurns.map(t => t.outputTokens);
+    const threeTableReadings = {
+      agentActivities: actRepo ? ledger.activities : null,
+      mailboxItems: mb ? mb.turnCount : null,
+      agentDecisions: dec ? dec.turnCount : null,
+    };
+    const wiredReadings = [threeTableReadings.agentActivities, threeTableReadings.mailboxItems, threeTableReadings.agentDecisions]
+      .filter((v): v is number => v !== null);
+    const threeTableAgreement = wiredReadings.every(v => v === wiredReadings[0]);
+
     return {
       window: { days, since, until, asOf: until },
       llm: {
@@ -268,7 +332,18 @@ export class MetricsService {
         callsWithoutPromptDetail: llmRaw.callsWithoutPromptDetail,
       },
       ledger,
-      turns: { turnCount, turnSource: 'agent_activities', proxies },
+      tokens: {
+        turnsWithLlm: rollup?.turnsWithLlm ?? 0,
+        byAgent: rollup?.byAgent ?? [],
+        byType: rollup?.byType ?? [],
+        perTurn: {
+          avgPromptTokensPerTurn: r2(mean(promptPerTurnAsc)),
+          medianPromptTokensPerTurn: percentile(promptPerTurnAsc, 0.5),
+          p90PromptTokensPerTurn: percentile(promptPerTurnAsc, 0.9),
+          avgOutputTokensPerTurn: r2(mean(outputPerTurn)),
+        },
+      },
+      turns: { turnCount, turnSource: 'agent_activities', proxies, threeTableReadings, threeTableAgreement },
       checks: {
         tokenReconciliation: {
           ledgerTotalTokens: ledger.totalTokens,

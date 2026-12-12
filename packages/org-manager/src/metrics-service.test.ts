@@ -176,12 +176,56 @@ describe('MetricsService.costReport — 回合口径（T2）', () => {
     expect(report.turns.turnCount).toBe(0);
     expect(report.turns.proxies).toEqual([]);
     expect(report.checks.notClosedInvariant).toBe(true);
+    expect(report.turns.threeTableReadings).toEqual({ agentActivities: null, mailboxItems: null, agentDecisions: null });
+    expect(report.turns.threeTableAgreement).toBe(true);
+    expect(report.tokens.turnsWithLlm).toBe(0);
+    expect(report.tokens.byAgent).toEqual([]);
+    expect(report.tokens.perTurn.avgPromptTokensPerTurn).toBeNull();
+  });
+
+  it('三表 turnCount 同源：三表行数各不相同，同窗口同回合数（R13-T1）', () => {
+    // 2 回合（活动行）+ 3 投递 + 4 决策（3 pick 含 1 次 requeue + 1 drop）
+    activityRepo.insertActivity({ id: 't1', agentId: 'agt_t', type: 'chat', label: 'Human Chat', startedAt: '2026-12-09T00:00:00.000Z' });
+    activityRepo.insertActivity({ id: 't2', agentId: 'agt_t', type: 'internal', label: 'Autonomous Loop', startedAt: '2026-12-09T01:00:00.000Z' });
+    mailboxRow('n1', 'human_chat', '2026-12-09T00:00:00.000Z');
+    mailboxRow('n2', 'task_status_update', '2026-12-09T00:10:00.000Z');
+    mailboxRow('n3', 'system_event', '2026-12-09T00:20:00.000Z');
+    decisionRow('nd1', 'pick', 'n1', '2026-12-09T00:00:01.000Z');
+    decisionRow('nd2', 'pick', 'n2', '2026-12-09T00:10:01.000Z');
+    decisionRow('nd3', 'pick', 'n2', '2026-12-09T00:15:01.000Z'); // requeue 重复 pick
+    decisionRow('nd4', 'drop', 'n3', '2026-12-09T00:20:01.000Z');
+
+    const report = service.costReport({ days: 7, asOf: AS_OF });
+    // 三读口同源 ⇒ 同数 —— 且 ≠ 各表自己的行数（2 / 3 / 4）
+    expect(report.turns.threeTableReadings).toEqual({ agentActivities: 2, mailboxItems: 2, agentDecisions: 2 });
+    expect(report.turns.threeTableAgreement).toBe(true);
+    const mbProxy = report.turns.proxies.find(p => p.source === 'mailbox_items');
+    expect(mbProxy?.value).toBe(3); // mailbox 自己的行数仍是 3 ⇒ turnCount 不是「各算各的」
+  });
+
+  it('tokens rollup：byAgent/byType 与逐回合明细自洽；perTurn 只覆盖有调用的回合（R13-T1）', () => {
+    activityRepo.insertActivity({ id: 'k1', agentId: 'agt_x', type: 'chat', label: 'Human Chat', startedAt: '2026-12-09T00:00:00.000Z' });
+    activityRepo.insertActivity({ id: 'k2', agentId: 'agt_x', type: 'chat', label: 'Human Chat', startedAt: '2026-12-09T01:00:00.000Z' });
+    activityRepo.insertActivity({ id: 'k3', agentId: 'agt_y', type: 'internal', label: 'Autonomous Loop', startedAt: '2026-12-09T02:00:00.000Z' });
+    logLlm('k1', 1, { promptTokens: 1200, outputTokens: 150, success: true }, '2026-12-09T00:00:30.000Z');
+    logLlm('k2', 1, { promptTokens: 100, outputTokens: 10, success: true }, '2026-12-09T01:00:30.000Z');
+    // k3 没有 llm 明细 ⇒ 不进 turnsWithLlm 分母
+
+    const report = service.costReport({ days: 7, asOf: AS_OF });
+    expect(report.tokens.turnsWithLlm).toBe(2);
+    const agtX = report.tokens.byAgent.find(g => g.key === 'agt_x');
+    expect(agtX).toMatchObject({ turns: 2, turnsWithLlm: 2, llmCalls: 2, promptTokens: 1300, outputTokens: 160 });
+    const chatType = report.tokens.byType.find(g => g.key === 'chat');
+    expect(chatType).toMatchObject({ turns: 2, turnsWithLlm: 2, promptTokens: 1300, outputTokens: 160 });
+    expect(report.tokens.byAgent.find(g => g.key === 'agt_y')).toMatchObject({ turns: 1, turnsWithLlm: 0, llmCalls: 0 });
+    expect(report.tokens.perTurn.avgPromptTokensPerTurn).toBe(650);
+    expect(report.tokens.perTurn.avgOutputTokensPerTurn).toBe(80);
   });
 
   it('口径定义随响应下发（调用方不必读文档）', () => {
     const report = service.costReport({ days: 7, asOf: AS_OF });
     expect(Object.keys(report.definitions).sort()).toEqual(
-      ['llmCalls', 'mailboxItem', 'pick', 'totalTokens', 'turn', 'window'],
+      ['llmCalls', 'mailboxItem', 'pick', 'tokenRollup', 'totalTokens', 'turn', 'window'],
     );
   });
 });

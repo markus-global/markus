@@ -2148,6 +2148,29 @@ response: an activity that never closed (its tokens are not in the derived sum) 
 logs trimmed by `MAX_ACTIVITY_LOG_ENTRIES` (end-of-activity sums only what is still in
 memory). Both are ledger defects; neither is a real cost regression.
 
+### 6.6 Turn-count read ports and the token rollup (R13-T1, 2026-12-12)
+
+§6.2 gave the definition; R13-T1 gave it **read ports, rollups and a falsification**:
+
+- **Three read ports, one number.** "How many turns in this window" is readable from all
+  three tables — `windowTotals().activities`, `mailbox.windowCounts().turnCount`,
+  `decision.windowCounts().turnCount` — and all three run the same SQL text
+  (`WINDOW_TURN_COUNT_SQL` in `sqlite-storage.ts`). Each table's own row count stays its
+  own field (deliveries / picks) and remains a proxy with delta and cause (§6.3).
+  `costReport.turns.threeTableReadings` publishes the three readings plus
+  `threeTableAgreement`; a repo that is not wired reads `null`, never `0`.
+- **Token rollup by turn / agent / type.** `SqliteActivityRepo.tokenRollup()` groups the
+  `llm_request` detail by activity (one query) and rolls up `byAgent` / `byType` from the
+  same rows — three groupings, one SQL. `byTurn` carries 0-call turns, so
+  `byTurn.length === turns` (the canonical count of §6.2). A turn's tokens follow the
+  turn: logs join on `activity_id`, never filtered again by log time.
+  `costReport.tokens.perTurn` (avg / median / p90 prompt, avg output per turn) covers
+  only turns with ≥ 1 call — denominator = `turnsWithLlm`.
+- **Falsification.** Delete the shared `turnCount` derivation (let each table count its
+  own rows) and the agreement test goes red. Reference reading, 7-day live window on
+  2026-12-12: 2111 activities / 2506 mailbox items / 2003 picks — three numbers that
+  were never one fact; all three read ports answer 2111.
+
 ---
 
 ## Channel members: the `member` / `guest` boundary (D3, `tsk_6a0b0c20`)
