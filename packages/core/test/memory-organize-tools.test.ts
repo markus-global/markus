@@ -149,7 +149,8 @@ describe('memory_stats（P1-1 记忆健康度）', () => {
     expect(res.budget.measured).toBe(h.injectionMeasured);
     // ② 磁盘区域：另一个数、另一个分母（DR5 前它被当成注入值报了 111%）
     expect(res.curatedRegion.chars).toBe(h.curatedChars);
-    expect(res.curatedRegion.softLimit).toBe(h.curatedCap);
+    expect(res.curatedRegion.growthCeiling).toBe(h.curatedCap);
+    expect(res.curatedRegion.overBy).toBe(Math.max(0, h.curatedChars - h.curatedCap));
     expect(res.curatedRegion.usedPercent).toBe(h.curatedPercent);
     expect(h.injectionCapChars).not.toBe(h.curatedCap);
     // 观察缓冲是**另一个**预算，必须单独暴露（否则"观察多"会被误读成"注入知识超预算"）

@@ -616,6 +616,39 @@ export class MemoryStore implements IMemoryStore {
     return splitKnowledgeSections(rendered).curated.length - current + body.trim().length;
   }
 
+  /**
+   * THE execution point for "the curated region may not gain new surface past its budget".
+   *
+   * History: the soft budget was report-only because H19 reasoned that refusing at it
+   * would deadlock the merge path (write the merged target, then delete the sources),
+   * and a merge necessarily grows the region mid-operation. That reasoning still holds.
+   * What it missed is the OTHER growth — adding a brand-new section. Nothing bounded
+   * that, so regions drifted: a live agent reached 21 178 / 15 000 = 141% with 11
+   * sections, 8 of which no longer fit into any prompt.
+   *
+   * So the rule is narrowed rather than dropped:
+   *   • ADDING a new section while over budget → refused (fail-closed, nothing written).
+   *   • rewriting / merging / deleting an EXISTING section → always allowed, at any
+   *     size — that is the only way out and it must never deadlock.
+   * The per-section cap still bounds each rewrite, so "rewrite one section forever"
+   * cannot become an unbounded back door.
+   */
+  private curatedGrowthRefusal(projected: number, isNewSection: boolean = false): string | null {
+    if (projected <= MEMORY_MD_CURATED_MAX_CHARS) return null;
+    if (!isNewSection) return null;
+    return `Curated knowledge is already at its ${MEMORY_MD_CURATED_MAX_CHARS}-char budget ceiling; a NEW section `
+      + `would grow it to ${projected} chars, so nothing was written. Merging, rewriting or deleting an existing `
+      + 'section always lands: do that first (`memory_curate` op="merge"/"forget", or `memory_update` to replace '
+      + 'an outdated conclusion in place), then add. Only the first sections fit into a prompt — past the ceiling '
+      + 'the extra sections are exactly the ones the model stops seeing.';
+  }
+
+  /** Does a curated section with this key already exist on disk? */
+  private hasCuratedSection(key: string): boolean {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`^## ${escaped}\\s*$`, 'm').test(this.getLongTermMemory());
+  }
+
   constructor(dataDir: string) {
     this.dataDir = dataDir;
     this.sessionsDir = join(dataDir, 'sessions');
@@ -695,6 +728,10 @@ export class MemoryStore implements IMemoryStore {
     // 返工 a：前言也落 facts（`agent.procedure.__preamble`），md 仅投影。
     if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
       const projected = this.projectedCuratedChars(null, text ?? '');
+      if (projected !== null) {
+        const growthRefusal = this.curatedGrowthRefusal(projected, false);
+        if (growthRefusal) return { ok: false, reason: growthRefusal };
+      }
       if (projected !== null && projected > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
         return {
           ok: false,
@@ -715,6 +752,8 @@ export class MemoryStore implements IMemoryStore {
     const body = sanitizeSectionBody(text ?? '').trim();
     const updated = body ? `${body}\n\n${rest}` : rest;
     const curatedChars = splitKnowledgeSections(updated).curated.length;
+    const growthRefusal = this.curatedGrowthRefusal(curatedChars, false);
+    if (growthRefusal) return { ok: false, reason: growthRefusal };
     if (curatedChars > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
       return {
         ok: false,
@@ -1533,6 +1572,10 @@ export class MemoryStore implements IMemoryStore {
     // 返工 a：facts 写口接线后，curated 写入只落 facts 行；md 由 facts 重渲染覆盖。
     if (this.knowledgeFacts && this.isKnowledgeMigrated()) {
       const projected = this.projectedCuratedChars(key, truncatedContent);
+      if (projected !== null) {
+        const growthRefusal = this.curatedGrowthRefusal(projected, !this.hasCuratedSection(key));
+        if (growthRefusal) return { ok: false, reason: growthRefusal };
+      }
       if (projected !== null && projected > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
         return {
           ok: false,
@@ -1587,6 +1630,8 @@ export class MemoryStore implements IMemoryStore {
       // Measured on the CURATED slice only — the observation buffer has its own budget and
       // counting it here is what produced the old "always true" trigger.
       const curatedChars = splitKnowledgeSections(updated).curated.length;
+      const growthRefusal = this.curatedGrowthRefusal(curatedChars, !this.hasCuratedSection(key));
+      if (growthRefusal) return { ok: false, reason: growthRefusal };
       if (curatedChars > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
         return {
           ok: false,

@@ -602,7 +602,9 @@
     "bulkApproveConfirm": "Confirm and start",
     "changeStatus": "Change status",
     "noStatusChange": "No status change available",
-    "terminalHint": "Terminal state"
+    "terminalHint": "Terminal state",
+    "awaitingAcceptor": "Waiting for {{name}} to adjudicate",
+    "acceptorFallback": "the acceptor"
   },
   "milestone": {
     "title": "Milestones",

@@ -1202,23 +1202,26 @@ export class ContextEngine {
           // region is a disk size and is reported as one; it is never turned into a
           // percent-of-injection (that equation is the false alarm this replaces).
           const injPercent = h.injectionUsedPercent;
-          if (injPercent >= MEMORY_HEALTH_WARN_PERCENT || (staleDays !== null && staleDays >= 14)) {
+          const regionOverChars = Math.max(0, h.curatedChars - h.curatedCap);
+          if (injPercent >= MEMORY_HEALTH_WARN_PERCENT || regionOverChars > 0 || (staleDays !== null && staleDays >= 14)) {
             const staleness = staleDays !== null && staleDays >= 14
               ? ` · 上次整理 ${staleDays} 天前`
               : '';
             const measured = h.injectionMeasured ? '' : '，本轮未实测、为投影值';
-            const region = ` · 磁盘策展区 ${h.curatedChars}/${h.curatedCap}（${h.curatedPercent}%，仅报告）`;
-            const omitted = h.omittedSectionCount > 0 ? ` · ${h.omittedSectionCount} 段未内联` : '';
+            // Fact, not a synthetic index: how much of the curated region actually
+            // reached THIS prompt. `injected/ceiling` and the disk region are two
+            // different sizes and stay two different numbers.
+            const band = h.omittedSectionCount > 0
+              ? ` · 可见 ${Math.max(0, h.curatedSections - h.omittedSectionCount)}/${h.curatedSections} 段，${h.omittedSectionCount} 段未内联（未丢弃，索引行有名字，\`memory_search\` 可取回）`
+              : ` · ${h.curatedSections} 个知识段全部内联`;
+            const region = ` · 磁盘策展区 ${h.curatedChars}/${h.curatedCap}`
+              + (regionOverChars > 0 ? `（超 ${regionOverChars} 字符）` : '');
             volatile.push(
-              `> ${injPercent >= MEMORY_HEALTH_CRITICAL_PERCENT ? '🔴' : '⚠️'} **记忆健康 ${injPercent}%**（本轮注入 ${h.injectedChars}/${h.injectionCapChars} 字符${measured} · ${h.curatedSections} 个知识段${omitted}${region}${staleness}）。`
-              + (injPercent >= MEMORY_HEALTH_WARN_PERCENT
-                ? '**现在就自己瘦身，别等下个周期**：`memory_organize` 合并同类段落、'
-                  + '`memory_update`（mode:"delete"）删掉已被新结论取代的条目；只留可复用的结论，过程和流水移出去。'
-                  + '注入段是你的判断带宽，不是存档。'
-                  + (isDream
-                    ? ' **本轮就是记忆维护会话——瘦身是这一轮的主任务，不是顺带。做完再 end_turn。**'
-                    : '')
-                : '接近注入上限：超过上限的段落不会进入 prompt，索引行会列出它们，仍可 `memory_search` 取回。'),
+              `> ${injPercent >= MEMORY_HEALTH_CRITICAL_PERCENT ? '🔴' : '⚠️'} **记忆带宽：本轮注入 ${h.injectedChars}/${h.injectionCapChars} 字符**（${injPercent}%${measured}${band}${region}${staleness}）。`
+              + (regionOverChars > 0
+                ? `策展区超过 ${h.curatedCap} 字符后**增长写入会被拒绝**（合并、删除、等量替换仍允许）——加新结论要在同一次操作里腾出空间。`
+                : '策展区在预算内，增长写入可落。')
+              + (isDream ? ' 本轮是记忆维护会话（dream）。' : ''),
             );
           }
           // Signal 2 — the OBSERVATION buffer. A SEPARATE budget of its own and it is

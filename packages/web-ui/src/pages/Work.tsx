@@ -7358,11 +7358,11 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                   allTasks={Object.values(board).flat()}
                   users={users}
                   onClose={() => { setSelectedReq(null); if (!selectedTask) handleCloseDetail(); }}
-                  onApprove={id => { handleApproveReq(id); }}
+                  onApprove={handleApproveReq}
                   onReject={id => { setRejectReqId(id); }}
-                  onCancel={id => { handleDeleteReq(id); setSelectedReq(null); }}
+                  onCancel={async id => { await handleDeleteReq(id); setSelectedReq(null); }}
                   onStatusChange={async (id, status) => {
-                    try { await api.requirements.updateStatus(id, status); msg(`Requirement status → ${status}`); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
+                    try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
                   }}
                   onRefresh={handleReqRefresh}
                   authUser={authUser}
@@ -7419,11 +7419,11 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
               allTasks={Object.values(board).flat()}
               users={users}
               onClose={handleCloseDetail}
-              onApprove={id => { handleApproveReq(id); }}
+              onApprove={handleApproveReq}
               onReject={id => { setRejectReqId(id); }}
-              onCancel={id => { handleDeleteReq(id); handleCloseDetail(); }}
+              onCancel={async id => { await handleDeleteReq(id); handleCloseDetail(); }}
               onStatusChange={async (id, status) => {
-                try { await api.requirements.updateStatus(id, status); msg(`Requirement status → ${status}`); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
+                try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
               }}
               scrollToComments={scrollToComments}
               onScrollToCommentsDone={() => setScrollToComments(false)}
@@ -7940,10 +7940,10 @@ function RequirementDetailPanel({
   allTasks: TaskInfo[];
   users: HumanUserInfo[];
   onClose: () => void;
-  onApprove: (id: string) => void;
-  onReject: (id: string) => void;
-  onCancel: (id: string) => void;
-  onStatusChange?: (id: string, status: string) => void;
+  onApprove: (id: string) => void | Promise<void>;
+  onReject: (id: string) => void | Promise<void>;
+  onCancel: (id: string) => void | Promise<void>;
+  onStatusChange?: (id: string, status: string) => void | Promise<void>;
   onRefresh?: () => void;
   authUser?: { id: string; name: string };
   scrollToComments?: boolean;
@@ -7987,6 +7987,34 @@ function RequirementDetailPanel({
     return () => document.removeEventListener('keydown', onKey);
   }, [statusMenuOpen]);
   const [showWorkflowModal, setShowWorkflowModal] = useState(false);
+  /**
+   * ONE pending flag for every status-changing action on this panel.
+   *
+   * Before this, approve / reject / cancel / status-change had no pending state at
+   * all: the click fired a request, the button stayed enabled and unchanged until the
+   * async list refresh landed, so a second click fired a second POST and the panel
+   * looked dead. The handler may return a promise (`void | Promise<void>`) — callers
+   * in both layouts pass the real one, so the flag clears when the request settles,
+   * not on the next tick.
+   */
+  const [pendingAction, setPendingAction] = useState<null | 'approve' | 'reject' | 'cancel' | 'status'>(null);
+  const runAction = async (
+    kind: 'approve' | 'reject' | 'cancel' | 'status',
+    fn: () => void | Promise<void>,
+  ) => {
+    if (pendingAction) return;
+    setPendingAction(kind);
+    try { await fn(); } finally { setPendingAction(null); }
+  };
+  /**
+   * Who this review is actually waiting on. The acceptor is whoever approved the
+   * requirement; before this the panel showed a green "approve" button and nothing
+   * that said whose turn it was.
+   */
+  const acceptorName = useMemo(() => {
+    const id = req.approvedBy ?? req.createdBy;
+    return users.find(u => u.id === id)?.name;
+  }, [req.approvedBy, req.createdBy, users]);
 
   // ── 批量批准（需求级一次决策） ───────────────────────────────────────────
   // 批准即开始执行（标准任务没有"已批准但未启动"的状态），所以弹窗必须把
@@ -8562,8 +8590,27 @@ function RequirementDetailPanel({
           )}
           {needsReview && (
             <>
-              <button onClick={() => onApprove(req.id)} className="px-4 py-2 bg-green-600 hover:bg-green-500 text-white text-sm rounded-lg font-medium transition-colors">{t('work:requirement.approveRequirement')}</button>
-              <button onClick={() => onReject(req.id)} className="px-4 py-2 border border-red-500/30 hover:bg-red-500/10 text-red-500 text-sm rounded-lg font-medium transition-colors">{t('work:requirement.rejectRequirement')}</button>
+              <button
+                onClick={() => void runAction('approve', () => onApprove(req.id))}
+                disabled={pendingAction !== null}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-green-600 hover:bg-green-500 text-white text-sm rounded-lg font-medium transition-colors disabled:opacity-60"
+              >
+                {pendingAction === 'approve' && (
+                  <span className="w-3 h-3 border-2 border-white/40 border-t-white rounded-full animate-spin" aria-hidden="true" />
+                )}
+                {t('work:requirement.approveRequirement')}
+              </button>
+              <button
+                onClick={() => void runAction('reject', () => onReject(req.id))}
+                disabled={pendingAction !== null}
+                className="px-4 py-2 border border-red-500/30 hover:bg-red-500/10 text-red-500 text-sm rounded-lg font-medium transition-colors disabled:opacity-60"
+              >
+                {t('work:requirement.rejectRequirement')}
+              </button>
+              {/* 谁在等谁：需求停在这里等的是受理人，不是「等人随便点一下」。 */}
+              <span className="text-[11px] text-fg-tertiary">
+                {t('work:requirement.awaitingAcceptor', { name: acceptorName ?? t('work:requirement.acceptorFallback') })}
+              </span>
             </>
           )}
           {!needsReview && onStatusChange && !isTerminal && (
@@ -8608,7 +8655,8 @@ function RequirementDetailPanel({
                           key={next}
                           type="button"
                           role="menuitem"
-                          onClick={() => { setStatusMenuOpen(false); onStatusChange(req.id, next); }}
+                          disabled={pendingAction !== null}
+                          onClick={() => { setStatusMenuOpen(false); void runAction('status', () => onStatusChange!(req.id, next)); }}
                           className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-fg-secondary transition-colors hover:bg-surface-elevated hover:text-fg-primary focus:bg-surface-elevated focus:outline-none"
                         >
                           <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[next] ?? 'bg-fg-muted'}`} aria-hidden="true" />
@@ -8625,7 +8673,11 @@ function RequirementDetailPanel({
             </div>
           )}
           {isTerminal && onStatusChange && (
-            <button onClick={() => onStatusChange(req.id, 'in_progress')} className="px-3 py-1.5 text-xs border border-border-default hover:bg-surface-elevated rounded-lg text-fg-secondary transition-colors">{t('work:task.reopen')}</button>
+            <button
+              onClick={() => void runAction('status', () => onStatusChange(req.id, 'in_progress'))}
+              disabled={pendingAction !== null}
+              className="px-3 py-1.5 text-xs border border-border-default hover:bg-surface-elevated rounded-lg text-fg-secondary transition-colors disabled:opacity-60"
+            >{t('work:task.reopen')}</button>
           )}
           <div className="flex-1" />
           {canCancel && !needsReview && (
@@ -8637,7 +8689,7 @@ function RequirementDetailPanel({
           title={t('work:requirement.cancelConfirmTitle', 'Cancel Requirement')}
           message={t('work:requirement.cancelConfirmMessage', 'Are you sure you want to cancel this requirement? This action cannot be undone.')}
           confirmLabel={t('work:requirement.cancelConfirmLabel', 'Cancel Requirement')}
-          onConfirm={() => { setShowCancelConfirm(false); onCancel(req.id); }}
+          onConfirm={() => { setShowCancelConfirm(false); void runAction('cancel', () => onCancel(req.id)); }}
           onCancel={() => setShowCancelConfirm(false)}
         />
       )}

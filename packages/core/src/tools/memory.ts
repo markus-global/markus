@@ -462,7 +462,8 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
         'Inspect your memory health. Two INDEPENDENT numbers: (1) `budget` = the injected payload — '
         + 'the knowledge actually placed in THIS turn\'s prompt vs its injection ceiling — this is the '
         + 'one the in-prompt banner reports; (2) `curatedRegion` = how much curated knowledge exists on '
-        + 'disk vs its soft budget (report-only: a region is routinely far bigger than one prompt). '
+        + 'disk vs its GROWTH CEILING (a region is routinely far bigger than one prompt, so this is not an '
+        + 'injection budget — but a write that would GROW it past the ceiling is refused; shrinking lands). '
         + 'Plus the separate observation buffer (observations.json), which is NOT injected. '
         + 'Use periodically (or when memory feels bloated) to decide whether to run memory_organize. '
         + 'Returns JSON. No args.',
@@ -496,9 +497,11 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
             omittedSections: health.omittedSectionCount,
           },
           // Region size on disk — report-only, NOT an injection budget.
+          // Region size on disk — a GROWTH CEILING, not an injection budget.
           curatedRegion: {
             chars: health.curatedChars,
-            softLimit: health.curatedCap,
+            growthCeiling: health.curatedCap,
+            overBy: Math.max(0, health.curatedChars - health.curatedCap),
             usedPercent: health.curatedPercent,
           },
           // A separate, non-injected budget (searched on demand).

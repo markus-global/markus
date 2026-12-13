@@ -600,7 +600,9 @@
     "bulkApproveConfirm": "Confirmar y empezar",
     "changeStatus": "Cambiar estado",
     "noStatusChange": "No hay cambios de estado disponibles",
-    "terminalHint": "Estado final"
+    "terminalHint": "Estado final",
+    "awaitingAcceptor": "Esperando la decisión de {{name}}",
+    "acceptorFallback": "el aceptador"
   },
   "milestone": {
     "title": "Hitos",

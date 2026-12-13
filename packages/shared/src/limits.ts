@@ -219,7 +219,7 @@ export const SYSTEM_LONGTERM_MEMORY_CHARS = 5000;
  *  Prevents any single section from growing unbounded. */
 export const MEMORY_MD_SECTION_MAX_CHARS = 3000;
 
-/** SOFT budget on the **CURATED REGION ON DISK** (chars) — NOT an injection ceiling.
+/** GROWTH CEILING on the **CURATED REGION ON DISK** (chars) — NOT an injection ceiling.
  *
  *  ⚠️ This is NOT "the size of knowledge.md", and it is NOT "how much knowledge one
  *  turn injects". knowledge.md holds two kinds of content with different injection
@@ -229,36 +229,37 @@ export const MEMORY_MD_SECTION_MAX_CHARS = 3000;
  *    • `## _observations`           → NOT injected, searched on demand.
  *
  *  What this constant bounds is the first region's size *on disk*: how much curated
- *  knowledge the agent may accumulate before it should consolidate. It is a
- *  **report-only** soft budget — nothing acts on it, nothing is trimmed or archived
- *  when it is crossed; only the hard ceiling (`MEMORY_MD_CURATED_HARD_MAX_CHARS`)
- *  refuses a write.
+ *  knowledge the agent may accumulate. It is enforced at the ONE write path
+ *  (`MemoryStore`): a write that would **grow** the region past this line is
+ *  **refused** (fail-closed, nothing written), while shrinking — merging, deleting,
+ *  equal-size rewrites — always lands. That asymmetry is the point: the region is
+ *  injected into every prompt, so the only way to add knowledge is to make room for
+ *  it in the same operation.
  *
- *  @deprecated Do NOT use this as an "injection budget". It measures the disk region,
- *  and the region is routinely much larger than what a single turn can carry — a
- *  16 673-char region against this 15 000 constant reports "111%" while the turn
- *  actually injected 6 691 chars. The injection ceiling is
- *  `knowledgeInjectionCapChars(knowledgeTokCap)` (i.e. min(SYSTEM_KNOWLEDGE_CHARS,
- *  knowledgeTokCap × 4) = 6000 / 4800 / 0), which is what
- *  `prepareKnowledgeForPrompt` truncates to and what the in-prompt health banner
+ *  History: this used to be report-only and the prompt merely *asked* the agent to
+ *  slim down. Nothing enforced it, so regions drifted (a live agent read 21 178 /
+ *  15 000 = 141% while 8 of its 11 sections stopped fitting into the prompt). A
+ *  budget stated as a fact but enforced nowhere is a suggestion, and the model pays
+ *  for it by losing sections it cannot see.
+ *
+ *  The injection ceiling is `knowledgeInjectionCapChars(knowledgeTokCap)` (i.e.
+ *  min(SYSTEM_KNOWLEDGE_CHARS, knowledgeTokCap × 4) = 6000 / 4800 / 0), which is
+ *  what `prepareKnowledgeForPrompt` truncates to and what the in-prompt banner
  *  reports (`MemoryHealth.injectedChars` / `injectionCapChars`).
- *  Legitimate remaining use: reporting region SIZE (report-only) — see
- *  `MemoryHealth.curatedPercent`.
  *
  *  15 000 chars ≈ 5 sections × 3 000. */
 export const MEMORY_MD_CURATED_MAX_CHARS = 15_000;
 
 /**
- * H19 — HARD ceiling for the curated (injected) region. Writes that would exceed it
- * are **refused** (fail-closed, nothing written); between `MEMORY_MD_CURATED_MAX_CHARS`
- * and this ceiling, over-budget is **reported** (banner + log) but never silently
- * rewritten.
+ * H19 — HARD ceiling for the curated (injected) region: the last-resort bound on
+ * regions that were already over the growth ceiling before it was enforced. Writes
+ * that would exceed it are refused (fail-closed, nothing written).
  *
- * Why a *separate* hard ceiling instead of refusing at the soft budget: consolidating
- * two sections (`memory_organize`) necessarily makes the region larger *mid-operation*
- * (add the merged target, then delete the sources). Refusing at the soft budget would
- * deadlock the one path that can actually shrink the region. 3× the soft budget leaves
- * ample room for that, while still bounding what can ever be injected.
+ * With the growth ceiling in force, a region can only end up above
+ * `MEMORY_MD_CURATED_MAX_CHARS` if it was already there, and only shrinking writes
+ * reach this ceiling at all. It is kept as the outer bound on what can ever be
+ * injected, and so that a legacy oversized region can still be compacted step by
+ * step instead of deadlocking on the first write.
  *
  * Replaces the old `compressLongTermMemory()` behaviour, which silently archived the
  * LARGEST section bodies into `knowledge-archive.md` and left pointer stubs. That was
