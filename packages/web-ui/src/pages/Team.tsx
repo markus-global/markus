@@ -4899,11 +4899,19 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // is not enough — so when a fresh one lands on the chat the user is actually looking
   // at, open its dialog once. Auto-open exactly once per approval id; if the user
   // dismisses it, the banner above the composer stays as their entry point.
+  // 只在「审批新到达」时自动开一次弹窗——不得在用户关掉一条后连锁打开下一条。
+  // 旧写法 `find(a => !autoOpenedApprovalIds.has(a.id))` 在多条 pending 时会形成
+  // 「关一条弹一条」的循环，表现就像「关不掉批准弹窗」（Owner 2026-12-13 实测）。
+  const prevToolApprovalIds = useRef<Set<string>>(new Set());
   useEffect(() => {
+    const prev = prevToolApprovalIds.current;
+    prevToolApprovalIds.current = new Set(toolApprovals.map(a => a.id));
     if (!isActive || previewMode || chatMode !== 'direct' || mainTab !== 'chat') return;
-    if (toolApprovals.length === 0) return;
     if (activeToolApproval || activeInputModal || activeNotifyModal) return;
-    const next = toolApprovals.find(a => !autoOpenedApprovalIds.current.has(a.id));
+    const newlyArrived = toolApprovals.filter(
+      a => !prev.has(a.id) && !autoOpenedApprovalIds.current.has(a.id),
+    );
+    const next = newlyArrived[0];
     if (!next) return;
     autoOpenedApprovalIds.current.add(next.id);
     setActiveToolApproval(next);
@@ -4917,11 +4925,18 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     try {
       await api.approvals.respond(approvalId, r.approved, authUser?.id, r.comment, r.selectedOption, r.answers);
       setUserInputApprovals(prev => prev.filter(a => a.id !== approvalId));
-      setActiveInputModal(null);
       window.dispatchEvent(new CustomEvent('markus:notifications-changed'));
-    } catch { /* */ }
-    setRespondingInputId(null);
-  }, [authUser?.id]);
+    } catch {
+      // 审批可能已在别处被判掉（另一个标签页 / IM / 已过期 / 行已被清理）：静默吞错
+      // 会让用户卡在「点了没反应、又关不掉弹窗」的死胡同（Owner 2026-12-13 实测）。
+      // 失败也必须给出口 —— 关弹窗 + 重读 pending 让服务端那一份收敛（R1：不拿本地
+      // 猜测当事实；行若仍 pending 会经回读重新出现在横幅上）。
+      void refreshUserInputs();
+    } finally {
+      setActiveInputModal(null);
+      setRespondingInputId(null);
+    }
+  }, [authUser?.id, refreshUserInputs]);
 
   const handleToolApprovalDecision = useCallback(async (
     approvalId: string,
@@ -4932,11 +4947,15 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     try {
       await api.approvals.respond(approvalId, approved, authUser?.id, comment);
       setToolApprovals(prev => prev.filter(a => a.id !== approvalId));
-      setActiveToolApproval(null);
       window.dispatchEvent(new CustomEvent('markus:notifications-changed'));
-    } catch { /* */ }
-    setRespondingApprovalId(null);
-  }, [authUser?.id]);
+    } catch {
+      // 同上：审批已在别处判掉（或行已被清理）时，不能把用户锁在弹窗里。
+      void refreshUserInputs();
+    } finally {
+      setActiveToolApproval(null);
+      setRespondingApprovalId(null);
+    }
+  }, [authUser?.id, refreshUserInputs]);
 
   /**
    * Close the review queue and apply its landing decision.
