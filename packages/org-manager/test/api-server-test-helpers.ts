@@ -482,6 +482,7 @@ export function createMockHITLService(overrides: Record<string, unknown> = {}): 
   const merged: Record<string, unknown> = {
     onNotification: vi.fn(),
     onApprovalChanged: vi.fn(),
+    onApprovalRequested: vi.fn(),
     listApprovals: vi.fn((): Array<Record<string, unknown>> => []),
     requestApproval: vi.fn(() => ({ id: 'appr-1', status: 'pending', title: 'Test' })),
     getApproval: vi.fn(() => null),

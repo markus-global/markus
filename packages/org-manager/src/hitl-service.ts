@@ -529,6 +529,16 @@ export class HITLService {
    * settled from Feishu (the resolving surface was not the one polling).
    */
   private approvalChangeHandlers: Array<(approval: ApprovalRequest) => void> = [];
+  /**
+   * Approval-CREATION stream. Fires exactly once when a pending approval is
+   * persisted, carrying the recipients the fan-out rule resolved for it.
+   * Deliberately separate from {@link approvalChangeHandlers}: that stream
+   * answers "the state changed", this one answers "someone must look at this
+   * now". Recipients come from the SAME rule as the notification bell
+   * ({@link resolveRecipients}), so a bell that lands always has a connection
+   * the WS event lands on — the two streams cannot disagree about "who".
+   */
+  private approvalRequestedHandlers: Array<(approval: ApprovalRequest, recipientUserIds: string[]) => void> = [];
   private notificationRepo?: NotificationRepo;
   private approvalRepo?: ApprovalRepo;
   private orgService?: OrganizationService;
@@ -675,6 +685,22 @@ export class HITLService {
     };
   }
 
+  /**
+   * Approval-creation stream (contract `approval-requested` v1). Fires once per
+   * created pending approval with the resolved recipients: a concrete
+   * `targetUserId` ⇒ that user; `'all'` / omitted ⇒ every human user of the
+   * default org. Delivery is per USER, so every open socket of a recipient
+   * (two browser tabs, a desktop client) receives the event — see
+   * `WSBroadcaster.sendToUsers`.
+   */
+  onApprovalRequested(handler: (approval: ApprovalRequest, recipientUserIds: string[]) => void): () => void {
+    this.approvalRequestedHandlers.push(handler);
+    return () => {
+      const idx = this.approvalRequestedHandlers.indexOf(handler);
+      if (idx >= 0) this.approvalRequestedHandlers.splice(idx, 1);
+    };
+  }
+
   private emit(n: Notification): void {
     for (const h of this.notificationHandlers) {
       try { h(n); } catch { /* ignore */ }
@@ -690,6 +716,22 @@ export class HITLService {
   private emitApprovalChanged(approval: ApprovalRequest): void {
     for (const h of this.approvalChangeHandlers) {
       try { h(approval); } catch { /* ignore */ }
+    }
+  }
+
+  private emitApprovalRequested(approval: ApprovalRequest): void {
+    const recipients = this.resolveRecipients(approval.targetUserId ?? 'all');
+    if (recipients.length === 0) {
+      // Old contract: silently address the literal 'all'. WS connections register
+      // by real user id, so sendToUser('all') reaches nobody — "sent but arrived
+      // nowhere". The emptiness is now visible in the log.
+      log.warn('approval:requested resolved to no recipients — no orgService / no human users', {
+        approvalId: approval.id,
+        targetUserId: approval.targetUserId ?? 'all',
+      });
+    }
+    for (const h of this.approvalRequestedHandlers) {
+      try { h(approval, recipients); } catch { /* ignore */ }
     }
   }
 
@@ -776,6 +818,13 @@ export class HITLService {
         ...(isAnswerableByTap(opts.questions, opts.options) ? {} : { formOnly: true }),
       },
     });
+
+    // Creation is the moment a human must act — push it (contract
+    // `approval-requested` v1). Same recipients rule as the bell above, so the
+    // two surfaces never disagree about "who". Emission lives here (the single
+    // creation point) because requestApprovalAndWait and the HTTP API both
+    // funnel through requestApproval.
+    this.emitApprovalRequested(approval);
 
     return approval;
   }
@@ -1051,17 +1100,16 @@ export class HITLService {
      */
     excludeUserIds?: string[];
   }): Notification {
-    let targetUserIds: string[];
-    if (opts.targetUserId === 'all') {
-      if (this.orgService) {
-        const humans = this.orgService.listHumanUsers('default');
-        targetUserIds = humans.map(h => h.id);
-        if (targetUserIds.length === 0) targetUserIds = ['all'];
-      } else {
-        targetUserIds = ['all'];
-      }
-    } else {
-      targetUserIds = [opts.targetUserId];
+    let targetUserIds = this.resolveRecipients(opts.targetUserId);
+    if (targetUserIds.length === 0) {
+      // Only reachable for 'all' with no orgService / zero human users. The old
+      // contract fell back to the literal 'all' — a row persisted under
+      // user_id='all' that no browser connection ever reads (connections
+      // register by real user id): silent failure, "sent but arrived nowhere".
+      log.warn('notify() resolved to no recipients — skipping per-person fan-out', {
+        type: opts.type,
+        targetUserId: opts.targetUserId,
+      });
     }
 
     if (opts.excludeUserIds?.length) {
@@ -1091,6 +1139,30 @@ export class HITLService {
     this.emitChannel(this.buildNotification({ ...opts }));
 
     return first!;
+  }
+
+  /**
+   * The ONE fan-out rule: who receives something addressed to a person
+   * (`targetUserId`) or to `'all'`.
+   *
+   *  · concrete user id ⇒ that user only;
+   *  · `'all'` — and an approval with **no** `targetUserId`, which
+   *    `requestApproval` normalises to `'all'` before notifying ⇒ every human
+   *    user of the default org;
+   *  · no orgService, or zero human users ⇒ `[]`. Callers must surface the
+   *    emptiness (log.warn); they never fall back to the literal 'all', which no
+   *    connection ever registers — the silent failure this rule replaces.
+   *
+   * Shared by the notification bell ({@link notify}) and the WS creation event
+   * ({@link emitApprovalRequested}) so "who gets the bell" and "who gets the
+   * push" are one fact, decided in one place.
+   */
+  private resolveRecipients(targetUserId: string): string[] {
+    if (targetUserId !== 'all') return [targetUserId];
+    if (this.orgService) {
+      return this.orgService.listHumanUsers('default').map(h => h.id);
+    }
+    return [];
   }
 
   /**

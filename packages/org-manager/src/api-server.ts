@@ -2150,6 +2150,23 @@ export class APIServer {
         timestamp: new Date().toISOString(),
       });
     });
+    // Creation stream (contract `approval-requested` v1): the frontend banner
+    // used to appear only after leaving and re-entering the chat page, because
+    // nothing was pushed when a pending approval was created. payload.approval
+    // is field-for-field the item shape of GET /api/approvals (`approvals[]`),
+    // so the client can render the banner without a refetch. sendToUsers reaches
+    // EVERY open socket of each recipient — two browser tabs both fire.
+    // Empty recipients are already warned inside hitl-service; here they simply
+    // send nothing rather than addressing the literal 'all' that no connection
+    // ever registers (the old silent failure).
+    service.onApprovalRequested((approval, recipients) => {
+      if (recipients.length === 0) return;
+      this.ws.sendToUsers(recipients, {
+        type: 'approval:requested',
+        payload: { approval },
+        timestamp: new Date().toISOString(),
+      });
+    });
   }
 
   /**

@@ -47,6 +47,7 @@ Every event is `{ type, payload, timestamp }`. Types in `COALESCE_EVENT_TYPES`
 | `session:stream_state` | `ws-server.ts:250` | One session started/stopped producing output — the authoritative liveness signal |
 | `session:title_updated` | `start.ts:1176`, `api-server.ts:4945` | Session renamed |
 | `notification` | `api-server.ts:2130` (`sendToUser`) | User notification, targeted by user id |
+| `approval:requested` | `hitl-service.ts` (`requestApproval` → `emitApprovalRequested`) → `api-server.ts` (`setHITLService`) | New pending approval created — targeted at the recipients; contract frozen in §`approval:requested` v1 below |
 | `approval:resolved` | `api-server.ts:2142` | Approval reached a terminal state — broadcast, so every client invalidates its pending list |
 | `remote:status` | `api-server.ts:2450` (`broadcastRemoteStatus`) | Remote-access status (`RemoteStatusV2` + legacy aliases) |
 | `system:announcement` | `start.ts:2775` | System announcement broadcast |
@@ -56,6 +57,90 @@ Every event is `{ type, payload, timestamp }`. Types in `COALESCE_EVENT_TYPES`
 Pausing and resuming all agents has **no WebSocket event**: it is an HTTP route
 (`POST /api/system/pause-all`, `POST /api/system/resume-all`) and the UI refetches system
 status. Only per-agent transitions (`agent:paused` / `agent:resumed`) are pushed.
+
+## Contract: `approval:requested` v1 — frozen
+
+**contract: approval-requested v1 已定** — `packages/web-ui` may freeze its TS types
+against the sample below (that is what the frontend card
+`tsk_e35b2397bad9559917ac73cc` waits on).
+
+`HITLService.requestApproval()` persists the pending approval and, **in the same
+call**, pushes `approval:requested` to the recipients' connections (wired in
+`APIServer.setHITLService`). Before this event existed the in-app banner only
+appeared after leaving and re-entering the chat page — nothing was pushed on
+creation. `payload.approval` is field-for-field the item shape of
+`GET /api/approvals` (`approvals[]`), so a client can render the banner without
+a refetch, and its optional-chaining fallback fields can be dropped.
+
+Delivery is **per user**: every open socket of a recipient receives the event
+(`WSBroadcaster.sendToUsers`) — two browser tabs, both fire.
+
+**Recipients — the `'all'` rule** (replaces the old silent
+`targetUserId ?? 'all'` fallback; decided in ONE place,
+`HITLService.resolveRecipients`, shared with the notification bell):
+
+| `targetUserId` | Recipients |
+|---|---|
+| a concrete user id | that user's connections only |
+| omitted / `'all'` | every human user of the default org (`orgService.listHumanUsers('default')`) |
+| no orgService / zero human users | **nobody** — the emptiness is `log.warn`ed, never the literal `'all'`, which no connection ever registers ("sent but arrived nowhere" is no longer possible) |
+
+**Sample** — canonical copy:
+`packages/org-manager/test/fixtures/approval-requested-v1.sample.json`;
+`approval-requested-broadcast.test.ts` asserts the wire payload matches this
+sample field-for-field, and that this doc embeds the same JSON (drift guard):
+
+```json
+{
+  "type": "approval:requested",
+  "payload": {
+    "approval": {
+      "id": "apr_lx7k2m1_9",
+      "agentId": "agt_b03f3ac2f6701fff51ed9542",
+      "agentName": "运行时工程师",
+      "type": "custom",
+      "title": "Deploy v2 to production?",
+      "description": "app v2 is ready; needs your go-ahead.",
+      "details": {
+        "subType": "task_review",
+        "taskId": "tsk_417600d61bc48b16c58266d1"
+      },
+      "status": "pending",
+      "requestedAt": "2026-12-13T10:00:00.000Z",
+      "expiresAt": "2026-12-13T12:00:00.000Z",
+      "options": [
+        { "id": "approve", "label": "Approve", "direction": "approve" },
+        { "id": "reject", "label": "Request changes", "direction": "request_changes", "requiresComment": true }
+      ],
+      "allowFreeform": true,
+      "questions": [
+        {
+          "id": "q1",
+          "prompt": "Which environment?",
+          "inputType": "choice",
+          "options": [
+            { "id": "prod", "label": "production" },
+            { "id": "staging", "label": "staging" }
+          ],
+          "allowMultiple": false
+        }
+      ],
+      "approverUserIds": ["user-1"],
+      "targetUserId": "user-1"
+    }
+  },
+  "timestamp": "2026-12-13T10:00:00.000Z"
+}
+```
+
+Field notes:
+
+- `status` on this event is always `"pending"` — terminal states travel on
+  `approval:resolved` (unchanged), so a client never double-counts.
+- Optional fields (`expiresAt`, `options`, `allowFreeform`, `questions`,
+  `approverUserIds`, `targetUserId`) are present **only when set** — JSON drops
+  `undefined`. Clients must type them optional.
+- `timestamp` = event emit time (ISO-8601), same envelope as every other event.
 
 ## Client → Server
 
