@@ -292,9 +292,9 @@ Two additions make the queue safe for multiple consumers:
      system:{agentId}              ← fallback when no concrete entity resolves
    ```
 
-   The per-type scope list is **declarative** — `MAILBOX_TYPE_REGISTRY[type].entityScopes`
+   The per-type scope list is **declarative** — `MAILBOX_TYPE_REGISTRY[type].policy.affinity`
    in `@markus/shared`, resolved by `resolveEntityKeys` — so no item type is left unkeyed:
-   `a2a_message` locks its channel, and `heartbeat` / group chats fall back to
+   `a2a_message` locks its work unit, and `heartbeat` / group chats fall back to
    `system:{agentId}` (serial within one agent). The key convention matches the
    pre-existing `consolidateByEntity` merge logic. (`entityKeyOf()` / `lockEntity()` /
    `unlockEntity()` survive as single-key conveniences for logging / handoff, but locking
@@ -464,7 +464,10 @@ argument so that *different* resources run in parallel:
 > carry `{ domain: 'agent-memory', resource: 'knowledge' | 'notebook' }`, and
 > `Agent.resourceLocksFor(toolCall, opts)` rewrites an `fs`-domain lock into the memory
 > resource lock when the path names an agent memory file (`knowledge.md`, `NOTEBOOK.md`,
-> `state.md`, `role/ROLE.md`, `role/HEARTBEAT.md`).
+> `state.md`, `role/ROLE.md`, `role/HEARTBEAT.md`). Note: `state.md` has **retired** as a
+> supported medium — it was folded into the `NOTEBOOK.md` `system` tier (2026-09-16, see
+> [memory-system.md](./memory-system.md) §10.2); the lock mapping remains only to cover
+> legacy files still on disk (one-shot migration writes).
 > Invariant pinned by `packages/core/test/lock-resource-keys.test.ts`: **same resource ⇒ same lock key**
 > (incl. aliases and the `file_write` route), while distinct
 > resources still run in parallel.
@@ -474,11 +477,11 @@ argument so that *different* resources run in parallel:
 | `'*'` | — (global exclusive) | `package_install`, `hub_install`, `process` |
 | `shell-session` | shell session key (per execution context, `shellSessionIdFor`) | `shell_execute` |
 | `fs` | normalized path | `file_write`, `file_edit`, `apply_patch` (per `patches[].file`), `shell_execute` / `background_exec` static write targets, `generate_image`, `office_generate` |
-| `task` / `requirement` / `workflow` / `project` / `deliverable` | entity id | `task_update`, `requirement_update_status`, `workflow_run`, `deliverable_update` |
+| `task` / `requirement` / `workflow` / `project` / `deliverable` / `milestone` | entity id | `task_update`, `requirement_update_status`, `workflow_run`, `deliverable_update`, `milestone_assign` |
 | `terminal` / `browser` | terminal id / page id | `exec_terminal`, `click`, `navigate_page` |
-| `a2a-out` | target agent / channel | `agent_send_message`, `feishu_send_message` |
+| `a2a-out` | target agent / channel | `agent_send_group_message`, `agent_start` / `agent_stop` / `agent_update`, `feishu_send_message` / `feishu_send_image` |
 | `agent-memory` | **resource key** (`knowledge` / `notebook` / `identity` / `state`) | `memory_save`, `memory_update`, `memory_update_longterm`, `memory_delete`, `notebook_upsert` / `notebook_clear`, `file_write` / `file_edit` on an agent memory file |
-| `session`, `schedule`, `llm-config`, `org`, `ui`, `deliberation`, `mailbox-admin`, `notify` | single resource or item id | `session`, `team_update` |
+| `session`, `schedule`, `llm-config`, `org`, `ui`, `mailbox-admin`, `notify` | single resource or item id | `session`, `team_update`, `defer_mailbox_item`, `notify_user` |
 
 **Classification is closed and test-enforced.** `Agent.isWriteTool` is *default-deny*:
 

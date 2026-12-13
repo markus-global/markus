@@ -1,6 +1,5 @@
 # 任务注意力经济（Task Attention Economy）
 
-> 状态：IMPLEMENTED on `feat/task-attention-economy`
 > 依据：2026-10-17 ITM/Anteum 复盘（128 条评论 / 0 条人发言 / 60% 唤醒最终 `end_turn` / 单条均 2870 字）
 
 ## 1. 现象（实测，非推断）
@@ -42,18 +41,13 @@
 | reviewer 在 review 期发 | 唤醒 assignee（打回） |
 | 其他（agent 对 agent 的普通评论） | **不唤醒**，仅留痕（record-only） |
 
-### 3.1 在跑会话的评论注入（实际实现）
+### 3.1 在跑会话的评论注入
 
-> 注（2026-10-18）：本节早期设计的「摘要投递」（`CommentDigest` 窗口合并投递）**未落地** —— 代码中不存在 `COMMENT_DIGEST_*`。
-> 实际落地的规则更窄：`injectCommentIntoRunningTask` 只把 **human** 作者的评论注入在跑会话；agent 对 agent 的评论一律不注入（`shouldInjectIntoSession`）。
+`injectCommentIntoRunningTask` 只把 **human** 作者的评论注入在跑会话；agent 对 agent 的评论一律不注入（`shouldInjectIntoSession`）。没有摘要窗口，也没有合并投递 —— 评论要么以原文进会话，要么只留痕。
 
 `completed` 的卡：只有 directive（mention / human / reviewer 打回）才起 post-task 回合；普通评论不再起 turn。
 
-### 3.2 一卡一个未决问题 + 单点裁决
-
-> Superseded (2026-10-18): replaced by the blocking `agent_ask_agent` tool. The ask_decision/decide mechanism was removed.
-
-### 3.3 提示词（系数层）
+### 3.2 提示词（系数层）
 
 - `comment_response`：默认沉默。只有「被点名 / 被直接提问」才回；否则 `end_turn`。
 - 通知模板：删掉两条 `MANDATORY`，改为「这是留痕，不是请求」。
@@ -82,10 +76,8 @@
 
 ## 6. 已知残余
 
-- 摘要/消息投递的细节仍以 code 为准（`task-attention.ts`、`injectCommentIntoRunningTask`）。
-- 库里 `tasks.open_question` / `tasks.decisions` 两列作为**死列**保留（删列需要重建表），代码既不读也不写。
+- 评论注入与唤醒的判定细节以 code 为准：`task-attention.ts#resolveCommentAttention`、`injectCommentIntoRunningTask`。
 
-## 7. 回滚
+## 7. 死列
 
-单一分支 `feat/task-attention-economy`，无 DB 迁移破坏性：新增列用 `ALTER TABLE ... ADD COLUMN`（幂等、旧库可读）。
-回滚 = revert 单个 squash commit。注：`tasks.open_question` / `tasks.decisions` 两列在「未决问题」机制移除后仍留在表里（死列，代码已不读写），删列需重建表，本轮不做。
+`tasks.open_question` / `tasks.decisions` 两列是**死列**：代码既不读也不写，仅为兼容留在表里（删列需重建表）。

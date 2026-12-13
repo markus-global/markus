@@ -6,12 +6,14 @@
  * 这套东西存在的理由（2026-10-25 事故）：
  *   一条 A2A 消息曾经有两个可分离的动作 —— 「写进 channel_messages」和「唤醒对方」，
  *   而唤醒上有三重静默丢弃闸（30s per-channel 冷却、全局唤醒配额、链路正则）。
- *   实测：12 条 DM → 12 行记录、**1 次唤醒**、11 次静默丢弃，而 `agent_send_message`
- *   仍返回 `dispatched`。发送方无从知道消息没到，于是重复发送。
+ *   实测：12 条 DM → 12 行记录、**1 次唤醒**、11 次静默丢弃，而发送方的
+ *   调用仍返回 `dispatched`。发送方无从知道消息没到，于是重复发送。
  *
  * 本模块把两件事各收敛到一个出口：
  *   · deliver()   —— 消息进入对方 mailbox（唯一投递点；同 channelKey 由 mailbox 合并）
- *   · postReply() —— agent 在频道里说了一句话（唯一写入点）
+ *
+ * 频道里「说话」不在这里：唯一写者是 agent 主动调用的 `agent_send_group_message`
+ * （2026-10-25 裁定 + T8：平台不替 agent 决定回不回、回什么）。
  *
  * 不存在"投递了但没唤醒"这种半状态：deliver 只有成功（已入队）或抛错两种结果。
  */
@@ -29,7 +31,7 @@ const log = createLogger('agent-delivery');
 /** 一条待投递的 A2A 消息。 */
 export interface DeliveryRequest {
   orgId: string;
-  /** `dm:a2a:a:b` 或 `group:...` —— 同时是持久化频道与合并键。 */
+  /** `group:...` —— 同时是持久化频道与合并键。 */
   channelKey: string;
   fromAgentId: string;
   fromAgentName: string;
@@ -60,18 +62,22 @@ export interface DeliveryRequest {
    */
   addressedTargetIds?: string[];
   /**
+   * D4/T8：这条消息由**频道 owner 兜底**（没有人类 `@`，频道有一个负责人）。
+   *
+   * 为什么要与 `addressedTargetIds` 分开而不是复用它：两者对 agent 说的不是同一句话。
+   * `[MENTIONED]` = 「有人直接点了你的名」；owner 的情况恰恰相反 —— **没人点名**，
+   * 是「这个频道归你」。复用会让 agent 读到一句假话（「X @mentioned you」），
+   * 而模型的行为正是由这句话决定的。所以标记位分开，文案分开，`extra` 里也分开。
+   *
+   * 与 `addressedTargetIds` 一样是**提示位**：只影响收件人读到的内容，不改变投递本身。
+   */
+  ownerTargetIds?: string[];
+  /**
    * 消息来源：哪些是「人」而不是同事。
    * 这不是装饰——群聊里一条人类消息如果被当成 A2A 消息处理，agent 会读到
    * “humans do NOT see this conversation”并误判语境；回复也不会被人类看到。
    */
   origin?: 'agent' | 'human';
-  /**
-   * 需要把对端的回合产出收回来（DM / @提及 的"IM 式回复"）。
-   * 为 true 时 deliver 会在 metadata 里挂 responsePromise，并通过
-   * `DeliveryOutcome.replies` 把每个目标的 promise 交回给调用方；
-   * 调用方拿到后必须经 `postReply()` 写回（唯一写点），不得自己 persist。
-   */
-  collectReply?: boolean;
 }
 
 export interface DeliveryOutcome {
@@ -90,8 +96,6 @@ export interface DeliveryOutcome {
   deliveredTo: string[];
   chainId: string;
   depth: number;
-  /** 与 deliveredTo 一一对应（仅 collectReply 时存在）。 */
-  replies?: Array<Promise<string>>;
 }
 
 /** 最小依赖面：便于单测与替换。 */
@@ -120,23 +124,6 @@ export interface DeliveryDeps {
       },
     ) => unknown;
   } | undefined;
-  /** 把一条回复写进频道历史；返回持久化 id（失败可返回 undefined）。 */
-  persistReply?: (args: {
-    orgId: string;
-    channelKey: string;
-    senderId: string;
-    senderName: string;
-    text: string;
-    replyToId?: string;
-  }) => Promise<string | undefined>;
-  /** 广播给频道参与者（DM 用参与者，群聊用全部订阅者，由调用方实现）。 */
-  broadcastReply?: (args: {
-    channelKey: string;
-    senderId: string;
-    senderName: string;
-    text: string;
-    messageId?: string;
-  }) => void;
   /**
    * 第七刀 C7-A：WorkUnit 的唯一业务入口（§16：一次 A2A 投递 = 一个 WU）。
    *
@@ -184,8 +171,48 @@ export const NULL_WORK_UNITS: DeliveryDeps['workUnits'] = {
 
 let deliverySeq = 0;
 
+/**
+ * 自反馈环的两道闸（2026-12-11 事故：7 分钟 71 条重复评论、同一毫秒 3 条同源投递）。
+ *
+ * 事故形态：agent 在群里发言 → @到别人 → 对方被唤醒 → 回复又 @回来 → ……整条链
+ * 没有任何终止条件；`chainId` / `depth` 只是透传，没人看。于是「一条消息」可以
+ * 无限繁殖，每次唤醒都写一条评论，评论再触发下一条唤醒。
+ *
+ * 闸一：链深度上限。超过即不再投递（记 warn，含 chainId/depth/channelKey）。
+ * 闸二：同源同内容短窗去重。同一个 (目标, 发送者, 频道, 正文) 在窗口内重复入队
+ *       只放第一次 —— 事故里三条同毫秒投递就是这条闸缺失的直接证据。
+ *
+ * 两道闸都**不丢真消息**：不同正文、不同目标、深度内的投递一律照旧。
+ */
+const MAX_DELIVERY_CHAIN_DEPTH = 6;
+const DUPLICATE_DELIVERY_WINDOW_MS = 5_000;
+
+function contentFingerprint(content: string): string {
+  // 轻量指纹：长度 + 分段字符和。不需要密码学强度，只需要「同文同指纹」。
+  let sum = 0;
+  for (let i = 0; i < content.length; i++) sum = (sum * 31 + content.charCodeAt(i)) % 0x7fffffff;
+  return `${content.length}:${sum}`;
+}
+
 export class AgentDelivery {
+  /**
+   * 实例级去重窗口：key = target|from|channel|正文指纹 → 最近一次入队时刻（ms）。
+   *
+   * 放实例而不是模块，是因为模块级窗口会跨用例、跨 org 实例共享状态
+   * （实测：13 个既有用例被吞掉投递）。一个投递器只服务一个装配点，天然隔离。
+   */
+  private readonly recentDeliveries = new Map<string, number>();
+
   constructor(private readonly deps: DeliveryDeps) {}
+
+  private isDuplicateDelivery(key: string, nowMs: number): boolean {
+    for (const [k, ts] of this.recentDeliveries) {
+      if (nowMs - ts > DUPLICATE_DELIVERY_WINDOW_MS) this.recentDeliveries.delete(k);
+    }
+    const prev = this.recentDeliveries.get(key);
+    this.recentDeliveries.set(key, nowMs);
+    return prev !== undefined && nowMs - prev <= DUPLICATE_DELIVERY_WINDOW_MS;
+  }
 
   /**
    * 投递一条 A2A 消息。**这是全平台唯一允许把消息交给另一个 agent 的地方。**
@@ -196,7 +223,6 @@ export class AgentDelivery {
   deliver(req: DeliveryRequest): DeliveryOutcome {
     const deliveryId = `dlv_${Date.now().toString(36)}_${(++deliverySeq).toString(36)}`;
     const deliveredTo: string[] = [];
-    const replies: Array<Promise<string>> = [];
 
     for (const targetId of req.targetAgentIds) {
       if (targetId === req.fromAgentId) continue;
@@ -207,14 +233,36 @@ export class AgentDelivery {
         });
         continue;
       }
+      // ── 闸一：链深度上限（自反馈环的唯一终止点）────────────────────────────
+      // `depth` 由入口逐跳 +1（api-server `chainDepth = (chain?.depth ?? 0) + 1`），
+      // 过去只透传、没人判，于是「A @ B → B @ A」可以无限转。
+      if (req.depth > MAX_DELIVERY_CHAIN_DEPTH) {
+        log.warn('A2A delivery dropped — chain depth cap reached', {
+          deliveryId, targetId, chainId: req.chainId, depth: req.depth,
+          cap: MAX_DELIVERY_CHAIN_DEPTH, channelKey: req.channelKey, from: req.fromAgentId,
+        });
+        continue;
+      }
+      // ── 闸二：同源同内容短窗去重 ──────────────────────────────────────────
+      // 事故现场：同一毫秒内 3 条同源投递（06:26:17.637/.638/.639）。
+      // 只挡「同一个目标 + 同一个发送者 + 同一个频道 + 同一段正文」的重复，
+      // 不同正文/不同目标一律照旧，绝不吞真消息。
+      // 去重键含**来源**（human/agent）：同一段文字由人发出和由同事发出是两条不同的
+      // 消息，折叠它们会吞掉真消息（既有测试 "origin 决定来源标记" 正是这个形状）。
+      const dedupKey = `${targetId}|${req.fromAgentId}|${req.origin ?? '-'}|${req.channelKey}|${contentFingerprint(req.content)}`;
+      if (this.isDuplicateDelivery(dedupKey, Date.now())) {
+        log.warn('A2A delivery suppressed — identical message already queued in window', {
+          deliveryId, targetId, channelKey: req.channelKey, from: req.fromAgentId,
+          windowMs: DUPLICATE_DELIVERY_WINDOW_MS,
+        });
+        continue;
+      }
       try {
-        // 「我是否被点名」在这里唯一决定，调用方无需（也无法）自己拼标记。
+        // 「我是否被点名 / 是否是这个频道的 owner」在这里唯一决定，
+        // 调用方无需（也无法）自己拼标记。
         const isAddressed = req.addressedTargetIds?.includes(targetId) ?? false;
-        let resolveReply: ((value: string) => void) | undefined;
-        if (req.collectReply) {
-          const p = new Promise<string>(resolve => { resolveReply = resolve; });
-          replies.push(p);
-        }
+        // D4/T8：owner 兜底与「被点名」是两句话，不能复用同一个标记（见字段注释）。
+        const isChannelOwner = req.ownerTargetIds?.includes(targetId) ?? false;
         // 「还有谁也 @ 了」——收件方据此决定「必须我干」还是「谁先接谁干」。
         //
         // 只给**数量**，不给名单：数量是决策相关的部分；名单会让这行无限变长，
@@ -260,14 +308,22 @@ export class AgentDelivery {
           parentRef,
         });
 
-        agent.enqueueToMailbox('a2a_message', {
+        // 类型名与内容对齐（2026-12-11）：T12 删掉 A2A 之后，这些投递的实质是
+        // 「有人在群里 @ 了你」，不是「agent 之间的 A2A 协议消息」。旧写死
+        // 'a2a_message' 让同一条消息两个名字（summary 写 `@mention from X`，
+        // 类型写 a2a_message），运维看到的「Processing a2a_message」就是这么来的。
+        agent.enqueueToMailbox(req.mentions?.length ? 'mention' : 'a2a_message', {
           summary: req.mentions?.length
             ? `@mention from ${req.fromAgentName}`
             : `A2A message from ${req.fromAgentName}`,
           content:
             (isAddressed
               ? `[MENTIONED] This message is addressed to you (${req.fromAgentName} sent it to you directly or @mentioned you). Others also addressed: ${othersAddressed}.\n\n`
-              : '')
+              : isChannelOwner
+                // 没人点名，义务来自「这个频道归你」。文案刻意与 [MENTIONED] 分开：
+                // 告诉模型「有人 @ 了你」而实际没人点名，是让模型按错误前提行动。
+                ? `[CHANNEL OWNER] You are the owner of this channel and no one was @mentioned, so this message waits on you. Others also addressed: ${othersAddressed}.\n\n`
+                : '')
             + (req.origin === 'human'
               ? `[FROM HUMAN] ${req.fromAgentName} is a human user, not an agent — humans can see this channel.\n\n`
               : '[FROM AGENT] The sender is a fellow agent; no human is waiting on this.\n\n')
@@ -288,6 +344,9 @@ export class AgentDelivery {
             chainId: req.chainId,
             chainDepth: req.depth,
             ...(req.mentions?.length ? { directMention: true, mentions: req.mentions } : {}),
+            // D4/T8：义务来源「频道 owner 兜底」也落到 extra —— 下游（会话/审计）
+            // 要能区分「有人点名」和「没人点名但频道归你」，两者的义务来源不同。
+            ...(isChannelOwner ? { channelOwner: true } : {}),
             ...(req.replyToMsgId ? { replyToMsgId: req.replyToMsgId } : {}),
             ...(req.throttled ? { throttled: true } : {}),
           },
@@ -308,9 +367,6 @@ export class AgentDelivery {
             messageId: deliveryId,
             externalThreadRef: req.chainId,
           },
-          runtime: resolveReply
-            ? { responsePromise: { resolve: (value: string) => resolveReply?.(value), reject: () => {} } }
-            : undefined,
         });
         // ── C7-A / C8-A：一条**活** = 一个 WorkUnit（state-machines §16）──
         // WU 由**发送方**拥有：`deliver()` 是发送方的动作，所以 `agent_id` 记发送方
@@ -348,58 +404,7 @@ export class AgentDelivery {
       // 一个都没送到就不是 queued —— 让调用方能区分「已入队」与「根本没送到」。
       state: deliveredTo.length === 0 ? ('undelivered' as const) : ('queued' as const),
       deliveredTo, chainId: req.chainId, depth: req.depth,
-      ...(replies.length > 0 ? { replies } : {}),
     };
-  }
-
-  /**
-   * 一条 agent 回复写入频道。**这是唯一写点**（DM 与群聊共用），
-   * 写完之后**不触发任何人** —— 自动回复链是 43 回合风暴的来源。
-   */
-  async postReply(args: {
-    orgId: string;
-    channelKey: string;
-    agentId: string;
-    agentName?: string;
-    text: string;
-    replyToMsgId?: string;
-  }): Promise<{ messageId?: string }> {
-    const text = (args.text ?? '').trim();
-    if (!text) return {};
-
-    let senderName = args.agentName;
-    if (!senderName) {
-      try { senderName = this.deps.getAgent(args.agentId)?.config?.name; } catch { /* roster may not have it */ }
-      senderName = senderName ?? args.agentId;
-    }
-
-    let messageId: string | undefined;
-    if (this.deps.persistReply) {
-      try {
-        messageId = await this.deps.persistReply({
-          orgId: args.orgId,
-          channelKey: args.channelKey,
-          senderId: args.agentId,
-          senderName: senderName!,
-          text,
-          replyToId: args.replyToMsgId,
-        });
-      } catch (err) {
-        log.warn('Failed to persist A2A reply', { channelKey: args.channelKey, error: String(err) });
-      }
-    }
-    try {
-      this.deps.broadcastReply?.({
-        channelKey: args.channelKey,
-        senderId: args.agentId,
-        senderName: senderName!,
-        text,
-        messageId,
-      });
-    } catch (err) {
-      log.warn('Failed to broadcast A2A reply', { channelKey: args.channelKey, error: String(err) });
-    }
-    return { messageId };
   }
 }
 

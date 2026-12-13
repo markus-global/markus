@@ -1,6 +1,6 @@
 # State Machines
 
-This document defines the Finite State Machine (FSM) specifications for tasks, requirements, and related subsystems in Markus (goals, callbacks, mailbox items, A2A channels, notebook).
+This document defines the Finite State Machine (FSM) specifications for tasks, requirements, and related subsystems in Markus (goals, callbacks, mailbox items, notebook).
 
 ## 1. Unified Status Vocabulary
 
@@ -8,17 +8,18 @@ Tasks and requirements share a **single status enum** (`ItemStatus`). Not every 
 
 | Status | Label | Tasks | Requirements | Description |
 |--------|-------|:-----:|:------------:|-------------|
-| `pending` | Pending | ✓ | ✓ | Created, awaiting human approval |
+| `pending` | Pending | ✓ | ✓ | Created, awaiting approval (or a human "Start Execution") |
 | `in_progress` | In Progress | ✓ | ✓ | Approved, work is active |
-| `blocked` | Blocked | ✓ | ○ | On hold (dependencies, manual pause) |
-| `review` | In Review | ✓ | ○ | Execution done, awaiting reviewer evaluation |
+| `blocked` | Blocked | ✓ | ✓ | On hold — `blockedReason` says why: `deps` (waiting on an upstream item), `hold` (a person paused it), `workflow` |
+| `review` | In Review | ✓ | ✓ | Execution done, awaiting the decision that closes it |
 | `completed` | Completed | ✓ | ✓ | Successfully finished |
-| `failed` | Failed | ✓ | ○ | Unrecoverable error after retry exhaustion |
-| `rejected` | Rejected | ✓ | ✓ | Proposal not approved by human |
+| `failed` | Failed | ✓ | — | Unrecoverable error after retry exhaustion |
+| `rejected` | Rejected | ✓ | ✓ | Not approved by the decision-maker |
 | `cancelled` | Cancelled | ✓ | ✓ | Deliberately stopped after work began |
-| `archived` | Archived | ✓ | ○ | Historical record, no longer active |
+| `archived` | Archived | ✓ | ✓ | Historical record, no longer active |
 
-✓ = actively used, ○ = reserved for future use
+✓ = that type has a legal edge **into and out of** the status in its own matrix (`TASK_TRANSITIONS` for tasks, `REQ_TRANSITIONS` for requirements).
+— = no incoming edge in that type's matrix, so the status is unreachable for it. This table is a read of the two matrices, not a second definition of them.
 
 **Key design decisions:**
 - `rejected` ≠ `cancelled`. Rejection means "we don't want this" (proposal denied). Cancellation means "we chose to stop" (work was underway).
@@ -50,6 +51,8 @@ Tasks and requirements share a **single status enum** (`ItemStatus`). Not every 
                         └── (retry fresh) ──► in_progress
 ```
 
+Edges the drawing does not show, all of them in the table below (the complete set): `pending ──► cancelled`, `pending ──► completed`, `cancelled ──► in_progress`, `cancelled ──► archived`, `completed ──► in_progress`.
+
 ### Transition Table
 
 **All state transitions go through `updateTaskStatus()`**, which validates every transition against the declarative `TASK_TRANSITIONS` matrix defined in `@markus/shared`. Transitions not in the matrix are rejected with an error. No direct status mutation.
@@ -58,7 +61,9 @@ Tasks and requirements share a **single status enum** (`ItemStatus`). Not every 
 |------|----|---------|--------|
 | `pending` | `in_progress` | Human approves or starts execution (no blockers) | `approveTask()` |
 | `pending` | `blocked` | Human approves or starts execution (has unmet blockers) | `approveTask()` |
-| `pending` | `rejected` | Human rejects | `rejectTask()` |
+| `pending` | `rejected` | Human rejects the proposal | `rejectTask()` |
+| `pending` | `cancelled` | Human cancels the proposal instead of rejecting it | `cancelTask()` — writes directly, because cancelling is a decision of its own |
+| `pending` | `completed` | Human approves a **scheduled** task without Run Now — nothing executes until the cron trigger | `approveTask()` → `updateTaskStatus(..., 'completed')` |
 | `in_progress` | `review` | Agent execution finishes | Auto (log handler in `runTask`) |
 | `in_progress` | `blocked` | User pauses task | API `POST /tasks/:id/pause` |
 | `in_progress` | `failed` | Error + retries exhausted | Auto (retry logic) |
@@ -69,12 +74,14 @@ Tasks and requirements share a **single status enum** (`ItemStatus`). Not every 
 | `review` | `completed` | Reviewer approves | `acceptTask()` |
 | `review` | `in_progress` | Reviewer requests revision (new round) | `requestRevision()` |
 | `review` | `cancelled` | User cancels | `cancelTask()` |
+| `completed` | `in_progress` | Human reopens a closed card, or a system recovery path (dependency engine / scheduler) puts it back to work | `updateTaskStatus(..., 'in_progress')` — an agent has no revert authority |
+| `completed` | `archived` | Manual archival | `archiveTask()` |
 | `failed` | `in_progress` | User clicks Retry (fresh start, new round) | `retryTaskFresh()` |
 | `failed` | `archived` | Manual archival | `archiveTask()` |
-| `completed` | `archived` | Manual archival | `archiveTask()` |
+| `rejected` | `archived` | Manual archival | `archiveTask()` |
 | `cancelled` | `in_progress` | Run Now (scheduled tasks) | `resetTaskForRerun()` |
 | `cancelled` | `archived` | Manual archival | `archiveTask()` |
-| `rejected` | `archived` | Manual archival | `archiveTask()` |
+| `archived` | (none) | Terminal — no outgoing edge in the matrix | — |
 
 ### Side Effects in `updateTaskStatus()`
 
@@ -336,8 +343,8 @@ User can choose to cascade-cancel all dependent tasks:
 
 ### What Cannot Be Cancelled
 
-- `pending` tasks → use Reject instead (sets `rejected`)
-- Already terminal tasks (`completed`, `failed`, `cancelled`, `rejected`, `archived`)
+- Already terminal tasks (`completed`, `failed`, `cancelled`, `rejected`, `archived`) — archiving is the only move from there.
+- `pending` **can** be cancelled: `pending → cancelled` is in the matrix, and the explicit cancel endpoint writes it (cancel is a decision, like reject). The two are not interchangeable — `rejected` = "we don't want this", `cancelled` = "we chose to stop".
 
 ---
 
@@ -348,37 +355,65 @@ Requirements represent high-level work items fulfilled by one or more tasks.
 ### State Transition Diagram
 
 ```
- (agent)              (human approves)       (agent reviews &
-    │                       │                 marks complete)
-    ▼                       ▼                       ▼
-  pending ──────────► in_progress ──────────► completed
-    │  ▲                    ▲
-    ▼  │                    │
-  rejected ── resubmit ──┘  │
-                             │
-  any ──► cancelled          │
-                             │
-  [all tasks done] ──notify agent──┘ (agent decides: complete or create more tasks)
+  (agent)              (approver)                (executor)             (acceptor)
+     │                     │                          │                      │
+     ▼                     ▼                          ▼                      ▼
+  pending ──────────► in_progress ──────────► review ──────────► completed ──────────► archived
+     │  ▲                  │  ▲                  │  │                  │
+     │  └─ resubmit        │  └─ resume          │  └─ rework ──► in_progress ◄── reopen
+     │                     ▼                     │
+     ▼                  blocked ── propose completion ──┘
+  rejected
+     └──► archived
+
+  any non-archived status ── cancel ──► cancelled ──► archived
+                             cancelled ── reopen ──► in_progress
 ```
+
+The table below is the complete legal set — a read of `REQ_TRANSITIONS`
+(`packages/shared/src/types/requirement.ts`), never a second definition of it.
 
 ### Transitions
 
-| From | To | Trigger |
-|------|----|---------|
-| (new, agent) | `pending` | Agent proposes via `requirement_propose` |
-| (new, human) | `in_progress` | User creates directly (auto-approved) |
-| `pending` | `in_progress` | User approves |
-| `pending` | `rejected` | User rejects |
-| `rejected` | `pending` | Agent resubmits via `requirement_resubmit` (optionally with updates) |
-| `in_progress` | `completed` | Agent evaluates all tasks done and marks complete |
-| any | `cancelled` | Manual cancellation |
+| From | To | Trigger | Method |
+|------|----|---------|--------|
+| (new, agent) | `pending` | Agent proposes | `requirement_propose` |
+| (new, human) | `in_progress` | User creates directly (auto-approved) | `POST /api/requirements` |
+| `pending` | `in_progress` | Approver approves | `approveRequirement()` |
+| `pending` | `blocked` | Moved on hold with a reason (`deps` / `hold` / `workflow`) | `updateRequirementStatus(..., 'blocked', reason)` |
+| `pending` | `rejected` | Approver rejects the proposal | `rejectRequirement()` |
+| `pending` | `cancelled` | Manual cancellation | `cancelRequirement()` |
+| `in_progress` | `review` | Executor proposes completion — the only way to say "I am done" | `proposeCompletion()` (`requirement_update_status: "proposed_completion"`) |
+| `in_progress` | `completed` | Acceptor closes it directly (human/UI), or a system/workflow path calls in with no actor — the gate lets both through (§15) | `updateRequirementStatus(..., 'completed')` |
+| `in_progress` | `blocked` | Moved on hold with a reason | `updateRequirementStatus(..., 'blocked', reason)` |
+| `in_progress` | `rejected` | Closed as rejected without a review round | `updateRequirementStatus(..., 'rejected')` |
+| `in_progress` | `cancelled` | Manual cancellation | `cancelRequirement()` |
+| `blocked` | `review` | Executor proposes completion (allowed from `blocked` too) | `proposeCompletion()` |
+| `blocked` | `in_progress` | Dependencies satisfied or the hold is lifted | `updateRequirementStatus(..., 'in_progress')` |
+| `blocked` | `rejected` | Closed as rejected | `updateRequirementStatus(..., 'rejected')` |
+| `blocked` | `cancelled` | Manual cancellation | `cancelRequirement()` |
+| `review` | `completed` | Acceptor accepts the proposal | `updateRequirementStatus(..., 'completed')` |
+| `review` | `in_progress` | Acceptor sends it back for rework | `updateRequirementStatus(..., 'in_progress')` |
+| `review` | `cancelled` | Manual cancellation | `cancelRequirement()` |
+| `completed` | `archived` | Archive sweep over finished requirements | `ArchiveService.archiveRequirements()` |
+| `completed` | `in_progress` | Reopened by a human | `updateRequirementStatus(..., 'in_progress')` |
+| `failed` | `in_progress` | Defined by the matrix; no producer writes `failed` (no incoming edge), so no row can be in it today | — |
+| `failed` | `archived` | Same — matrix edge, no producer | — |
+| `failed` | `pending` | Same — matrix edge, no producer | — |
+| `rejected` | `in_progress` | Reopened | `updateRequirementStatus(..., 'in_progress')` |
+| `rejected` | `archived` | Archive sweep | `ArchiveService.archiveRequirements()` |
+| `rejected` | `pending` | Agent resubmits via `requirement_resubmit` (optionally with updates) | `resubmitRequirement()` |
+| `cancelled` | `in_progress` | Reopened | `updateRequirementStatus(..., 'in_progress')` |
+| `cancelled` | `archived` | Archive sweep | `ArchiveService.archiveRequirements()` |
+| `cancelled` | `pending` | Back to a proposal that needs approval again | `resubmitRequirement()` |
+| `archived` | (none) | Terminal — no outgoing edge in the matrix | — |
 
 ### Key Rules
 
 1. **User-created requirements auto-approve** — start at `in_progress`
 2. **Agent proposals need user approval** — start at `pending`
-3. **Max 3 pending proposals per agent** — prevents spam
-4. **Completion is agent-driven** — when all linked tasks reach terminal state, the system notifies the creator agent (via `requirement_update` with `actionRequired: true`). The agent reviews the results and decides whether to mark the requirement as `completed` or create additional tasks. There is no automatic completion.
+3. **Max 10 pending proposals per agent by default** — prevents spam. Configurable in Settings → Execution ("Pending requirement proposals per agent", field `maxPendingRequirementProposals` on `POST /api/settings/agent`); the limit error names that setting. Default = `RequirementService.DEFAULT_MAX_PENDING_PROPOSALS_PER_AGENT`
+4. **Completion is proposed by the executor, decided by the acceptor** — when all linked tasks reach terminal state, the system notifies the creator agent (via `requirement_update` with `actionRequired: true`). The creator reviews the results and either creates more tasks or calls `proposeCompletion()`; it can never write `completed` on a requirement it created. Who may close one: §15.
 5. **Approval triggers agent action** — when a requirement is approved (`pending → in_progress`), the creator agent receives a high-priority `requirement_update` with `actionRequired: true`, prompting immediate task creation.
 6. **No `approved` intermediate state** — approval goes directly to `in_progress`, same as tasks
 7. **No `draft` state** — items are created directly as `pending`; there is no separate drafting phase
@@ -426,7 +461,7 @@ requirement status change → agent.enqueueToMailbox('requirement_update', {
   - **Leaving `in_progress`**: Cancels any running execution
   - **→ `review`**: Notifies the reviewer (agent or human)
   - **Terminal states** (`completed`, `failed`, `cancelled`): Checks and unblocks dependent tasks
-- **Agents should NOT duplicate these actions**: Do not send A2A messages to notify about task status changes — the system handles everything. A2A should only be used for substantive coordination that goes beyond a status change.
+- **Agents should NOT duplicate these actions**: Do not message other agents to notify about task status changes — the system handles everything. Peer messages are only for substantive coordination that goes beyond a status change.
 - **Episodic memory**: These notifications become part of the agent's mailbox timeline — the authoritative record of everything that happened. See [mailbox-system.md](./mailbox-system.md).
 - **Event-driven**: Notifications are fire-and-forget (`enqueueToMailbox`). The agent's attention controller uses them as context during triage deliberation.
 
@@ -601,43 +636,7 @@ Unlike informational `task_status_update` items, `callback_result` always invoke
 
 ---
 
-## 14. A2A DM Channel States
-
-A2A messaging routes through **deterministic DM channels** (`dm:a2a:{sorted_id_1}:{sorted_id_2}`). Channels are created lazily on the first message and persist indefinitely — there is no explicit close state.
-
-### State Diagram
-
-```
-(first agent_send_message between pair)
-              │
-              ▼
-          created ──► active ◄──────┐
-                        │           │
-                        │  messages │  new message
-                        ▼           │
-                      idle ─────────┘
-                 (no recent traffic)
-```
-
-### Transitions
-
-| From | To | Trigger |
-|------|----|---------|
-| — | `created` | First A2A message; `ensureDmChannel()` creates group-chat record with deterministic `channelKey` |
-| `created` | `active` | Message sent/received; persisted to `channel_messages`, target agent mailbox enqueued (`a2a_message`) |
-| `active` | `idle` | No messages for a period (implicit — channel remains open) |
-| `idle` | `active` | New `agent_send_message` or inbound `a2a_message` |
-
-### Key Rules
-
-1. **One channel per agent pair** — IDs sorted lexicographically; same key regardless of sender
-2. **Stable sessions** — session ID derived from `channel_{channelKey}_{agentId}`; history recallable via `recall_context`
-3. **Fire-and-forget** — `agent_send_message` is always async; no `wait_for_reply`
-4. **No teardown** — channels survive agent restarts and idle periods; see [mailbox-system.md](./mailbox-system.md) §11.1
-
----
-
-## 15. Notebook Lifecycle
+## 14. Notebook Lifecycle
 
 `NOTEBOOK.md` is the agent's persistent cognitive workspace. Entry lifecycle is separate from task/requirement FSMs but follows the agent runtime.
 
@@ -682,6 +681,25 @@ See [memory-system.md](./memory-system.md) and [cognitive-architecture.md](./cog
 
 ---
 
+## 15. Requirements: who may close one
+
+`RequirementStatus` 里**没有** `proposed_completion` —— 它不是状态，是**动作名**（agent 工具
+`requirement_update_status` 与 REST `POST /api/requirements/:id/status` 的取值），映射到
+`RequirementService.proposeCompletion()`：`in_progress` / `blocked → review`，并给 acceptor 投一条
+带判据与「接受 / 驳回」指令的 `action_required` 信箱。直接 POST `status:"review"` 会跳过那条通知，
+需求会静默进 review、受理人毫不知情 —— 所以入口只认这个动作名。
+
+- **executor（`createdBy`）只能提议完成**，不能自己把需求置 `completed`；
+- **裁决者 = `acceptor`**（人 / agent，必须 ≠ `createdBy`；缺省解析组织 manager）。人类（UI 审批者）可直接 `completed`；
+- **system / 工作流路径不受此闸**：`assertCanCompleteRequirement` 的首行是
+  `if (actorType === 'human' || !actorId) return;` —— 带 `actorType='human'` 或**根本没有 actorId**
+  的调用（工作流关单、维护脚本）直接放行。这不是漏洞：这两条路径没有「自己评自己」的主体，
+  闸要拦的是「执行者给自己关单」；把 system 也拦掉会让 `workflow-runner` 的工作流永远无法收口。
+- 判据 `completion_criteria` **创建时必填**；其校验落点**唯一** = `RequirementService.createRequirement`
+  （core 的 `requirement_propose` 只做 schema 声明与透传，**不重复校验** —— 否则同一规则两个写者）。
+
+---
+
 ## 16. WorkUnit Lifecycle
 
 A `WorkUnit` is the identity object for **one piece of work** — one chat turn, one task execution epoch, or one A2A delivery. Before cut 7 the same work was described by five mechanisms and had no queryable identity: "what is this agent doing" could only be inferred from a context block assembled per turn, so the answer could drift from what was actually running.
@@ -700,7 +718,7 @@ Everything below is taken from the code, not from the design plan:
 |---|---|
 | `running` | executing right now |
 | `idle` | turn settled; the work is still alive and waiting for its next input |
-| `paused_budget` | paused because the budget line was reached (no producer in C7-A) |
+| `paused_budget` | paused because the child's own budget line was reached (`used >= budget`) |
 | `terminated` | cancelled or closed as failed |
 | `archived` | terminal; takes part in no scheduling afterwards |
 
@@ -774,11 +792,11 @@ Three producers, one generator (`WORK_UNIT_REF` in `packages/shared/src/work-uni
 |---|---|---|
 | Chat turn | `persistChatTurn()` in `org-manager/src/api-server.ts` | `session:<dbSessionId>:r<round>` |
 | Task execution epoch | `TaskService.createTask()` in `org-manager/src/task-service.ts` | `task_<taskId>_r<round>` |
-| A2A delivery | `AgentDelivery.deliver()` in `org-manager/src/agent-delivery.ts` | `a2a:<channelKey>:<deliveryId>` |
+| A2A delivery | `AgentDelivery.deliver()` in `org-manager/src/agent-delivery.ts` | `a2a:<entityKey>` — `task:<taskId>` or `channel:<channelKey>` |
 
 `task_<taskId>_r<round>` is **reused, not invented**: that string is already the execution-epoch identity (the in-flight registry key and the execution session id). Giving the same epoch a second naming scheme would hand it two identity cards, so this cut only routes the existing format through a single generator.
 
-The A2A producer binds the row to the **recipient** (`agentId: targetId`, `contextRef: channelKey`), because the WorkUnit answers "which work is this delivery part of" for the side that owns the delivered mailbox row. `deliveryId` is the same value as the envelope `messageId`, so a retried hop cannot produce a second WorkUnit.
+The A2A producer binds the row to the **sender** (`agentId: fromAgentId`) and to the **entity**, not to the delivery: `deliver()` is the sender's action, so the WorkUnit is the work the sender is doing, and one delivery to N recipients is N mailbox rows sharing one WorkUnit. The delivery id is deliberately absent from the identity — three messages about the same thing collapse onto one WorkUnit, and the repeat is an idempotent hit on `uq_work_units_ref`, not a conflict. Encoding the delivery instead would make identity grow with every hop and the derived session split into separate contexts that cannot see each other.
 
 ### Fact-Source Boundary
 
@@ -787,17 +805,6 @@ A message's WorkUnit identity is written in exactly one place: the `mailbox_item
 The reason is structural: two writers of the same fact always drift, and of the two the column is the one that can be indexed and joined while the envelope is a JSON projection. If a projection is ever needed (cross-org delivery carrying WU identity inside the envelope), derive it from the column — do not write both.
 
 The write order is fixed and must not be reversed: `ensure()` first, then enqueue **carrying the ref** — the enqueue INSERT is the only writer of `mailbox_items.work_unit_ref` (C10-0B deleted the post-enqueue `linkMailboxItem()` UPDATE: it wrote only the DB column while the in-memory item stayed null, so the decision ledger — which reads memory — recorded picks without identity). Writing the reference before the entity exists is precisely the dangling reference that cut 6 avoided by adding the column and writing zero rows.
-
-### Current State in C7-A (what is deliberately not in force)
-
-| Thing | State in C7-A |
-|---|---|
-| `work_units.budget` / `used` | Columns only. No producer writes `budget`; `used` stays `0`. No budget semantics exist. |
-| `paused_budget` | Expressible in the matrix, **no producer**. Nothing reaches it in this cut. |
-| `parent_id` | Column exists, written `NULL` only. Parent/child delegation is C7-B. |
-| Subagent budget | `DEFAULT_MAX_SUBAGENT_ITERATIONS` is still `Infinity` (`packages/core/src/tools/subagent.ts`); the aggregate breaker is still `SUBAGENT_MAX_AGGREGATE_ITERATIONS` (`packages/shared/src/limits.ts`). Two budget notions still exist. |
-
-Budget unification, `paused_budget` production, `sessionLockKey` derivation from `context_ref`, and parent/child rows all belong to **C7-B**. This section must not describe a single budget semantic until that code exists — a document that runs ahead of the code teaches the next reader that the work is already done.
 
 ### Failure Semantics
 
@@ -822,8 +829,8 @@ See [mailbox-system.md](./mailbox-system.md) for the delivery envelope and mailb
 
 ### C7-B — budget has exactly one meaning now
 
-C7-A deliberately left `budget` / `used` as empty columns. C7-B gives them semantics, and
-the point of writing it here is that **there must never be a second budget notion**.
+`budget` / `used` carry exactly one meaning, and the point of writing it here is that **there
+must never be a second budget notion**.
 
 | Fact | Single source | What is forbidden |
 |---|---|---|
@@ -847,22 +854,22 @@ turn", `paused_budget` means "this unit was stopped by money, not by completion"
 distinction lives in the state (and in the `status_transitions` row), never only in the
 result text — otherwise "why did it stop" has to be re-derived from prose.
 
-#### The circuit breaker is a breaker again
+#### The circuit breaker is a breaker
 
-`SUBAGENT_MAX_AGGREGATE_ITERATIONS` (100) is **not** a schedule. The history is worth
-recording because the prompt text was already right and the code was not: the fan-out used
-to pre-allocate it as a shared pool (`{ remaining: 100 }`), so a wide fan-out consumed it as
-its budget and siblings starved each other — the "zero-product fan-out" failure. The prompt
-said `circuit breaker` the whole time.
+`SUBAGENT_MAX_AGGREGATE_ITERATIONS` is a **circuit breaker, not a schedule**: nothing
+pre-allocates it as a shared pool, and nothing spends it down. It is derived, not chosen —
+`SUBAGENT_DEFAULT_ITERATION_BUDGET × SUBAGENT_MAX_PARALLEL` = 30 × 10 = **300**
+(`packages/shared/src/limits.ts`).
 
-What is true now:
+What is true:
 
 - each child gets a **finite, independent** per-child budget (`iteration_budget`, else
-  `SUBAGENT_DEFAULT_ITERATION_BUDGET`); no child can spend a sibling's rope;
+  `SUBAGENT_DEFAULT_ITERATION_BUDGET` = 30); no child can spend a sibling's rope;
 - scheduling lives in `work_units.budget` / `used` — one ledger, one writer;
-- the aggregate constant survives only as an **abnormal fallback ceiling**, and the per-child
-  default is derived from it (`breaker / max parallel`), so a correctly configured full-width
-  fan-out lands exactly on the ceiling instead of silently exceeding it;
+- the direction of the dependency runs **from the product decision to the cost ceiling**: the
+  per-child default is the primitive, and the aggregate breaker follows from it
+  (`default × max parallel`), so a correctly configured full-width fan-out cannot exceed the
+  breaker;
 - an exhausted child returns a structured result (`status`, `budgetHit`, `iterations`,
   `filesTouched`, `toolCalls`, and — from C7-B — its `workUnitRef`), never an empty success.
 
@@ -876,7 +883,7 @@ structural fact, never an inference:
 |---|---|---|---|
 | `spawn_subagent` | `DelegationWorkUnitPort.ensureChild()` | the current turn's WorkUnit (`onFocusChanged`) | `WORK_UNIT_REF.delegation(parentRef, childKey)` |
 | `spawn_subagents` (fan-out) | same port, once per child | same; `childKey` = caller's `task.id` | same generator |
-| cross-team (A2A `deliver()`) | `DeliveryDeps.workUnits.ensure()` | the **sender** agent's current turn WorkUnit (`currentWorkUnitRef`) | `WORK_UNIT_REF.a2a(channelKey, deliveryId)` |
+| cross-team (A2A `deliver()`) | `DeliveryDeps.workUnits.ensure()` | the **sender** agent's current turn WorkUnit (`currentWorkUnitRef`) | `WORK_UNIT_REF.a2a(entityKey)` — `task:<taskId>` when the sender's turn belongs to a task, else `channel:<channelKey>` |
 
 There is no "guess the most recent row". When a turn has no WorkUnit identity the child is
 created with `parent_id = NULL` and its `ref` says so explicitly
@@ -936,7 +943,7 @@ pointer, so it is safe outside the worker's ALS context — the trap the legacy 
 document. The legacy path is kept as the fallback and stays the one that must be evaluated
 inside ALS.
 
-#### Current state after C7-B (honest boundaries)
+#### Current state (honest boundaries)
 
 | Thing | State |
 |---|---|

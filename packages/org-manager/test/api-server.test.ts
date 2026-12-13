@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { APIServer } from '../src/api-server.js';
+import { APIServer, requiredApiRole, roleSatisfies } from '../src/api-server.js';
 import { TaskService } from '../src/task-service.js';
 import type { OrganizationService } from '../src/org-service.js';
 import type { StorageBridge } from '../src/storage-bridge.js';
@@ -247,6 +247,9 @@ function createMockAgent(id: string, overrides: Record<string, unknown> = {}) {
     role: { name: 'Developer', description: 'Dev role' },
     tools: new Map([['read_file', { name: 'read_file', description: 'Read files' }]]),
     heartbeat: { getStatus: () => ({ running: false, uptimeMs: 0, intervalMs: 1000, initialDelayMs: 0 }) },
+    // 真实 Agent 的心跳入口（T5 修复：api-server 曾读不存在的 `agent.heartbeat.trigger()`
+    // 而把「agent 存在」误报成 404）。mock 必须建模它，否则那条路由测不出真实形状。
+    triggerHeartbeat: vi.fn(),
     getState: vi.fn(() => ({
       status: 'idle',
       activeTaskIds: [],
@@ -271,7 +274,10 @@ function createMockAgent(id: string, overrides: Record<string, unknown> = {}) {
       totalInteractions: 10,
     })),
     getMemory: vi.fn(() => ({
-      getEntries: () => [],
+      // T10b：`getEntries` / `getObservations` / `search` 三个同池读口已收敛为唯读口
+      // `readMemory()`（core `MemoryStore`）。这个假对象的职责是「长得像 MemoryStore」，
+      // 所以跟着契约改名；仍留 `getEntries` 只会让下一处调用方以为旧读口还在。
+      readMemory: () => [],
       listSessions: () => [],
       getDailyLog: () => null,
       getRecentDailyLogs: () => [],
@@ -452,6 +458,12 @@ function createMockStorage(): StorageBridge {
       getAgentMemberIds: vi.fn(() => [AGENT_A]),
       addMember: vi.fn(),
       removeMember: vi.fn(),
+      // D4/T7：频道 owner 读写的三个入口（role 列）。少了它们，GET/ PATCH 群聊路由
+      // 会在 `repo.getOwner(...)` 上抛 TypeError，表现成 500 —— 是夹具漂移，不是产品 500。
+      getOwner: vi.fn(() => null),
+      setOwner: vi.fn(() => true),
+      clearOwner: vi.fn(),
+      getByChannelKey: vi.fn(() => undefined),
     },
     mailboxRepo: {
       getHistory: vi.fn(() => []),
@@ -1048,17 +1060,6 @@ describe('APIServer route handlers', () => {
       expect(res.status).toBe(200);
     });
 
-    it('POST /api/agents/:id/a2a', async () => {
-      const res = await request(ctx.server, 'POST', `/api/agents/${AGENT_A}/a2a`, {
-        fromAgentId: AGENT_B, message: 'hello',
-      });
-      // A2A 永远异步（a2a-communication.md §11.2）：投递即返回 deliveryId，
-      // 不等对端回复。否则「对端不回」与「对端在思考」在调用方看来无法区分。
-      expect(res.status).toBe(200);
-      expect(res.json.state).toBe('queued');
-      expect(res.json.deliveryId).toBeDefined();
-    });
-
     it('POST /api/agents/:id/message non-stream', async () => {
       const res = await request(ctx.server, 'POST', `/api/agents/${AGENT_A}/message`, { text: 'Hi' });
       expect(res.status).toBe(200);
@@ -1196,6 +1197,24 @@ describe('APIServer route handlers', () => {
     it('GET /api/agents/:id/heartbeat', async () => {
       const res = await request(ctx.server, 'GET', `/api/agents/${AGENT_A}/heartbeat`);
       expect([200, 404]).toContain(res.status);
+    });
+
+    // T5：这里曾经打的是一个**不存在的对象**（`agent.heartbeat.trigger()`），TypeError 被裸
+    // catch 兜成 404 —— 对一个真实存在的 agent 报「Agent not found」。断言「存在的 agent
+    // 必须 200 且真的调到了 triggerHeartbeat」，这比断言「不 404」更贴根因。
+    it('POST /api/agents/:id/heartbeat/trigger 调真实入口并返回结果（T5 回归）', async () => {
+      const agent = ctx.agentManager.getAgent(AGENT_A);
+      const res = await request(ctx.server, 'POST', `/api/agents/${AGENT_A}/heartbeat/trigger`);
+      expect(res.status).toBe(200);
+      expect(res.json['status']).toBe('triggered');
+      expect(res.json['agentId']).toBe(AGENT_A);
+      // 幻影对象 bug 的特征是「入口根本没被调到」——必须直接验调用。
+      expect((agent.triggerHeartbeat as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1);
+    });
+
+    it('POST /api/agents/:missing/heartbeat/trigger 才是 404', async () => {
+      const res = await request(ctx.server, 'POST', '/api/agents/no-such-agent/heartbeat/trigger');
+      expect(res.status).toBe(404);
     });
 
     it('GET /api/agents/:id/activities', async () => {
@@ -1923,6 +1942,31 @@ describe('APIServer route handlers', () => {
         const res = await request(ctx.server, 'DELETE', '/api/group-chats/gc-1');
         expect(res.status).toBe(200);
       });
+
+      it('POST /api/group-chats/:id/members 非闭集 memberType ⇒ 400（不是 500，也不是假 200）', async () => {
+        const res = await request(ctx.server, 'POST', '/api/group-chats/gc-1/members', {
+          memberId: AGENT_A, memberType: 'robot',
+        });
+        expect(res.status).toBe(400);
+        expect(String(res.json['error'])).toMatch(/memberType/);
+        // 不得落库：400 之后 repo 不能被调用
+        expect(ctx.storage.groupChatRepo.addMember).not.toHaveBeenCalled();
+      });
+
+      it('POST /api/group-chats/:id/members 缺 memberId ⇒ 400', async () => {
+        const res = await request(ctx.server, 'POST', '/api/group-chats/gc-1/members', { memberType: 'agent' });
+        expect(res.status).toBe(400);
+        expect(String(res.json['error'])).toMatch(/memberId/);
+        expect(ctx.storage.groupChatRepo.addMember).not.toHaveBeenCalled();
+      });
+
+      it('POST /api/group-chats/:id/members 合法请求仍 200 并落库', async () => {
+        const res = await request(ctx.server, 'POST', '/api/group-chats/gc-1/members', {
+          memberId: AGENT_B, memberType: 'agent',
+        });
+        expect(res.status).toBe(200);
+        expect(ctx.storage.groupChatRepo.addMember).toHaveBeenCalledTimes(1);
+      });
     });
 
     describe('Teams extended', () => {
@@ -2073,9 +2117,9 @@ describe('APIServer route handlers', () => {
         expect(res.status).toBe(200);
       });
 
-      it('PUT /api/agents/:id/memory/longterm', async () => {
+      it('PUT /api/agents/:id/memory/longterm is SEALED (T9 6a: knowledge.md is a derived export)', async () => {
         const res = await request(ctx.server, 'PUT', `/api/agents/${AGENT_A}/memory/longterm`, { key: 'fact', content: 'x' });
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(410);
       });
 
       it('DELETE /api/agents/:id/skills/:skill', async () => {
@@ -2277,6 +2321,18 @@ describe('APIServer route handlers', () => {
           enabled: true, defaultTier: 'auto', maxPendingTasksPerAgent: 10,
         });
         expect(res.status).toBe(200);
+      });
+
+      // T5：这条路由曾经落在 ROLE_RULES 的默认桶（member）——任何登录成员都能把
+      // `requireApprovalForPriority` 清空，等于自己关掉审批闸。断言路由→角色的映射本身，
+      // 而不是靠「设一个 member 会话再发请求」——后者只能测到 302/401 的边角。
+      it('治理策略的写操作归类为 admin（owner 亦可），读仍对 member 开放', () => {
+        expect(requiredApiRole('/api/governance/policy', 'PUT')).toBe('admin');
+        expect(requiredApiRole('/api/governance/policy', 'PATCH')).toBe('admin');
+        expect(requiredApiRole('/api/governance/policy', 'GET')).toBe('member');
+        expect(roleSatisfies('admin', requiredApiRole('/api/governance/policy', 'PUT'))).toBe(true);
+        expect(roleSatisfies('owner', requiredApiRole('/api/governance/policy', 'PUT'))).toBe(true);
+        expect(roleSatisfies('member', requiredApiRole('/api/governance/policy', 'PUT'))).toBe(false);
       });
 
       it('POST /api/reports/generate', async () => {

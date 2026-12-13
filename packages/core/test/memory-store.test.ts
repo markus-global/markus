@@ -37,15 +37,20 @@ describe('MemoryStore — addLongTermMemory result (B1)', () => {
     expect(res).toEqual({ ok: true });
   });
 
-  it('reports an over-budget curated region instead of silently rebalancing (H19)', () => {
-    // Each body is ≤ the per-section cap, so individual writes are accepted; when the
-    // TOTAL crosses the soft budget nothing is archived or rewritten — it is reported.
+  it('stops new sections at the budget ceiling instead of silently rebalancing (H19)', () => {
+    // Each body is ≤ the per-section cap, so individual writes are accepted until the
+    // TOTAL reaches the budget; from then on ADDING a section is refused (nothing is
+    // archived or rewritten behind the caller's back).
     const big = 'x'.repeat(2500);
+    let refused: { ok: boolean; reason?: string } | null = null;
     for (let i = 0; i < 12; i++) {
-      expect(store.addLongTermMemory(`Section ${i}`, big).ok).toBe(true);
+      const r = store.addLongTermMemory(`Section ${i}`, big);
+      if (!r.ok) { refused = r; break; }
     }
+    expect(refused).toBeTruthy();
+    expect(refused!.reason).toMatch(/ceiling|budget|上限/i);
     const curated = store.getLongTermMemory();
-    expect(curated.length).toBeGreaterThan(MEMORY_MD_CURATED_MAX_CHARS); // over soft budget
+    expect(curated.length).toBeLessThanOrEqual(MEMORY_MD_CURATED_MAX_CHARS + 2500);
     // No silent rewrite: every full body survives, no pointer stubs, no archive file.
     expect(curated).not.toContain('_[archived');
     expect(fs.existsSync(path.join(tmp, 'knowledge-archive.md'))).toBe(false);
@@ -267,16 +272,16 @@ describe('MemoryStore — Semantic: knowledge.md', () => {
     expect(store.getLongTermSection('big')).toBe('');
   });
 
-  it('reports (does not refuse, does not archive) when the total crosses the soft budget', () => {
+  it('refuses a NEW section once the total reaches the budget (never silently archives)', () => {
     for (let i = 0; i < 6; i++) {
       store.addLongTermMemory(`section-${i}`, 'a'.repeat(2500));
     }
     const res = store.addLongTermMemory('overflow', 'b'.repeat(2500));
-    expect(res.ok).toBe(true);
-    // 7 × 2500 = 17 500 → over the soft budget, far under the hard ceiling.
+    // 7 × ~2512 would be 17 500 → over the budget: adding a NEW section is refused.
+    expect(res.ok).toBe(false);
+    expect(res.reason).toMatch(/ceiling|budget|上限/i);
     const curated = store.getLongTermMemory();
-    expect(curated.length).toBeGreaterThan(MEMORY_MD_CURATED_MAX_CHARS);
-    expect(curated).toContain('## overflow');
+    expect(curated).not.toContain('## overflow');
     expect(curated).not.toContain('_[archived');
   });
 
@@ -330,13 +335,15 @@ describe('MemoryStore — Semantic: knowledge.md', () => {
     expect(reloaded.getEntries()[0]!.type).toBe('insight');
   });
 
-  it('curated over the SOFT budget is written as-is — never silently archived (H19)', () => {
+  it('curated reaching the budget stops new sections — never silently archived (H19)', () => {
+    let refused: { ok: boolean; reason?: string } | null = null;
     for (let i = 0; i < 6; i++) {
       const r = store.addLongTermMemory(`section-${i}`, 'b'.repeat(2500));
-      expect(r.ok).toBe(true);
+      if (!r.ok) { refused = r; break; }
     }
-    // 6 × 2500 ≈ 15 000+ → over the SOFT budget, far under the HARD ceiling.
-    expect(store.getLongTermMemory().length).toBeGreaterThan(MEMORY_MD_CURATED_MAX_CHARS);
+    // 6 × ~2512 ≈ 15 000+ → the write that would cross the budget as a NEW section is refused.
+    expect(refused).toBeTruthy();
+    expect(store.getLongTermMemory().length).toBeLessThanOrEqual(MEMORY_MD_CURATED_MAX_CHARS + 2500);
     // No pointer stub ever appears: the old silent-archive behaviour is gone.
     expect(fs.readFileSync(path.join(tmp, 'knowledge.md'), 'utf8')).not.toContain('_[archived');
   });

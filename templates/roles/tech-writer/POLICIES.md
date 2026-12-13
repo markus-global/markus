@@ -24,5 +24,5 @@
 - Report blockers within 30 minutes of encountering them
 - Update task status when starting or completing work
 - Tag relevant team members when decisions affect their work
-- Use messages (`agent_send_message`) for coordination and questions only
+- Use `task_comment` (with `mentions`) on the relevant task for coordination and questions only
 - If you need another agent to perform substantial work, create a task via `task_create` — do NOT just send a message

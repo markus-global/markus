@@ -13,6 +13,8 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { TaskService } from '../src/task-service.js';
+import { withPermissiveFacts } from './test-facts.js';
+import { withPermissiveFacts } from './test-facts.js';
 import { HITLService, resolveApprovalIntent } from '../src/hitl-service.js';
 import { ApprovalApplier } from '../src/approval-apply.js';
 import { RequirementService } from '../src/requirement-service.js';
@@ -84,7 +86,7 @@ function createHarness(opts: { commentFailure?: boolean } = {}) {
   const hitlService = new HITLService();
   const comments: Array<Record<string, unknown>> = [];
 
-  const ts = new TaskService();
+  const ts = withPermissiveFacts(new TaskService());
   ts.setAgentManager(agentManager as never);
   ts.setWSBroadcaster({ broadcast: vi.fn(), broadcastTaskCreate: vi.fn(), broadcastTaskUpdate: vi.fn() } as never);
   ts.setGovernancePolicy({
@@ -495,6 +497,8 @@ describe('需求闸 · 打回不落终态（第三个闸门的目标状态必须
     return requirements.proposeRequirement({
       orgId: ORG, title: 'Proposal', description: 'Do the thing', createdBy: AGENT_A,
       projectId: 'proj-1',
+      // D2：判据必填，夹具按生产建模。
+      completionCriteria: 'the proposed work is observable in the linked cards',
     } as never);
   }
 
@@ -638,6 +642,7 @@ describe('需求闸 · 打回不落终态（第三个闸门的目标状态必须
     const taskService = new TaskService();
     taskService.setAgentManager(agentManager as never);
     taskService.setWSBroadcaster({ broadcast: vi.fn() } as never);
+    withPermissiveFacts(taskService); // 生产 setStorage() 恒接 facts 端口；T5 后证据闸 fail-closed
     taskService.setRequirementCommentRepo({
       add: vi.fn(async (c: Record<string, unknown>) => ({ ...c, id: 'rc-e2e', createdAt: new Date() })),
       getByRequirement: vi.fn(() => []),

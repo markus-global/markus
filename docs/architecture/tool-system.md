@@ -1,6 +1,6 @@
 # Tool System
 
-> Last updated: 2026-07
+> Last updated: 2026-12
 
 How Markus decides **which tools an agent can see**, how tool results are shaped and
 returned, how the **tool-execution loop** drives the model until it is done, and how
@@ -31,12 +31,15 @@ instead of carrying its own copy; on 2026-11-15 the two copies had already drift
 
 MUST: Each scenario maps to exactly one pack: `reflex` | `converse` | `execute` | `govern`.
 
-| Pack | Scenarios | `toolDefTokens` budget |
-|------|-----------|------------------------|
-| `reflex` | `memory_consolidation` (dream), `memory_flush`, `distillation` | 3_000 |
-| `converse` | `heartbeat`, `chat`, `a2a`, `group_chat`, `comment_response`, `requirement_action`, `workflow_action` | 8_000 |
-| `execute` | `task_execution` | 10_000 |
-| `govern` | `review`, `deliberation` | 8_000 |
+| Pack | Scenarios |
+|------|-----------|
+| `reflex` | `memory_consolidation` (dream), `memory_flush`, `distillation` |
+| `converse` | `heartbeat`, `chat`, `a2a`, `group_chat`, `comment_response`, `requirement_action`, `workflow_action` |
+| `execute` | `task_execution` |
+| `govern` | `review` |
+
+`scenarioToPack()` ends in `default: return 'converse'`, so every scenario name not listed above
+(including `loop`) lands in `converse`. `govern` is reached by `review` alone.
 
 `heartbeat` is `converse`, not `reflex`: a heartbeat turn is a full conversational turn with the
 same capability as a chat turn, and it no longer runs on a slim reflex toolset.
@@ -57,11 +60,9 @@ MUST: Boot/create/restore MUST **register** skill/MCP/Feishu tools without `acti
 LIVE schemas enter only via `discover_tools`. Sticky `recentToolNames` MUST NOT re-activate
 skill/MCP namespaces.
 
-MUST NOT: Shrink the tool face to fit a token budget. The eviction mechanism
-(`evictToolsToBudget` / `toolEvictionTier` / `packToolDefBudget` / `TOOL_DEF_BUDGET_*` /
-the deferred-tool catalog) was **removed** (Owner 2026-11-20, PR #471): every first-party
-tool is immune and external tools enter only via sticky activation, so no legal eviction
-victim existed. The tool face is a FIXED segment — when the prompt is too big, ContextOS
+MUST NOT: Shrink the tool face to fit a token budget. There is no eviction mechanism: every
+first-party tool is immune and external tools enter only via sticky activation, so no legal
+eviction victim exists. The tool face is a FIXED segment — when the prompt is too big, ContextOS
 compresses the VARIABLE segment (history). Availability is a hard invariant, not a budget line.
 
 MUST: `discover_tools.description` is a pure function of the tool registry and
@@ -83,8 +84,7 @@ nothing dropped).
 History (2026-10-13 → 2026-11-20): the face used to be capped by a token budget and evicted
 by tier + schema size, so an agent under pressure could silently lose the tools that let it
 **act** — create / update / submit work, read its ledger, look at its queue, answer a human.
-The fix went through two stages: action tools made eviction-immune, then the eviction
-mechanism removed outright (§1.0.1). The face is never shrunk for size; the whitelist below
+Action tools are eviction-immune and no eviction mechanism exists (§1.0.1). The face is never shrunk for size; the whitelist below
 is now a reachability assertion, not an eviction exemption.
 
 | Rule | Statement |
@@ -129,7 +129,7 @@ is now a reachability assertion, not an eviction exemption.
     short follow-up messages.
   - A previously-used tool remains available for the rest of the session.
   - `discover_tools` is always present.
-- **Design rationale**: Fixes historical misses where a short follow-up or a
+- **Design rationale**: Fixes the miss where a short follow-up or a
   synthetic `[Continue…]` continuation message failed to re-match keywords and
   dropped tools the turn actually needed (e.g. multimodal).
 - **Testing** (`packages/core/test/tool-selector.test.ts` — the "B2:" cases):
@@ -192,12 +192,14 @@ Results larger than `TOOL_RESULT_OFFLOAD_CHARS` (12,000 chars) are written to
   When a tool cannot complete because output was offloaded/omitted, it returns an explicit
   `{ ok:false, path, reason }`-style result rather than an optimistic success.
 - **Testing** (`packages/core/test/memory-store.test.ts` — "addLongTermMemory result (B1)"):
-  a normal `MEMORY.md` write returns `{ ok: true }`; an over-cap write is refused with
+  a normal `knowledge.md` write returns `{ ok: true }`; an over-cap write is refused with
   `{ ok: false, reason }`, and the `memory_update` / `memory_update_longterm` tools return a
   structured `status:'error', ok:false` result (recognized by `isToolErrorResult`). Offload
   returns a result containing the file path.
-- **Status**: implemented for the MEMORY.md refusal path (`MemoryStore.addLongTermMemory`
-  now returns a structured result surfaced by the memory tools). Offload envelope with path
+- **Status**: implemented for the `knowledge.md` refusal path — `addLongTermMemory` is alive
+  (packages/core/src/tools/memory.ts:364) and its on-disk SSOT is `knowledge.md`
+  (memory/store.ts:627 — "always knowledge.md after ensure (never write legacy MEMORY.md)").
+  It returns a structured result surfaced by the memory tools. Offload envelope with path
   is unchanged (already machine-recognizable).
 
 ---
@@ -209,8 +211,7 @@ the model again — until the model stops requesting tools (or a safety cap is h
 runs this loop in several entry points in [`agent.ts`](../../packages/core/src/agent.ts):
 streaming chat (`handleMessageStream`), non-streaming chat (`handleMessage`), task
 execution (`executeTask` / `executeTaskConcurrent`), and respond-in-session
-(`respondInSession`). (The old completion-marker continuation path — `ensureCompletionMarker` —
-was removed with the retire of the text protocol; completion is now the typed `end_turn` signal.)
+(`respondInSession`). (Completion is the typed `end_turn` signal.)
 
 Shared safety behavior across paths:
 
@@ -286,8 +287,8 @@ aggregate budget** across a fan-out.
   its result; `spawn_subagents` with looping children returns `budgetExceeded: true` and the
   aggregate ceiling.
 - **Status**: the breaker mechanism exists (`runSubagentLoop` accepts `aggregateBudget` /
-  the legacy `sharedBudget` and reports `budgetHit: 'aggregate'`), but **C7-B removed its only
-  producer**: `spawn_subagents` no longer pre-allocates a shared pool, because doing so made the
+  the legacy `sharedBudget` and reports `budgetHit: 'aggregate'`), but **its only
+  producer is gone**: `spawn_subagents` does not pre-allocate a shared pool, because doing so made the
   breaker behave as the fan-out's schedule and let siblings starve each other. Scheduling now lives
   in `work_units.budget` / `used`; the per-child budget is independent and finite
   (`SUBAGENT_DEFAULT_ITERATION_BUDGET`). `SUBAGENT_MAX_AGGREGATE_ITERATIONS` is therefore derived

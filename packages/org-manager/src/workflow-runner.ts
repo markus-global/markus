@@ -230,6 +230,8 @@ export class WorkflowRunner {
       projectId,
       source: 'workflow',
       createdBy: createdBy || team.managerId || 'system',
+      // D2：工作流需求也要有判据 —— 判据就是「本轮模板的全部步骤完成」。
+      completionCriteria: `Workflow run #${runNumber} completes every step of template "${template.name}" with no failed step.`,
     });
 
     // 2. Sort steps topologically

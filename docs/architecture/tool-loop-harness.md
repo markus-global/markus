@@ -23,9 +23,10 @@ The "harness" is the while-loop that drives agentic tool use: LLM → tool calls
 
 ```
 0. Deterministic context assembly (no LLM): read recent activity + working-memory
-   keys; ContextEngine retrieves relevance-matched memories (bounded).
+   keys (rendered later as ## Cognitive Context in the volatile tail).
 1. Build system prompt (contextEngine.buildSystemPrompt)
-   → injects ## Relevant Memories (this turn only) + a deterministic ## Cognitive Context
+   → the system `text` stays byte-stable (stable + semiStable); per-call state,
+     including the deterministic ## Cognitive Context block, goes to the volatile tail
 2. Build tool definitions (toolSelector.selectTools)
 3. Prepare messages (contextEngine.prepareMessages — compress to fit budget)
 4. LLM call (llmRouter.chat / chatStream, wrapped in withNetworkRetry)
@@ -36,7 +37,7 @@ The "harness" is the while-loop that drives agentic tool use: LLM → tool calls
 7. Persist final reply to session
 ```
 
-Step 0 is **deterministic** — there is no Cognitive Preparation Pipeline and no pre-call LLM. The ContextEngine assembles a small, bounded situational block from recent activity and working-memory keys, and performs its own bounded relevant-memory retrieval. Deeper cross-domain recall is agent-driven via `memory_search` / `kb_search`.
+Step 0 is **deterministic** — there is no Cognitive Preparation Pipeline and no pre-call LLM. The ContextEngine assembles a small, bounded situational block from recent activity and working-memory keys. Cross-domain recall is agent-driven via `memory_search` / `kb_search`.
 
 ### 4.3 Tool Execution
 
@@ -80,7 +81,7 @@ that doc.
 Consequence for the parent: `budget_exhausted` is a **half-result, not a lost one** — read the
 report and re-dispatch only the work it says is still undone.
 
-Large tool results (>50K chars) are offloaded to `{agentDataDir}/tool-outputs/` with a preview in context (Manus-inspired "restorable compression").
+Large tool results (> `TOOL_RESULT_OFFLOAD_CHARS` = 12 000 chars, `packages/shared/src/limits.ts`) are offloaded to `{agentDataDir}/tool-outputs/` with a preview in context (Manus-inspired "restorable compression").
 
 ### 4.4 Loop Detection
 
@@ -143,7 +144,7 @@ Key differences from chat:
 
 Heartbeat uses `handleMessage(prompt, undefined, undefined, { sessionId: 'hb_<agentId>_<ts>', allowedTools, scenario: 'heartbeat' })`.
 
-The heartbeat user prompt is assembled inline; the system prompt still comes from `buildSystemPrompt(scenario:'heartbeat')` (identity, `## Your Knowledge`, and the cached `heartbeat` scenario section); mailbox context and `## Notebook` ride the volatile `[Live context]` tail rather than the system prefix. The inline prompt is deliberately **slim** — it carries only per-call dynamic content and defers durable rules to the cached system prompt. It includes:
+The heartbeat user prompt is assembled inline; the system prompt still comes from `buildSystemPrompt(scenario:'heartbeat')` (identity, `## Your Knowledge`, and the `heartbeat` scenario section, which rides the volatile tail); mailbox context and `## Notebook` ride the volatile `[Live context]` tail rather than the system prefix. The inline prompt is deliberately **slim** — it carries only per-call dynamic content and defers durable rules to the cached system prompt. It includes:
 1. `[HEARTBEAT CHECK-IN]` header + agent's custom checklist (from `role.heartbeatChecklist`)
 2. Last heartbeat summary (from memory search)
 3. Conditional dynamic sections, only when present: `## Background Processes Completed` (finished `background_exec` sessions), `## Timed-Out Async Operations`, **`## Active Goals`** (when `goalFetcher` is wired — each standing goal's title, status, `currentIteration`/`maxIterations`, and completion criteria), and the manager `## Daily Report Required` section (after 20:00)
@@ -152,15 +153,12 @@ The heartbeat user prompt is assembled inline; the system prompt still comes fro
 6. `## Patrol Reminder` — lightweight-patrol do/don't rules; points to `schedule_wakeup` for precise follow-ups and `set_heartbeat_interval` to adjust cadence. It explicitly **defers** communication-channel and async-timing details to the cached scenario/Tier-1 sections rather than restating them
 7. `## Finishing Up` — `memory_save` a `heartbeat:summary`, produce the daily report if required, else respond `HEARTBEAT_OK`
 
-**Deduplication note**: earlier versions of the inline prompt restated `## Communication Channels`, `## Core Principle: Patrol, Don't Build`, `## Prefer Scheduled Wakeups`, `## What You CAN/MUST NOT Do`, and `## Conditional Actions`. These duplicated the cached `heartbeat` scenario section (§5.3 / `buildScenarioSection`) and Tier-1 rules, so they were removed from the (uncached) inline user prompt to cut per-heartbeat token cost. The `heartbeat` scenario section is now the single source of truth for comms/priorities.
+**Deduplication note**: earlier versions of the inline prompt restated `## Communication Channels`, `## Core Principle: Patrol, Don't Build`, `## Prefer Scheduled Wakeups`, `## What You CAN/MUST NOT Do`, and `## Conditional Actions`. These duplicated the `heartbeat` scenario section (§5.3 / `buildScenarioSection`) and the L0 rules, so they were removed from the (uncached) inline user prompt to cut per-heartbeat token cost. The `heartbeat` scenario section is now the single source of truth for comms/priorities.
 
 **Notebook Guidelines** (in mailbox checklists / system prompt when queue context is present): use `notebook_upsert` to save priorities, context, decisions, and blockers; `notebook_clear` when context becomes irrelevant. Do not store raw message content — use `memory_save` for durable observations.
 
-Tool whitelist = **reflex allowlist** (`REFLEX_CORE_TOOLS` + manager `team_status`):
-`task_list`, `task_get`, `memory_save`, `memory_search`, `notify_user`, `request_user_input`,
-`schedule_wakeup`, `cancel_wakeup`, `set_heartbeat_interval`, `discover_tools`, `check_mailbox`,
-`file_read`, `agent_send_message`, `notebook_upsert`. MUST NOT imply `task_create` /
-`requirement_propose` / `package_install` / `goal_*` in heartbeat (see Interaction Mode).
+Tool face = the **converse** pack (`scenarioToPack('heartbeat') → 'converse'`, `capability-packs.ts:398-403`), with no scenario allow-list: `heartbeat` has no `allowedTools` set and no reflex whitelist is applied. `REFLEX_CORE_TOOLS` is reached only by `memory_consolidation` / `memory_flush` / `distillation`. The cost ceiling for a patrol is `HEARTBEAT_MAX_TOOL_ITERATIONS`, and the behavioural red lines come from the agent's own `HEARTBEAT.md` (see Interaction Mode). MUST NOT imply `task_create` /
+`requirement_propose` / `package_install` / `goal_*` in heartbeat.
 
 **Heartbeat cadence & configurability**: the periodic heartbeat is a coarse safety-net (`DEFAULT_HEARTBEAT_INTERVAL_MS`, 6h) behind the event-driven `schedule_wakeup` mechanism — it is NOT the primary timing mechanism. The interval is configurable at three levels: (a) the user via `PATCH /api/agents/:id/config` (`heartbeatIntervalMs`) or the Agent Profile → Heartbeat tab; (b) the agent itself via the `set_heartbeat_interval` tool (clamped to `MIN_HEARTBEAT_INTERVAL_MS`–`MAX_HEARTBEAT_INTERVAL_MS`, i.e. 5min–24h). Both apply **live** via `Agent.setHeartbeatInterval()` (restarts the scheduler) and persist (agent-driven changes flow through the `agent:heartbeat-interval-changed` event → `agentRepo.updateConfig`). A one-time SQLite migration (gated by `PRAGMA user_version`) bumps agents still on the legacy 30-min default to the 6h safety-net without clobbering any interval a user or agent set deliberately.
 
@@ -178,23 +176,13 @@ Agent communication guidance (heartbeat context):
 | Need to review past execution details | `recall_activity` | `recall_activity({ task_id: "tsk_abc" })` to find what happened |
 | Routine heartbeat, nothing notable | Neither | Agent responds with `HEARTBEAT_OK` |
 
-**Reaching agents** — use `agent_send_message` to send to a peer agent's mailbox.
+**Reaching agents** — `agent_send_group_message` for a team/group channel; `task_comment` with a `mentions` entry when a specific agent must act on a task card.
 
-Retry: 3 retries with exponential backoff (3s base).
-
-### 5.4 A2A Chat
-
-Uses `handleMessage(message, fromAgentId, senderInfo, { sessionId, scenario: 'a2a' })`.
-
-**Session ID strategy**: When a `channelKey` is present (group chat context), the session ID is `channel_{channelKey}_{agentId}` — stable across all messages in the same channel. This enables conversation history accumulation and KV-cache reuse. For direct 1:1 A2A messages without a channel, a timestamp-based `a2a_{agentId}_{ts}` session is used (one-off).
-
-The sender's identity is injected via `senderIdentity` in `buildSystemPrompt`. Channel-based A2A (via group chats) passes `channelContext` — recent channel messages are prepended to the session on the first turn; subsequent turns inject only delta messages (last 5).
-
-### 5.4.1 Group Chat
+### 5.4 Group Chat
 
 Group chat messages (to `group:<teamId>` channels) are broadcast to ALL team members simultaneously via `processGroupChatReply()` in `api-server.ts`. Each agent processes the message independently with `scenario: 'group_chat'` (for human messages) or `scenario: 'a2a'` (for agent chain replies).
 
-**Static rules in system prompt**: The `group_chat` scenario section in `buildScenarioSection()` contains all static group chat rules (silence by default, @mention routing, processing checklist, reply-in-group). This content is part of the Tier 1 stable system prompt and benefits from KV-caching.
+**Static rules in system prompt**: The `group_chat` scenario section in `buildScenarioSection()` contains all static group chat rules (silence by default, @mention routing, processing checklist, reply-in-group). This content rides the **volatile tail** (`scenarioTail`, context-engine.ts:1101; spliced at :1131), never the byte-stable system prompt: the scenario section changes on every mode switch, so it cannot sit in the cached prefix.
 
 **Per-message prefix**: Only variable, per-message information remains in the user message prefix:
 - Channel header (team size, agent name, channel key)
@@ -266,16 +254,16 @@ output is invisible will end the turn with prose and accomplish nothing.
 |---|---|---|---|---|
 | `chat` | yes (streamed) | direct text | — | stop when done, no check-in questions |
 | `task_execution` | no (logs only) | `notify_user` / `task_note` | — | `task_submit_review` mandatory |
-| `heartbeat` | **no** | `notify_user` (only path) | `HEARTBEAT_OK` | reflex pack only |
-| `a2a` (DM) | auto-sent to peer | — | `[NO_RESPONSE]` on ack/conclusion | DM dedup + loop guard |
-| `a2a` (group channel) | **normalized → `group_chat`** | — | `[NO_RESPONSE]` | see invariant below |
+| `heartbeat` | **no** | `notify_user` (only path) | `HEARTBEAT_OK` | converse pack, `HEARTBEAT_MAX_TOOL_ITERATIONS` |
+| `a2a` | auto-sent to peer | — | `[NO_RESPONSE]` on ack/conclusion | DM dedup + loop guard; a `group:` channel normalizes to `group_chat` |
 | `group_chat` | auto-sent to channel | `notify_user` (private) | `[NO_RESPONSE]` (default) | @mention routing |
 | `comment_response` | no | `task_comment` / `requirement_comment` | `[NO_REPLY_NEEDED]` | context-first, no bare ack |
+| `review` | no | `task_comment` / `notify_user` | — | reviewer ≠ assignee |
+| `memory_consolidation` | no | — (tools forbidden) | — | JSON-only output |
+| `distillation` | no | `notify_user` (rare) | stop with no tools if nothing durable | Learning Habits |
+| `loop` | self only (the loop session) | `notify_user` / `delegate_message` / `task_create` | `rest` when the decision queue empties | six actions only; every item needs a ledger line |
 | `requirement_action` | no | `requirement_comment` / `notify_user` | — | ≥1 action tool required |
 | `workflow_action` | no | `notify_user` | — | ≥1 action tool required |
-| `review` | no | `task_comment` / `notify_user` | — | reviewer ≠ assignee |
-| `distillation` | no | `notify_user` (rare) | stop with no tools if nothing durable | Learning Habits |
-| `memory_consolidation` | no | — (tools forbidden) | — | JSON-only output |
 
 There is **no `deliberation` scenario**: the batch assess-then-commit turn
 and its whole-queue completion tool were **deleted** in the Forever Loop refactor (M1–M7).
@@ -314,19 +302,22 @@ a missing instruction — the model burns turns on `discover_tools` (or loops on
 and the scenario silently fails.
 
 **The selection path.** `ToolSelector.selectTools` builds the schema from
-`BASE_TOOL_NAMES` ∪ keyword-matched `ToolGroup`s ∪ `recentToolNames` ∪ `discover_tools`
-activations. No budget eviction exists (PR #471) — selection only ever adds. A tool name that appears in **no**
+`BASE_TOOL_NAMES` ∪ `TOOL_DEF_CORE_KEEP` ∪ `ACTION_TOOL_IDS` ∪ keyword-matched `ToolGroup`s ∪
+`recentToolNames` ∪ `discover_tools` activations (a `reflex` pack replaces the whole set with
+`getReflexAllowlist()` and skips keyword/recent). No budget eviction exists (PR #471) — selection only ever adds. A tool name that appears in **no**
 group and is not in the keep-set can therefore never reach the model by default — even when it is
 fully registered and the scenario's prompt demands it.
 
 **The authoritative-allow-list contract.** Scenarios whose prompt issues hard mandates carry an
 explicit `allowedTools` set. `agent.ts` applies it in two directions: it *filters* the selection
 **and** *unions in* any allowed tool that keyword selection missed (offering its live
-description/schema from the registry). The existing sets are
-`HEARTBEAT_ALLOWED_TOOLS`, `DELIBERATION_ALLOWED_TOOLS`, `DISTILLATION_EXTRA_TOOLS` and — added in
-this pass — `COMMENT_RESPONSE_ALLOWED_TOOLS`, `REQUIREMENT_ACTION_ALLOWED_TOOLS`,
-`WORKFLOW_ACTION_ALLOWED_TOOLS` (+ `TASK_EXECUTION_EXTRA_TOOLS` spliced into the `isTaskExecution`
-branch). `SCENARIO_ALLOWED_TOOLS` exposes the map.
+description/schema from the registry). `SCENARIO_ALLOWED_TOOLS` (`capability-packs.ts:538-542`)
+exposes exactly three keys — `COMMENT_RESPONSE_ALLOWED_TOOLS`,
+`REQUIREMENT_ACTION_ALLOWED_TOOLS`, `WORKFLOW_ACTION_ALLOWED_TOOLS`. `task_execution` gets its
+mandated names through `TASK_EXECUTION_EXTRA_TOOLS`, spliced into the `isTaskExecution` branch of
+`selectTools` (`tool-selector.ts:315`); `distillation` uses `getDistillationAllowlist()`
+(`REFLEX_CORE_TOOLS` + `DISTILLATION_EXTRA_TOOLS`). `heartbeat` has no allow-list — it runs the
+`converse` pack.
 
 Why each one is load-bearing:
 
@@ -354,15 +345,14 @@ in `agent.ts` only offers names the scenario's allow-list declares; it is not a 
 
 `background_exec` is documented in the `task_execution` prompt as *"run builds and tests via
 `background_exec` — continue other subtasks while waiting"*. That contract is only meaningful if
-the **completion** turn can act. It could not.
+the **completion** turn runs under the same contract as the turn that launched it — the same tool
+face and the same output/visibility rules.
 
 Both callback dispatch branches (`callback_result`, and the callback-typed `system_event` emitted
-by `deliverCallback`'s mailbox path) hardcoded `scenario: 'heartbeat'`. `heartbeat` maps to the
-**reflex** pack, and `REFLEX_CORE_TOOLS` contains **no work tools** — no `file_write`,
-`file_edit`, `shell_execute`, `apply_patch`, `task_note`, `subtask_complete`,
-`deliverable_create`, `task_submit_review`. The heartbeat prompt additionally says *"your text
-output is NOT visible … end with `HEARTBEAT_OK`"*. So a build launched from a task session could,
-on completion, only **notify** — never fix the failure, never record progress, never submit.
+by `deliverCallback`'s mailbox path) therefore replay the scenario the callback was registered
+from. A build completion dispatched as `heartbeat` carries the patrol framing — *"your text output
+is NOT visible … end with `HEARTBEAT_OK`"* — so the result is reported as a patrol finding instead
+of resuming the execution turn that launched it.
 
 **Mechanism.** The scenario is captured where it is still knowable and replayed where it is needed:
 
@@ -387,4 +377,3 @@ Guard test: `callback-scenario.test.ts` — asserts reflex has no work tools, th
 `registerBackgroundSession` records the launch scenario, that `deliverCallback` propagates it in
 both modes, that dispatch replays it, that a missing scenario falls back to `heartbeat`, and that
 invalid values (`'bogus-scenario'`) are rejected rather than passed through.
-

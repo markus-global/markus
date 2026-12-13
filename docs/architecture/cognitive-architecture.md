@@ -1,10 +1,10 @@
 # Cognitive Architecture: Unified Agent Cognition
 
-This document describes the unified cognitive architecture that governs how Markus agents perceive stimuli, prepare context, deliberate, act, and learn. It is a **continuous cognitive cycle** backed by persistent stores (`NOTEBOOK.md`, `knowledge.md`). Context preparation is **deterministic** — the former optional **Cognitive Preparation Pipeline (CPP)** was removed (see §3).
+This document describes the unified cognitive architecture that governs how Markus agents perceive stimuli, prepare context, deliberate, act, and learn. It is a **continuous cognitive cycle** backed by the **`facts` table** as the single source of truth (`NOTEBOOK.md` and `knowledge.md` are its read-only derived views — memory-system.md §12). Context preparation is **deterministic** (see §3).
 
-> **Memory SSOT**: Prefer [`memory-system.md`](./memory-system.md) — durable knowledge is `knowledge.md`, working (short-lived) state is `NOTEBOOK.md` (`system` tier). Writing is **single-writer**: `knowledge.md` / `NOTEBOOK.md` are written only through memory tools. `MEMORY.md` / `memories.json` / `state.md` are **legacy read-only sources**, read and migrated on load (see memory-system.md → “Migration-read”). Below, historical “MEMORY.md” references mean the older dual-store model.
+> **Memory SSOT**: Prefer [`memory-system.md`](./memory-system.md) — durable knowledge is `knowledge.md`, working (short-lived) state is `NOTEBOOK.md` (`system` tier). Writing is **single-writer**: `knowledge.md` / `NOTEBOOK.md` are written only through memory tools. `MEMORY.md` / `memories.json` / `state.md` are **legacy read-only sources**, read and migrated on load (see memory-system.md → “Migration-read”).
 >
-> **Implementation status**: Core cycle, Notebook, knowledge memory, Attention Controller, Goal/Loop heartbeat integration, A2A DM channels, and `PendingCallbackRegistry` are implemented. **CPP was removed** — `packages/core/src/cognitive.ts` no longer exists and no pre-call LLM runs (§3).
+> **Implementation status**: Core cycle, Notebook, knowledge memory, Attention Controller, Goal/Loop heartbeat integration, and `PendingCallbackRegistry` are implemented. No pre-call LLM runs (§3).
 
 ---
 
@@ -125,14 +125,10 @@ See [memory-system.md](./memory-system.md) for storage-layer detail.
 
 ---
 
-## 3. Deterministic Context Assembly (CPP removed)
+## 3. Deterministic Context Assembly
 
-> **CPP removed.** The former Cognitive Preparation Pipeline — 0–3 pre-call LLM phases
-> (Appraisal / Retrieval / Reflection), `packages/core/src/cognitive.ts`,
-> `CognitivePreparation`, `selectCognitiveDepth`, the `CognitiveDepth` levels D0–D3 and the
-> `agent.cognitive` config (depth/model/timeout fields **and** the `enabled` flag) — has been
-> **removed**, types included; the deterministic situational block is now always assembled. It
-> cost extra LLM calls per turn and duplicated the ContextEngine's own retrieval.
+> Context preparation runs **deterministic, no pre-call LLM**: the situational block is always assembled,
+> so per-turn cost stays flat and nothing duplicates the ContextEngine's own retrieval.
 
 Context preparation is now **deterministic (no LLM)**: between triage and the main call the
 ContextEngine assembles a small, bounded situational block.
@@ -141,44 +137,32 @@ ContextEngine assembles a small, bounded situational block.
 Stimulus → Triage → Deterministic Context Assembly → Main LLM
                         │
                         ├─ situational block: recent activity + working-memory keys
-                        ├─ bounded relevant-memory retrieval (## Relevant Memories)
                         └─ deterministic ## Cognitive Context block (always assembled)
 ```
 
-### Output destination: prompt only (the notebook dual-write was removed)
+### Output destination: prompt only
 
-CPP output used to be written to **`NOTEBOOK.md`** entries (via a `notebookWriter` callback). That
-**dual-destination was removed**: relevance-matched memories are injected **for the current turn only**
-as `## Relevant Memories`, and the deterministic situational block is injected as `## Cognitive Context`.
-Neither is persisted as a notebook entry.
-
-Prompt sections produced today: `## Cognitive Context` (deterministic) and `## Relevant Memories`
-(`## Retrieved Context` / `## Reflection` are no longer produced).
+The deterministic situational block is injected for the current turn as
+`## Cognitive Context`. Relevance-matched observations are **not** pre-injected: the agent
+pulls them on demand with `memory_search` / `kb_search`. Nothing here is persisted as a
+notebook entry — the prompt is the only destination.
 
 Triage decisions still write `triage-decision` (managed tag `system`) — that is runtime state, not CPP output.
 
-### Cognitive depth levels (removed)
-
-The D0–D3 depth ladder (`selectCognitiveDepth`) was part of CPP and is **gone**, together with
-the `CognitiveDepth` enum and the per-scenario LLM budget — assembly is always the same cheap,
-deterministic step.
-
 ### Configuration
 
-There is **no settings flag any more**. The deterministic situational block is always assembled —
-the former `agent.cognitive` config, REST payload and Settings-UI toggle were all removed along
-with the LLM pipeline they once gated. Deep recall stays agent-driven via `memory_search` /
-`kb_search`.
+There is **no settings flag**. The deterministic situational block is always assembled; deep recall
+stays agent-driven via `memory_search` / `kb_search`.
 
 ---
 
 ## 4. Notebook (NOTEBOOK.md)
 
-The Notebook is the agent's **persistent cognitive workspace** — Baddeley's central executive rendered as markdown on disk. It replaces the former volatile in-memory working memory.
+The Notebook is the agent's **persistent cognitive workspace** — Baddeley's central executive. It replaces the former volatile in-memory working memory. Since R13-T3 its lifecycle hangs on **facts**: entries are `agent.focus.*` rows (predicate prefix `FOCUS_PREDICATE_PREFIX`, focus-facts.ts:55), and `NOTEBOOK.md` is merely the on-disk render of those rows.
 
 | Attribute | Value |
 |-----------|-------|
-| Storage | `~/.markus/agents/{id}/NOTEBOOK.md` |
+| Storage | `agent.focus.*` facts; `~/.markus/agents/{id}/NOTEBOOK.md` is a **read-only derived render** (`renderFocusNotebook`, focus-facts.ts:343; render call sites agent.ts:1795 / :8852) |
 | Prompt injection | Always loaded as `## Notebook`, bounded to 16 entries / 6000 chars |
 | Format | `## key` headings with `<!-- managed: … -->` and `<!-- updated: … -->` metadata |
 
@@ -189,11 +173,11 @@ The Notebook is the agent's **persistent cognitive workspace** — Baddeley's ce
 | `agent` | Agent via `notebook_upsert` / `notebook_clear` | Explicit notes, priorities, blockers | 96h |
 | `system` | Runtime (triage, deliberation, mechanical retrieval) | Triage decisions, fallback context | 24h |
 
-**Lifecycle**: Loaded at startup → **normalized** (TTL + caps, persisted) → updated in-process → persisted with a 2s debounce bounded by a 10s maxWait → survives restarts.
+**Lifecycle (facts-based, R13-T3)**: the write side goes through `agent.focus.*` with a **single write mouth** `upsertFocusEntry` (focus-facts.ts:250 — notebook_upsert, notebook_clear, memory_curate(notebook.*) and the legacy migration all land here; there is no second writer). Cap / evict / TTL have a **single enforcement point** `enforceFocusInvariants` (focus-facts.ts:150), which runs **inside** `queryFocusEntries` (focus-facts.ts:202-203): TTL expiry retracts the row (focus-facts.ts:170-176), cap eviction retracts oldest-first (:178-183). Per-tier TTLs come from `notebookTtlMs` — agent 96h / system 24h (contract note focus-facts.ts:20-21; definition memory/store.ts:409). `NOTEBOOK.md` is re-rendered from facts after each write (agent.ts:1795 / :8852), so it survives restarts as a derived export. Direct writes are denied by the single-writer guard `SINGLE_WRITER_MEMORY_FILES` (lock-resources.ts:85; deny prompt pointing at `notebook_upsert` in write-guard.ts:95-104). Legacy markdown notebooks are migrated once by `migrateNotebookFromMarkdown` (focus-facts.ts:393; marker `.notebook-facts-migrated`, focus-facts.ts:53; call site agent.ts:8792).
 
 **Limits**: 16 entries total (4 of them `agent`-managed), 6000 chars each, 6000 chars for the whole injected block. TTL per tier as above. Eviction is oldest-first; the machine-written `system` tier is evicted **before** the `agent` tier, because situational state is cheaper to lose than the agent's own deliberate notes — and it expires on its own soon anyway.
 
-The Notebook holds *situational* state. Durable knowledge flows to `knowledge.md` via `memory_save` / `memory_update` (`notebook_read` is the read-only view).
+The Notebook holds *situational* state. Durable knowledge flows to **facts** via `memory_save` / `memory_update` (`knowledge.md` is the read-only projection of `agent.procedure.*` + `agent.conclusion.*` facts — `buildKnowledgeViewFromFacts`, `memory/knowledge-view.ts:253`; `notebook_read` is the read-only view).
 
 > **Why the notebook needs its own lifecycle** (see [memory-system.md](./memory-system.md) §2): the Notebook is a *resident* prompt region, unlike `## _observations` which is retrieved on demand. Resident regions must be bounded (count), decayed (TTL), deduplicated (key discipline), size-capped (per-entry + total), and made **single-writer** — otherwise every feature that writes to them accretes forever. All four were missing or partial here: three of four writers bypassed the entry cap, there was no TTL anywhere, and the load path trimmed nothing, so a real notebook grew to 26 entries / 33 KB including month-old situational state re-injected every turn.
 
@@ -216,7 +200,7 @@ knowledge.md
 | Curated sections | Distilled knowledge the agent maintains | Always injected as `## Your Knowledge` (via the volatile tail, not the byte-stable system prefix) |
 | `## _observations` | Raw observations from `memory_save` | Excluded from prompt; processed by dream cycle |
 
-The **dream cycle** (`memory_consolidation`) consolidates observations into curated sections (dedupe / merge / promote) by asking the agent's own model, then lands the result through the store's write APIs. This is the long-term learning path at the end of the cognitive cycle. It does **not** do load-time hygiene over `knowledge.md` — the platform never rewrites the agent's curated prose (that was `pruneMemoryMd()`, removed).
+The **dream cycle** (`memory_consolidation`) consolidates observations into curated sections (dedupe / merge / promote) by asking the agent's own model, then lands the result through the store's write APIs. This is the long-term learning path at the end of the cognitive cycle. It does **not** do load-time hygiene over `knowledge.md` — the platform never rewrites the agent's curated prose.
 
 **Budget is reported, not rewritten.** The curated budget is a **soft** line: exceeding it is *reported* (log + in-prompt health banner) and the agent consolidates with `memory_organize` / `memory_update`. A **hard ceiling** (3× the soft budget) refuses the write fail-closed. The injected `## Your Knowledge` block carries a **health banner** when curated usage ≥70% (curated %, observation-buffer %, section count, observation count, archived chars, last consolidation time).
 
@@ -404,21 +388,7 @@ Goal state is fetched via `goalFetcher` (wired from org-manager requirement serv
 
 ---
 
-## 7. A2A Communication
-
-Agent-to-agent messaging is unified under **DM Channels** — deterministic keys derived from sorted agent IDs:
-
-```
-dm:a2a:{sorted_id_1}:{sorted_id_2}
-```
-
-This leverages existing group-chat infrastructure:
-
-- **Persistent history** — both agents can recall past exchanges via `recall_context`
-- **Stable sessions** — messages route through the channel rather than ephemeral session IDs
-- **Mailbox integration** — `sendGroupMessage` persists, notifies WebSocket clients, and enqueues on the target agent's mailbox
-
-`agent_send_message` is always asynchronous (fire-and-forget). Substantial work should use requirements + tasks, not A2A messages.
+## 7. Async Callbacks
 
 ### PendingCallbackRegistry
 
@@ -456,9 +426,9 @@ Implementation: `packages/core/src/pending-callback.ts`, persisted via `SqlitePe
 | `Agent` | `packages/core/src/agent.ts` | Cycle orchestration, heartbeat, notebook persistence |
 | `MemoryStore` | `packages/core/src/memory/store.ts` | knowledge.md + NOTEBOOK.md I/O, migration-read |
 | `PendingCallbackRegistry` | `packages/core/src/pending-callback.ts` | Async callback tracking |
-| `AgentManager` | `packages/core/src/agent-manager.ts` | A2A DM routing |
+| `AgentManager` | `packages/core/src/agent-manager.ts` | Agent lifecycle, manager-level routing |
 
-Types: `requirement.ts` (`GoalConfig`). (The former `packages/shared/src/types/cognitive.ts` was deleted with CPP.)
+Types: `requirement.ts` (`GoalConfig`).
 
 ---
 
@@ -478,21 +448,13 @@ Types: `requirement.ts` (`GoalConfig`). (The former `packages/shared/src/types/c
 ### Completed
 
 - Unified cognitive cycle with persistent Notebook and `knowledge.md`
-- **Deterministic context assembly** (no pre-call LLM) — CPP removed
+- **Deterministic context assembly** (no pre-call LLM)
 - Attention Controller triage + deliberation with notebook persistence
 - Goal/Loop heartbeat integration with `GoalConfig` on requirements
-- A2A DM channels (`dm:a2a:{sorted_ids}`) with group-chat persistence
 - `PendingCallbackRegistry` with SQLite persistence
 - Lossless memory budget (archive, not truncate) + health banner + migration-read
-
-### Retired
-
-- **CPP (Cognitive Preparation Pipeline)** — the Appraisal / Retrieval / Reflection LLM phases, `cognitive.ts`, `CognitivePreparation`, `selectCognitiveDepth`, depth levels D0–D3, and the `notebookWriter` dual-destination. Replaced by §3.
-- `state.md` store (Working-layer state now lives in `NOTEBOOK.md`; legacy content migrated on load).
-- Notebook `cpp` managed tier and `NOTEBOOK_TTL_MS_CPP`.
 
 ### Future Work
 
 - Prompt-matrix guidance for agent-driven `memory_search` / `kb_search` (replacing the old depth heuristics).
 - Simplify the compression pipeline (thinner sessions reduce pressure).
-

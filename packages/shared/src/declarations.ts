@@ -11,7 +11,7 @@
  * or a flag that describes a producer that no longer exists.
  *
  * Three real examples this registry was created for (see
- * `docs/design/c8-residual-mechanisms-2026-11-15.md`):
+ * `docs/architecture/architecture.md`):
  *   - a 15 000-char budget with zero action consumers, announced by a banner
  *     that claims auto-archiving is happening (it is not);
  *   - a `triageStaleDrop` policy for a mailbox type whose producer was

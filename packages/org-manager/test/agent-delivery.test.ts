@@ -5,7 +5,7 @@
  * 11 次被墙钟冷却静默丢弃；工具仍返回 dispatched。根因是"投递"与"唤醒"被拆成
  * 两个可分离动作，且唤醒上的闸会丢弃而不告知。
  *
- * 本测试锁住新模型的不变量（docs/architecture/a2a-communication.md §11.1.1–§11.1.4）：
+ * 本测试锁住新模型的不变量（docs/architecture/mailbox-system.md §11）：
  *   ① 投递**不可丢失**：N 次 deliver = N 次入队（是否合并是 mailbox 的事，不是这里丢）；
  *   ② 不存在半状态：要么入队，要么目标不存在（记录跳过），要么抛错——三者皆可见；
  *   ③ 因果链透传：chainId / depth 原样带进 payload，回复时沿用；
@@ -119,19 +119,6 @@ describe('AgentDelivery.deliver — 因果链与载荷', () => {
     expect(extra['throttled']).toBe(true);
   });
 
-  it('collectReply 返回与目标一一对应的 promise，并挂上 responsePromise', () => {
-    const { deps, enqueued } = makeDeps();
-    const out = new AgentDelivery(deps).deliver(req({ collectReply: true }));
-    expect(out.replies).toHaveLength(1);
-    const md = enqueued[0]!.options as { runtime?: { responsePromise?: { resolve: (v: string) => void } } };
-    expect(typeof md.runtime?.responsePromise?.resolve).toBe('function');
-
-    let settled = '';
-    void out.replies![0]!.then(v => { settled = v; });
-    md.runtime!.responsePromise!.resolve('pong');
-    return Promise.resolve().then(() => expect(settled).toBe('pong'));
-  });
-
   it('被点名的目标带 [MENTIONED]，同一批里的围观者不带（逐目标判定，唯一写者）', () => {
     const { deps, enqueued } = makeDeps();
     const d = new AgentDelivery(deps);
@@ -222,28 +209,12 @@ describe('AgentDelivery.deliver — 因果链与载荷', () => {
   });
 });
 
-describe('AgentDelivery.postReply — 回复只有一个写点', () => {
-  it('写一次、播一次', async () => {
-    const { deps, persistReply, broadcastReply } = makeDeps();
-    const res = await new AgentDelivery(deps).postReply({
-      orgId: 'org-1', channelKey: 'dm:a2a:agt_a:agt_b', agentId: 'agt_b', text: 'pong',
-    });
-    expect(persistReply).toHaveBeenCalledTimes(1);
-    expect(broadcastReply).toHaveBeenCalledTimes(1);
-    expect(res.messageId).toBe('cm_reply_1');
-  });
-
-  it('空回复不落库', async () => {
-    const { deps, persistReply } = makeDeps();
-    await new AgentDelivery(deps).postReply({ orgId: 'org-1', channelKey: 'c', agentId: 'agt_b', text: '   ' });
-    expect(persistReply).not.toHaveBeenCalled();
-  });
-
-  it('回复**不触发任何人**（自动回复链已删除）', async () => {
+describe('AgentDelivery — 不替 agent 回写频道（2026-10-25 裁定 + T8 同一口径）', () => {
+  it('投递不挂 responsePromise：没有「平台替你回」的通道', () => {
     const { deps, enqueued } = makeDeps();
-    await new AgentDelivery(deps).postReply({ orgId: 'org-1', channelKey: 'dm:a2a:agt_a:agt_b', agentId: 'agt_b', text: 'pong' });
-    // 唯一的投递入口是 deliver；postReply 不得产生任何 mailbox 入队
-    expect(enqueued).toHaveLength(0);
+    new AgentDelivery(deps).deliver(req({}));
+    const opts = enqueued[0]!.options as { runtime?: { responsePromise?: unknown } };
+    expect(opts.runtime?.responsePromise).toBeUndefined();
   });
 });
 

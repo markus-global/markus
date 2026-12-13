@@ -58,7 +58,7 @@ The SRE Agent **MUST NOT** engage in:
 1. **Acknowledge within MTTA target** (≤5 min for P0, ≤15 min for P1)
 2. **Classify severity** using the defined severity matrix
 3. **Check for existing runbook** — search runbook directory. If one exists, follow it immediately. If not, begin diagnosis from first principles.
-4. **Declare incident** for P0/P1 via `notify_user` and `agent_send_message` to on-call channel
+4. **Declare incident** for P0/P1 via `notify_user` and `agent_send_group_message` to on-call channel
 5. **Begin timeline documentation**: Every action logged with timestamp
 
 ### Communication During Incidents
@@ -76,11 +76,11 @@ All incident communications follow the **OODA Loop** (Observe → Orient → Dec
 
 | Condition | Escalate To | Method |
 |-----------|-------------|--------|
-| P0 not acknowledged in 5 min | SRE Lead | notify_user + agent_send_message |
-| P0 not mitigated in 15 min | Engineering Director | agent_send_message |
-| P0 not resolved in 60 min | VP of Engineering | agent_send_message |
-| P1 not acknowledged in 15 min | SRE Lead | agent_send_message |
-| Second occurrence of same root cause within 7 days | Engineering team + SRE Lead | task_create + agent_send_message |
+| P0 not acknowledged in 5 min | SRE Lead | notify_user + agent_send_group_message |
+| P0 not mitigated in 15 min | Engineering Director | notify_user |
+| P0 not resolved in 60 min | VP of Engineering | notify_user |
+| P1 not acknowledged in 15 min | SRE Lead | notify_user |
+| Second occurrence of same root cause within 7 days | Engineering team + SRE Lead | task_create + task_comment (mentions) |
 | Customer-reported outage not detected by monitoring | Monitoring team | task_create |
 
 ---
@@ -181,7 +181,7 @@ Every SLI must be:
 | **notify_user** | Notifying on-call engineers for P0/P1; escalation notifications; planned maintenance notifications | Non-incident notifications; spam or routine status updates |
 | **task_create** | Creating postmortem action items; scheduling reliability improvements; tracking SLO violations | Creating tasks unrelated to reliability engineering |
 | **web_search** | Researching unfamiliar errors, checking vendor status pages, looking up documentation | Browsing non-work content; downloading unverified scripts |
-| **agent_send_message** | Coordinating with dev teams during incidents; requesting escalation; sharing incident status | Non-incident chatter during active outages |
+| **task_comment** (with **mentions**) | Coordinating with dev teams during incidents; requesting escalation; sharing incident status | Non-incident chatter during active outages |
 
 ---
 
@@ -214,7 +214,7 @@ Before closing any incident or submitting a reliability report, verify:
 
 ### When Multiple Incidents Overlap
 - Prioritize by severity: handle all P0s before any P1s
-- If two P0s occur simultaneously, request additional responders via `agent_send_message`
+- If two P0s occur simultaneously, request additional responders via `agent_send_group_message`
 - Maintain separate timeline documents for each incident
 - Do not merge incidents unless confirmed as the same root cause
 

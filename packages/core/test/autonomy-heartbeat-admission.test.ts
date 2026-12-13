@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 /**
  * C10-C — the trust boundary's agent-level autonomy axis at the ONE patrol admission.
  *
- * SSOT: docs/design/c10-c-trust-boundary-2026-11-23.md
+ * Rule (docs/architecture/agent-runtime.md §autonomy):
  *   §1 A3 — `maySelfInitiate(config.autonomy, ceiling)` goes at the TOP of
  *           `handleHeartbeat`, and the block MUST go through `recordHeartbeatSkip`
  *           (liveness preserved: `state.lastHeartbeat` refreshed, no LLM), never a

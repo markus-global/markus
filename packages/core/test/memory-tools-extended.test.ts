@@ -19,6 +19,20 @@ function createMockMemory(entries: MemoryEntry[] = []): IMemoryStore {
     }),
     getEntriesByTag: vi.fn(),
     getObservations: vi.fn(() => [...data]),
+    // T10b 单读口：工具只调 readMemory / observationPool / getReadSourceKind。
+    getReadSourceKind: vi.fn(() => 'legacy-observations'),
+    observationPool: vi.fn(() => [...data]),
+    readMemory: vi.fn((q?: { text?: string; limit?: number }) => {
+      const limit = q?.limit ?? 10;
+      const text = (q?.text ?? '').trim();
+      if (text === '') return [...data].slice(-limit).map((e) => ({
+        id: e.id, provenance: 'observation', content: e.content, timestamp: e.timestamp,
+      }));
+      const tokens = tokenizeSearchQuery(text);
+      return data
+        .filter((e) => scoreKeywordHaystack(e.content, tokens, text.toLowerCase()) > 0)
+        .map((e) => ({ id: e.id, provenance: 'observation', content: e.content, timestamp: e.timestamp }));
+    }),
     removeEntries: vi.fn((ids: string[]) => {
       const before = data.length;
       for (let i = data.length - 1; i >= 0; i--) {
@@ -89,7 +103,7 @@ describe('memory tools extended', () => {
       tags: 'deploy, ops',
     }));
     expect(saved.status).toBe('saved');
-    expect(saved.store).toBe('knowledge.md');
+    expect(saved.store).toBe('observations.json');
     expect(memory.addEntry).toHaveBeenCalled();
     const firstEntry = vi.mocked(memory.addEntry).mock.calls[0]![0] as MemoryEntry;
     expect(firstEntry.type).toBe('insight');
@@ -197,7 +211,7 @@ describe('memory tools extended', () => {
     expect(byTag.removed).toBeDefined();
   });
 
-  it('memory_search filters semantic results by type', async () => {
+  it('memory_search carries provenance on every hit (type filter retired)', async () => {
     const memory = createMockMemory();
     const semanticSearch = {
       isEnabled: vi.fn(() => true),
@@ -212,9 +226,11 @@ describe('memory tools extended', () => {
     const ctx: AgentMemoryContext = { agentId: 'agt_1', agentName: 'Agent', memory, semanticSearch };
     const result = JSON.parse(await findTool(ctx, 'memory_search').execute({
       query: 'test',
-      type: 'note',
+      provenance: 'observation',
     }));
-    expect(result.count).toBe(1);
-    expect(result.results[0].type).toBe('note');
+    // 语义索引只索引遗留观察池 ⇒ 两条命中都标 `observation`；`type` 过滤已退役
+    // （旧分类被 provenance 取代，见 T10b 卡面：读侧只认来源）。
+    expect(result.count).toBe(2);
+    expect(result.results.every((r: { provenance: string }) => r.provenance === 'observation')).toBe(true);
   });
 });

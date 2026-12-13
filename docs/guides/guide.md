@@ -42,7 +42,7 @@ pnpm install
 pnpm build
 ```
 
-You should see 12 workspace packages compile successfully.
+You should see 13 workspace packages compile successfully.
 
 ### 3. Configure
 
@@ -133,7 +133,8 @@ Markus supports small team collaboration with multiple human users and AI agents
 | Channel | How to Access | Description |
 |---------|--------------|-------------|
 | **Agent Chat** | Team page > click agent | One-on-one conversation with an AI agent (session isolated per user) |
-| **Agent DM (A2A)** | Automatic between agents | Agent-to-agent DMs with persistent history via `agent_send_message` |
+| **Agent Group Chat** | `agent_send_group_message` — an agent posts into a channel it belongs to | Agent-to-agent coordination in a shared channel |
+| **Task Handoff** | `task_create` + `task_comment` with `mentions` | Durable coordination: a work item plus a comment thread that wakes the named agent |
 | **DM** | Team page > People > click user | Private messages between two humans |
 | **Team Group** | Team page > select team channel | Group chat for all team members (auto-created per team) |
 | **Custom Group** | Team page > Create Group Chat | Manually managed group with selected humans and agents |
@@ -194,7 +195,7 @@ The left sidebar lets you choose a conversation target:
 | `/notebook` | View notebook snapshot |
 | `/task [description]` | Create a task |
 
-**A2A Communication** — Agents communicate with each other via DM channels with persistent conversation history (deterministic `dm:a2a:{sorted_ids}` routing). Use group chat or agent messaging; substantial work should go through requirements and tasks.
+**Agent-to-agent coordination** — Agents post into a shared group chat with `agent_send_group_message`, and route substantial work through `task_create` + `task_comment` with `mentions` to wake a specific agent.
 
 ### Settings Page
 

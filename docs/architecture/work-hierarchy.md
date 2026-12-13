@@ -47,8 +47,12 @@ counts requirements itself.
 - `percent` = `total === 0 ? 0 : round(done / total * 100)`
 
 Cancelled/rejected are excluded from the denominator because a milestone is *what we signed
-up for*, not *everything ever filed against it*. Archived counts as done — `REQ_TRANSITIONS`
-only allows `completed → archived`, so an archived requirement was finished earlier.
+up for*, not *everything ever filed against it*. Archived counts as done — by **age, not by
+verdict**: `archived` is reached by an age-based sweep over requirements that have sat in a
+terminal status (`completed`, `failed`, `rejected` or `cancelled`) for
+`ARCHIVE_REQUIREMENT_AFTER_DAYS` (`ArchiveService.archiveRequirements`). An archived
+requirement has already left the active set, so counting it under `done` is what lets a
+finished milestone reach 100% instead of descending indefinitely.
 
 ## 3. Invariants and their single enforcement point
 

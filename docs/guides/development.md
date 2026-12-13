@@ -60,7 +60,7 @@ All commands are defined in the `scripts` section of the root [package.json](../
 | `pnpm test` | Full Vitest test suite |
 | `pnpm typecheck` | `tsc -b` (monorepo referenced build) + a separate `tsc --noEmit` for the Web UI |
 | `pnpm lint` | ESLint over `packages/*/src/` |
-| `pnpm quality` | `typecheck` + `test` combined |
+| `pnpm quality` | The full gate: `npm run typecheck && npm run guard && npm run security:guard && npm run test` |
 | `pnpm clean` | Cleans all build output |
 | `pnpm markus` | Runs the CLI directly from source (equivalent to `node packages/cli/dist/index.js`) |
 | `pnpm build:publish` | Full publish build (build + web-ui + cli bundle) |
@@ -79,23 +79,25 @@ All commands are defined in the `scripts` section of the root [package.json](../
 The repository is a pnpm workspace monorepo:
 
 ```
-packages/
-├── shared/           Shared types/constants/utilities
-├── core/             Agent runtime: LLM routing, tools, skills, memory, heartbeat, workspace isolation
-├── storage/          SQLite/PostgreSQL repository layer
-├── org-manager/      REST API + WebSocket + org governance + task lifecycle
-├── web-ui/           React + Vite + Tailwind frontend
-├── desktop/          Electron desktop app
-├── cli/              Command-line entry point (@markus-global/cli)
-├── comms/            Slack / Feishu / WhatsApp / Telegram external bridges
-├── a2a/              Inter-agent communication protocol
-├── gui/              GUI automation (VNC + OmniParser)
-├── remote/           Remote access (Cloudflare Tunnel / Tailscale / FRP / ngrok)
-├── chrome-extension/  Browser extension
-├── scripts/          Build/release/utility scripts
-├── templates/        Agent role (ROLE.md) and skill (SKILL.md) templates
-├── docs/             Design documents (architecture, API, memory, skill ecosystem...)
-└── examples/         Runnable examples
+markus/
+├── packages/                     pnpm workspace (13 packages)
+│   ├── shared/                   Shared types/constants/utilities
+│   ├── core/                     Agent runtime: LLM routing, tools, skills, memory, heartbeat, workspace isolation
+│   ├── storage/                  SQLite/PostgreSQL repository layer
+│   ├── org-manager/              REST API + WebSocket + org governance + task lifecycle
+│   ├── web-ui/                   React + Vite + Tailwind frontend
+│   ├── desktop/                  Electron desktop app
+│   ├── cli/                      Command-line entry point (@markus-global/cli)
+│   ├── comms/                    Slack / Feishu / WhatsApp / Telegram external bridges
+│   ├── a2a/                      Agent-to-agent channel tools
+│   ├── gui/                      GUI automation (VNC + OmniParser)
+│   ├── remote/                   Remote access (Cloudflare Tunnel / Tailscale / FRP / ngrok)
+│   ├── external/                 External signal sources (webhook / RSS adapters)
+│   └── chrome-extension/         Browser extension
+├── scripts/                      Build/release/utility scripts
+├── templates/                    Agent role (ROLE.md) and skill (SKILL.md) templates
+├── docs/                         Design documents (architecture, API, user guides, memory, skill ecosystem...)
+└── examples/                     Runnable examples
 ```
 
 **Getting started**: read `docs/architecture/architecture.md` (system architecture) and `docs/architecture/agent-runtime.md` (agent lifecycle) first, then look at the package you want to change.
@@ -124,11 +126,12 @@ packages/
 
 - **Backend thresholds** (`packages/core` / `org-manager` / `storage` / combined): **71 / 61 / 73 / 74**.
   The whole repo has roughly **420 test files**; the backend tests are solid and a trustworthy precondition for a release.
-- **CI gate composition** (`.github/workflows/ci.yml`, job `quality`): typecheck → lint → architecture guard →
-  tests (`node` project) → tests (`web-ui` project) → skipped-test audit → frontend coverage (blocking) →
-  coverage ratchet (the floor must not drop). A second job, `backend-coverage`, builds the compiled `dist`
-  (the tests import it) and reports backend coverage behind its own ratchet.
-  `MARKUS_*` environment variables are **not** isolated in CI — a known gap.
+- **CI gate composition** (`.github/workflows/ci.yml`, job `quality`): typecheck → lint → **API reference is
+  current** → architecture guard → **Identity invariants (self-test)** → tests (`node` project) → tests
+  (`web-ui` project) → skipped-test audit → frontend coverage (blocking) → coverage ratchet (the floor must
+  not drop). A second job, `backend-coverage`, builds the compiled `dist` (the tests import it) and reports
+  backend coverage behind its own ratchet. `MARKUS_*` environment variables are **not** isolated in CI — a
+  known gap.
 - **Frontend coverage history lesson**: it was once shut out entirely (vitest include omitted `.tsx`, exclude ruled out
   `packages/web-ui`), showing up as a fake 0% — a **wrong denominator**, not broken collection. The frontend must explicitly collect
   `.tsx` and configure its own coverage include.

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { TaskService, computeNextRunFromConfig } from '../src/task-service.js';
+import { withPermissiveFacts } from './test-facts.js';
 import { ApprovalApplier } from '../src/approval-apply.js';
 import type { OrganizationService } from '../src/org-service.js';
 
@@ -109,6 +110,9 @@ function createService(overrides: { governanceEnabled?: boolean; executionHandle
   });
   svc.setAgentManager(agentManager as never);
   svc.setWSBroadcaster(createWsMock() as never);
+  // 生产里 APIServer.setStorage() 一定把 facts 端口接进 TaskService；T5 之后证据闸是
+  // fail-closed 的，夹具若不建模这一步，测的就是「端口缺失」那条已被关掉的状态。
+  withPermissiveFacts(svc);
   return { svc, agentManager };
 }
 
@@ -1935,7 +1939,7 @@ describe('TaskService', () => {
       const submitAgentManager = createMockAgentManager(async (_taskId, logFn) => {
         await logFn({ type: 'status', content: 'execution_finished', persist: true });
       });
-      const svc = new TaskService();
+      const svc = withPermissiveFacts(new TaskService());
       svc.setAgentManager(submitAgentManager as never);
       svc.setWSBroadcaster(createWsMock() as never);
       svc.setGovernancePolicy({

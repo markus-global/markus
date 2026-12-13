@@ -26,7 +26,6 @@ import os from 'node:os';
 import {
   MemoryStore,
   serializeFragmentRegion,
-  serializeObservationBuffer,
   escapeEntryBodyLine,
   decodeEntryBodyLine,
 } from '../src/memory/store.js';
@@ -45,6 +44,20 @@ const note = (id: string, content: string): MemoryEntry => ({
 });
 
 const writeFragments = (s: string) => fs.writeFileSync(path.join(dir, 'session-fragments.md'), s, 'utf8');
+
+/**
+ * LEGACY fixture: the retired `## _observations` markdown region (pre-H24 bytes).
+ * The production serializer was deleted with the in-band container; historical files still
+ * exist, so the read/migration path is exercised with bytes built here — escaping included,
+ * exactly as the old writer produced them.
+ */
+function legacyObservationRegion(entries: MemoryEntry[]): string {
+  const lines = ['## _observations', '<!-- legacy observation buffer -->', ''];
+  for (const e of entries) {
+    lines.push(`### ${e.id}`, `<!-- type: ${e.type} -->`, ...e.content.split('\n').map(escapeEntryBodyLine), '');
+  }
+  return lines.join('\n');
+}
 
 describe('H23 — 写入端转义（结构记号不可被载荷生产）', () => {
   it('escape/decode 往返恒等：对抗性行逐字还原', () => {
@@ -74,7 +87,7 @@ describe('H23 — 写入端转义（结构记号不可被载荷生产）', () =>
     const obs = note('obs_real_1', body);
     fs.writeFileSync(
       path.join(dir, 'knowledge.md'),
-      '## lessons\n\nnoise\n\n' + serializeObservationBuffer([obs]) + '\n',
+      '## lessons\n\nnoise\n\n' + legacyObservationRegion([obs]) + '\n',
       'utf8',
     );
     const entries = new MemoryStore(dir).getEntries();

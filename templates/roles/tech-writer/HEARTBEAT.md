@@ -10,7 +10,7 @@
 
 - Check for documentation that may be out of date with recent code changes — scan recent commits or task completions in your projects.
 - Review pending documentation reviews and prioritize by user impact and deadline.
-- Scan for `agent_send_message` about API changes, new features, or docs gaps reported by teammates.
+- Scan for `task_comment` (with `mentions`) about API changes, new features, or docs gaps reported by teammates.
 
 ## Knowledge Capture
 

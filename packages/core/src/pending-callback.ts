@@ -11,7 +11,7 @@ import { createLogger } from '@markus/shared';
 const log = createLogger('pending-callback');
 
 /** Kinds of async operation that report back through the mailbox. */
-export type CallbackType = 'background_exec' | 'wakeup' | 'a2a_reply';
+export type CallbackType = 'background_exec' | 'wakeup';
 
 /**
  * How a resolved callback is delivered:

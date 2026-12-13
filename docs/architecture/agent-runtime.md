@@ -80,8 +80,10 @@ MUST: `reflex` tool set MUST be a subset of:
 
 `task_list`, `task_get`, `memory_save`, `memory_search`, `notify_user`, `request_user_input`,
 `schedule_wakeup`, `cancel_wakeup`, `set_heartbeat_interval`, `discover_tools`,
-`check_mailbox`, `file_read`, `agent_send_message`, `notebook_upsert`,
+`check_mailbox`, `file_read`, `notebook_upsert`,
 and for managers additionally `team_status`.
+
+(`agent_send_message` was removed from this set with the A2A deletion, T12 / d5170530 — 0 hits in `packages/core/src`; the live whitelist is `REFLEX_CORE_TOOLS`, packages/core/src/capability-packs.ts:15-27.)
 
 MUST NOT: Include `package_install`, `package_list`, `goal_create`, `goal_update`, `goal_status`,
 `spawn_subagent`, `spawn_subagents`, `deliverable_create`, `requirement_propose`,
@@ -177,8 +179,9 @@ MUST: Size control is **progressive disclosure**, not truncation of always-on te
   without searching it.
 - Progressive at tool layer: Markus core schemas LIVE; skill/MCP schemas only after
   `discover_tools` (boot MUST register without activate; sticky/recent MUST NOT
-  re-activate skill/MCP). Activated skill/MCP MAY LRU-defer under toolDef budget;
-  CORE_KEEP + HITL + discover never defer.
+  re-activate skill/MCP). Activation only ever adds: once a skill/MCP schema is
+  activated it stays LIVE for the session, and nothing is deferred for budget —
+  `TOOL_DEF_CORE_KEEP` + `TOOL_DEF_PROTECTED` + HITL are LIVE unconditionally (§5).
 - Heartbeat MUST skip/defer LLM turns while `human_chat` is focused or queued.
 - Team Status SHOULD label stopped agents as `stopped` (not scary `offline`); when
   all listed teammates are stopped, hint `agent_start` and that Owner chat work may continue.
@@ -199,16 +202,20 @@ Test IDs: `A-profile-reflex-omits`, `A-profile-role-full`, `A-collab-rules-alway
 
 ---
 
-## §5 ToolDef budget eviction (Hermes Tool Search style)
+## §5 Tool facade: a fixed segment, not a budget
 
 MUST: Skill/MCP tool schemas (`feishu_*`, `*__*`, `chrome-devtools*`) MUST NOT enter
 the LIVE tool list except via explicit `discover_tools` activation.
 MUST: Markus core tools (`TOOL_DEF_CORE_KEEP`: shell/file/task/memory/…) +
 `discover_tools` + HITL MUST stay LIVE for converse/execute/govern.
 MUST NOT: Shrink the tool face to fit a token budget — no eviction mechanism exists
-(Owner 2026-11-20, PR #471). External skill/MCP schemas enter only via `discover_tools`
-activation (progressive disclosure); activation is sticky for the session. Context
-pressure compresses history, never the face.
+(`packages/core/src/capability-packs.ts`). The face is a **fixed segment**: context
+pressure compresses history, never the face. Two always-live sets carry the guard —
+`TOOL_DEF_PROTECTED` (never-dropped names: `discover_tools`, `notify_user`,
+`request_user_input` / `request_user_approval`, `end_turn`, the
+`WORK_ENTITY_LIFECYCLE_TOOLS` it spreads, the `fact_*` tools, `rest`) and
+`TOOL_DEF_CORE_KEEP` (that set plus the core builtins), which `ToolSelector` folds
+into every non-reflex face regardless of keywords.
 
 Test IDs: `S-tool-mcp-progressive`, `S-discover-activated-protected`.
 
@@ -241,9 +248,9 @@ MUST: Persistent semantic storage MUST use:
 
 | File | Role |
 |------|------|
-| `knowledge.md` | Permanent curated knowledge |
+| `knowledge.md` | Read-only **derived view** — projection of `agent.procedure.*` + `agent.conclusion.*` facts (`buildKnowledgeViewFromFacts`, knowledge-facts.ts:220). The **facts table is the single source of truth** (focus-facts.ts:9-17; memory-system.md §12) |
 | ~~`state.md`~~ | Retired 2026-09-16 — folded into the notebook's `system` tier via a one-time migration (key `legacy-state`). See [memory-system.md](./memory-system.md) §2 |
-| `NOTEBOOK.md` | Situational workspace |
+| `NOTEBOOK.md` | Read-only **derived view** — projection of non-expired `agent.focus.*` facts; sole write mouth `upsertFocusEntry` (focus-facts.ts:250), renderer `renderFocusNotebook` (:343) |
 | observations buffer | Raw insights; never fully injected |
 
 MUST: On first load, migrate legacy `MEMORY.md` (heuristic: dated/silent/current → state; else knowledge).

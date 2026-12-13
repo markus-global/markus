@@ -91,11 +91,27 @@ Its description states the division of labour (`memory_search` = "what did we di
 
 ### 4. Schema
 
-`facts` is created in `packages/storage/src/sqlite-storage.ts` (`SCHEMA_SQL`), pure additive — no
-backfill, no historical comment/deliverable migration. Columns: `id`, `subject_kind`,
-`subject_id`, `predicate`, `value_json`, `work_unit_ref`, `asserted_by`, `source_refs_json`,
-`verification_json` (`{result, verified_by, evidence_refs, verified_at?, work_unit_ref?}` or NULL — `evidence_refs` is required since C9-E), `confidence`,
-`created_at`, `superseded_by`, `superseded_at`.
+`facts` is created in `packages/storage/src/sqlite-storage.ts` (`SCHEMA_SQL`, `:743-770`), pure
+additive — no backfill, no historical comment/deliverable migration. **20 columns**, in six groups:
+
+| Group | Columns |
+|---|---|
+| subject | `id`, `subject_kind`, `subject_id`, `predicate` |
+| claim | `value_json`, `confidence` |
+| provenance | `work_unit_ref`, `asserted_by`, `source_refs_json` |
+| verdict | `verification_json` (`{result, verified_by, evidence_refs, verified_at?, work_unit_ref?}` or NULL — `evidence_refs` is required since C9-E) |
+| lifecycle | `created_at`, `superseded_by`, `superseded_at`, `deleted_at` |
+| policy | `scope_kind` (`agent`\|`team`\|`org`), `scope_id`, `visibility` (`private`\|`team`\|`org`), `state` (`draft`\|`active`\|`superseded`\|`expired`), `ttl_ms`, `injection` (`index`\|`pull`\|`prereq`\|`audit_only`) |
+
+The seven policy + tombstone columns are the **migration shape**: `openSqlite` adds them with
+`ALTER TABLE facts ADD COLUMN` (`:1456-1464`), so on an upgraded database they are nullable and
+carry no `DEFAULT` — a `DEFAULT 'team'` would silently turn a writer that forgot the column into
+`team`. The **write** shape is enforced instead: the insert guard `facts_require_claim_columns`
+aborts an INSERT with a NULL `scope_kind` / `scope_id` / `visibility` / `state` / `injection`
+(`ttl_ms` may stay NULL), each `CHECK` enum is the only rejection point for an illegal value, and
+`facts_state_transition` allows only `draft → active → superseded|expired`. `deleted_at` is a
+**tombstone timestamp** written only by `SqliteFactService.retract()` — never an empty-body
+supersede.
 
 `verification_json` lives on the asserting row (rather than a second "verification fact" row) so
 that "who verified this" can never be a second writer of the same conclusion; C9-E builds the
@@ -129,20 +145,15 @@ Guarantees (each one machine-tested, no mocked repo):
 
 ### 6. Turning the facts layer off: the switch is gone, the wiring is the state
 
-> Historical note, explicitly marked: `FACTS_ENABLED=0` **was deleted on 2026-11-15**
-> (Owner decision; see `agent-manager.ts:3768` and `:3785`). It is recorded here only so a
-> reader who meets it in an old record knows what it meant. It is not a supported runtime
-> form and must not be reintroduced.
-
-Why it was removed: a switch that can turn the whole layer off is itself the debt. It
+Why there is no switch: a switch that can turn the whole layer off is itself the debt. It
 branches four call sites, keeps a test that exists only for rollback, and hands out "just
 switch it off" as the escape hatch for what is now a core capability.
 
 What remains — and is the **only legal lazy form** — is a deployment that never wires the
 facts dependency. That is a *dependency absence at assembly time*, not a runtime flag:
 
-- `setFactService` is never called on `AgentManager` (`api-server.ts:2099`), so every agent
-  is built without fact tools, and never called on `TaskService` (`api-server.ts:2101`), so
+- `setFactService` is never called on `AgentManager` (`api-server.ts:2317`), so every agent
+  is built without fact tools, and never called on `TaskService` (`api-server.ts:2322`), so
   both terminal hooks stay inert;
 - the four tools (`fact_assert` / `fact_supersede` / `fact_query` / `fact_verify`) are **not registered** (they do not appear in any tool schema);
 - no `[FACTS:…]` block is rendered (the volatile tail is byte-identical to pre-C9);
@@ -224,6 +235,16 @@ FactService.verify({ factId, result: 'pass' | 'fail', verifiedBy, evidenceRefs, 
 `work_unit_ref` (the verifier's turn) — so the audit page can answer "who, when, in which turn".
 No table change: the column shape is C9-A's.
 
+**`verified_at` has exactly one clock, and it is the writer's** (T-8e7a, 2026-12-10). Both write
+paths stamp it inside `SqliteFactService.insert` / `verify`; a caller that supplies it is
+**rejected** (`schema_violation` at `/verification/verified_at`), not silently ignored. A reviewer
+gate that supplies an inline verdict must therefore pass exactly `{result, verified_by,
+evidence_refs}` — unknown keys are rejected, and `evidence_refs` is required on this path too
+(`/verification/evidence_refs`). `work_unit_ref` is **not** stamped on the inline path: it means
+the verifier's turn, which is unknowable when the assertor writes the row; copying the row's own
+turn there would be a forgery, so the column stays empty there by design.
+
+
 **Who verifies** (requirement decision 3, written down so it is decided once):
 
 | Situation | Verifier |
@@ -259,29 +280,12 @@ Out of scope on purpose, and stated here so nobody "fixes" it later by accident:
 
 **Rollback**: the only rollback is the dependency (§6): a deployment that never wires the
 facts port leaves both hooks inert, and submission/rejection behave exactly as before C9-E.
-It is not `FACTS_ENABLED`, which was deleted on 2026-11-15 and cannot be executed — there is
-no reader left to notice it. Measured, not assumed — see `cut9-runtime-probe-2026-11-19.md` §7.
+It is not a feature flag: nothing reads one. Measured, not assumed — see `cut9-runtime-probe-2026-11-19.md` §7.
 
-### 10. dream output: the agent consolidates memory **with the memory tools** (mechanism deleted)
+### 10. dream output: the agent consolidates memory **with the memory tools**
 
-**Status: removed (方案 A).** C9-E used to land the dream's seven advisory actions as
-`memory.consolidation_suggestion` facts. That mechanism is gone, and the reason is the shape of
-the turn that produced it:
-
-- the dream turn ran with an **empty tool allow-list** (`allowedTools: new Set()`), so the model
-  could not touch memory — it could only emit text shaped like
-  `{ "remove": [...], "merge": [...], "promote": [...], "suggestions": [...] }`;
-- the platform then recovered that structure from the payload with
-  `response.match(/\{[\s\S]*\}/)` + `JSON.parse`. Greedy regex: one brace inside the model's
-  explanatory prose aborted the whole cycle (a `warn`, and the window key was still recorded —
-  a dream that silently did nothing); conversely, a *valid* JSON object written in prose was
-  executed, so authorization to delete memory came from a regex coincidence, not a validated
-  call;
-- `suggestions` had **no reader anywhere**: it cost a closed-set schema in
-  `@markus/shared`, a pure derivation module, a recorder, and a predicate — to produce one fact
-  per agent that only rendered as a display name in the UI.
-
-What replaced it: `Agent.dreamConsolidateMemory` now runs the turn with exactly the memory tools
+**Status: the dream turn lands its own curation through the memory tools.**
+`Agent.dreamConsolidateMemory` runs the turn with exactly the memory tools
 (`DREAM_MEMORY_TOOLS`: `memory_search` / `memory_list` / `memory_stats` / `memory_organize` /
 `memory_update` / `memory_update_longterm` / `memory_delete`; **not** `memory_save`, because the
 dream tidies what exists rather than adding observations; **not** `memory_curate`, because it
@@ -331,20 +335,21 @@ and it covers five surfaces, all measured in `cut9-runtime-probe-2026-11-19.md` 
    since 方案 A — §10).
 
 Both `AgentManager.factService` and `TaskService.factService` must read `null` in that state.
-They are two independent injection points (`api-server.ts:2099` / `:2101`); verifying only
+They are two independent injection points (`api-server.ts:2317` / `:2322`); verifying only
 "the tools disappeared" would leave a half-wired instance undetected. (`Agent` no longer holds a
 facts handle: its only use was the dream's suggestion write, deleted with the mechanism.)
 
 Gate for this document itself:
 
 ```bash
-grep -rn "FACTS_ENABLED" docs/
+grep -n "FACTS_ENABLED" docs/architecture/facts.md
 ```
 
-Every hit must be inside an explicitly marked *deleted* historical note. As of 2026-11-19 the
-only remaining places that still name the flag as a live mechanism are three UI locale
-strings under `packages/web-ui/src/locales/`; they describe the disabled state of the facts
-page and are product copy, so they are reported rather than edited as part of a docs change.
+A hit means this document has drifted — the flag is not a live mechanism. The scope is
+deliberate: `docs/records/*` are dated records of the removal and may still name the flag, so a
+repo-wide grep is not the criterion. **No product source reads the variable** — the only hits
+under `packages/*/src` are two comments in `agent-manager.ts` that state the switch no longer
+exists.
 
 CI gates added on top of §7:
 

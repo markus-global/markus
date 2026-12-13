@@ -111,7 +111,6 @@ export interface AgentConfig {
   /** 并发处理配置（智能体设置 → 并发处理）。 */
   concurrent?: AgentConcurrentConfig;
   llmConfig: LLMAssignment;
-  channels: ChannelBinding[];
   heartbeatIntervalMs: number;
   /**
    * C10-C: autonomy axis. The ONLY consumer is the patrol admission in
@@ -140,12 +139,6 @@ export interface LLMAssignment {
   defaultModel?: string;
   maxTokensPerRequest?: number;
   maxTokensPerDay?: number;
-}
-
-export interface ChannelBinding {
-  platform: 'feishu' | 'whatsapp' | 'slack' | 'telegram' | 'webui';
-  channelId: string;
-  role: 'member' | 'observer';
 }
 
 export type AgentActivityType = 'task' | 'heartbeat' | 'chat' | 'a2a' | 'internal' | 'respond_in_session' | 'inline_deliberation';

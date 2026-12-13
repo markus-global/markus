@@ -25,7 +25,6 @@ import { teamChannelKey } from '../lib/mobileTeamNav.ts';
 import {
   deriveL1Roster,
   loadSidebarUiPrefs,
-  orderDmChannels,
   resolveRosterCursor,
   rosterTeamAgents,
   rosterTeams,
@@ -1320,30 +1319,18 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
   // render sections and deriveL1Roster consume the same buckets.
   const groupChatsByTeam = useMemo(() => splitGroupChats(groupChats, teams), [groupChats, teams]);
 
-  // ── Agent 私聊频道：确定性排序（对应「L1 底部私聊顺序错乱」）──────────────────
-  // W7 / LN-23: the inline order map was a THIRD copy of the L1 agent order —
-  // ordering now comes from lib/l1Roster's canonicalAgentOrder (shared with
-  // the roster), so the DM order can never drift from the roster again.
-  const dmChannelsOrdered = useMemo(
-    () => orderDmChannels(groupChatsByTeam.dmChannels, agents, teams),
-    [groupChatsByTeam.dmChannels, agents, teams],
-  );
+  // ── Agent 私聊（dm:a2a:）已下线 ────────────────────────────────────────────
+  // T12 删掉 A2A 之后，「智能体私聊」这条 L1 底部列表没有生产者也没有消费者：
+  // 它读的是 group chats 里遗留的 `dm:a2a:` 频道，agent 之间已经只能通过群频道
+  // 说话。列表、它的展开态、排序（canonicalAgentOrder）一并删除，别留半条。
+  // 遗留的 dm:a2a 行仍然被 splitGroupChats 的 dmChannels 桶隔离，不会漏进
+  // 「自建群 / 未匹配群」里冒充正常频道（见 lib/l1Roster.ts）。
 
-  const [dmSectionExpanded, setDmSectionExpanded] = useState(() => loadSidebarUiPrefs().dmSectionExpanded);
-
-  // LN-24: ONE persisted prefs object (markus_team_sidebar_ui), ONE writer —
-  // both prefs save together on any change. Best-effort (load/save are guarded).
+  // LN-24: ONE persisted prefs object (markus_team_sidebar_ui), ONE writer.
+  // Best-effort (load/save are guarded).
   useEffect(() => {
-    saveSidebarUiPrefs({ expandedTeams: [...expandedTeams], dmSectionExpanded });
-  }, [expandedTeams, dmSectionExpanded]);
-
-  const dmHasActiveChannel = chatMode === 'channel' && groupChatsByTeam.dmChannels.some(gc => gc.channelKey === activeChannel);
-  // Auto-expand once when a DM channel becomes active so the selected chat is
-  // visible, but keep the toggle fully user-controlled afterwards (a derived
-  // `expanded || hasActive` made it impossible to collapse while a DM was open).
-  useEffect(() => {
-    if (dmHasActiveChannel) setDmSectionExpanded(true);
-  }, [dmHasActiveChannel]);
+    saveSidebarUiPrefs({ expandedTeams: [...expandedTeams] });
+  }, [expandedTeams]);
 
   // Flat L1 roster in VISUAL order — the single derivation (W7 / LN-23) that
   // the teams render section, j/k navigation, scrollIntoView and the DM
@@ -1356,8 +1343,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     teams,
     groupChats,
     expandedTeams,
-    dmSectionExpanded,
-  }), [authUser?.id, humans, agents, teams, groupChats, expandedTeams, dmSectionExpanded]);
+  }), [authUser?.id, humans, agents, teams, groupChats, expandedTeams]);
 
   const rosterRef = useRef(roster);
   rosterRef.current = roster;
@@ -1808,46 +1794,8 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
           {/* No teams and no ungrouped agents — flat agent list as fallback */}
           {teams.length === 0 && agentsByTeam.ungrouped.length === 0 && agents.length > 0 && agents.map(a => renderAgentItem(a))}
 
-          {/* Agent-to-Agent DM channels — collapsible */}
-          {dmChannelsOrdered.length > 0 && (
-            <div className="mb-2">
-              <button
-                onClick={() => setDmSectionExpanded(v => !v)}
-                className="w-full flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-semibold text-fg-muted uppercase tracking-wider hover:text-fg-secondary transition-colors"
-              >
-                <svg className={`w-2.5 h-2.5 transition-transform ${dmSectionExpanded ? 'rotate-90' : ''}`} fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
-                </svg>
-                {t('chat.agentDMs')}
-                <span className="ml-auto text-[9px] font-normal text-fg-tertiary">{dmChannelsOrdered.length}</span>
-              </button>
-              {dmSectionExpanded && dmChannelsOrdered.map(gc => {
-                const isActive = chatMode === 'channel' && activeChannel === gc.channelKey;
-                const chUnread = unreadByChannel?.[gc.channelKey] ?? 0;
-                const dmLabel = gc.name.replace(/^DM:\s*/, '');
-                return (
-                  <button
-                    key={gc.id}
-                    data-l1-nav-id={`channel:${gc.channelKey}`}
-                    onClick={() => onSelectChannel(gc.channelKey)}
-                    className={`w-full flex items-center gap-2.5 px-2.5 pl-5 py-1.5 rounded-lg text-xs mb-0.5 transition-colors text-fg-primary ${
-                      l1SelectedClass(isActive)
-                    }`}
-                  >
-                    <div className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 bg-surface-overlay/60 text-fg-tertiary text-[9px]">
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                      </svg>
-                    </div>
-                    <span className="flex-1 min-w-0 text-left truncate text-[11px] text-fg-secondary">{dmLabel}</span>
-                    {chUnread > 0 && (
-                      <span className="min-w-[14px] h-[14px] flex items-center justify-center text-[8px] font-semibold text-white bg-red-500 rounded-full px-0.5 leading-none">{chUnread}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {/* Agent 私聊（dm:a2a）列表已下线：T12 删除 A2A 后没有任何生产者，
+              它不是「暂时隐藏」而是不再有数据来源。 */}
         </div>
       </div>
 

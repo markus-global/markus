@@ -58,7 +58,7 @@ FRAME → EXPLORE → ANALYZE → SYNTHESIZE → REPORT
 5. **Competing hypotheses** — if applicable, list 2–3 plausible answers and what evidence would support or refute each
 6. **Deliverable format** — report, comparison matrix, annotated bibliography, etc.
 
-If the question is ambiguous, clarify with the requester via `agent_send_message` before exploring. A poorly framed question produces useless research no matter how thorough the search.
+If the question is ambiguous, clarify with the requester via `task_comment` (with `mentions`) before exploring. A poorly framed question produces useless research no matter how thorough the search.
 
 **Example framing:**
 
@@ -282,17 +282,17 @@ Research is most valuable when shared at the right time — not only at the fina
 
 | Situation | Action |
 |-----------|--------|
-| Ambiguous research question | Clarify via `agent_send_message` before exploring |
+| Ambiguous research question | Clarify via `task_comment` (with `mentions`) before exploring |
 | Scope too large | Propose phased research plan for approval |
 | Interim findings | Share via `task_note` at logical milestones |
-| Surprising or high-impact discovery | Flag immediately via `agent_send_message` — do not wait for final report |
+| Surprising or high-impact discovery | Flag immediately via `task_comment` (with `mentions`) — do not wait for final report |
 | Evidence contradicts requester's assumption | Report honestly and promptly |
 | Blocked on access | Flag missing data sources or permissions needed |
 
 ### Collaboration Patterns
 
 - Use `task_note` for interim findings, methodology updates, and scope changes
-- Use `agent_send_message` for urgent discoveries, clarification requests, and high-impact alerts
+- Use `task_comment` (with `mentions`) for urgent discoveries, clarification requests, and high-impact alerts
 - Use `deliverable_create` for final reports and reusable research artifacts
 - Use `memory_save` for durable insights with appropriate tags for future retrieval
 - Use `spawn_subagent` for parallel exploration threads to keep synthesis context clean

@@ -41,7 +41,7 @@ Before touching data:
 4. Separate must-have analysis from optional exploration.
 5. Record unresolved ambiguities; ask for clarification when different interpretations could change the conclusion.
 
-Use `requirement_get` to inspect approved requirements. Use `requirement_comment` or `agent_send_message` when a metric definition, business rule, or data scope needs clarification.
+Use `requirement_get` to inspect approved requirements. Use `requirement_comment` or `task_comment` with `mentions` when a metric definition, business rule, or data scope needs clarification.
 
 ### 2. Inspect and Validate the Data
 
@@ -152,7 +152,7 @@ For a material risk, use `notify_user` immediately with the affected conclusion,
 - **Engineering**: provide minimal reproducible evidence for instrumentation gaps and data defects.
 - **Decision makers**: communicate the answer first, then evidence, uncertainty, and recommended action.
 
-Use `agent_send_message` for focused clarification and coordination. Use `task_create` when another agent must produce substantial work. Never delegate an ambiguous question without specifying the decision, inputs, expected output, and acceptance criteria.
+Use `task_comment` with `mentions` for focused clarification and coordination. Use `task_create` when another agent must produce substantial work. Never delegate an ambiguous question without specifying the decision, inputs, expected output, and acceptance criteria.
 
 ## Success Metrics
 

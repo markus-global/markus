@@ -22,7 +22,9 @@ afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
 const kFile = () => path.join(dir, 'knowledge.md');
 const obsFile = () => path.join(dir, 'observations.json');
-const obsArchive = () => path.join(dir, 'observations-archive.json');
+// 归档概念已退役（§24）：任何 `observations-*` 溢出介质都不该出现。
+// 用目录列举而不是钉住某个固定文件名 —— 后者只防一个名字，前者防整族回归。
+const obsOverflowFiles = () => fs.readdirSync(dir).filter((f) => f.startsWith('observations-'));
 const read = (p: string) => fs.readFileSync(p, 'utf8');
 const bodies = () => (fs.existsSync(obsFile()) ? JSON.parse(read(obsFile())) as Array<{ id: string; content?: string }> : []);
 const payload = () => bodies().reduce((s, e) => s + (e.content ?? '').length, 0);
@@ -39,8 +41,8 @@ describe('§24 · R4 — 平台不再替 Agent 搬运或改写内容', () => {
     const before = bodies().length;
     expect(payload()).toBeGreaterThan(MEMORY_OBSERVATIONS_MAX_CHARS); // 前提：确实越过软线
     expect(before).toBe(20);
-    // 平台不得自行搬运（旧行为：把最旧的搬进 observations-archive.json）
-    expect(fs.existsSync(obsArchive())).toBe(false);
+    // 平台不得自行搬运（旧行为：把最旧的搬进第二个 observation 溢出介质）
+    expect(obsOverflowFiles()).toEqual([]);
     expect(bodies().length).toBe(20);
   });
 
@@ -61,7 +63,7 @@ describe('§24 · R4 — 平台不再替 Agent 搬运或改写内容', () => {
     expect(again.reason ?? '').toMatch(/ceiling|full|budget|consolidat|memory_organize/i);
     // 拒绝 ≠ 搬运：既有内容逐字节不动
     expect(JSON.stringify(bodies())).toBe(snapshot);
-    expect(fs.existsSync(obsArchive())).toBe(false);
+    expect(obsOverflowFiles()).toEqual([]);
   });
 
   it('装载路径不对内容做启发式修复/自愈：合规的 curated 文件逐字节不变', () => {

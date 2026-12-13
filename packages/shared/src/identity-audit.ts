@@ -19,7 +19,7 @@
  * （脚本用 CLI 的 `DatabaseSync` 只读打开真库）。把执行也放进来，这个
  * 模块就再也不能被 web-ui / 无 Node 内置 sqlite 的运行时安全导入。
  */
-import { FACT_PREDICATES } from './facts/predicates.js';
+import { FACT_PREDICATES, CURRENT_FACT_ROW_PREDICATE } from './facts/predicates.js';
 
 /**
  * 本质上**没有实体**的事实类型（回执 / 平台唤醒信号）。
@@ -163,10 +163,15 @@ export function makeIdentityGates(options: IdentityGateOptions): IdentityGate[] 
     {
       id: 9,
       name: '同一 subject+predicate 多条 active（结论有两个当前值）',
+      // R12-A：判据改用「当前行」单一常量（superseded_by IS NULL AND deleted_at IS NULL），
+      // 与 storage 升级块 / fact-service 读口同口径。旧谓词只看 superseded_by 会把墓碑行
+      // 数成 active ⇒ retract 后删段重写会报假违规（823 行真库副本上实测：旧谓词 1 / 修法 0）。
       sql: `SELECT COUNT(*) AS c FROM (
               SELECT subject_kind, subject_id, predicate, COUNT(*) AS n
-                FROM facts WHERE superseded_by IS NULL
+                FROM facts WHERE ${CURRENT_FACT_ROW_PREDICATE}
                GROUP BY 1, 2, 3 HAVING n > 1)`,
+      // 尚未迁到 deleted_at 的老库：跳过本判据（不给假红；迁移后自然生效）。
+      requiresColumn: { table: 'facts', column: 'deleted_at' },
     },
     {
       id: 10,
