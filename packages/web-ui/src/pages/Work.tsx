@@ -7931,7 +7931,7 @@ function RequirementCommentThread({ requirementId, createdBy, agents, users, aut
 
 // ─── Requirement Detail Modal ────────────────────────────────────────────────────
 
-function RequirementDetailPanel({
+export function RequirementDetailPanel({
   req, agents, projects, allTasks, users, onClose, onApprove, onReject, onCancel, onStatusChange, onRefresh, authUser, scrollToComments, onScrollToCommentsDone, onTaskClick, onCreateTask, onProjectClick, previewMode,
 }: {
   req: RequirementInfo;
@@ -8671,6 +8671,13 @@ function RequirementDetailPanel({
                 </>
               )}
             </div>
+          )}
+          {/* review 状态：不急着重写按钮，但必须说清是谁的回合。
+              `needsReview` 只覆盖「agent 提的 pending 需求」，review（交付待裁决）走的是这一支。 */}
+          {req.status === 'review' && (
+            <span className="text-[11px] text-fg-tertiary">
+              {t('work:requirement.awaitingAcceptor', { name: acceptorName ?? t('work:requirement.acceptorFallback') })}
+            </span>
           )}
           {isTerminal && onStatusChange && (
             <button
