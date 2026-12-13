@@ -137,18 +137,15 @@ ContextEngine assembles a small, bounded situational block.
 Stimulus → Triage → Deterministic Context Assembly → Main LLM
                         │
                         ├─ situational block: recent activity + working-memory keys
-                        ├─ bounded relevant-memory retrieval (## Relevant Memories)
                         └─ deterministic ## Cognitive Context block (always assembled)
 ```
 
 ### Output destination: prompt only
 
-Relevance-matched memories are injected **for the current turn only**
-as `## Relevant Memories`, and the deterministic situational block is injected as `## Cognitive Context`.
-Neither is persisted as a notebook entry.
-
-Prompt sections produced today: `## Cognitive Context` (deterministic) and `## Relevant Memories`
-(`## Retrieved Context` / `## Reflection` are no longer produced).
+The deterministic situational block is injected for the current turn as
+`## Cognitive Context`. Relevance-matched observations are **not** pre-injected: the agent
+pulls them on demand with `memory_search` / `kb_search`. Nothing here is persisted as a
+notebook entry — the prompt is the only destination.
 
 Triage decisions still write `triage-decision` (managed tag `system`) — that is runtime state, not CPP output.
 
