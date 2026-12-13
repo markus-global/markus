@@ -57,7 +57,7 @@ describe('RequirementDetailPanel — review 状态的人称', () => {
         agents={[]}
         projects={[]}
         allTasks={[]}
-        users={[{ id: 'user_owner', name: 'Jason Carter' }]}
+        users={[{ id: 'user_owner', name: 'Jason Carter', role: 'owner' as const, orgId: 'org_1' }]}
         onClose={() => {}}
         onApprove={() => {}}
         onReject={() => {}}
