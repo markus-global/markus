@@ -152,8 +152,10 @@ describe('HITLService.onApprovalRequested — recipients rule', () => {
   });
 
   it('notify() no longer persists user_id=\'all\' rows when nobody can be addressed', () => {
-    // Old contract: fell back to ['all'] → a row no browser connection ever
-    // reads. New contract: [] + warn; the channel-level event still fires.
+    // Old contract: fell back to ['all'] → the WS push reached nobody, while
+    // the bell still showed the row (SqliteNotificationRepo reads
+    // `(user_id = ? OR user_id = 'all')`). New contract: [] + warn — no row is
+    // written, so the bell shows nothing either; the channel event still fires.
     const insert = vi.fn();
     service.setNotificationRepo({ insert, list: () => [], count: () => 0, markRead: () => true, markAllRead: () => 0 } as never);
     const channel: ApprovalRequest[] = [];

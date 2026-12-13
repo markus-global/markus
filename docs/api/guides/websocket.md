@@ -83,7 +83,7 @@ Delivery is **per user**: every open socket of a recipient receives the event
 |---|---|
 | a concrete user id | that user's connections only |
 | omitted / `'all'` | every human user of the default org (`orgService.listHumanUsers('default')`) |
-| no orgService / zero human users | **nobody** — the emptiness is `log.warn`ed, never the literal `'all'`, which no connection ever registers ("sent but arrived nowhere" is no longer possible) |
+| no orgService / zero human users | **nobody** — the emptiness is `log.warn`ed and no literal `'all'` row is written. What the old fallback actually broke: only the WS push (connections register by real user id, so `sendToUser('all')` reaches no socket); the bell DID read `user_id='all'` rows (`SqliteNotificationRepo.list/count/markAllRead` query `(user_id = ? OR user_id = 'all')`). Real semantic change: with no orgService / zero human users the bell no longer shows a row either |
 
 **Sample** — canonical copy:
 `packages/org-manager/test/fixtures/approval-requested-v1.sample.json`;

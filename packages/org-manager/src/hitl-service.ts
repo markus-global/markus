@@ -722,9 +722,9 @@ export class HITLService {
   private emitApprovalRequested(approval: ApprovalRequest): void {
     const recipients = this.resolveRecipients(approval.targetUserId ?? 'all');
     if (recipients.length === 0) {
-      // Old contract: silently address the literal 'all'. WS connections register
-      // by real user id, so sendToUser('all') reaches nobody — "sent but arrived
-      // nowhere". The emptiness is now visible in the log.
+      // Old contract: silently address the literal 'all'. Only the WS push
+      // reached nobody under it (connections register by real user id) — the
+      // bell still displayed the row. The emptiness is now visible in the log.
       log.warn('approval:requested resolved to no recipients — no orgService / no human users', {
         approvalId: approval.id,
         targetUserId: approval.targetUserId ?? 'all',
@@ -1103,9 +1103,12 @@ export class HITLService {
     let targetUserIds = this.resolveRecipients(opts.targetUserId);
     if (targetUserIds.length === 0) {
       // Only reachable for 'all' with no orgService / zero human users. The old
-      // contract fell back to the literal 'all' — a row persisted under
-      // user_id='all' that no browser connection ever reads (connections
-      // register by real user id): silent failure, "sent but arrived nowhere".
+      // contract fell back to the literal 'all'. What actually broke: only the
+      // WS push — connections register by real user id, so sendToUser('all')
+      // reaches no socket; the bell DID read such rows (SqliteNotificationRepo
+      // queries `(user_id = ? OR user_id = 'all')`). Real semantic change: with
+      // no orgService / zero human users no row is written and the bell shows
+      // nothing either.
       log.warn('notify() resolved to no recipients — skipping per-person fan-out', {
         type: opts.type,
         targetUserId: opts.targetUserId,
