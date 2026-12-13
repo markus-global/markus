@@ -3077,7 +3077,10 @@ function MindTab({ agentId, highlightId, agentStatus, canManageAgents }: { agent
           return (
         /* 断点必须看**容器宽度**，不能看视口：这个面板只有几百像素宽，而窗口可能是宽的。
            之前用 `sm:`（视口 640px）→ 窗口宽就强行左右分栏，右栏被挤成一条缝、卡片被裁。 */
-        <div className="@container relative overflow-hidden">
+        /* 最短高度：窄容器下右栏是 `absolute inset-y-0` 的抽屉，高度由左栏内容撑起来。
+           左栏只有一两个实体时整块会塌到 3~4rem，抽屉里连一条 session 记录都放不下。
+           `min-h` 必须落在**定位祖先**（这个 div）上，抽屉才拿得到这 30rem。 */
+        <div className="@container relative overflow-hidden min-h-[30rem]">
         <div className="flex flex-col @2xl:flex-row gap-3 items-stretch">
           <div className="w-full @2xl:w-48 shrink-0 space-y-1 max-h-[30rem] overflow-y-auto pr-1">
             {groups.map((g) => {
