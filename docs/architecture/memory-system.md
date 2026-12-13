@@ -282,7 +282,7 @@ Session ID prefixes identify type: `hb_` (heartbeat), `a2a_`, `comment_`, `sys_`
 | Prompt injection | NOT automatic — retrieved on demand via `recall_activity` tool |
 | Lifetime | Persistent; never deleted. Grows continuously. |
 
-**Activity types**: `task`, `chat`, `heartbeat`, `a2a`, `internal`, `respond_in_session`
+**Activity types**: `task`, `chat`, `heartbeat`, `a2a`, `internal`, `respond_in_session`, `inline_deliberation` (`AgentActivityType`, packages/shared/src/types/agent.ts:144)
 
 **Data model**:
 
@@ -290,7 +290,7 @@ Session ID prefixes identify type: `hb_` (heartbeat), `a2a_`, `comment_`, `sys_`
 agent_activities (one per action session)
 ├── id            — act-{agentId}-{timestamp}-{rand}
 ├── agent_id      — owner
-├── type          — task | chat | heartbeat | a2a | internal | respond_in_session
+├── type          — task | chat | heartbeat | a2a | internal | respond_in_session | inline_deliberation
 ├── label         — human-readable description
 ├── task_id       — for task-type activities
 ├── summary       — 1-3 sentence summary (computed at endActivity)

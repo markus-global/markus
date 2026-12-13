@@ -136,10 +136,10 @@ The request is laid out in five scopes:
 | Scope | Shared by | Content | Change cadence |
 |---|---|---|---|
 | **U** Universal | every agent in the installation | platform L0: Tool Usage, Search & Exploration, Learning Habits, Autonomy, Model Routing, Tool Error Recovery, Security, Referencing, User Language, Collaboration Rules, Task Workflow, Prompt Composition, Handbook | per release |
-| **O** Org | every agent in the org | org context (`CONTEXT.md`), `## About the Owner` (`USER.md`) | days–weeks |
+| **O** Org | every agent in the org | ~~org context (`CONTEXT.md`), `## About the Owner` (`USER.md`)~~ → **moved to the volatile tail** (R13-T5: measured to change per turn — setOrgContext / membership events / a USER.md edit — not on org/config events; `perTurnTail`, context-engine.ts:932, org-ctx push :944-946, owner-profile push :1042-1049) | per turn |
 | **A** Agent | one agent | ROLE.md persona, policies, identity, workspace paths | per config |
-| **S** Session | one session | trust level, environment probe, scenario instructions | per session |
-| **V** Volatile | one LLM call | task board, knowledge, notebook, skills, team status, mailbox | per call (history tail) |
+| **S** Session | one session | ~~trust level~~ (segment **deleted** in R13-T4, context-engine.ts:1160), ~~environment probe, scenario instructions~~ → both **moved to the volatile tail** (R13-T5: environment push :1061, scenario policy push :1111) | per turn |
+| **V** Volatile | one LLM call | task board, knowledge, notebook, skills, team status, mailbox — plus the five R13-T5 tail sections (org context, owner profile, environment, scenario policy, activated skills) | per call (history tail) |
 
 **Corollary 1 — the divergence point is the design target.** The system `text` is emitted
 as two breakpoint segments. Segment 1 is **scope U only**; segment 2 carries A/S (and the
@@ -152,7 +152,10 @@ byte-stable per session (§2.1.1 inv. 6, §7).
 
 **Corollary 3 — scope is decided by *who shares it*, not by subject matter.** `## About the
 Owner` reads like agent context but is org-scoped. `## Your Environment` is session-scoped
-even though most of it is machine-constant, because one field (free disk) churns.
+even though most of it is machine-constant, because one field (free disk) churns. R13-T5 then
+measured both — and the other three per-turn sections — to change **per turn**, so all five
+now ride the volatile tail (`perTurnTail`, context-engine.ts:932; spliced at :1137): scope
+decides *sharing*, but cadence decides the *tier*.
 
 **Corollary 4 — a scope's churn must not exceed its tier.** Any byte that changes faster
 than its tier's cadence demotes the rest of that tier *and every later tier* to a cache
@@ -193,10 +196,14 @@ dynamic content is moved **out of the system prompt entirely** into a volatile t
 ║                                                          ║
 ║  TIER 2 — SEMI-STABLE (cache_control: ephemeral ✓)       ║
 ║   SCOPE A (agent) FIRST: Role.md persona · Policies ·    ║
-║   Identity · Workspace · Trust                           ║
-║   then SCOPE O/T: Org (CONTEXT.md) · Team Announcements  ║
-║   & Norms · User Profiles · Env · Scenario (LAST) ·      ║
-║   Team Data Directory · Activated-skills body            ║
+║   Your Identity · Workspace & Files · Team Data Directory║
+║   (semiStable, context-engine.ts:911-913. R13-T5 moved  ║
+║    org context · owner profile · environment · scenario ║
+║    policy · activated skills OUT of this tier into the  ║
+║    volatile tail — perTurnTail :932, spliced :1137.     ║
+║    Trust-level segment deleted in R13-T4 (:1160).       ║
+║    Deliberately NOT moved: workspace paths & team        ║
+║    data-dir paths — paths do not change per turn)        ║
 ║   (agent-written memory — knowledge.md           —      ║
 ║    is NOT here: it rides the volatile tail, see §2.1.1)  ║
 ╚══════════════════════════════════════════════════════════╝
@@ -206,11 +213,17 @@ dynamic content is moved **out of the system prompt entirely** into a volatile t
 ║  AFTER all history. Only this tail changes per call     ║
 ║  → cache across system+history persists.                ║
 ║   contextHint ([CONTEXT x% used …]) · Relevant Memories  ║
-║   Channel History (recent msgs) · Date/locale · Mailbox  ║
-║   & attention · Team Status · Working Memory ·           ║
+║   Channel History (recent msgs) · ## Current Date and    ║
+║   Time (:1583) · ## User Locale (:1590-1592) / ## User   ║
+║   Language (:1601-1603) — each carries its own ## so     ║
+║   change-gating invalidates only that section ·          ║
+║   Mailbox & attention · Team Status · Working Memory ·   ║
 ║   Cognitive/Notebook context · task board · deliverables ║
 ║   · Your Knowledge (knowledge.md) · Working State        ║
 ║     (notebook)  ← agent-written, see §2.1.1 inv. 5       ║
+║   R13-T5 tail sections: org context · ## About the Owner ║
+║   · environment · scenario policy · activated skills     ║
+║   body (:1446-1452)                                      ║
 ╚══════════════════════════════════════════════════════════╝
 ```
 
@@ -220,7 +233,7 @@ dynamic content is moved **out of the system prompt entirely** into a volatile t
 
 1. **Tier 1 (Stable)**: Role, policies, tool usage rules, communication rules, collaboration rules. Scenario-free — stay cached across ALL mode switches (chat ↔ heartbeat ↔ a2a ↔ task_execution). A cache breakpoint after this tier caches this prefix across all calls.
 
-2. **Tier 2 (Semi-stable)**: Identity, org context, workspace paths, scenario instructions last. Change on org/config events (days–weeks), but stay stable within a session. Scenario placed last keeps the identity/org prefix stable across mode switches (OpenAI benefit). A breakpoint here caches the combined Tier 1+2 prefix. These two tiers together form the byte-stable system `text`. **Agent-written memory (knowledge.md, NOTEBOOK.md) is deliberately NOT in this tier** — see §2.1.1 invariant 5.
+2. **Tier 2 (Semi-stable)**: ROLE.md persona, policies, `## Your Identity`, workspace paths and team data-directory paths — what is left in `semiStable` (context-engine.ts:911-913). Change only on agent/config events and stay stable within a session. A breakpoint here caches the combined Tier 1+2 prefix. These two tiers together form the byte-stable system `text`. **What moved out (R13-T5)**: org context, `## About the Owner`, environment, L3 scenario policy and activated-skills bodies are per-turn mutable — collected into `perTurnTail` (context-engine.ts:932; org ctx :944-946, owner profile :1042-1049, environment :1061, scenario :1111, activated skills :1446-1452) and spliced into the volatile tail (:1137), because "changes on org/config events" measured as "changes per turn" and every change invalidated the whole cached prefix. **The trust-level segment was deleted outright in R13-T4** (see the history note at context-engine.ts:1160). The tail's date/locale lines now carry their own `##` headings — `## Current Date and Time` (context-engine.ts:1583), `## User Locale` (:1590-1592), `## User Language` (:1601-1603) — so the tail's change-gating (`splitVolatileSections`) invalidates only that section, not whatever it used to be glued to. **Agent-written memory (knowledge.md, NOTEBOOK.md) is deliberately NOT in this tier** — see §2.1.1 invariant 5.
 
 3. **Volatile tail (Scheme A)** — replaces the old Tier 3: Project/task board, system announcements, feedback, available skills (query-filtered), `## Notebook` (cognitive), relevant memories, team status, channel history, mailbox state, working memory, timestamps. These change per call and live **outside the system**: `prepareMessages()` assembles them (plus `contextHint`) into one `[SYSTEM] [Live context]` message appended as the **LAST message of the request**. Values are quantized where possible (timestamps to 5-min buckets, mailbox elapsed time to coarse labels, notebook ages to buckets) to reduce churn. Sitting in the **history tail** rather than in the system message means changing it never invalidates the byte-stable system + history prefix (implicit prefix-cache on OpenAI-compatible providers).
 
@@ -315,7 +328,9 @@ The tier boundary is therefore **write frequency, not subject matter**:
 | `## Your Knowledge` (knowledge.md) | the agent (`memory_save`/`memory_update`) | many× per task | **volatile** |
 | `## Notebook` (NOTEBOOK.md) | the agent | per task | **volatile** |
 | Relevant memories, notebook, mailbox, task board, team status | platform | per turn | volatile |
-| `## About the Owner` (USER.md), org/team context, workspace paths, team announcements/norms, `## Your Trust Level` | humans / org config | days–weeks | Tier 2 (cached) |
+| `## About the Owner` (USER.md), org/team context, team announcements/norms, environment, scenario policy, activated-skills body | humans / org config / platform | **per turn** (measured — R13-T5 moved them out of Tier 2; `perTurnTail`, context-engine.ts:932) | **volatile tail** |
+| workspace paths, team data-directory paths | config | only on config events | Tier 2 (cached; deliberately NOT moved — context-engine.ts:1158-1163) |
+| ~~`## Your Trust Level`~~ | — | — | segment **deleted** in R13-T4 (history note, context-engine.ts:1160); the `agents.trust_level` DB column survives for the approval tier |
 | Role, policies, tool-usage rules, Learning Habits | repo/build | only on release | Tier 1 (cached) |
 
 **The trade-off, stated honestly:** volatile tokens are never prefix-cached, so the move is not
@@ -447,16 +462,23 @@ The tiering above is the intended design; this spec makes it an enforced invaria
 injection point cannot silently land in a stable tier and bust the cache prefix.
 
 - **Behavior**: every prompt injection point has an explicit owner. Identity, policies,
-  tool-usage rules → **Tier 1 (stable)**. Org/workspace/scenario/announcements/norms/
-  activated-skills/user-profile/trust → **Tier 2 (semi-stable; written on org/config events)**.
+  tool-usage rules → **Tier 1 (stable)**. Workspace paths / team data-directory paths →
+  **Tier 2 (semi-stable; written on config events)**. The former Tier-2 occupants —
+  org context, user profile (`## About the Owner`), environment, scenario policy,
+  activated-skills body — moved to the **volatile tail** in R13-T5 (`perTurnTail`,
+  context-engine.ts:932; activated skills :1446-1452), and the trust-level segment was
+  **deleted** in R13-T4 (history note, context-engine.ts:1160).
   Agent-written memory (`## Your Knowledge`, `## Notebook`) → **volatile** (§2.1.1
   invariant 5). All per-call situational meta (the deterministic `## Cognitive Context` block,
-  triage decision, mailbox state, task board, timestamps, relevant memories, team
-  status, query-filtered skills, working memory, contextHint) → **volatile tail (the `[Live
+  triage decision, mailbox state, task board, timestamps (`## Current Date and Time`,
+  context-engine.ts:1583), locale/language (`## User Locale` :1590-1592 / `## User Language`
+  :1601-1603), relevant memories, team
+  status, query-filtered skills, working memory, contextHint, org context / owner profile /
+  environment / scenario policy / activated skills) → **volatile tail (the `[Live
   context]` message), never in any system segment**.
 - **Invariants**:
   - The system `text` (all segments) contains **no** per-call varying content (cognitive-context/triage/notebook/
-    mailbox/task/date/skills markers appear only in the `volatile` tail).
+    mailbox/task/date/skills/org-context/owner/environment/scenario markers appear only in the `volatile` tail).
   - Every system segment carries a `cacheBreakpoint`; the deterministic `## Cognitive Context`
     block and `## Relevant Memories` ride the `volatile`/dynamic tail, never a stable
     system-prompt section (see [cognitive-architecture.md](./cognitive-architecture.md) §3).

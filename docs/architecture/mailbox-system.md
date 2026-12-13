@@ -208,13 +208,13 @@ The frontend uses `category` for filtering. Users can also filter by individual 
 
 ### 3.4 Special Processing Rules
 
-**`task_status_update` — Execution vs. Informational**
+**`task_status_update` — Execution vs. Record**
 
-`task_status_update` serves as the **unified trigger for all task lifecycle events**. It operates in two modes:
+`task_status_update` serves as the **unified trigger for task lifecycle events**. It operates in two modes:
 
 1. **Execution mode** (`extra.triggerExecution = true`): When a task transitions to `in_progress` and needs execution, `TaskService.runTask()` sends a `task_status_update` with execution context (onLog, cancelToken, workspace, executionRound) via `agent.sendTaskExecution()`. The agent processes this by calling `executeTask()` — the full task execution loop. Priority is set to 1 (high).
 
-2. **Informational mode** (default, `invokesLLM: false`): For non-execution status changes (e.g., cancelled, blocked, completed), the item is **auto-completed without LLM invocation**. The agent logs the status change for awareness but does not spend tokens processing it. These transitions are handled by the system (FSM side-effects) and need no agent action.
+2. **Record mode** (default; registry side `signalClass: 'record'`, `invokesLLM: false` — packages/shared/src/types/mailbox.ts:253): since R13-T4 (8eb3f50b) a plain record notification **does not enqueue at all**. `maybeNotifyAssignee` early-returns unless the target status is premise-invalidating: `if (!TaskService.PREMISE_INVALIDATING.has(to)) return;` (packages/org-manager/src/task-service.ts:4055). `PREMISE_INVALIDATING` (:4021-4023) = `cancelled` / `failed` / `completed` / `archived` — the four premise-terminal transitions that **still deliver**, because they carry `invalidatesPremise` + `workUnitRef` and are the only producers feeding turn-delta's contradiction branch (adjudication comment :4049-4055). So the old examples invert: `cancelled` / `completed` are **still enqueued**; `blocked` is **not** — its fact already lives on the card (statusHistory / timeline / notes), and the item would only have written three tables (mailbox_items / agent_decisions / agent_activities) without ever reaching an LLM.
 
 When `updateTaskStatus()` triggers auto-start execution, the separate notification is **skipped** to avoid redundant processing. The execution-mode `task_status_update` serves as both trigger and notification.
 
@@ -227,7 +227,7 @@ Similarly, when a task transitions from `in_progress` to `review` (via `task_sub
 | `blocked -> in_progress` | Auto-start fires a separate execution-mode item |
 | `in_progress -> blocked` | Cancel token stops execution; notification is redundant |
 
-These are defined in `TaskService.SILENT_TRANSITIONS` and checked early in `maybeNotifyAssignee()`.
+These are defined in `TaskService.SILENT_TRANSITIONS` (task-service.ts:4003) and still checked early in `maybeNotifyAssignee()` (:4045) — ahead of the R13-T4 premise-invalidating gate.
 
 **`requirement_update` — Conditional LLM Processing**
 

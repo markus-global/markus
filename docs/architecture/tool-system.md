@@ -192,12 +192,14 @@ Results larger than `TOOL_RESULT_OFFLOAD_CHARS` (12,000 chars) are written to
   When a tool cannot complete because output was offloaded/omitted, it returns an explicit
   `{ ok:false, path, reason }`-style result rather than an optimistic success.
 - **Testing** (`packages/core/test/memory-store.test.ts` — "addLongTermMemory result (B1)"):
-  a normal `MEMORY.md` write returns `{ ok: true }`; an over-cap write is refused with
+  a normal `knowledge.md` write returns `{ ok: true }`; an over-cap write is refused with
   `{ ok: false, reason }`, and the `memory_update` / `memory_update_longterm` tools return a
   structured `status:'error', ok:false` result (recognized by `isToolErrorResult`). Offload
   returns a result containing the file path.
-- **Status**: implemented for the MEMORY.md refusal path (`MemoryStore.addLongTermMemory`
-  now returns a structured result surfaced by the memory tools). Offload envelope with path
+- **Status**: implemented for the `knowledge.md` refusal path — `addLongTermMemory` is alive
+  (packages/core/src/tools/memory.ts:364) and its on-disk SSOT is `knowledge.md`
+  (memory/store.ts:627 — "always knowledge.md after ensure (never write legacy MEMORY.md)").
+  It returns a structured result surfaced by the memory tools. Offload envelope with path
   is unchanged (already machine-recognizable).
 
 ---

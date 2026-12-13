@@ -171,8 +171,8 @@ Each Agent consists of:
 | `SKILLS.md` | Skill list (tool permissions) |
 | `HEARTBEAT.md` | Scheduled proactive tasks (e.g. daily issue checks) |
 | `POLICIES.md` | Behavior rules and boundaries |
-| `NOTEBOOK.md` | Persistent cognitive workspace (situational state, triage output) |
-| `knowledge.md` (+ `NOTEBOOK.md`) | Long-term knowledge + working state. `knowledge.md` is the only write target; `MEMORY.md` / `memories.json` / `state.md` are legacy read-only sources migrated in at load (`state.md` → `state.md.migrated`) |
+| `NOTEBOOK.md` | Read-only **derived view** of the `agent.focus.*` facts (situational state, triage output) — rendered by `renderFocusNotebook` (contract: focus-facts.ts:17, impl :343); the single write mouth is `upsertFocusEntry` (focus-facts.ts:250) |
+| `knowledge.md` (+ `NOTEBOOK.md`) | Long-term knowledge + working state. Both files are facts-derived read-only views: `knowledge.md` = projection of `agent.procedure.*` + `agent.conclusion.*` (`buildKnowledgeViewFromFacts`, knowledge-facts.ts:220); `NOTEBOOK.md` = projection of `agent.focus.*`. The **facts table is the single source of truth** (memory-system.md §12). `MEMORY.md` / `memories.json` / `state.md` are legacy read-only sources migrated in at load (`state.md` → `state.md.migrated`) |
 | `CONTEXT.md` | Organization context (shared knowledge base) |
 
 The runtime also supports **spawning lightweight LLM subagents** (`spawn_subagent` / `spawn_subagents`) for delegated subtasks. Subagent limits (parallelism, retry policy, preview truncation) are centralized in `packages/shared/src/limits.ts` rather than hardcoded. The parent agent has a **configurable tool-use iteration limit** (`AgentOptions.maxToolIterations`, system settings; default 200, range 1–10000) on chat-style harnesses — task execution and subagent loops remain uncapped by default.
@@ -195,7 +195,7 @@ The runtime also supports **spawning lightweight LLM subagents** (`spawn_subagen
 Each agent routes **every LLM invocation** through a per-agent **Mailbox** (priority queue), and an **AttentionController** decides which item the agent focuses on. By default the agent runs a **pool of concurrent worker loops** (`agent.concurrent`, default `enabled: true, maxWorkers: 3`); each worker is an independent consumer of the mailbox, but the mailbox serialises **per entity** (task / requirement / conversation / user) via an entity-affinity lock, so a single line of work is never processed by two workers at once. With `maxWorkers = 1` the behaviour is the original strictly-serial attention model. See [concurrent-processing.md](./concurrent-processing.md).
 
 Key components:
-- **AgentMailbox** — Priority queue accepting 15 item types including `human_chat`, `a2a_message`, `callback_result`, `heartbeat`, `memory_consolidation`, and task/requirement events (see [mailbox-system.md](./mailbox-system.md))
+- **AgentMailbox** — Priority queue accepting 16 item types (`MailboxItemType`, packages/shared/src/types/mailbox.ts:6-21 — including `external_signal`) such as `human_chat`, `a2a_message`, `callback_result`, `heartbeat`, `memory_consolidation`, and task/requirement events (see [mailbox-system.md](./mailbox-system.md))
 - **AttentionController** — Event-driven focus loop; reacts to new mail with interrupt signals. Runs either a single serial loop (`maxWorkers = 1`) or a pool of concurrent worker loops
 - **Concurrent worker pool** — `N` independent consumers of the mailbox; each mounts an isolated `SessionWorkspace` via `AsyncLocalStorage` and writes to a shared `ConcurrentHandoffLog` so workers stay aware of one another ([concurrent-processing.md](./concurrent-processing.md))
 - **Entity-affinity lock** — mailbox-level guarantee that one task/requirement/conversation/user is never processed by two workers at once
@@ -240,8 +240,8 @@ Stimulus (Mailbox) → Triage → Deterministic Context Assembly → Main LLM �
 
 | Component | Storage / Location | Role |
 |-----------|-------------------|------|
-| **Notebook** | `NOTEBOOK.md` | Persistent cognitive workspace — situational state, triage decisions, working-memory keys |
-| **Memory** | `knowledge.md` | Unified long-term knowledge (curated sections) + raw `## _observations` buffer |
+| **Notebook** | `agent.focus.*` facts → `NOTEBOOK.md` (read-only derived view) | Bounded cognitive workspace — situational state, triage decisions, working-memory keys; cap/evict/TTL enforced at the single point `enforceFocusInvariants` (focus-facts.ts:150) |
+| **Memory** | `agent.procedure.*` + `agent.conclusion.*` facts → `knowledge.md` (read-only derived view) | Long-term knowledge; rendered by `buildKnowledgeViewFromFacts` (knowledge-facts.ts:220). Facts are the single source of truth (memory-system.md §12) |
 | **Goal/Loop** | `GoalConfig` on Requirements | Persistent objectives with heartbeat integration |
 | **PendingCallbackRegistry** | `packages/core/src/pending-callback.ts` | Async operation tracking; completions → mailbox `callback_result` |
 
@@ -273,14 +273,14 @@ Organization (Org)
 
 ### 3.4 Memory and Knowledge System
 
-**Two-file cognitive model** replaces the former volatile working memory + `memories.json` system (`memories.json` / `MEMORY.md` / `state.md` are legacy read-only sources, migrated into `knowledge.md` at load):
+**Two-file cognitive model** replaces the former volatile working memory + `memories.json` system (`memories.json` / `MEMORY.md` / `state.md` are legacy read-only sources, migrated into `knowledge.md` at load). Since R13-T3/R13-T4 **both files are facts-derived read-only views** — the `facts` table is the single source of truth (authoritative statement: [memory-system.md](./memory-system.md) §12):
 
 | File | Role | Prompt injection |
 |------|------|-----------------|
-| **`NOTEBOOK.md`** | Persistent cognitive workspace — situational state, triage/working-memory outputs | Always loaded as `## Notebook` |
-| **`knowledge.md`** | Curated long-term knowledge + raw `## _observations` buffer | Curated sections as `## Your Knowledge`; observations excluded |
+| **`NOTEBOOK.md`** | Read-only projection of non-expired `agent.focus.*` facts — situational state, triage/working-memory outputs; sole write mouth `upsertFocusEntry` (focus-facts.ts:250), renderer `renderFocusNotebook` (:343) | Always loaded as `## Notebook` |
+| **`knowledge.md`** | Read-only projection of `agent.procedure.*` + `agent.conclusion.*` facts (`buildKnowledgeViewFromFacts`, knowledge-facts.ts:220); observations excluded | Curated sections as `## Your Knowledge`; observations excluded |
 
-The **dream cycle** (`memory_consolidation`) operates within `knowledge.md` — consolidating observations into curated sections and pruning stale content. Post-task learning uses a separate `distillation` scenario ([learning-loop.md](./learning-loop.md) §0 / §2).
+The **dream cycle** (`memory_consolidation`) no longer operates within `knowledge.md` as a writer: its writer mechanism was removed (R13-T2, 53062325 — the note at agent-manager.ts:3650-3654 records that the `memory.consolidation_suggestion` fact-writer path was deleted and dream now uses the memory tools directly), and `knowledge.md` is only a facts-derived projection (facts.md §10; memory-system.md §12). Post-task learning uses a separate `distillation` scenario ([learning-loop.md](./learning-loop.md) §0 / §2).
 
 **Memory layers (Tulving's classification):**
 
@@ -289,7 +289,7 @@ The **dream cycle** (`memory_consolidation`) operates within `knowledge.md` — 
 | **Procedural** | `role/ROLE.md` + skills | How the agent operates. Identity, behavioral rules. |
 | **Semantic** | `knowledge.md` curated sections | What the agent knows. Agent-organized knowledge. |
 | **Episodic** | `sessions/*.json` (current) + SQLite `agent_activities` (past) | What happened. Current conversation + searchable activity history. |
-| **Working Memory** | `NOTEBOOK.md` | Persistent, agent-managed keyed entries (`notebook_upsert` / `notebook_clear` / `notebook_read`). |
+| **Working Memory** | `agent.focus.*` facts (`NOTEBOOK.md` derived view) | Persistent, agent-managed keyed entries (`notebook_upsert` / `notebook_clear` / `notebook_read`). |
 
 The agent retrieves past episodes via the `recall_activity` tool (keyword search on summary/keywords). Daily logs (`daily-logs/`) are a write-only audit trail for humans — never read back into prompts.
 
@@ -408,16 +408,17 @@ Before each conversation, the ContextEngine dynamically builds the system prompt
 3. Identity and org awareness (colleague list, manager, human members)
 4. **Current project context** (project name, repos, governance rules)
 5. **Current workspace** (agent workspace path, shared workspace, users/ and team/ directories)
-6. **Agent trust level** (current level and permission description)
-7. **System announcements** (urgent/high-priority announcements)
-8. **Human feedback** (annotations and instructions from report reviews)
-9. **Project knowledge highlights** (high-importance verified knowledge entries)
-10. **Your Knowledge** (knowledge.md curated sections — observations excluded; a health banner is appended once usage reaches ≥70%)
-11. **Notebook** (NOTEBOOK.md — cognitive workspace; agent-managed working state)
-12. Active Goals (when heartbeat or goal-aware context)
-13. Task board (currently assigned Tasks)
-14. Current conversation identity (sender info)
-15. Environment info (OS, toolchain, runtime)
+6. **System announcements** (urgent/high-priority announcements)
+7. **Human feedback** (annotations and instructions from report reviews)
+8. **Project knowledge highlights** (high-importance verified knowledge entries)
+9. **Your Knowledge** (knowledge.md curated sections — observations excluded; a health banner is appended once usage reaches ≥70%)
+10. **Notebook** (NOTEBOOK.md — cognitive workspace; agent-managed working state)
+11. Active Goals (when heartbeat or goal-aware context)
+12. Task board (currently assigned Tasks)
+13. Current conversation identity (sender info)
+14. Environment info (OS, toolchain, runtime)
+
+(The former item 6, **Agent trust level**, was removed as a prompt segment in R13-T4 — see the history note at `context-engine.ts:1160`; the `agents.trust_level` DB column and the TrustService approval tier remain live (`sqlite-storage.ts:195` / `:2441`). Org context / owner profile / environment / scenario policy / activated skills likewise moved out of the system text into the volatile tail in R13-T5 — see [prompt-engineering.md](./prompt-engineering.md) §2.)
 
 See [prompt-engineering.md](./prompt-engineering.md) for the complete section ordering and [cognitive-architecture.md](./cognitive-architecture.md) for deterministic context assembly (the former cognitive preparation pipeline was retired).
 

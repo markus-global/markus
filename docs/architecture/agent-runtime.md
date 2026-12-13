@@ -80,8 +80,10 @@ MUST: `reflex` tool set MUST be a subset of:
 
 `task_list`, `task_get`, `memory_save`, `memory_search`, `notify_user`, `request_user_input`,
 `schedule_wakeup`, `cancel_wakeup`, `set_heartbeat_interval`, `discover_tools`,
-`check_mailbox`, `file_read`, `agent_send_message`, `notebook_upsert`,
+`check_mailbox`, `file_read`, `notebook_upsert`,
 and for managers additionally `team_status`.
+
+(`agent_send_message` was removed from this set with the A2A deletion, T12 / d5170530 — 0 hits in `packages/core/src`; the live whitelist is `REFLEX_CORE_TOOLS`, packages/core/src/capability-packs.ts:15-27.)
 
 MUST NOT: Include `package_install`, `package_list`, `goal_create`, `goal_update`, `goal_status`,
 `spawn_subagent`, `spawn_subagents`, `deliverable_create`, `requirement_propose`,
@@ -241,9 +243,9 @@ MUST: Persistent semantic storage MUST use:
 
 | File | Role |
 |------|------|
-| `knowledge.md` | Permanent curated knowledge |
+| `knowledge.md` | Read-only **derived view** — projection of `agent.procedure.*` + `agent.conclusion.*` facts (`buildKnowledgeViewFromFacts`, knowledge-facts.ts:220). The **facts table is the single source of truth** (focus-facts.ts:9-17; memory-system.md §12) |
 | ~~`state.md`~~ | Retired 2026-09-16 — folded into the notebook's `system` tier via a one-time migration (key `legacy-state`). See [memory-system.md](./memory-system.md) §2 |
-| `NOTEBOOK.md` | Situational workspace |
+| `NOTEBOOK.md` | Read-only **derived view** — projection of non-expired `agent.focus.*` facts; sole write mouth `upsertFocusEntry` (focus-facts.ts:250), renderer `renderFocusNotebook` (:343) |
 | observations buffer | Raw insights; never fully injected |
 
 MUST: On first load, migrate legacy `MEMORY.md` (heuristic: dated/silent/current → state; else knowledge).
