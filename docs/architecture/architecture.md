@@ -40,8 +40,12 @@ and cross-referenced elsewhere. Start here, then follow the map below.
 | [learning-loop.md](./learning-loop.md) | Agent self-improvement, distillation, memory consolidation |
 | [messaging-gateway.md](./messaging-gateway.md) | Messaging gateway — bot instances, channel refs, bindings, conversation keys; outbound notification fan-out |
 | [configuration-model.md](./configuration-model.md) | Configuration & file locations — single reference for where each value lives |
+| [limits.md](./limits.md) | Every numeric limit + the admission rule (who is hurt if it is missing) |
+| [facts-visibility.md](./facts-visibility.md) | facts visibility policy + pull-rate metrics (D1 step 6, Chinese — translation owed) |
+| [notification-sounds.md](./notification-sounds.md) | Notification sounds — mirror of `notificationSounds.ts` (code wins on disagreement) |
 | [team-chat.md](./team-chat.md) | Team Chat page (web-ui): state model and interaction reliability contracts |
-| [../api/api.md](../api/api.md) | REST / WebSocket API reference |
+| [../api/reference.md](../api/reference.md) | REST API reference (generated from the route table) |
+| [../api/guides/websocket.md](../api/guides/websocket.md) | WebSocket events (hand-written guide) |
 | [../guides/guide.md](../guides/guide.md) | Setup, deployment, and usage guide |
 | [../guides/coding-tools.md](../guides/coding-tools.md) | External coding CLI integration (Claude Code / Codex / Cursor Agent) |
 | [../guides/remote-access.md](../guides/remote-access.md) | Remote access configuration |

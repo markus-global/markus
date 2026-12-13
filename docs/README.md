@@ -58,6 +58,9 @@ The canonical description of how Markus works. Read `architecture.md` first; it 
 | [task-attention-economy.md](./architecture/task-attention-economy.md) | Task attention economy — comment storms, wakeup accounting, what may wake an agent |
 | [messaging-gateway.md](./architecture/messaging-gateway.md) | Messaging gateway — bot instances, channel refs, bindings, conversation keys; outbound notification fan-out |
 | [configuration-model.md](./architecture/configuration-model.md) | Configuration & file locations — the single reference for "where does this value live?" |
+| [facts-visibility.md](./architecture/facts-visibility.md) | facts visibility policy + pull-rate metrics (D1 step 6) — *written in Chinese, translation owed* |
+| [limits.md](./architecture/limits.md) | Every numeric limit, and the admission rule: who is hurt if it is missing |
+| [notification-sounds.md](./architecture/notification-sounds.md) | Notification sounds — human-readable mirror of `packages/web-ui/src/lib/notificationSounds.ts` |
 | [facts.md](./architecture/facts.md) | C9 fact layer — contract (predicates, single writer, rejection matrix, schema, prompt surface) + independent verification (terminal hooks, dream suggestions, read-only audit page) |
 | [derived-views.md](./architecture/derived-views.md) | C9 derived views — thread stage, inbox derivation, and the four observation tables; all derived, never a second decider |
 | [team-chat.md](./architecture/team-chat.md) | Team Chat page (web-ui): state model and interaction reliability contracts |
@@ -67,7 +70,8 @@ The canonical description of how Markus works. Read `architecture.md` first; it 
 
 | Document | Domain |
 |---|---|
-| [api.md](./api/api.md) | REST endpoints and WebSocket events |
+| [api/reference.md](./api/reference.md) | REST endpoints (generated from the route table) |
+| [api/guides/websocket.md](./api/guides/websocket.md) | WebSocket events (hand-written — a guide, not a contract) |
 
 ## guides/
 
