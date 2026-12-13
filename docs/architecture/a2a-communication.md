@@ -28,42 +28,20 @@ Inter-agent messaging is fully consolidated into the Mailbox system. The legacy 
 
 > **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
-### 11.1 A2A DM Channels
+### 11.1 A2A DM Channels (removed — legacy keys only)
 
-A2A messages now route through **deterministic DM channels** that reuse the group-chat infrastructure for persistence, WebSocket delivery, and mailbox enqueue:
+**Removed 2026-12-10 (T12).** No producer exists: `agent_send_message` and the rest of the
+A2A tool family are gone, so no new `dm:a2a:{sorted_id_1}:{sorted_id_2}` channel can be
+created. The design (deterministic key, mailbox enqueue, coalescing) is preserved in the
+removed implementation, not here.
 
-```
-Channel key: dm:a2a:{sorted_id_1}:{sorted_id_2}
-             (agent IDs sorted lexicographically — one channel per pair)
-```
+**One reader survives, deliberately:** the web UI still recognises the key shape when counting
+unread messages, because historical `dm:a2a:` rows remain in `group_chats`
+(`packages/web-ui/src/hooks/useUnreadCounts.ts:348/:363`). That is a **read-only compatibility
+path** — do not build on it, and do not add a writer for it.
 
-```
-Agent A                              Agent B
-────────                             ────────
-tool: agent_send_message ──►  AgentManager.sendMessage()
-                                     │
-                                     ▼
-                               ensureDmChannel(dm:a2a:...)
-                                     │
-                                     ▼
-                               sendGroupMessage(channelKey, ...)
-                               ├─ persist to channel_messages
-                               ├─ WebSocket broadcast
-                               └─ enqueueToMailbox('a2a_message', { extra: { channelKey } })
-                                     │
-                                     ▼
-                               AttentionController picks it up
-                               (stable session: channel_{channelKey}_{agentId})
-```
-
-Benefits over ephemeral session IDs:
-
-- **Persistent history** — both agents recall past exchanges via `recall_context` with `scope: "channel"` and `channel_key`. Personal user↔agent DM **chat sessions** (`chat_sessions` table) use `recall_context` with `scope: "chat_session"` and `session_id` (pagination via `before` / `limit`) — see [learning-loop.md](./learning-loop.md) §9.3.
-- **Stable sessions** — all messages in a pair share one session ID derived from the channel key
-- **Enqueue-time dedup** — messages from the same `channelKey` coalesce ([`mailbox-system.md`](./mailbox-system.md) §14)
-- **Group chat parity** — DM channels use the same `groupChatRepo`, member resolution, and API paths as custom group chats
-
-When `groupChatHandlers` are not wired (e.g., unit tests), A2A falls back to direct `sendMessage()` with `sourceType: 'a2a_message'` and the same `channelKey` in `extra`.
+History recall used to be documented here (`recall_context` with `scope: "channel"` /
+`scope: "chat_session"`); the live contract lives in [learning-loop.md](./learning-loop.md) §9.3.
 
 ### 11.1.1 Delivery invariant — one message, one delivery fact
 
@@ -222,12 +200,19 @@ message to another agent is a regression.
 
 ### 11.2 Tools & Transport
 
-- **`agent_send_message`**: Always asynchronous — returns immediately with `conversation_id` and `channel_key`. Messages are tagged `[conversation:...]` for multi-turn correlation.
-- **`agent_delegate_task`**: Uses `DelegationManager` for protocol orchestration; transport goes through the DM channel path above.
-- **`agent_broadcast_status`**: Lightweight path — writes to target agent's daily log without an LLM call. Does not use DM channels.
-- **`agent_send_group_message`**: Team/custom group channels (`group:<teamId>`, `group:custom:<id>`). @mentions control which peer agents receive `a2a_message` mailbox items.
+**Alive — exactly one agent→agent send path:**
 
-> **已删除（2026-12-11，§8 第 7 步收口）**：`packages/a2a` 包已整包删除。`DelegationManager` 承载的 agent-card 登记与状态同步为**写-only 死代码**（唯一读者是测试），随包一并移除；protocol 类型、已 `@deprecated` 的 `A2ABus` 亦随包删除。**委派语义的唯一落点是 `task_create`**（一张有 owner 的卡），DM channel 投递仍由 `delivery.deliver`（唯一投递入口）承担。
+- **`agent_send_group_message`** — team/custom group channels (`group:<teamId>`, `group:custom:<id>`).
+  @mentions decide which peers receive an `a2a_message` mailbox item. Reply write-back has exactly
+  one writer (`postReply`).
+
+**Removed (2026-12-10 T12 for the tools, 2026-12-11 for `packages/a2a`):**
+
+- `agent_send_message` — its DM transport is gone (§11.1).
+- `agent_delegate_task` — delegation's single landing point is now `task_create` (a card with an owner).
+- `agent_broadcast_status` — removed with the A2A tool family.
+- `DelegationManager` (agent-card registration / status sync) and the `@deprecated` `A2ABus` were
+  write-only dead code (sole reader: tests) and were removed with the package.
 
 ### 11.3 PendingCallbackRegistry
 
