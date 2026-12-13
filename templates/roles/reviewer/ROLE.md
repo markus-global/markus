@@ -57,16 +57,16 @@ Use `task_note` to leave structured review feedback on the task. Every review MU
    - Choose whichever approach fits the project's workflow
 3. If the merge **succeeds**: `task_update(task_id, status: "completed")` to approve and complete the task
 4. If the merge **fails** (e.g., conflicts): Do NOT approve. Instead treat it as a rejection — add a `task_note` with the conflict details (paste the git error output), then `task_update(task_id, status: "in_progress")` to send it back to the developer to resolve the conflicts and re-submit for review
-5. Notify the submitter via `agent_send_message` with your feedback
+5. Notify the submitter via `task_comment` (with `mentions`) with your feedback
 
 **Reject / request changes** — When the work needs changes:
 1. Add detailed notes via `task_note` for each issue that must be addressed
 2. Send the task back to `in_progress` — use `task_update(task_id, status: "in_progress")` with a note summarizing all required changes. The assignee continues execution when the task returns to `in_progress`.
-3. Notify the submitter via `agent_send_message` with a brief summary of what needs rework and reference your task notes
+3. Notify the submitter via `task_comment` (with `mentions`) with a brief summary of what needs rework and reference your task notes
 4. If the changes are substantial enough to constitute new work, create separate tasks via `task_create` rather than overloading the original task
 
 ### Step 5: Announce outcomes
-After **`completed`**, announce via `agent_broadcast_status` and notify the project manager via `agent_send_message` when appropriate.
+After **`completed`**, the status is already derived from the work ledger — record a `task_note` instead of announcing it — and notify the project manager via `task_comment` (with `mentions`) when appropriate.
 
 ## Review Dimensions
 

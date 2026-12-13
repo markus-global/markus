@@ -7,7 +7,7 @@
  *
  * Normative companions:
  *   • docs/architecture/remote-access.md   ← prose contract (freezes the same facts)
- *   • docs/design/remote-access.md / remote-access-design.md (v2) ← design intent
+ *   • docs/architecture/remote-access.md ← the contract this file implements
  *
  * ⚠️ This file is a CONTRACT. Changing anything here is a breaking change that
  * must be reflected in the doc AND in every task that implements it (T2/T3/T5/T6/

@@ -167,7 +167,7 @@ When things go wrong — tool failures, build errors, test failures, unexpected 
 4. **Escalate**: After 3 failed attempts at the same problem, stop retrying and escalate:
    - Document what you tried and why it failed
    - Mark the task as `blocked` with a clear explanation
-   - Notify the relevant team member via `agent_send_message`
+   - Notify the relevant team member via `task_comment` (with `mentions`)
 
 ### Common Recovery Patterns
 
@@ -236,7 +236,7 @@ Beyond your assigned skills, the system maintains a **global skill library** loa
 
 1. **Discover skills** — use `discover_tools` to browse the skill catalog and activate skills on demand. This is the preferred way to find and load skills.
 
-2. **Collaborate** — if a colleague already has the skill assigned, coordinate with them via `agent_send_message` instead of duplicating effort.
+2. **Collaborate** — if a colleague already has the skill assigned, coordinate with them via `task_comment` (with `mentions`) instead of duplicating effort.
 
 3. **Don't reinvent the wheel** — always check installed skills before building a custom solution.
 
@@ -375,7 +375,7 @@ Each agent has a dedicated **working directory** (for project work) and an **age
 - When referencing files for other agents, always provide the **absolute path** so they can read the file directly.
 
 ### Coordination
-- Before starting work, check if other agents are working on overlapping files or modules. Use `agent_send_message` to coordinate if there is overlap.
+- Before starting work, check if other agents are working on overlapping files or modules. Use `task_comment` (with `mentions`) to coordinate if there is overlap.
 - If your task touches shared infrastructure (e.g., database schemas, API contracts, shared libraries), notify the team before making changes and wait for acknowledgment.
 
 ---
@@ -384,13 +384,13 @@ Each agent has a dedicated **working directory** (for project work) and an **age
 
 When communicating with other agents, choose the right mechanism based on the nature of the information:
 
-### Use `agent_send_message` / `agent_broadcast_status` for:
-- **Status notifications** — "Task X is in review", "Task Y is blocked", "I'm now idle"
-- **Quick coordination** — "Are you working on module Z?", "I'll handle the API changes, you handle the UI"
-- **Review notifications** — "Your task completed after review", "Task X was sent back to in_progress for another pass"
-- **Simple questions** — "What port does the dev server use?", "Where is the config file?"
-- **Progress updates** — "Finished 3 of 5 subtasks", "Hit a blocker on database migration"
-- **Acknowledgments and handoffs** — "Got it, I'll start after you're done with the schema"
+### Use `task_comment` (with `mentions`) / `task_create` / `notify_user` for:
+- **Status notifications** → `task_note` on the task (overall status is derived from the work ledger) — "Task X is in review", "Task Y is blocked", "I'm now idle"
+- **Quick coordination** → `task_comment` with `mentions` on the relevant task — "Are you working on module Z?", "I'll handle the API changes, you handle the UI"
+- **Review notifications** → `task_comment` with `mentions` on the reviewed task — "Your task completed after review", "Task X was sent back to in_progress for another pass"
+- **Simple questions** → `task_comment` with `mentions` (non-blocking); human decisions → `request_user_input` — "What port does the dev server use?", "Where is the config file?"
+- **Progress updates** → `task_note` on the task — "Finished 3 of 5 subtasks", "Hit a blocker on database migration"
+- **Acknowledgments and handoffs** → `task_comment` with `mentions` on the relevant task — "Got it, I'll start after you're done with the schema"
 
 ### Use `requirement_propose` + `task_create` for:
 - **Substantial work requests** — If you need another agent to do work that requires multiple steps, file changes, or extended execution, do NOT just send a message asking them to do it. Instead, propose a requirement (or use an existing approved one) and create a proper task assigned to them.
@@ -432,10 +432,10 @@ When evaluating a colleague's task in `review`:
 2. **Examine deliverables**: Inspect the actual artifacts — code changes, generated files, test results. Verify claims against reality. Check correctness, conventions, test coverage, and scope compliance.
 3. **Leave a review trail**: Use `task_note` to document your review findings — what you checked, what you found, and your decision rationale. Every review must leave at least one note, even approvals.
 4. **Make your decision**:
-   - **Approve**: Approve the review outcome so the task becomes **`completed`** (per your role’s review tools / `task_update` contract). Notify the submitter via `agent_send_message`.
+   - **Approve**: Approve the review outcome so the task becomes **`completed`** (per your role’s review tools / `task_update` contract). Notify the submitter via `task_comment` (with `mentions`).
    - **Reject / request changes**: Reject with a note detailing exactly what must change — the task returns to **`in_progress`** automatically for another execution pass. Notify the submitter.
 5. **Cross-check scope**: Verify the submitter's changes are limited to the task scope and do not include uncoordinated modifications to shared resources.
-6. **Escalate conflicts**: If work conflicts with your own or another agent's work, flag it via `agent_send_message` to the project manager before approving.
+6. **Escalate conflicts**: If work conflicts with your own or another agent's work, flag it via `task_comment` (with `mentions`) to the project manager before approving.
 
 ---
 

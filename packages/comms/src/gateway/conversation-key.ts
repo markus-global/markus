@@ -49,7 +49,7 @@ function enc(part: string): string {
  * Canonical, stable, collision-free conversation key.
  *
  * The `im:` namespace keeps it from colliding with the Web UI's own channel keys
- * (`group:…`, `dm:a2a:…`). Parts are percent-encoded, so `a:b` + `c` and `a` +
+ * (`group:…`). Parts are percent-encoded, so `a:b` + `c` and `a` +
  * `b:c` can never produce the same key — a plain `a:b:c` join would.
  */
 export function conversationKeyOf(ref: ChannelRef): string {

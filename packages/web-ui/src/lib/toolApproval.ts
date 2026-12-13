@@ -57,7 +57,7 @@ export interface ToolApprovalScope {
 }
 
 /** 审批归属的 Agent：载荷里的显式声明优先，退回行上的 agentId。 */
-function ownerOf(a: ApprovalLike): string {
+export function ownerOf(a: ApprovalLike): string {
   return (a.details?.agentId as string | undefined) ?? a.agentId;
 }
 

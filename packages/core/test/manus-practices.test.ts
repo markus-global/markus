@@ -46,8 +46,12 @@ describe('Manus Best Practices Integration', () => {
       // Scheme A: the per-turn timestamp is NOT inside the system text — it rides
       // the volatile tail (pinned at the end of history). The byte-stable system
       // keeps hitting the implicit prefix-cache.
+      // R13-T5: the time line now carries its own `## Current Date and Time`
+      // heading and is followed by the `## User Language` section, so the tail
+      // check window widened accordingly — the timestamp is still the second-to-
+      // last SECTION of the tail.
       const lines = (volatile ?? '').split('\n');
-      const lastLines = lines.slice(-3).join('\n');
+      const lastLines = lines.slice(-5).join('\n');
       expect(lastLines).toContain('Current date and time:');
 
       // Identity section should NOT contain a timestamp

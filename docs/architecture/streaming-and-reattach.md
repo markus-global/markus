@@ -101,7 +101,8 @@ tool progress events, and terminal `done` / `error`.
   - *tool failure* — the SSE handler marks the tool segment `status: 'error'` when
     `event.success === false` and persists `success:false`, so a failed tool never renders as
     a green result (`sse-handler.ts`).
-  - *MEMORY.md refusal* — `addLongTermMemory` returns `{ ok:false, reason }` and the memory
+  - *knowledge.md refusal* — `addLongTermMemory` returns `{ ok:false, reason }` (the write
+    target is `knowledge.md`, memory/store.ts:627 — never legacy `MEMORY.md`) and the memory
     tools return a structured `{ status:'error', ok:false }` (recognized by
     `isToolErrorResult`), see [memory-system.md](./memory-system.md).
   - Remaining (roadmap): a *dedicated* SSE `incomplete` frame forwarded from the agent bus to

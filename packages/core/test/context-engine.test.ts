@@ -93,8 +93,9 @@ describe('buildSystemPrompt', () => {
       }],
     });
 
-    expect(result.text).toContain('Acme Corp');
-    expect(result.text).toContain('Platform');
+    // R13-T5: org context rides the volatile tail, not the cached system text.
+    expect(result.volatile).toContain('Acme Corp');
+    expect(result.volatile).toContain('Platform');
     expect(result.volatile).toContain('Fix bug');
   });
 
@@ -132,7 +133,8 @@ describe('buildSystemPrompt', () => {
       contextMdPath: contextPath,
     });
 
-    expect(result.text).toContain('pnpm');
+    // R13-T5: CONTEXT.md feeds the Organization Context section → volatile tail.
+    expect(result.volatile).toContain('pnpm');
   });
 
   it('uses memory consolidation scenario without task workflow sections', async () => {
@@ -151,7 +153,7 @@ describe('buildSystemPrompt', () => {
     expect(result.text).not.toContain('## Task & Requirement Workflow');
   });
 
-  it('includes semantic search results when configured', async () => {
+  it('no longer injects a `## Relevant Memories` block (T10 item 4)', async () => {
     const memory = new MemoryStore(tempDir);
     memory.addEntry({
       id: 'mem_1',
@@ -177,7 +179,12 @@ describe('buildSystemPrompt', () => {
       currentQuery: 'deployment infrastructure',
     });
 
-    expect(result.volatile).toContain('Kubernetes');
+    // The observation buffer used to be dumped here EVERY turn — `getEntries('fact')` is
+    // `slice(-limit)` by insertion order, not relevance, and semantic hits rode the same
+    // block. T10 item 4 deleted the block: observations are now reachable only on demand
+    // via `memory_search`, and the per-turn directory is `[CLAIMS:]`.
+    expect(result.volatile ?? '').not.toContain('Kubernetes');
+    expect(result.volatile ?? '').not.toContain('## Relevant Memories');
   });
 
   it('appends viewer language and timezone guidance after the timestamp', async () => {
@@ -423,7 +430,6 @@ describe('buildSystemPrompt extended scenarios', () => {
         availableWorkflows: [{ name: 'Release', description: 'Release pipeline', stepCount: 4 }],
       },
       cognitiveContext: 'Prior attempt failed on tests.',
-      trustLevel: { level: 'trusted', score: 85 },
       announcements: [{
         type: 'info',
         priority: 'normal',
@@ -599,9 +605,10 @@ describe('context budget overhaul', () => {
       memory,
       scenario: 'task_execution',
     });
-    expect(result.text).toContain('## Task & Requirement Workflow');
-    expect(result.text).toContain('## Quality Gates');
-    expect(result.text).toContain('## Error Recovery');
+    // R13-T5: the L3 scenario-policy blocks ride the volatile tail.
+    expect(result.volatile).toContain('## Task & Requirement Workflow');
+    expect(result.volatile).toContain('## Quality Gates');
+    expect(result.volatile).toContain('## Error Recovery');
   });
 
   it('caps colleague roster in identity and points to team_list', async () => {

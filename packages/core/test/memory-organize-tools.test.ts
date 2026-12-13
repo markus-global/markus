@@ -43,6 +43,12 @@ function createStatefulMemory(entries: MemoryEntry[], initialLtm = ''): IMemoryS
     search: vi.fn(() => []),
     getEntriesByTag: vi.fn(() => []),
     getObservations: vi.fn(() => [...data]),
+    // T10b 单读口：工具只调 readMemory / observationPool / getReadSourceKind。
+    getReadSourceKind: vi.fn(() => 'legacy-observations'),
+    observationPool: vi.fn(() => [...data]),
+    readMemory: vi.fn(() => [...data].map((e) => ({
+      id: e.id, provenance: 'observation', content: e.content, timestamp: e.timestamp,
+    }))),
     removeEntries: vi.fn((ids: string[]) => {
       const idSet = new Set(ids);
       const before = data.length;
@@ -143,7 +149,8 @@ describe('memory_stats（P1-1 记忆健康度）', () => {
     expect(res.budget.measured).toBe(h.injectionMeasured);
     // ② 磁盘区域：另一个数、另一个分母（DR5 前它被当成注入值报了 111%）
     expect(res.curatedRegion.chars).toBe(h.curatedChars);
-    expect(res.curatedRegion.softLimit).toBe(h.curatedCap);
+    expect(res.curatedRegion.growthCeiling).toBe(h.curatedCap);
+    expect(res.curatedRegion.overBy).toBe(Math.max(0, h.curatedChars - h.curatedCap));
     expect(res.curatedRegion.usedPercent).toBe(h.curatedPercent);
     expect(h.injectionCapChars).not.toBe(h.curatedCap);
     // 观察缓冲是**另一个**预算，必须单独暴露（否则"观察多"会被误读成"注入知识超预算"）
@@ -180,7 +187,7 @@ describe('memory_organize（P1-1 观测 → 精选知识）', () => {
     const res = JSON.parse(await tool.execute({ target_section: 'preferences', query: 'prefer' }));
     expect(res.status).toBe('organized');
     expect(res.moved).toBeGreaterThanOrEqual(1); // o1, o3
-    expect(res.archived).toBe(res.moved);
+    expect(res.removed).toBe(res.moved);
     expect(res.section).toBe('preferences');
     // 只留下 o2（不匹配）
     expect(mem.getObservations().map(e => e.id)).toEqual(['o2']);

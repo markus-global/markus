@@ -1,30 +1,5 @@
 # Remote Access Guide
 
-> **Architecture v2 — "bring your own tunnel".** Earlier versions routed all remote
-> traffic through a single Markus-operated VPS (signal server + TURN + in-band
-> HTTP/WS proxy). That is gone. Your tunnel carries the data; Markus Hub only
-> provides the **entry domain**, an **endpoint registry**, and a **login gate**.
->
-> Normative interface: [`docs/architecture/remote-access.md`](../architecture/remote-access.md) (frozen, T1).
-> Shared types: `packages/remote/src/contract.ts`. UI logic: `packages/web-ui/src/lib/remoteAccess.ts`.
-
----
-
-## 0. What changed
-
-| | Old (v1) | New (v2) |
-|---|---|---|
-| Data path | through our Relay/TURN VPS | **your own tunnel** (Cloudflare / Tailscale / your proxy) |
-| Cost/quality | on us, single choke point | on the tunnel provider's free tier; scales with you |
-| Public address | our relay | a tunnel hostname you own or get for free |
-| Hub's job | signal + relay + proxy | entry domain + endpoint registry + auth gate |
-| Public entry | relay URL | `https://{user}.remote.markus.global` → **302** to your tunnel after login |
-
-The remote access section of the app is now an **onboarding wizard**: pick a
-method, run (or delegate) the setup, watch six steps, then share a ready link.
-
----
-
 ## 1. Architecture
 
 ```
@@ -131,8 +106,7 @@ and paste the public HTTPS URL. The Hub will verify it the same way.
 
 Choose the method, then **"Let an Agent do it"**. An Agent installs the binary,
 starts the tunnel, and reports status back into the same wizard — you watch the
-same six steps. (Agent runtime lands in T10; until then the panel tells you it is
-unavailable and points you at path A.)
+same six steps. (when no agent can run it, the panel says so and points you at path A.)
 
 ---
 

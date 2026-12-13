@@ -122,7 +122,7 @@ if (!roleRulesBlock) {
   failures.push('Could not locate ROLE_RULES in api-server.ts');
 } else {
   const sensitiveOwner = ['/api/settings/remote', '/api/files/write'];
-  const sensitiveAdmin = ['/api/agents', '/api/teams', '/api/external-agents'];
+  const sensitiveAdmin = ['/api/agents', '/api/teams', '/api/external-agents', '/api/governance/policy'];
   for (const prefix of sensitiveOwner) {
     if (!new RegExp(`'${prefix}'[^\\n]*minRole: 'owner'`).test(roleRulesBlock[1])) {
       failures.push(`Sensitive prefix ${prefix} is not classified as owner in ROLE_RULES.`);
@@ -132,6 +132,13 @@ if (!roleRulesBlock) {
     if (!roleRulesBlock[1].includes(`'${prefix}'`)) {
       failures.push(`Sensitive prefix ${prefix} is not classified in ROLE_RULES.`);
     }
+  }
+  // Governance policy (approval tiers / requireApprovalForPriority) must be a WRITE
+  // restricted to owner|admin — clearing it turns the approval gate off. A rule that
+  // names the path but leaves it at `member` (or protects only GET) is the exact hole
+  // this check exists to catch, so require the minRole literal, not just the prefix.
+  if (!new RegExp(`'/api/governance/policy'[^\\n]*minRole: '(owner|admin)'`).test(roleRulesBlock[1])) {
+    failures.push("Governance policy route is not classified as owner/admin in ROLE_RULES.");
   }
 }
 

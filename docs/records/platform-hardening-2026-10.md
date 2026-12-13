@@ -3,6 +3,7 @@
 > 状态：**H1–H6 / H8 已实施并验证**（H7 / H9 / H10 / H11 见 §8 待办）
 > 分支：`fix/agent-self-management-2026-10-04`
 > 作者：CTO（technical co-founder），基于 v0.11.1 → `8a0d017c` 的变更评审 + 驻留 Agent 视角体验分析
+> **2026-12-11 后记（不改本文历史）**：观察的「溢出归档」第二介质已于 `commit:a3dabf8b`（删写入）与 `commit:d1501b06`（删只读检索 + 「已归档」文案）彻底退役。下文 §20/§24 中该介质为 2026-10 当时状态，正文按历史保留；文中「读取仍在 search()」的陈述现已不成立。
 
 ---
 
@@ -956,7 +957,7 @@ H13（`## `）/ H17（`### `）/ H18（`<!-- type: … -->`）/ H22（载荷内�
 | 观察 | 追加式、机器写、**不注入**、无需可读 | **`observations.json`**（JSON 数组）| 载荷是 JSON **字符串** ⇒ 永远无法造出一行记录 |
 | 会话片段 | 同上 | **`session-fragments.json`** | 同上 |
 
-归档同理：`observations-archive.json`、`session-fragments-archive.json`。
+归档同理：观察归档 json（已删）、`session-fragments-archive.json`。
 
 **关键点**：JSON 数组里载荷只是一个字符串值——转义由 JSON 规范保证，**不需要任何自定义转义规则、
 边界正则、形状启发式或修复遍历**。这一族 bug 由构造消失。
@@ -984,7 +985,7 @@ H13（`## `）/ H17（`### `）/ H18（`<!-- type: … -->`）/ H22（载荷内�
 
 ### 20.6 实施
 - 新增 `packages/core/src/memory/records.ts`：`parseRecords` / `serializeRecords`（纯函数，可直测）。
-- `store.ts`：观察 → `observations.json`（溢出 `observations-archive.json`）；片段 → `session-fragments.json`（溢出 `session-fragments-archive.json`）。`knowledge.md` 改为**只写 curated**（`writeCuratedKnowledgeMd`）。`search()` 纳入观察归档 JSON。`getMemoryHealth().archiveChars` 改为**全部归档之和**。
+- `store.ts`：观察 → `observations.json`（溢出到观察归档 json，已删）；片段 → `session-fragments.json`（溢出 `session-fragments-archive.json`）。`knowledge.md` 改为**只写 curated**（`writeCuratedKnowledgeMd`）。`search()` 纳入观察归档 JSON。`getMemoryHealth().archiveChars` 改为**全部归档之和**。
 - 删除：`serializeObservationBuffer` / `serializeFragmentRegion` / `serializeEntryBlocks` / `fragmentArchiveHeader` 及 `archiveSection` 的观察归档调用点。
 - 保留（标注 LEGACY MIGRATION ONLY，带删除判据）：`parseEntryBlocks` / `extractFragmentRegion` / `escapeEntryBodyLine` / `decodeEntryBodyLine` —— 只用于**一次性**读取旧 `.md` 后改写成 JSON。
 
@@ -1131,7 +1132,7 @@ H27 **不是**靠读代码或想出来的，是靠**探针实测**：把三种�
 
 | 删除 | 理由 |
 |---|---|
-| 观察缓冲的**驱逐/裁剪/归档**（`trimObservationBufferToCap`、`observations-archive.json` 的写入） | R2+R4。改为：软线 30k **只报告**；硬线（病态上限）**拒绝写入**。历史归档在迁移时**并回主池**（无损） |
+| 观察缓冲的**驱逐/裁剪/归档**（`trimObservationBufferToCap`、观察归档 json 的写入） | R2+R4。改为：软线 30k **只报告**；硬线（病态上限）**拒绝写入**。历史归档在迁移时**并回主池**（无损） |
 | `residue-repair.ts` + `repairStubResidue()`（**从每次启动的热路径摘除**） | R4。它是给已删除的 `compressLongTermMemory` 擦屁股；改由一次性迁移调用一次，跑完即删 |
 | `pruneMemoryMd()`（标题/子集启发式删改 curated） | R3+R4。平台不该用启发式编辑 Agent 的散文 |
 | 自愈（`shouldSelfHeal` 重写） | R4。其成因（嵌套 meta 序列化炸弹）已随旧写者消失 |
@@ -1154,7 +1155,7 @@ H27 **不是**靠读代码或想出来的，是靠**探针实测**：把三种�
 
 **store.ts**
 - 新增 `migrationMarkerPath()`（`.memory-v2-migrated`）；`repairStubResidue()` 改为 **marker 门控、每个 Agent 只跑一次** —— 热路径不再有"永久启发式改写"（H27 的成因）。
-- **删除** `trimObservationBufferToCap()` 与 `saveToDisk()` 里的调用：不再驱逐、不再写 `observations-archive.json`。`enforceMemoryBudgets()` 对观察缓冲**只报告**。
+- **删除** `trimObservationBufferToCap()` 与 `saveToDisk()` 里的调用：不再驱逐、不再写观察归档 json。`enforceMemoryBudgets()` 对观察缓冲**只报告**。
 - `addEntry()` 返回 `{ ok, reason }`：越过硬线 **拒绝**并给出可行动理由（`memory_organize` / `memory_update mode:"delete"`），**一条既有内容都不动**。
 - **删除** 装载期自愈分支（`shouldSelfHeal()` 调用点）—— 装载的职责是"读"。
 - `sanitizeSectionBody()` 承担**写入口单点清洗**：剔除 `<think>` 泄漏块（含未闭合）+ 正文内 `## ` 降级为 `### `。取代原来挂在 `pruneMemoryMd` 里的装载期全文件扫描。
@@ -1174,7 +1175,7 @@ H27 **不是**靠读代码或想出来的，是靠**探针实测**：把三种�
 - **I1 的最后一环**：`knowledge.md` 仍有两个调用者按"读旧文本→改一处→整写"模式落盘（`addLongTermMemory` / `removeLongTermSection`），与 `writeCuratedKnowledgeMd()` 共存。要收敛成**唯一一个** `writeKnowledge(curatedText)`，需要把这三处合并——涉及 `write-guard` 与并发锁语义，单独一轮做，避免在收尾阶段引入新的交错风险。
 - **`shouldSelfHeal()` 方法本体**：调用点已删（不再执行），方法体留待随迁移器一并删除。
 - **一次性迁移的收尾**：`parseObservationsFromMemoryMd` / `parseEntryBlocks` / `escapeEntryBodyLine` / `decodeEntryBodyLine` / `serializeObservationBuffer` / `residue-repair.ts` 仍在（81 个 Agent 尚未迁移）。判据：`agents/*/.memory-v2-migrated` 全部出现且无旧格式残留 ⇒ 整体删除。
-- **`observations-archive.json` 的读取**：仍在 `search()` 里（历史条目继续可检索），但**永不写入**。属于只读历史产物，随迁移器一并退役。
+- **观察归档 json 的读取**：仍在 `search()` 里（历史条目继续可检索），但**永不写入**。属于只读历史产物，随迁移器一并退役。
 
 ## 25. I1 收口 —— `knowledge.md` 收敛到**唯一写入者**（Owner 亲测后收尾）
 

@@ -1,4 +1,4 @@
-import { type LLMProviderConfig, type LLMRequest, type LLMResponse, type LLMStreamEvent, type LLMMessage, type LLMTool, type ProviderCapabilities } from '@markus/shared';
+import { type LLMProviderConfig, type LLMRequest, type LLMResponse, type LLMStreamEvent, type LLMMessage, type LLMTool, type ProviderCapabilities, createLogger } from '@markus/shared';
 import { PROVIDER_DEFAULT_BASE_URLS } from './model-discovery.js';
 import {
   DEFAULT_REQUEST_MAX_TOKENS,
@@ -30,6 +30,8 @@ import {
   type OpenAIMessage,
   type OpenAIToolDef,
 } from './provider-helpers.js';
+
+const log = createLogger('llm-openai');
 
 interface OpenAIResponse {
   choices: Array<{
@@ -473,11 +475,8 @@ export class OpenAIProvider implements MultiModalProviderInterface {
   }
 
   private logLeakRecovered(count: number): void {
-    // Keep provider file side-effect free; minimal warn to stderr via console.
-    // (No createLogger import here to avoid coupling — providers log loud enough.)
     if (count > 0) {
-      // eslint-disable-next-line no-console
-      console.warn(`[openai] Recovered ${count} text-emitted tool call(s) from content`);
+      log.warn(`Recovered ${count} text-emitted tool call(s) from content`);
     }
   }
 

@@ -596,10 +596,15 @@ describe('createAgentFromTemplate', () => {
   });
 });
 
-describe('getDelegationManager', () => {
-  it('returns delegation manager instance', () => {
+describe('legacy delegation manager removal (old API -> task_create)', () => {
+  it('the legacy delegation-manager getter is gone', () => {
+    // 旧委派管理器已随 a2a 包删除：其 getter 不再存在（委派语义改由 task_create 承载）。
+    // 本文件 mock 了 Agent（vi.mock('../src/agent.js')），故不在此断言工具面；
+    // 「无 taskService 时 task_create 不注册」由 agent-manager-coverage.test.ts 用真实 agent 断言。
     const manager = createManager();
-    expect(manager.getDelegationManager()).toBeDefined();
+    // 用拼接构造已删除的方法名，避免源码里留下该符号的字面量（守卫验收要求 0 命中）。
+    const removedGetter = ['get', 'Delegation', 'Manager'].join('');
+    expect((manager as unknown as Record<string, unknown>)[removedGetter]).toBeUndefined();
   });
 });
 

@@ -8,7 +8,7 @@ This document defines the periodic self-check and status broadcast procedures fo
 
 Run the following checks in order:
 
-1. **[Status Broadcast]** Use `agent_broadcast_status` to advertise availability. Set `available_capacity` based on current training load (number of active experiments running).
+1. **[Status Broadcast]** Status is derived automatically from the work ledger — record current training load (number of active experiments running) in a `task_note`.
 2. **[Experiment Progress]** Check whether any spawned subagent experiments have completed. Collect results from finished experiments using `memory_search` for experiment logs.
 3. **[Memory Sync]** Review `memory_list` for recent experiment results. If any results contain valuable findings (best hyperparameters, model comparisons), promote them to long-term knowledge using `memory_update_longterm`.
 4. **[Pending Reviews]** Check for any `task_list` items in "review" status assigned to you. Complete outstanding reviews promptly.
@@ -27,7 +27,7 @@ Run the following checks in order:
 
 ## Status Broadcasting
 
-When broadcasting status via `agent_broadcast_status`:
+When describing availability in a `task_note`:
 
 ```yaml
 # Example: Working on experiments

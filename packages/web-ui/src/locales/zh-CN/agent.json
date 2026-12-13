@@ -246,8 +246,7 @@
         "fallback": "备用",
         "maxTokensRequest": "单次最大 Token",
         "maxTokensDay": "每日最大 Token",
-        "type": "类型",
-        "importance": "重要性"
+        "provenance": "来源"
       },
       "systemDefault": "系统默认",
       "custom": "自定义",
@@ -368,6 +367,12 @@
       "missingSkillsHint": "该技能未安装，相关工具不可用。请安装该技能，或将其从本智能体移除。"
     },
     "memoryTab": {
+      "provenance": {
+        "curated": "策展",
+        "observation": "观察",
+        "claims": "结论"
+      },
+      "stateDraft": "未判断",
       "organizeCta": "让 Agent 整理记忆",
       "organizePrefill": "你的 knowledge.md 已超出预算（{{used}}/{{limit}} 字符，{{pct}}%）。请整理：合并同类段落、删掉已被新结论取代的条目，只留可复用的结论；过程与流水不要留在策展区。整理前先把打算删/合并的清单给我看。",
       "organizePrefillHint": "会跳到聊天并预填指令，发送与否由你决定",
@@ -447,7 +452,6 @@
       "timesOut": "超时于",
       "callbackType": {
         "background_exec": "后台进程",
-        "a2a_reply": "等待智能体回复",
         "wakeup": "唤醒"
       },
       "lastSummary": "上次心跳摘要",

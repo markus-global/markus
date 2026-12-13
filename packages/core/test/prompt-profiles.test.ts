@@ -194,9 +194,11 @@ describe('prompt profiles (AGENT-RUNTIME §4)', () => {
       dynamicContext: 'DYNAMIC_PAD '.repeat(500),
       activatedSkills: `\n## Activated Skills\n<skill name="demo">\n${skillBody}\n</skill>`,
     });
-    expect(text).toContain('UNIQUE_SKILL_BODY_');
-    expect(text).toContain(skillBody.slice(-20));
-    expect(text).toContain('## Activated Skills');
+    // R13-T5: activated skills ride the volatile tail (a discover_tools must
+    // not invalidate the cached prefix) — the cap-exemption contract is unchanged.
+    expect(volatile).toContain('UNIQUE_SKILL_BODY_');
+    expect(volatile).toContain(skillBody.slice(-20));
+    expect(volatile).toContain('## Activated Skills');
     expect(volatile).toContain('dynamic context truncated');
   });
 
@@ -288,8 +290,18 @@ describe('prompt profiles (AGENT-RUNTIME §4)', () => {
       scenario: 'task_execution',
       promptProfile: 'execute',
     });
-    expect(text).toContain('## Error Recovery');
-    expect(text).toContain('## Quality Gates');
+    // R13-T5: the L3 policy blocks ride the volatile tail; the stable-tier
+    // tool-usage lines stay in the system text.
+    const { volatile: execVolatile } = await engine.buildSystemPrompt({
+      agentId: 'agt_1',
+      agentName: 'T',
+      role: { ...baseRole, systemPrompt: 'Short role for task.' } as never,
+      memory: mockMemory(),
+      scenario: 'task_execution',
+      promptProfile: 'execute',
+    });
+    expect(execVolatile).toContain('## Error Recovery');
+    expect(execVolatile).toContain('## Quality Gates');
     expect(text).toContain('Subagent delegation');
     expect(text).toContain('Semantic search');
   });

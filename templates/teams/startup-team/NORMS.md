@@ -31,7 +31,7 @@
 
 ## Speed Rules
 
-- **Async by default.** Use `agent_send_message` for coordination. No blocking waits.
+- **Async by default.** Use `task_comment` (with `mentions`) for coordination. No blocking waits.
 - **Decide fast.** If it's reversible, don't deliberate. If you're stuck for more than 10 minutes, ask.
 - **Ship daily.** At minimum, every developer ships one meaningful change per cycle.
 - **Flag blockers immediately.** Don't wait for heartbeats — message the PM directly.

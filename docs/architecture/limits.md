@@ -11,8 +11,11 @@ victim = other people      → keep it, expose it (fairness is negotiable by the
 ```
 
 This document is the registry of decisions. Adding a limit without adding a row here is
-the defect this file exists to prevent — the same way `packages/shared/src/limits.ts` is
-the single place a numeric constant may live.
+the defect this file exists to prevent. Nearly every numeric constant lives in one file,
+`packages/shared/src/limits.ts`; three exceptions live next to the code that must own them —
+the A2A nesting depth (`A2A_MAX_DEPTH`, `api-server.ts:3113`), the review-settlement batch
+(`REVIEW_SETTLEMENTS_MAX`, `task-service.ts:5746`) and the concurrent-worker default
+(`defaultMaxWorkers`, `agent-manager.ts:466`).
 
 ## 1. Exposed in Settings (the victim is the user, and only the user can judge it)
 
@@ -62,7 +65,7 @@ way silently degrades prompt quality. They belong in code review, not in Setting
   developer's laptop; on an 18-core machine it left 15 cores idle. The default now comes
   from the hardware, and an explicit setting still wins.
 
-## 6. Saving model (why there are no Save buttons)
+## 5. Saving model (why there are no Save buttons)
 
 The Execution tab used to have one Save button per group. Two groups, two buttons, and
 the failure was structural: change the top group, change the bottom group, press one
