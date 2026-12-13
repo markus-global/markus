@@ -114,7 +114,7 @@ import { searchChatHistory } from '../lib/chatSearch.ts';
 import { collectJumpWindow, trimJumpWindow } from '../lib/jumpWindow.ts';
 import { scrollDebug } from '../lib/scrollDebug.ts';
 import { selectToolApprovals } from '../lib/toolApproval.ts';
-import { parseApprovalRequested, approvalRequestedUpdaters, shouldPollForApprovalRequests } from '../lib/approvalRequested.ts';
+import { parseApprovalRequested, approvalRequestedUpdaters, shouldPollForApprovalRequests, isUserInputApproval } from '../lib/approvalRequested.ts';
 import {
   selectAgentReviewNotifications, resolveReviewLanding, notifySessionId,
 } from '../lib/notifyReview.ts';
@@ -4753,9 +4753,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       // shadow the WS-driven refresh for up to DEDUP_TTL_MS and hide the chat card.
       invalidateApiCache('/approvals');
       const { approvals } = await api.approvals.list('pending');
+      // 「是不是提问型审批」只在 lib/approvalRequested.ts 维护一份（isUserInputApproval），
+      // 与事件驱动路径共用同一谓词 —— 不在这里再算一遍（R2：同一判据两套度量）。
       setUserInputApprovals(approvals.filter(a =>
-        a.status === 'pending' &&
-        Array.isArray(a.questions) && a.questions.length > 0 &&
+        isUserInputApproval(a) &&
         ((a.details?.agentId as string | undefined) ?? a.agentId) === selectedAgent,
       ));
       setToolApprovals(selectToolApprovals(approvals, {
