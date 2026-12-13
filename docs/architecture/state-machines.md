@@ -1,8 +1,6 @@
 # State Machines
 
-> **局部更新（2026-12-10，T12 删 A2A）**：与 A2A 投递/回复相关的段落（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已就地标注为已删；**本文件其余内容是现行规范**。协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。完整删除记录见 [a2a-communication.md](./a2a-communication.md)。
-
-This document defines the Finite State Machine (FSM) specifications for tasks, requirements, and related subsystems in Markus (goals, callbacks, mailbox items, A2A channels, notebook).
+This document defines the Finite State Machine (FSM) specifications for tasks, requirements, and related subsystems in Markus (goals, callbacks, mailbox items, notebook).
 
 ## 1. Unified Status Vocabulary
 
@@ -428,7 +426,7 @@ requirement status change → agent.enqueueToMailbox('requirement_update', {
   - **Leaving `in_progress`**: Cancels any running execution
   - **→ `review`**: Notifies the reviewer (agent or human)
   - **Terminal states** (`completed`, `failed`, `cancelled`): Checks and unblocks dependent tasks
-- **Agents should NOT duplicate these actions**: Do not send A2A messages to notify about task status changes — the system handles everything. A2A should only be used for substantive coordination that goes beyond a status change.
+- **Agents should NOT duplicate these actions**: Do not message other agents to notify about task status changes — the system handles everything. Peer messages are only for substantive coordination that goes beyond a status change.
 - **Episodic memory**: These notifications become part of the agent's mailbox timeline — the authoritative record of everything that happened. See [mailbox-system.md](./mailbox-system.md).
 - **Event-driven**: Notifications are fire-and-forget (`enqueueToMailbox`). The agent's attention controller uses them as context during triage deliberation.
 
@@ -600,44 +598,6 @@ After `processFocusedItem` runs, exactly one terminal outcome is chosen (impleme
 | **Complete** | Activity recorded; item marked `completed` in persistence |
 
 Unlike informational `task_status_update` items, `callback_result` always invokes an LLM call — the agent must act on async operation outcomes.
-
----
-
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
-
-## 14. A2A DM Channel States
-
-A2A messaging routes through **deterministic DM channels** (`dm:a2a:{sorted_id_1}:{sorted_id_2}`). Channels are created lazily on the first message and persist indefinitely — there is no explicit close state.
-
-### State Diagram
-
-```
-(first agent_send_message between pair)
-              │
-              ▼
-          created ──► active ◄──────┐
-                        │           │
-                        │  messages │  new message
-                        ▼           │
-                      idle ─────────┘
-                 (no recent traffic)
-```
-
-### Transitions
-
-| From | To | Trigger |
-|------|----|---------|
-| — | `created` | First A2A message; `ensureDmChannel()` creates group-chat record with deterministic `channelKey` |
-| `created` | `active` | Message sent/received; persisted to `channel_messages`, target agent mailbox enqueued (`a2a_message`) |
-| `active` | `idle` | No messages for a period (implicit — channel remains open) |
-| `idle` | `active` | New `agent_send_message` or inbound `a2a_message` |
-
-### Key Rules
-
-1. **One channel per agent pair** — IDs sorted lexicographically; same key regardless of sender
-2. **Stable sessions** — session ID derived from `channel_{channelKey}_{agentId}`; history recallable via `recall_context`
-3. **Fire-and-forget** — `agent_send_message` is always async; no `wait_for_reply`
-4. **No teardown** — channels survive agent restarts and idle periods; see [mailbox-system.md](./mailbox-system.md) §11.1
 
 ---
 

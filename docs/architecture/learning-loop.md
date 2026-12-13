@@ -142,7 +142,7 @@ greedy `response.match(/\{[\s\S]*\}/)` + `JSON.parse`; that channel is deleted (
 
 MUST NOT: add a `suggestions`/advisory fact for these actions. C9-E's
 `memory.consolidation_suggestion` predicate (seven closed actions, pure derivation, one snapshot
-per agent) had no reader and is deleted; historical rows are left in place and are inert.
+per agent) has no reader; rows left in place are inert.
 
 Test IDs: `B-dream-no-habits` (prompt), `dream-memory-tools.test.ts` (tool set + "plain text
 changes nothing").

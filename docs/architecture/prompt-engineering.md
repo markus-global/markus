@@ -1,7 +1,5 @@
 # Prompt Engineering & Cache Layout
 
-> **局部更新（2026-12-10，T12 删 A2A）**：与 A2A 投递/回复相关的段落（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已就地标注为已删；**本文件其余内容是现行规范**。协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。完整删除记录见 [a2a-communication.md](./a2a-communication.md)。
-
 > **Scope (this file)**: how a request is *built and cached* — LLM call taxonomy, the cache-scope layout principle, system-prompt architecture, prefix-cache invariants, ContextOS v2 volatile delivery, prompt profiles, fail-closed packing, and output-token resolution.
 > **Split**: §3 (message assembly & compression) and §4–§5 (tool loop harness, scenario assembly) were split out of this document on **2026-11-15**. Section numbers were kept, so the gap at §3–§5 marks exactly the material that moved.
 > **Siblings**: [context-assembly.md](./context-assembly.md) — how history is packed into the request and compressed; [tool-loop-harness.md](./tool-loop-harness.md) — how one call runs (tool loop) and how each scenario is assembled.
@@ -233,7 +231,7 @@ dynamic content is moved **out of the system prompt entirely** into a volatile t
 
 1. **Tier 1 (Stable)**: Role, policies, tool usage rules, communication rules, collaboration rules. Scenario-free — stay cached across ALL mode switches (chat ↔ heartbeat ↔ a2a ↔ task_execution). A cache breakpoint after this tier caches this prefix across all calls.
 
-2. **Tier 2 (Semi-stable)**: ROLE.md persona, policies, `## Your Identity`, workspace paths and team data-directory paths — what is left in `semiStable` (context-engine.ts:911-913). Change only on agent/config events and stay stable within a session. A breakpoint here caches the combined Tier 1+2 prefix. These two tiers together form the byte-stable system `text`. **What moved out (R13-T5)**: org context, `## About the Owner`, environment, L3 scenario policy and activated-skills bodies are per-turn mutable — collected into `perTurnTail` (context-engine.ts:932; org ctx :944-946, owner profile :1042-1049, environment :1061, scenario :1111, activated skills :1446-1452) and spliced into the volatile tail (:1137), because "changes on org/config events" measured as "changes per turn" and every change invalidated the whole cached prefix. **The trust-level segment was deleted outright in R13-T4** (see the history note at context-engine.ts:1160). The tail's date/locale lines now carry their own `##` headings — `## Current Date and Time` (context-engine.ts:1583), `## User Locale` (:1590-1592), `## User Language` (:1601-1603) — so the tail's change-gating (`splitVolatileSections`) invalidates only that section, not whatever it used to be glued to. **Agent-written memory (knowledge.md, NOTEBOOK.md) is deliberately NOT in this tier** — see §2.1.1 invariant 5.
+2. **Tier 2 (Semi-stable)**: ROLE.md persona, policies, `## Your Identity`, workspace paths and team data-directory paths — what is left in `semiStable` (context-engine.ts:911-913). Change only on agent/config events and stay stable within a session. A breakpoint here caches the combined Tier 1+2 prefix. These two tiers together form the byte-stable system `text`. **Not in this tier**: org context, `## About the Owner`, environment, L3 scenario policy and activated-skills bodies are per-turn mutable — collected into `perTurnTail` (context-engine.ts:932; org ctx :944-946, owner profile :1042-1049, environment :1061, scenario :1111, activated skills :1446-1452) and spliced into the volatile tail (:1137), because "changes on org/config events" measured as "changes per turn" and every change invalidated the whole cached prefix. The tail's date/locale lines now carry their own `##` headings — `## Current Date and Time` (context-engine.ts:1583), `## User Locale` (:1590-1592), `## User Language` (:1601-1603) — so the tail's change-gating (`splitVolatileSections`) invalidates only that section, not whatever it used to be glued to. **Agent-written memory (knowledge.md, NOTEBOOK.md) is deliberately NOT in this tier** — see §2.1.1 invariant 5.
 
 3. **Volatile tail (Scheme A)** — replaces the old Tier 3: Project/task board, system announcements, feedback, available skills (query-filtered), `## Notebook` (cognitive), relevant memories, team status, channel history, mailbox state, working memory, timestamps. These change per call and live **outside the system**: `prepareMessages()` assembles them (plus `contextHint`) into one `[SYSTEM] [Live context]` message appended as the **LAST message of the request**. Values are quantized where possible (timestamps to 5-min buckets, mailbox elapsed time to coarse labels, notebook ages to buckets) to reduce churn. Sitting in the **history tail** rather than in the system message means changing it never invalidates the byte-stable system + history prefix (implicit prefix-cache on OpenAI-compatible providers).
 
@@ -608,15 +606,13 @@ SEMI-STABLE prefix cache. It injects:
 The data comes from the agent's `ConcurrentHandoffLog`; the injectable subset is bounded
 by `HANDOFF_CONTEXT_LIMIT` (8).
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
-
 #### Scenario Section (§15)
 Source: `buildScenarioSection()`.  
 Placed at the **end of Tier 2** so the identity/org prefix remains stable across mode switches (chat ↔ heartbeat ↔ a2a). Twelve distinct instruction sets depending on `scenario` parameter (see [tool-loop-harness.md](./tool-loop-harness.md) §5.9 for the full matrix). Each scenario is slim and references the global Task Workflow and Tool Usage Rules rather than re-explaining them. Each scenario includes a **Communication channel** paragraph that specifies output visibility and appropriate tools:
 
 | Scenario | Key Instructions | Output Visibility | Communication Tools |
 |----------|-----------------|-------------------|-------------------|
-| `chat` | Inline immediate-answer work. Sustained implementation → `task_create`. | **Directly visible** to the chatting human (real-time stream) | Speak naturally; `agent_send_group_message` for peer agents (A2A tools removed 2026-12-10) |
+| `chat` | Inline immediate-answer work. Sustained implementation → `task_create`. | **Directly visible** to the chatting human (real-time stream) | Speak naturally; `agent_send_group_message` for peer agents |
 | `task_execution` | Isolated session. Decompose → execute → `task_submit_review`. | Visible in **task execution logs** (Work page) | `notify_user` for critical updates; `agent_send_group_message` for peer agents |
 | `heartbeat` | Brief check-in: review tasks, retry failures, active goals; at most one-line `memory_save` (no long evolution essays). Inline prompt includes `## Active Goals` when standing goals exist. | **Not visible** to anyone | `notify_user` (only way to reach humans); `agent_send_group_message` for peer agents |
 | `chat` (evolution child) | User-initiated Remember session ([learning-loop.md](./learning-loop.md) §9): seeded with parent DM transcript + `parentSessionId`; agent follows Learning Habits and may page history via `recall_context(scope=chat_session)`. | Visible to the human in that personal session | Same as chat; high-impact skill/ROLE changes use `request_user_input` |
@@ -648,8 +644,6 @@ Placed in **Tier 1 (Stable)** (`## Referencing Markus Resources`, near the Deliv
 
 This closes the previous gap where the renderer silently auto-linked IDs but no prompt told agents to emit them.
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
-
 #### Async Work, Callbacks & Timing
 
 Placed in **Tier 1 (Stable)** (`## Async work, callbacks & timing`, after the agent-communication rules). Establishes the event-driven behavioral model that backs the callback/wakeup infrastructure (see [mailbox-system.md](./mailbox-system.md) §3.4/§11.3):
@@ -657,9 +651,7 @@ Placed in **Tier 1 (Stable)** (`## Async work, callbacks & timing`, after the ag
 - **Await, don't poll**: after starting async work, register for the completion event and stop — do not busy-loop checking status. `background_exec` reports completion automatically; a tight `process poll` loop is discouraged.
 - **`schedule_wakeup` / `cancel_wakeup`**: agents set precise time-based follow-ups (`in_seconds` or ISO `at`, optional `recurring_seconds`) instead of relying on the heartbeat, which is now a coarse safety-net (default `DEFAULT_HEARTBEAT_INTERVAL_MS`, 6h) rather than a frequent poll.
 - **`set_heartbeat_interval`**: agents (or users, via the Heartbeat tab / config API) can adjust the coarse safety-net cadence itself (clamped 5min–24h, applied live). This is distinct from `schedule_wakeup` — the latter is for precise one-off/recurring follow-ups; the former only changes how often the fallback patrol fires.
-- **`agent_send_message` `reply_in_session`** (alias: deprecated `await_in_session`): the peer's reply resumes the **current conversation** (an `a2a_reply` callback correlated by `conversation_id`), instead of landing in a disconnected a2a session. Non-blocking — the send returns immediately and the reply re-wakes the thread.
-- **`agent_send_message` `wake_recipient`**: if the recipient is stopped, optionally wake (start) them before dispatch; the response always reports `recipient.status` so a stopped recipient is never a silent dead letter.
-- **Two delivery forms**: `in_session` (result resumes the origin session — `background_exec`, `reply_in_session`) vs `mailbox` (fresh attention cycle — `schedule_wakeup`, autonomous follow-ups). Documented so agents pick the right one.
+- **Two delivery forms**: `in_session` (result resumes the origin session — `background_exec`) vs `mailbox` (fresh attention cycle — `schedule_wakeup`, autonomous follow-ups). Documented so agents pick the right one.
 - Note: `task_create` is intentionally **not** wired for in-session return — tasks are an independent, tracked/reviewed workflow whose results flow through the board, review, and `notify_user`, not back into the creating conversation.
 
 #### Behavioral Policies (coding-agent patterns)
@@ -758,7 +750,7 @@ Cold-start acceptance: converse fixed ≤ 28_000; reflex fixed ≤ 8_000
 
 ### 2.6 Skill Filtering
 
-**removed (2026-09-16)** — `filterSkillsByRelevance()` (query-keyword scoring, "top 30") was deleted as dead code; it was never called. The every-turn skill catalog is ORG context (scope O) — byte-stable for the whole org — so ranking it per query would convert a shared cached block into a per-call one. See [context-assembly.md](./context-assembly.md) §3.9.1 O4.
+**No per-query skill ranking**: the every-turn skill catalog is ORG context (scope O) — byte-stable for the whole org — so ranking it per query would convert a shared cached block into a per-call one. See [context-assembly.md](./context-assembly.md) §3.9.1 O4.
 
 ---
 
@@ -809,8 +801,6 @@ Goal tools (`goal_create`, `goal_update`, `goal_status`) are available in every 
 7. **Activated tools**: Tools the agent explicitly activated via `discover_tools`
 8. **Skill-provided tools**: MCP tools from activated skills
 9. **`discover_tools` meta-tool**: Always present, enabling agents to list/activate/install skills at runtime
-
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### 7.2 Agent/Team Creation & Deployment
 

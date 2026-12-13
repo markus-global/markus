@@ -126,7 +126,7 @@ uri 台账失真 —— 这正是本卡要收口的那类缺陷。
 - `deleted_at` 列是**迁移形状**（可空、无 DEFAULT）：旧库靠 ALTER 补列，旧行全 NULL = 未删除，
   与引入该列前**逐行等价**，零数据换算。唯一索引的谓词升级由 post-migration 块按 `sqlite_master`
   实况幂等 DROP+CREATE（SCHEMA_SQL 跑在 migrations 之前，那时旧库还没有该列）。
-- 渲染层不靠「正文为空」判断删除：已删行因 `state='superseded'` 被 `states:['active','draft']` 过滤，
+- 渲染层不靠「正文为空」判断删除：废止行（`state='superseded'`）被 `states:['active','draft']` 过滤，
   `queryActive` 的 `deleted_at IS NULL` 是第二道闸。`renderKnowledgeMd` 里的空正文 skip 只是防御。
 
 **验收用例**（`packages/org-manager/test/knowledge-delete-writepath.test.ts`，真实 SQLite，非桩）：

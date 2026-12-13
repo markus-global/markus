@@ -546,7 +546,7 @@ function safeLiveWaits(
 
 export class APIServer {
   /**
-   * A2A 投递/回复的**唯一**执行点（docs/architecture/a2a-communication.md §11.1.1–§11.1.4）。
+   * Agent 投递/回复的**唯一**执行点（docs/architecture/mailbox-system.md §11）。
    *
    * 惰性构造：依赖 storage / ws / agentManager，而这些在构造期未必都已就绪。
    * 所有"把消息交给另一个 agent"的路径都必须经它 —— 任何地方自己 enqueue 都是第二写者。

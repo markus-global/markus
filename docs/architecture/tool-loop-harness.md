@@ -1,7 +1,5 @@
 # Tool Loop Harness & Scenario Assembly
 
-> **局部更新（2026-12-10，T12 删 A2A）**：与 A2A 投递/回复相关的段落（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已就地标注为已删；**本文件其余内容是现行规范**。协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。完整删除记录见 [a2a-communication.md](./a2a-communication.md)。
-
 > **Scope (this file)**: how one LLM call actually *runs* — the tool-loop harness and its variants, tool execution, loop detection, task-completion reminders, reflection nudges — and how each scenario assembles its prompt, tool face, and callback replay (scenario × context matrix, scenario × tool face, async callback scenario replay).
 > **Split out of** [prompt-engineering.md](./prompt-engineering.md) §4 + §5 on **2026-11-15**. Section numbers (§4.x, §5.x) are unchanged, so an existing `prompt-engineering.md §4.x/§5.x` reference resolves to the same number here.
 > **Siblings**: [prompt-engineering.md](./prompt-engineering.md) — call taxonomy, cache-scope layout, system-prompt architecture (§1–§2), output-token resolution (§6); [context-assembly.md](./context-assembly.md) — token budget, compression pipeline, ContextOS anchors (§3).
@@ -158,12 +156,10 @@ The heartbeat user prompt is assembled inline; the system prompt still comes fro
 
 **Notebook Guidelines** (in mailbox checklists / system prompt when queue context is present): use `notebook_upsert` to save priorities, context, decisions, and blockers; `notebook_clear` when context becomes irrelevant. Do not store raw message content — use `memory_save` for durable observations.
 
-> **SUPERSEDED（2026-12-10，T12）**：下列 reflex 白名单中的 `agent_send_message` 已删除，见文首横幅。
-
 Tool whitelist = **reflex allowlist** (`REFLEX_CORE_TOOLS` + manager `team_status`):
 `task_list`, `task_get`, `memory_save`, `memory_search`, `notify_user`, `request_user_input`,
 `schedule_wakeup`, `cancel_wakeup`, `set_heartbeat_interval`, `discover_tools`, `check_mailbox`,
-`file_read`, `agent_send_message`, `notebook_upsert`. MUST NOT imply `task_create` /
+`file_read`, `notebook_upsert`. MUST NOT imply `task_create` /
 `requirement_propose` / `package_install` / `goal_*` in heartbeat (see Interaction Mode).
 
 **Heartbeat cadence & configurability**: the periodic heartbeat is a coarse safety-net (`DEFAULT_HEARTBEAT_INTERVAL_MS`, 6h) behind the event-driven `schedule_wakeup` mechanism — it is NOT the primary timing mechanism. The interval is configurable at three levels: (a) the user via `PATCH /api/agents/:id/config` (`heartbeatIntervalMs`) or the Agent Profile → Heartbeat tab; (b) the agent itself via the `set_heartbeat_interval` tool (clamped to `MIN_HEARTBEAT_INTERVAL_MS`–`MAX_HEARTBEAT_INTERVAL_MS`, i.e. 5min–24h). Both apply **live** via `Agent.setHeartbeatInterval()` (restarts the scheduler) and persist (agent-driven changes flow through the `agent:heartbeat-interval-changed` event → `agentRepo.updateConfig`). A one-time SQLite migration (gated by `PRAGMA user_version`) bumps agents still on the legacy 30-min default to the 6h safety-net without clobbering any interval a user or agent set deliberately.
@@ -182,23 +178,9 @@ Agent communication guidance (heartbeat context):
 | Need to review past execution details | `recall_activity` | `recall_activity({ task_id: "tsk_abc" })` to find what happened |
 | Routine heartbeat, nothing notable | Neither | Agent responds with `HEARTBEAT_OK` |
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
+**Reaching agents** — `agent_send_group_message` for a team/group channel; `task_comment` with a `mentions` entry when a specific agent must act on a task card.
 
-**Reaching agents** — use `agent_send_message` to send to a peer agent's mailbox.
-
-Retry: 3 retries with exponential backoff (3s base).
-
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
-
-### 5.4 A2A Chat
-
-Uses `handleMessage(message, fromAgentId, senderInfo, { sessionId, scenario: 'a2a' })`.
-
-**Session ID strategy**: When a `channelKey` is present (group chat context), the session ID is `channel_{channelKey}_{agentId}` — stable across all messages in the same channel. This enables conversation history accumulation and KV-cache reuse. For direct 1:1 A2A messages without a channel, a timestamp-based `a2a_{agentId}_{ts}` session is used (one-off).
-
-The sender's identity is injected via `senderIdentity` in `buildSystemPrompt`. Channel-based A2A (via group chats) passes `channelContext` — recent channel messages are prepended to the session on the first turn; subsequent turns inject only delta messages (last 5).
-
-### 5.4.1 Group Chat
+### 5.4 Group Chat
 
 Group chat messages (to `group:<teamId>` channels) are broadcast to ALL team members simultaneously via `processGroupChatReply()` in `api-server.ts`. Each agent processes the message independently with `scenario: 'group_chat'` (for human messages) or `scenario: 'a2a'` (for agent chain replies).
 
@@ -395,4 +377,3 @@ Guard test: `callback-scenario.test.ts` — asserts reflex has no work tools, th
 `registerBackgroundSession` records the launch scenario, that `deliverCallback` propagates it in
 both modes, that dispatch replays it, that a missing scenario falls back to `heartbeat`, and that
 invalid values (`'bogus-scenario'`) are rejected rather than passed through.
-

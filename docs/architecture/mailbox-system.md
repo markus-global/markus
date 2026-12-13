@@ -1,10 +1,7 @@
 # Mailbox & Attention System
 
-> **局部更新（2026-12-10，T12 删 A2A）**：与 A2A 投递/回复相关的段落（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已就地标注为已删；**本文件其余内容是现行规范**。协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。完整删除记录见 [a2a-communication.md](./a2a-communication.md)。
-
-> Last updated: 2026-11-15 — the A2A chapter (§11) and the user-notification chapters
-> (§12/§13) were extracted to [a2a-communication.md](./a2a-communication.md) and
-> [notification-delivery.md](./notification-delivery.md). Only pointers remain here.
+> Scope: enqueue, priority, attention, delivery. User-notification delivery lives in
+> [notification-delivery.md](./notification-delivery.md); inter-agent delivery is §11 here.
 
 ---
 
@@ -18,9 +15,8 @@ deduplication (§14), restart/retry (§17/§18), the attention decision rules (�
 address/envelope/bounce layer (§28). Priorities and the delivery invariants stated here are
 binding for every producer.
 
-- **Agent-to-agent (A2A)** — DM/group channels, the one-message-one-delivery-fact invariant,
-  the reply sink, tools & transport, `PendingCallbackRegistry`, heartbeat integration: see
-  [a2a-communication.md](./a2a-communication.md) (was §11; §11 below is a pointer).
+- **Agent-to-agent** — group channels only (`agent_send_group_message`); one message becomes
+  exactly one mailbox item; a reply never wakes the peer. Contract in §11.
 - **User notification / IM delivery** — in-app notification store, `notify_user` vs
   `request_user_input`, destination resolution and approval cards: see
   [notification-delivery.md](./notification-delivery.md) (was §12/§13; §12/§13 below are pointers).
@@ -296,8 +292,6 @@ verdict. What gets suppressed is the **creator** and the wider watcher set.
 
 The review outcome is properly communicated through the status transition (`completed` or `in_progress` revision), not intermediate comments.
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
-
 **`callback_result` — Async Operation Completions**
 
 `callback_result` delivers the outcome of asynchronous operations back to the originating agent through the mailbox (priority **1 — high**). It replaces the legacy pattern of injecting results directly into an active LLM session via `injectUserMessage`, ensuring completions enter the attention loop like any other stimulus.
@@ -305,11 +299,10 @@ The review outcome is properly communicated through the status transition (`comp
 Typical sources:
 
 1. **`background_exec` completion** — When a background shell process finishes, the agent receives a `callback_result` with exit code, duration, and stdout/stderr tail.
-2. **In-session A2A reply** — When an agent sends `agent_send_message` with `reply_in_session: true` (deprecated alias: `await_in_session`), an `a2a_reply` callback is registered (correlated by `conversation_id`). The peer's reply is routed back into the **origin session** instead of a separate a2a session.
 
 **Two delivery forms.** A resolved callback is delivered one of two ways, selected by `deliveryMode`:
 
-- **`in_session`** → enqueues a `callback_result` bound to `originSessionId`, resuming the current conversation (used for `background_exec` completions and `reply_in_session` A2A replies).
+- **`in_session`** → enqueues a `callback_result` bound to `originSessionId`, resuming the current conversation (used for `background_exec` completions).
 - **`mailbox`** → enqueues a `system_event`, a fresh attention cycle (used for `schedule_wakeup` firings and autonomous follow-ups).
 
 Payload shape (`payload.extra`):
@@ -333,8 +326,6 @@ Registration flow: when an agent starts an async operation the completion is reg
 - `schedule_wakeup` — registers a `wakeup` callback with a `wakeAt` timestamp (and optional `recurringMs`).
 
 On completion/firing the registry entry is resolved and delivered via the shared `Agent.deliverCallback()` helper according to its `deliveryMode`.
-
-See [a2a-communication.md](./a2a-communication.md) §11.3 for the full `PendingCallbackRegistry` specification.
 
 ---
 
@@ -890,9 +881,9 @@ All paths that invoke the LLM are routed through the mailbox:
 - **Task execution** (runTask / runTaskFresh) → `sendTaskExecution`
 - **Post-task comment reply** → `sendSessionReply`
 - **Daily report** (API trigger) → `generateDailyReport` → `sendMessage(sourceType: 'daily_report')`
-- **Heartbeat** (periodic timer) → `heartbeat:trigger` event → `mailbox.enqueue('heartbeat')` — includes active goals review and timed-out callback checks ([a2a-communication.md](./a2a-communication.md) §11.4)
+- **Heartbeat** (periodic timer) → `heartbeat:trigger` event → `mailbox.enqueue('heartbeat')` — includes active goals review and timed-out callback checks
 - **Memory consolidation** (dream cycle) → `dreamConsolidateMemory` → `sendMessage(sourceType: 'memory_consolidation')`
-- **Cross-agent messages** (A2A / delegation) → DM channel → `enqueueToMailbox('a2a_message')` ([a2a-communication.md](./a2a-communication.md) §11)
+- **Cross-agent messages** → `agent_send_group_message` → `enqueueToMailbox('a2a_message')`
 - **Async operation completions** (`background_exec`, etc.) → `PendingCallbackRegistry` → `enqueueToMailbox('callback_result')`
 - **Notifications** (task status, requirement, comments) → `enqueueToMailbox`
 
@@ -900,20 +891,22 @@ No LLM call is made outside this architecture.
 
 ---
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
-## 11. Agent-to-Agent Communication (A2A) — moved
+## 11. Agent-to-Agent Delivery
 
-A2A messages reach another agent as `a2a_message` **mailbox items** and nothing else;
-`channel_messages` is only a projection (UI history + the context slice the recipient reads),
-never a delivery channel, and "persisted but not awake" is a forbidden state. The mailbox is the
-single delivery mechanism, `AgentDelivery.deliver()` is its only inter-agent caller, and a reply
-never triggers the peer — there is no automatic reply chain.
+An agent reaches another agent through a **group channel only** (`agent_send_group_message`), and
+the message becomes an `a2a_message` **mailbox item** — nothing else. `channel_messages` is a
+projection (UI history + the context slice the recipient reads), never a delivery channel, and
+"persisted but not awake" is a forbidden state.
 
-The full contract lives in [a2a-communication.md](./a2a-communication.md) §11 — DM channels
-`dm:a2a:{sorted_ids}` (§11.1), the delivery invariant (§11.1.1), the reply sink (§11.1.2), the
-entry-point inventory (§11.1.4), tools & transport (§11.2), `PendingCallbackRegistry` (§11.3),
-heartbeat integration (§11.4) and async-only correlation (§11.5).
+Three invariants:
+
+1. **One delivery fact** — `AgentDelivery.deliver()` is the only inter-agent caller; no handler
+   may hand a message to another agent for it.
+2. **One reply writer** — `postReply` writes "an agent said something in a channel"; a reply is a
+   decision, never a chain.
+3. **No automatic wake** — receiving a reply never starts a turn; the recipient acts when it has
+   an obligation.
 
 ---
 
@@ -943,7 +936,6 @@ approval the attention controller uses `APPROVAL_WAIT_TIMEOUT_MS` (24 h) instead
 
 When multiple messages for the same entity arrive before the agent can process them, the mailbox merges them at enqueue time to prevent redundant processing:
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
 ### Dedup Groups
 
@@ -986,35 +978,18 @@ After dequeuing a non-user item, the attention loop pauses for `MAILBOX_COALESCE
 
 **Execution-trigger safety**: Items with `extra.triggerExecution` (task execution triggers) are **never merged** — neither as the incoming item nor as the merge target. Execution items carry critical callbacks (`onLog`, `cancelToken`, `taskProjectContext`) in their `extra` field that would be lost during a content merge. They must always remain standalone queue entries.
 
-### 14.5 Why time-window dropping was removed (2026-10-25)
+### 14.5 Thinning rule: coalescing only
 
-Before this change, one A2A message had **two independent storm guards with
-different judgements**, and two of them could discard the wake while the message
-stayed persisted:
+**Coalescing at enqueue is the only mechanism allowed to reduce the number of mailbox items for
+a channel.** There is no time-window drop, no per-(channel, peer) cooldown and no global wake
+budget: every one of those discards the wake while keeping the row, which produces "persisted but
+not awake" — a forbidden state.
 
-| Guard | Where | Judgement | Outcome on match |
-|---|---|---|---|
-| ~~`DM_MAX_DEPTH`~~ | ~~reply chain~~ | **deleted** | bounded a chain that no longer exists ([a2a-communication.md](./a2a-communication.md) §11.1.3) |
-| `a2aCooldowns` | api-server, per (channel, peer) | 30 s wall clock | **drop the wake, keep the row** |
-| `wakeBudget` | api-server, per agent | global quota | **drop the wake, keep the row** |
-| mailbox coalescing | enqueue (§14) | same `channelKey` | merge into one item |
+The judgement must be on *repetition*, not on *time*: a 30-second window cannot tell "the same
+question twelve times" (must be coalesced) from "twelve different messages" (all must arrive).
 
-Measured consequence (2026-10-25): 12 DMs in three minutes produced 12
-`channel_messages` rows, **exactly one wake**, eleven silent drops — and the tool
-answered `{status: 'dispatched', message: '…will process it on their schedule'}`.
-The sender therefore believed the peer had been notified and repeated the ask.
-
-The judgement was also wrong **in kind**: both guards measured *time*, while the
-storm they targeted is *repetition*. A 30-second window cannot tell "the same
-question twelve times" (must be coalesced) from "twelve different messages" (all
-must arrive), so it thinned real information while doing nothing about the
-duplicate asks themselves.
-
-Hence the rule in [a2a-communication.md](./a2a-communication.md) §11.1.1: **coalescing is the only thinning mechanism for a
-channel**, and the chain guard may only prevent a chain from growing — it must
-never discard an addressed message. Regression detector: a `suppressed by
-cooldown` log line or a `wakeBudget.tryConsume` call existing anywhere in the tree
-means the half-state is back.
+Regression detector: a `suppressed by cooldown` log line, or a `wakeBudget.tryConsume` call,
+anywhere in the tree.
 
 ---
 
@@ -1556,17 +1531,12 @@ Agent calls notify_user(title, body, target_user_id?)
 | Triggers other agents in channel | **Yes** — enqueues `a2a_message` to peer agents |
 | Create new group chat | **Yes** — `agent_create_group_chat` tool |
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
 
-### 25.3 Agent-to-Agent (A2A)
-
-A2A messages route through persistent DM channels (`dm:a2a:{sorted_ids}`) — see [a2a-communication.md](./a2a-communication.md) §11.1.
+### 25.3 Agent-to-Agent
 
 | Tool | Capability |
 |------|-----------|
-| `agent_send_message` | Direct message to another agent via DM channel |
-| `agent_broadcast_status` | Status update to all colleagues (lightweight, no LLM) |
-| `agent_delegate_task` | Formal task delegation with protocol |
+| `agent_send_group_message` | Message a team/custom group channel; `@mention` decides which peers are woken |
 
 ### 25.4 Proactive Messaging During Focused Processing
 
@@ -1590,7 +1560,7 @@ what the queue is for, and there is no protocol by which the agent can declare o
 
 ## 26. Future Work
 
-- **Proactive messaging scheduler** *(implemented)*: Agents schedule time-based follow-ups via `schedule_wakeup` (one-shot or recurring). The per-agent due-sweep (`Agent.sweepDueWakeups`) claims each wakeup before delivering it — exactly one process fires it — and routes it through `Agent.deliverCallback`: `in_session` resumes the originating session directly; `mailbox` (the default) delivers a `system_event` that wakes the attention loop into a turn — the mailbox is the carrier, not a waiting queue. Subscription waits (`rest` with a wake condition / deadline) ride the R9 wait line instead: a matched wait pokes the idle loop without creating a mailbox row; an expired one is delivered by `wakeForTriggerExpiry` as a `REST EXPIRED` item that opens the turn with a stated reason. See [a2a-communication.md](./a2a-communication.md) §11.3.
+- **Proactive messaging scheduler** *(implemented)*: Agents schedule time-based follow-ups via `schedule_wakeup` (one-shot or recurring). The per-agent due-sweep (`Agent.sweepDueWakeups`) claims each wakeup before delivering it — exactly one process fires it — and routes it through `Agent.deliverCallback`: `in_session` resumes the originating session directly; `mailbox` (the default) delivers a `system_event` that wakes the attention loop into a turn — the mailbox is the carrier, not a waiting queue. Subscription waits (`rest` with a wake condition / deadline) ride the R9 wait line instead: a matched wait pokes the idle loop without creating a mailbox row; an expired one is delivered by `wakeForTriggerExpiry` as a `REST EXPIRED` item that opens the turn with a stated reason.
 - **Cross-agent priority coordination**: Allow a manager agent to influence subordinate agents' mailbox priorities.
 - **Decision pattern learning**: Use long-term decision history to adaptively tune heuristic thresholds.
 - **Working memory persistence**: Persist keyed working memory across agent restarts (currently volatile).
@@ -1616,7 +1586,7 @@ what the queue is for, and there is no protocol by which the agent can declare o
 ### 27.2 Known gaps (no-timeout awaits)
 
 - **GAP-A — ~~triage deliberation is NOT inside the backstop~~ (stale, closed)**: the
-  Tier-2 decision-model await was deleted with LLM triage (§21). The decision path is a
+  There is no Tier-2 decision-model await (§21). The decision path is a
   pure rule table with no model call, so the only unbounded model work in a mailbox turn
   is the item's own processing turn — covered by the 45-min watchdog above.
 - **GAP-B — ~~task-queue has no per-task timeout~~ (stale, closed)**: `TaskService.checkTimeouts()`

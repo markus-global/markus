@@ -49,10 +49,6 @@
 
 `completed` 的卡：只有 directive（mention / human / reviewer 打回）才起 post-task 回合；普通评论不再起 turn。
 
-### 3.2 一卡一个未决问题 + 单点裁决
-
-> **SUPERSEDED（2026-12-10，T12 删 A2A）**：原 2026-10-18 的替代品 `agent_ask_agent`（阻塞式单点裁决）也已于 T12 删除，本节的单点裁决机制因此没有现行实现。现行路径：协作走 `task_create` + `task_comment`（mentions 点名要其行动），问答走「话题 + `rest({wakeOn:{sourceType}})`」。下方正文保留作历史记录，**不要照它实现**。
-
 ### 3.3 提示词（系数层）
 
 - `comment_response`：默认沉默。只有「被点名 / 被直接提问」才回；否则 `end_turn`。
@@ -88,4 +84,4 @@
 ## 7. 回滚
 
 单一分支 `feat/task-attention-economy`，无 DB 迁移破坏性：新增列用 `ALTER TABLE ... ADD COLUMN`（幂等、旧库可读）。
-回滚 = revert 单个 squash commit。注：`tasks.open_question` / `tasks.decisions` 两列在「未决问题」机制移除后仍留在表里（死列，代码已不读写），删列需重建表，本轮不做。
+回滚 = revert 单个 squash commit。注：`tasks.open_question` / `tasks.decisions` 两列是死列（代码既不读也不写），删列需重建表，本轮不做。

@@ -368,7 +368,7 @@ ROLE.md is loaded at startup and hot-reloaded when the agent modifies it via `fi
 └── tool-outputs/          # Tool result offloads (not memory)
 ```
 
-> **Note**: `memories.json` and `MEMORY.md` are deprecated. They auto-migrate into
+> **Note**: `memories.json` and `MEMORY.md` are legacy read-only sources. They auto-migrate into
 > `MEMORY.md` on first load; subsequent tool writes target `knowledge.md` only. `state.md` **retired 2026-09-16** (situational state → notebook `system` tier).
 
 ### SQLite (`~/.markus/data.db`)

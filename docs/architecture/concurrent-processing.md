@@ -1,7 +1,5 @@
 # Concurrent Processing
 
-> **局部更新（2026-12-10，T12 删 A2A）**：与 A2A 投递/回复相关的段落（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已就地标注为已删；**本文件其余内容是现行规范**。协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。完整删除记录见 [a2a-communication.md](./a2a-communication.md)。
-
 > Status: **implemented** · Last updated: 2026-11-22 (sticky entity→worker routing, §3.4)
 > Scope: how a single agent processes **multiple mailbox items / sessions at once**
 > through a pool of isolated workers, while preserving factual consistency.
@@ -474,8 +472,6 @@ argument so that *different* resources run in parallel:
 > (incl. aliases and the `file_write` route), while distinct
 > resources still run in parallel.
 
-> **SUPERSEDED（2026-12-10，T12）**：下表中的 `a2a-out` 锁域已随 agent_send_message 一同删除，见文首横幅。
-
 | Domain | Keyed by | Examples |
 |---|---|---|
 | `'*'` | — (global exclusive) | `package_install`, `hub_install`, `process` |
@@ -483,7 +479,7 @@ argument so that *different* resources run in parallel:
 | `fs` | normalized path | `file_write`, `file_edit`, `apply_patch` (per `patches[].file`), `shell_execute` / `background_exec` static write targets, `generate_image`, `office_generate` |
 | `task` / `requirement` / `workflow` / `project` / `deliverable` | entity id | `task_update`, `requirement_update_status`, `workflow_run`, `deliverable_update` |
 | `terminal` / `browser` | terminal id / page id | `exec_terminal`, `click`, `navigate_page` |
-| `a2a-out` | target agent / channel | `agent_send_message`, `feishu_send_message` |
+| `a2a-out` | target agent / channel | `agent_send_group_message`, `agent_start` / `agent_stop` / `agent_update`, `feishu_send_message` / `feishu_send_image` |
 | `agent-memory` | **resource key** (`knowledge` / `notebook` / `identity` / `state`) | `memory_save`, `memory_update`, `memory_update_longterm`, `memory_delete`, `notebook_upsert` / `notebook_clear`, `file_write` / `file_edit` on an agent memory file |
 | `session`, `schedule`, `llm-config`, `org`, `ui`, `deliberation`, `mailbox-admin`, `notify` | single resource or item id | `session`, `team_update` |
 

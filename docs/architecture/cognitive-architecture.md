@@ -1,12 +1,10 @@
 # Cognitive Architecture: Unified Agent Cognition
 
-> **局部更新（2026-12-10，T12 删 A2A）**：与 A2A 投递/回复相关的段落（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已就地标注为已删；**本文件其余内容是现行规范**。协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。完整删除记录见 [a2a-communication.md](./a2a-communication.md)。
+This document describes the unified cognitive architecture that governs how Markus agents perceive stimuli, prepare context, deliberate, act, and learn. It is a **continuous cognitive cycle** backed by the **`facts` table** as the single source of truth (`NOTEBOOK.md` and `knowledge.md` are its read-only derived views — memory-system.md §12). Context preparation is **deterministic** (see §3).
 
-This document describes the unified cognitive architecture that governs how Markus agents perceive stimuli, prepare context, deliberate, act, and learn. It is a **continuous cognitive cycle** backed by the **`facts` table** as the single source of truth (`NOTEBOOK.md` and `knowledge.md` are its read-only derived views — memory-system.md §12). Context preparation is **deterministic** — the former optional **Cognitive Preparation Pipeline (CPP)** was removed (see §3).
-
-> **Memory SSOT**: Prefer [`memory-system.md`](./memory-system.md) — durable knowledge is `knowledge.md`, working (short-lived) state is `NOTEBOOK.md` (`system` tier). Writing is **single-writer**: `knowledge.md` / `NOTEBOOK.md` are written only through memory tools. `MEMORY.md` / `memories.json` / `state.md` are **legacy read-only sources**, read and migrated on load (see memory-system.md → “Migration-read”). Below, historical “MEMORY.md” references mean the older dual-store model.
+> **Memory SSOT**: Prefer [`memory-system.md`](./memory-system.md) — durable knowledge is `knowledge.md`, working (short-lived) state is `NOTEBOOK.md` (`system` tier). Writing is **single-writer**: `knowledge.md` / `NOTEBOOK.md` are written only through memory tools. `MEMORY.md` / `memories.json` / `state.md` are **legacy read-only sources**, read and migrated on load (see memory-system.md → “Migration-read”).
 >
-> **Implementation status**: Core cycle, Notebook, knowledge memory, Attention Controller, Goal/Loop heartbeat integration, A2A DM channels, and `PendingCallbackRegistry` are implemented. **CPP was removed** — `packages/core/src/cognitive.ts` no longer exists and no pre-call LLM runs (§3).
+> **Implementation status**: Core cycle, Notebook, knowledge memory, Attention Controller, Goal/Loop heartbeat integration, and `PendingCallbackRegistry` are implemented. No pre-call LLM runs (§3).
 
 ---
 
@@ -127,14 +125,10 @@ See [memory-system.md](./memory-system.md) for storage-layer detail.
 
 ---
 
-## 3. Deterministic Context Assembly (CPP removed)
+## 3. Deterministic Context Assembly
 
-> **CPP removed.** The former Cognitive Preparation Pipeline — 0–3 pre-call LLM phases
-> (Appraisal / Retrieval / Reflection), `packages/core/src/cognitive.ts`,
-> `CognitivePreparation`, `selectCognitiveDepth`, the `CognitiveDepth` levels D0–D3 and the
-> `agent.cognitive` config (depth/model/timeout fields **and** the `enabled` flag) — has been
-> **removed**, types included; the deterministic situational block is now always assembled. It
-> cost extra LLM calls per turn and duplicated the ContextEngine's own retrieval.
+> Context preparation runs **deterministic, no pre-call LLM**: the situational block is always assembled,
+> so per-turn cost stays flat and nothing duplicates the ContextEngine's own retrieval.
 
 Context preparation is now **deterministic (no LLM)**: between triage and the main call the
 ContextEngine assembles a small, bounded situational block.
@@ -147,10 +141,9 @@ Stimulus → Triage → Deterministic Context Assembly → Main LLM
                         └─ deterministic ## Cognitive Context block (always assembled)
 ```
 
-### Output destination: prompt only (the notebook dual-write was removed)
+### Output destination: prompt only
 
-CPP output used to be written to **`NOTEBOOK.md`** entries (via a `notebookWriter` callback). That
-**dual-destination was removed**: relevance-matched memories are injected **for the current turn only**
+Relevance-matched memories are injected **for the current turn only**
 as `## Relevant Memories`, and the deterministic situational block is injected as `## Cognitive Context`.
 Neither is persisted as a notebook entry.
 
@@ -159,18 +152,10 @@ Prompt sections produced today: `## Cognitive Context` (deterministic) and `## R
 
 Triage decisions still write `triage-decision` (managed tag `system`) — that is runtime state, not CPP output.
 
-### Cognitive depth levels (removed)
-
-The D0–D3 depth ladder (`selectCognitiveDepth`) was part of CPP and is **gone**, together with
-the `CognitiveDepth` enum and the per-scenario LLM budget — assembly is always the same cheap,
-deterministic step.
-
 ### Configuration
 
-There is **no settings flag any more**. The deterministic situational block is always assembled —
-the former `agent.cognitive` config, REST payload and Settings-UI toggle were all removed along
-with the LLM pipeline they once gated. Deep recall stays agent-driven via `memory_search` /
-`kb_search`.
+There is **no settings flag**. The deterministic situational block is always assembled; deep recall
+stays agent-driven via `memory_search` / `kb_search`.
 
 ---
 
@@ -218,7 +203,7 @@ knowledge.md
 | Curated sections | Distilled knowledge the agent maintains | Always injected as `## Your Knowledge` (via the volatile tail, not the byte-stable system prefix) |
 | `## _observations` | Raw observations from `memory_save` | Excluded from prompt; processed by dream cycle |
 
-The **dream cycle** (`memory_consolidation`) consolidates observations into curated sections (dedupe / merge / promote) by asking the agent's own model, then lands the result through the store's write APIs. This is the long-term learning path at the end of the cognitive cycle. It does **not** do load-time hygiene over `knowledge.md` — the platform never rewrites the agent's curated prose (that was `pruneMemoryMd()`, removed).
+The **dream cycle** (`memory_consolidation`) consolidates observations into curated sections (dedupe / merge / promote) by asking the agent's own model, then lands the result through the store's write APIs. This is the long-term learning path at the end of the cognitive cycle. It does **not** do load-time hygiene over `knowledge.md` — the platform never rewrites the agent's curated prose.
 
 **Budget is reported, not rewritten.** The curated budget is a **soft** line: exceeding it is *reported* (log + in-prompt health banner) and the agent consolidates with `memory_organize` / `memory_update`. A **hard ceiling** (3× the soft budget) refuses the write fail-closed. The injected `## Your Knowledge` block carries a **health banner** when curated usage ≥70% (curated %, observation-buffer %, section count, observation count, archived chars, last consolidation time).
 
@@ -406,23 +391,7 @@ Goal state is fetched via `goalFetcher` (wired from org-manager requirement serv
 
 ---
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
-
-## 7. A2A Communication
-
-Agent-to-agent messaging is unified under **DM Channels** — deterministic keys derived from sorted agent IDs:
-
-```
-dm:a2a:{sorted_id_1}:{sorted_id_2}
-```
-
-This leverages existing group-chat infrastructure:
-
-- **Persistent history** — both agents can recall past exchanges via `recall_context`
-- **Stable sessions** — messages route through the channel rather than ephemeral session IDs
-- **Mailbox integration** — `sendGroupMessage` persists, notifies WebSocket clients, and enqueues on the target agent's mailbox
-
-`agent_send_message` is always asynchronous (fire-and-forget). Substantial work should use requirements + tasks, not A2A messages.
+## 7. Async Callbacks
 
 ### PendingCallbackRegistry
 
@@ -460,9 +429,9 @@ Implementation: `packages/core/src/pending-callback.ts`, persisted via `SqlitePe
 | `Agent` | `packages/core/src/agent.ts` | Cycle orchestration, heartbeat, notebook persistence |
 | `MemoryStore` | `packages/core/src/memory/store.ts` | knowledge.md + NOTEBOOK.md I/O, migration-read |
 | `PendingCallbackRegistry` | `packages/core/src/pending-callback.ts` | Async callback tracking |
-| `AgentManager` | `packages/core/src/agent-manager.ts` | A2A DM routing |
+| `AgentManager` | `packages/core/src/agent-manager.ts` | Agent lifecycle, manager-level routing |
 
-Types: `requirement.ts` (`GoalConfig`). (The former `packages/shared/src/types/cognitive.ts` was deleted with CPP.)
+Types: `requirement.ts` (`GoalConfig`).
 
 ---
 
@@ -479,26 +448,16 @@ Types: `requirement.ts` (`GoalConfig`). (The former `packages/shared/src/types/c
 
 ## 10. Implementation Status
 
-> **SUPERSEDED（2026-12-10，T12）**：下列已完成项中涉及 A2A 的条目（dm:a2a 频道、a2a_reply 回调）已随 T12 删除，见文首横幅。
-
 ### Completed
 
 - Unified cognitive cycle with persistent Notebook and `knowledge.md`
-- **Deterministic context assembly** (no pre-call LLM) — CPP removed
+- **Deterministic context assembly** (no pre-call LLM)
 - Attention Controller triage + deliberation with notebook persistence
 - Goal/Loop heartbeat integration with `GoalConfig` on requirements
-- A2A DM channels (`dm:a2a:{sorted_ids}`) with group-chat persistence
 - `PendingCallbackRegistry` with SQLite persistence
 - Lossless memory budget (archive, not truncate) + health banner + migration-read
-
-### Retired
-
-- **CPP (Cognitive Preparation Pipeline)** — the Appraisal / Retrieval / Reflection LLM phases, `cognitive.ts`, `CognitivePreparation`, `selectCognitiveDepth`, depth levels D0–D3, and the `notebookWriter` dual-destination. Replaced by §3.
-- `state.md` store (Working-layer state now lives in `NOTEBOOK.md`; legacy content migrated on load).
-- Notebook `cpp` managed tier and `NOTEBOOK_TTL_MS_CPP`.
 
 ### Future Work
 
 - Prompt-matrix guidance for agent-driven `memory_search` / `kb_search` (replacing the old depth heuristics).
 - Simplify the compression pipeline (thinner sessions reduce pressure).
-

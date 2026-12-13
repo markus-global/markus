@@ -1,7 +1,5 @@
 # Markus -- Technical Architecture
 
-> **局部更新（2026-12-10，T12 删 A2A）**：与 A2A 投递/回复相关的段落（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已就地标注为已删；**本文件其余内容是现行规范**。协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。完整删除记录见 [a2a-communication.md](./a2a-communication.md)。
-
 > Last updated: 2026-12
 
 This is the **entry point** for Markus technical documentation. Each domain has one
@@ -29,7 +27,6 @@ and cross-referenced elsewhere. Start here, then follow the map below.
 | [context-assembly.md](./context-assembly.md) | Message assembly & context compression — token budget, compaction pipeline, ContextOS fixed/variable split |
 | [tool-loop-harness.md](./tool-loop-harness.md) | Tool loop harness + scenario-specific prompt assembly (scenario × context, scenario × tool face) |
 | [mailbox-system.md](./mailbox-system.md) | Agent mailbox (priority queue) + attention controller (serial focus, interrupts, yield, cancel) |
-| [a2a-communication.md](./a2a-communication.md) | Agent-to-agent communication over the mailbox — channels, delivery facts, reply sink, entry points |
 | [remote-access.md](./remote-access.md) | Remote access — frozen contract v1.0.0 (user-supplied tunnel, Hub as entry/registry/auth gate) |
 | [notification-delivery.md](./notification-delivery.md) | Notification delivery to humans — user/IM notifications and agent→user messages |
 | [state-machines.md](./state-machines.md) | FSMs for tasks, requirements, callbacks, mailbox items, notebook |
@@ -416,7 +413,7 @@ packages/                   # 12 workspace packages (external/ is vendored, not 
 ├── storage/            # SQLite persistence + Repository layer
 ├── org-manager/        # Org management + REST API + governance (Project/Report/Knowledge/Trust)
 ├── comms/              # Communication adapters (Feishu, etc.)
-├── a2a/                # Agent-to-Agent protocol types + DelegationManager (A2ABus retired)
+├── a2a/                # Agent-to-Agent protocol types + DelegationManager
 ├── gui/                # GUI automation (VNC + OmniParser)
 ├── web-ui/             # Web admin UI (governance/project/knowledge/report pages)
 ├── desktop/            # Electron desktop app wrapping the platform
@@ -549,7 +546,7 @@ Organization (Org)
 | **`NOTEBOOK.md`** | Read-only projection of non-expired `agent.focus.*` facts — situational state, triage/working-memory outputs; sole write mouth `upsertFocusEntry` (focus-facts.ts:250), renderer `renderFocusNotebook` (:343) | Always loaded as `## Notebook` |
 | **`knowledge.md`** | Read-only projection of `agent.procedure.*` + `agent.conclusion.*` facts (`buildKnowledgeViewFromFacts`, knowledge-facts.ts:220); observations excluded | Curated sections as `## Your Knowledge`; observations excluded |
 
-The **dream cycle** (`memory_consolidation`) no longer operates within `knowledge.md` as a writer: its writer mechanism was removed (R13-T2, 53062325 — the note at agent-manager.ts:3650-3654 records that the `memory.consolidation_suggestion` fact-writer path was deleted and dream now uses the memory tools directly), and `knowledge.md` is only a facts-derived projection (facts.md §10; memory-system.md §12). Post-task learning uses a separate `distillation` scenario ([learning-loop.md](./learning-loop.md) §0 / §2).
+The **dream cycle** (`memory_consolidation`) does not write `knowledge.md` as a writer: it consolidates through the memory tools directly (agent-manager.ts:3650-3654), and `knowledge.md` is only a facts-derived projection (facts.md §10; memory-system.md §12). Post-task learning uses a separate `distillation` scenario ([learning-loop.md](./learning-loop.md) §0 / §2).
 
 **Memory layers (Tulving's classification):**
 
@@ -574,8 +571,6 @@ See [memory-system.md](./memory-system.md) for the complete architecture.
 
 Knowledge categories: `architecture`, `convention`, `api`, `decision`, `gotcha`, `troubleshooting`, `dependency`, `process`, `reference`
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
-
 ### 3.5 Tool System
 
 **Built-in tools (all Agents have by default):**
@@ -589,7 +584,6 @@ Knowledge categories: `architecture`, `convention`, `api`, `decision`, `gotcha`,
 | `spawn_subagent` / `spawn_subagents` | Spawn lightweight LLM subagents for focused subtasks (parallel support) |
 | `code_search` | Code search (ripgrep) |
 | `git_*` | Git operations |
-| `agent_send_message` | Send message to another Agent (A2A via mailbox) |
 | `notify_user` | Send proactive message to user (appears in chat + notification bell) |
 | `request_user_approval` | Request user decision/approval (blocks until user responds; supports custom options + freeform) |
 | `recall_activity` | Query own execution history (activities + tool call logs) |
@@ -1042,8 +1036,6 @@ Connection: `ws://localhost:8056`
 
 ---
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
-
 ## 8. Channel System
 
 | Channel format | Purpose |
@@ -1053,17 +1045,8 @@ Connection: `ws://localhost:8056`
 | `group:custom:{id}` | Custom group chat (manually managed members) |
 | `notes:{userId}` | Personal notes (not routed to any Agent) |
 | `dm:{id1}:{id2}` | Direct message between two humans (not routed to any Agent) |
-| `dm:a2a:{sorted_id_1}:{sorted_id_2}` | Agent-to-agent DM channel (deterministic key from sorted agent IDs) |
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
-
-### 8.1 A2A Communication
-
-Agent-to-agent messaging uses **DM Channels** with deterministic keys (`dm:a2a:{sorted_ids}`), leveraging existing group-chat infrastructure. This provides persistent message history, stable routing, and mailbox integration — eliminating custom A2A session management. `agent_send_message` is fire-and-forget; substantial work should use requirements + tasks.
-
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
-
-### 8.2 Multi-User Communication Model
+### 8.1 Multi-User Communication Model
 
 Markus supports multiple human users and agents communicating through various channels. The communication model varies by context:
 
@@ -1071,12 +1054,11 @@ Markus supports multiple human users and agents communicating through various ch
 
 | Context | Agent output visible to | How to reach humans | How to reach agents |
 |---------|----------------------|--------------------|--------------------|
-| **Chat** (human_chat) | Directly visible to the chatting human (real-time stream) | Speak naturally — output is streamed live | `agent_send_message` |
-| **Task Execution** | Visible in task execution logs (Work page) | `notify_user` for critical updates | `agent_send_message` |
-| **Heartbeat** | Not visible to anyone | `notify_user` (only way) | `agent_send_message` |
-| **A2A** | Visible to the peer agent only | `notify_user` | Reply directly / `agent_send_message` for others |
-| **Comment Response** | Not directly visible | `task_comment` / `requirement_comment` (comment thread) | `agent_send_message` |
-| **Review** | Not directly visible | `task_update` + optionally `notify_user` | `agent_send_message` |
+| **Chat** (human_chat) | Directly visible to the chatting human (real-time stream) | Speak naturally — output is streamed live | `agent_send_group_message` / `task_comment` @mention |
+| **Task Execution** | Visible in task execution logs (Work page) | `notify_user` for critical updates | `agent_send_group_message` / `task_comment` @mention |
+| **Heartbeat** | Not visible to anyone | `notify_user` (only way) | `agent_send_group_message` / `task_comment` @mention |
+| **Comment Response** | Not directly visible | `task_comment` / `requirement_comment` (comment thread) | `agent_send_group_message` / `task_comment` @mention |
+| **Review** | Not directly visible | `task_update` + optionally `notify_user` | `agent_send_group_message` / `task_comment` @mention |
 | **Memory Consolidation** | Not visible; purely internal | N/A (no communication) | N/A |
 
 **Human-to-human communication:**
@@ -1093,7 +1075,6 @@ Markus supports multiple human users and agents communicating through various ch
 |------|---------|-------------|
 | `notify_user` | Proactive message to human (chat + bell) | Any non-chat context when human attention needed |
 | `request_user_approval` | Block until human decides | Decisions, approvals, input needed |
-| `agent_send_message` | Direct message to peer agent | Coordination, questions, context sharing |
 | `task_comment` / `requirement_comment` | Post in comment thread | Responding to comments on tasks/requirements |
 
 ---

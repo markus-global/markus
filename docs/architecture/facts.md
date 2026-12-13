@@ -129,12 +129,7 @@ Guarantees (each one machine-tested, no mocked repo):
 
 ### 6. Turning the facts layer off: the switch is gone, the wiring is the state
 
-> Historical note, explicitly marked: `FACTS_ENABLED=0` **was deleted on 2026-11-15**
-> (Owner decision; see `agent-manager.ts:3768` and `:3785`). It is recorded here only so a
-> reader who meets it in an old record knows what it meant. It is not a supported runtime
-> form and must not be reintroduced.
-
-Why it was removed: a switch that can turn the whole layer off is itself the debt. It
+Why there is no switch: a switch that can turn the whole layer off is itself the debt. It
 branches four call sites, keeps a test that exists only for rollback, and hands out "just
 switch it off" as the escape hatch for what is now a core capability.
 
@@ -269,29 +264,12 @@ Out of scope on purpose, and stated here so nobody "fixes" it later by accident:
 
 **Rollback**: the only rollback is the dependency (§6): a deployment that never wires the
 facts port leaves both hooks inert, and submission/rejection behave exactly as before C9-E.
-It is not `FACTS_ENABLED`, which was deleted on 2026-11-15 and cannot be executed — there is
-no reader left to notice it. Measured, not assumed — see `cut9-runtime-probe-2026-11-19.md` §7.
+It is not a feature flag: nothing reads one. Measured, not assumed — see `cut9-runtime-probe-2026-11-19.md` §7.
 
-### 10. dream output: the agent consolidates memory **with the memory tools** (mechanism deleted)
+### 10. dream output: the agent consolidates memory **with the memory tools**
 
-**Status: removed (方案 A).** C9-E used to land the dream's seven advisory actions as
-`memory.consolidation_suggestion` facts. That mechanism is gone, and the reason is the shape of
-the turn that produced it:
-
-- the dream turn ran with an **empty tool allow-list** (`allowedTools: new Set()`), so the model
-  could not touch memory — it could only emit text shaped like
-  `{ "remove": [...], "merge": [...], "promote": [...], "suggestions": [...] }`;
-- the platform then recovered that structure from the payload with
-  `response.match(/\{[\s\S]*\}/)` + `JSON.parse`. Greedy regex: one brace inside the model's
-  explanatory prose aborted the whole cycle (a `warn`, and the window key was still recorded —
-  a dream that silently did nothing); conversely, a *valid* JSON object written in prose was
-  executed, so authorization to delete memory came from a regex coincidence, not a validated
-  call;
-- `suggestions` had **no reader anywhere**: it cost a closed-set schema in
-  `@markus/shared`, a pure derivation module, a recorder, and a predicate — to produce one fact
-  per agent that only rendered as a display name in the UI.
-
-What replaced it: `Agent.dreamConsolidateMemory` now runs the turn with exactly the memory tools
+**Status: the dream turn lands its own curation through the memory tools.**
+`Agent.dreamConsolidateMemory` runs the turn with exactly the memory tools
 (`DREAM_MEMORY_TOOLS`: `memory_search` / `memory_list` / `memory_stats` / `memory_organize` /
 `memory_update` / `memory_update_longterm` / `memory_delete`; **not** `memory_save`, because the
 dream tidies what exists rather than adding observations; **not** `memory_curate`, because it
@@ -351,8 +329,8 @@ Gate for this document itself:
 grep -rn "FACTS_ENABLED" docs/
 ```
 
-Every hit must be inside an explicitly marked *deleted* historical note. As of 2026-11-19 the
-only remaining places that still name the flag as a live mechanism are three UI locale
+A hit here means the doc has drifted — the flag is not a live mechanism. As of 2026-11-19 the
+only remaining places that still name it are three UI locale
 strings under `packages/web-ui/src/locales/`; they describe the disabled state of the facts
 page and are product copy, so they are reported rather than edited as part of a docs change.
 
