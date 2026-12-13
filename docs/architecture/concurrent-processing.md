@@ -1,6 +1,6 @@
 # Concurrent Processing
 
-> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+> **局部更新（2026-12-10，T12 删 A2A）**：与 A2A 投递/回复相关的段落（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已就地标注为已删；**本文件其余内容是现行规范**。协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。完整删除记录见 [a2a-communication.md](./a2a-communication.md)。
 
 > Status: **implemented** · Last updated: 2026-11-22 (sticky entity→worker routing, §3.4)
 > Scope: how a single agent processes **multiple mailbox items / sessions at once**
