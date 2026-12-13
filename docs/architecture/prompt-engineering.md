@@ -16,7 +16,7 @@ This document specifies how Markus constructs prompts and keeps them cacheable, 
 
 LLM calls are organized in two tiers:
 
-**Tier 1 -- (retired)**: the former Cognitive Preparation calls (Appraisal / Reflection / Evaluation) were **removed** — they were extra LLM calls before the main call. Context preparation is now **deterministic (no LLM)**: a small bounded block (recent activity + working-memory keys) plus the ContextEngine's own relevant-memory retrieval. Deeper recall is agent-driven via `memory_search` / `kb_search`.
+**Tier 1 -- (retired)**: the former Cognitive Preparation calls (Appraisal / Reflection / Evaluation) were **removed** — they were extra LLM calls before the main call. Context preparation is now **deterministic (no LLM)**: a small bounded block (recent activity + working-memory keys) rendered as `## Cognitive Context`. Deeper recall is agent-driven via `memory_search` / `kb_search`.
 
 | # | Phase | Status |
 |---|-------|--------|
@@ -210,7 +210,7 @@ dynamic content is moved **out of the system prompt entirely** into a volatile t
 ║  one `role: user` message appended as the LAST message,  ║
 ║  AFTER all history. Only this tail changes per call     ║
 ║  → cache across system+history persists.                ║
-║   contextHint ([CONTEXT x% used …]) · Relevant Memories  ║
+║   contextHint ([CONTEXT x% used …]) · Cognitive Context  ║
 ║   Channel History (recent msgs) · ## Current Date and    ║
 ║   Time (:1583) · ## User Locale (:1590-1592) / ## User   ║
 ║   Language (:1601-1603) — each carries its own ## so     ║
@@ -229,11 +229,11 @@ dynamic content is moved **out of the system prompt entirely** into a volatile t
 
 `buildSystemPrompt()` returns `{ text, segments, volatile }` under **Scheme A**: `text` is a byte-stable, two-tier system (Tier 1 STABLE + Tier 2 SEMI-STABLE); all per-call dynamic content lives in `volatile`, assembled by `prepareMessages()` into a single `[SYSTEM] [Live context]` message (role `user`) appended as the **last message of the request** (after all history). Details:
 
-1. **Tier 1 (Stable)**: Role, policies, tool usage rules, communication rules, collaboration rules. Scenario-free — stay cached across ALL mode switches (chat ↔ heartbeat ↔ a2a ↔ task_execution). A cache breakpoint after this tier caches this prefix across all calls.
+1. **Tier 1 (Stable)**: the thirteen platform L0 sections — Tool Usage Rules, Search & Exploration Strategy, Learning Habits, Autonomy & Escalation, Model & Capability Routing, Tool Error Recovery, Security Boundaries, Referencing Markus Resources, User Language, Markus Collaboration Rules, Task Workflow (summary), How Your Prompt Is Composed, Platform Handbook (on demand) (context-engine.ts:716-889). Scenario-free — stay cached across ALL mode switches (chat ↔ heartbeat ↔ a2a ↔ task_execution). A cache breakpoint after this tier caches this prefix across all calls.
 
-2. **Tier 2 (Semi-stable)**: ROLE.md persona, policies, `## Your Identity`, workspace paths and team data-directory paths — what is left in `semiStable` (context-engine.ts:911-913). Change only on agent/config events and stay stable within a session. A breakpoint here caches the combined Tier 1+2 prefix. These two tiers together form the byte-stable system `text`. **Not in this tier**: org context, `## About the Owner`, environment, L3 scenario policy and activated-skills bodies are per-turn mutable — collected into `perTurnTail` (context-engine.ts:932; org ctx :944-946, owner profile :1042-1049, environment :1061, scenario :1111, activated skills :1446-1452) and spliced into the volatile tail (:1137), because "changes on org/config events" measured as "changes per turn" and every change invalidated the whole cached prefix. The tail's date/locale lines now carry their own `##` headings — `## Current Date and Time` (context-engine.ts:1583), `## User Locale` (:1590-1592), `## User Language` (:1601-1603) — so the tail's change-gating (`splitVolatileSections`) invalidates only that section, not whatever it used to be glued to. **Agent-written memory (knowledge.md, NOTEBOOK.md) is deliberately NOT in this tier** — see §2.1.1 invariant 5.
+2. **Tier 2 (Semi-stable)**: ROLE.md persona, policies, `## Your Identity`, workspace paths and team data-directory paths — what is left in `semiStable` (context-engine.ts:911-913). Change only on agent/config events and stay stable within a session. A breakpoint here caches the combined Tier 1+2 prefix. These two tiers together form the byte-stable system `text`. **Not in this tier**: org context, `## About the Owner`, environment, L3 scenario policy and activated-skills bodies are per-turn mutable — collected into `perTurnTail` (context-engine.ts:932; org ctx :944-946, owner profile :1042-1049, environment :1061, scenario :1101, activated skills :1451-1452) and spliced into the volatile tail (:1137), because "changes on org/config events" measured as "changes per turn" and every change invalidated the whole cached prefix. The tail's date/locale lines now carry their own `##` headings — `## Current Date and Time` (context-engine.ts:1583), `## User Locale` (:1590-1592), `## User Language` (:1601-1603) — so the tail's change-gating (`splitVolatileSections`) invalidates only that section, not whatever it used to be glued to. **Agent-written memory (knowledge.md, NOTEBOOK.md) is deliberately NOT in this tier** — see §2.1.1 invariant 5.
 
-3. **Volatile tail (Scheme A)** — replaces the old Tier 3: Project/task board, system announcements, feedback, available skills (query-filtered), `## Notebook` (cognitive), relevant memories, team status, channel history, mailbox state, working memory, timestamps. These change per call and live **outside the system**: `prepareMessages()` assembles them (plus `contextHint`) into one `[SYSTEM] [Live context]` message appended as the **LAST message of the request**. Values are quantized where possible (timestamps to 5-min buckets, mailbox elapsed time to coarse labels, notebook ages to buckets) to reduce churn. Sitting in the **history tail** rather than in the system message means changing it never invalidates the byte-stable system + history prefix (implicit prefix-cache on OpenAI-compatible providers).
+3. **Volatile tail (Scheme A)** — replaces the old Tier 3: Project/task board, system announcements, feedback, available skills (query-filtered), `## Notebook` (cognitive), team status, channel history, mailbox state, working memory, timestamps. These change per call and live **outside the system**: `prepareMessages()` assembles them (plus `contextHint`) into one `[SYSTEM] [Live context]` message appended as the **LAST message of the request**. Values are quantized where possible (timestamps to 5-min buckets, mailbox elapsed time to coarse labels, notebook ages to buckets) to reduce churn. Sitting in the **history tail** rather than in the system message means changing it never invalidates the byte-stable system + history prefix (implicit prefix-cache on OpenAI-compatible providers).
 
    > **Placement is load-bearing — it must be the LAST message.** Do NOT "insert it just before the current query": inside an agent tool loop the last user message is the ORIGINAL task instruction (index 1) — every later turn is assistant/tool — so that insertion point is actually the *front* of the history. Rewriting `messages[1]` every turn broke the byte-identical prefix right after `system` and re-billed the entire replayed history on every LLM call (measured on real logs: 46% prefix reuse instead of 79%, ~90k tokens re-sent per call).
 
@@ -325,9 +325,9 @@ The tier boundary is therefore **write frequency, not subject matter**:
 |-------|-----------|-----------|------|
 | `## Your Knowledge` (knowledge.md) | the agent (`memory_save`/`memory_update`) | many× per task | **volatile** |
 | `## Notebook` (NOTEBOOK.md) | the agent | per task | **volatile** |
-| Relevant memories, notebook, mailbox, task board, team status | platform | per turn | volatile |
+| notebook, mailbox, task board, team status | platform | per turn | volatile |
 | `## About the Owner` (USER.md), org/team context, team announcements/norms, environment, scenario policy, activated-skills body | humans / org config / platform | **per turn** (measured — R13-T5 moved them out of Tier 2; `perTurnTail`, context-engine.ts:932) | **volatile tail** |
-| workspace paths, team data-directory paths | config | only on config events | Tier 2 (cached; deliberately NOT moved — context-engine.ts:1158-1163) |
+| workspace paths, team data-directory paths | config | only on config events | Tier 2 (cached; pushes at context-engine.ts:994 / :998) |
 | ~~`## Your Trust Level`~~ | — | — | segment **deleted** in R13-T4 (history note, context-engine.ts:1160); the `agents.trust_level` DB column survives for the approval tier |
 | Role, policies, tool-usage rules, Learning Habits | repo/build | only on release | Tier 1 (cached) |
 
@@ -464,13 +464,13 @@ injection point cannot silently land in a stable tier and bust the cache prefix.
   **Tier 2 (semi-stable; written on config events)**. The former Tier-2 occupants —
   org context, user profile (`## About the Owner`), environment, scenario policy,
   activated-skills body — moved to the **volatile tail** in R13-T5 (`perTurnTail`,
-  context-engine.ts:932; activated skills :1446-1452), and the trust-level segment was
+  context-engine.ts:932; activated skills :1451-1452), and the trust-level segment was
   **deleted** in R13-T4 (history note, context-engine.ts:1160).
   Agent-written memory (`## Your Knowledge`, `## Notebook`) → **volatile** (§2.1.1
   invariant 5). All per-call situational meta (the deterministic `## Cognitive Context` block,
   triage decision, mailbox state, task board, timestamps (`## Current Date and Time`,
   context-engine.ts:1583), locale/language (`## User Locale` :1590-1592 / `## User Language`
-  :1601-1603), relevant memories, team
+  :1601-1603), team
   status, query-filtered skills, working memory, contextHint, org context / owner profile /
   environment / scenario policy / activated skills) → **volatile tail (the `[Live
   context]` message), never in any system segment**.
@@ -478,13 +478,12 @@ injection point cannot silently land in a stable tier and bust the cache prefix.
   - The system `text` (all segments) contains **no** per-call varying content (cognitive-context/triage/notebook/
     mailbox/task/date/skills/org-context/owner/environment/scenario markers appear only in the `volatile` tail).
   - Every system segment carries a `cacheBreakpoint`; the deterministic `## Cognitive Context`
-    block and `## Relevant Memories` ride the `volatile`/dynamic tail, never a stable
+    block rides the `volatile`/dynamic tail, never a stable
     system-prompt section (see [cognitive-architecture.md](./cognitive-architecture.md) §3).
 - **Note — CPP retired; the deterministic block is always injected**: the deterministic situational
   block (recent activity + working-memory keys) is now **always** injected as the `## Cognitive
-  Context` section — there is no CPP toggle and no pre-call LLM (see §1.1). It is **complementary
-  to, not mutually exclusive with**, the ContextEngine's relevant-memory retrieval: in the same turn
-  both `## Cognitive Context` and `## Relevant Memories` are injected when available.
+  Context` section — there is no CPP toggle and no pre-call LLM (see §1.1). It carries the current
+  turn's recent activity plus working-memory keys, nothing else.
 - **Design rationale**: dynamic content in the byte-stable system prefix invalidates every downstream
   cache hit; Scheme A keeps it in the volatile **history tail**, preserving prefix reuse across mode
   switches (Anthropic explicit + OpenAI/DeepSeek implicit).
@@ -509,7 +508,7 @@ Contains the core behavioral instructions, personality, and domain expertise.
 
 #### Your Knowledge (§14)
 Source: `memory.getLongTermMemory()` — curated sections from `knowledge.md` (legacy `MEMORY.md` is migrated once and not written afterward).
-The `## _observations` buffer is **excluded** from the prompt; observations are surfaced via `memory_search`, the ContextEngine's deterministic relevant-memory retrieval, or mechanical relevance matching (written to Notebook as `relevant-context`). This section represents the agent's consolidated long-term knowledge — procedures, conventions, domain facts the agent maintains via `memory_update`.
+The `## _observations` buffer is **excluded** from the prompt; observations are surfaced on demand only via `memory_search`. This section represents the agent's consolidated long-term knowledge — procedures, conventions, domain facts the agent maintains via `memory_update`.
 
 #### Dynamic Context — Notebook (§21)
 Source: `getDynamicContext()` — three sources:
@@ -520,7 +519,7 @@ Source: `getDynamicContext()` — three sources:
 | Tag | Writer | Typical keys |
 |-----|--------|--------------|
 | `agent` | `notebook_upsert` / `notebook_clear` | Agent-chosen keys (priorities, blockers, decisions) |
-| `system` | Runtime (triage, mechanical retrieval) | `triage-decision`, `relevant-context` |
+| `system` | Runtime (`upsertFocusEntry` with `managed: 'system'`) | runtime-managed keys |
 
 **Bounding ([memory-system.md](./memory-system.md) §2).** The block is bounded on four independent axes, because each alone is insufficient:
 
@@ -535,7 +534,7 @@ Overflow is handled by **inline truncation**, not omission: an entry too large f
 
 **Ordering is deterministic**: `updatedAt` DESC with a `key` ASC tie-break. Ranking matters for staleness; determinism matters for caching — for the same logical state the block must serialize to the same bytes, or every assembly dirties the volatile tail and re-bills those tokens. (Map insertion order did neither: evict + re-insert permuted the block.)
 
-The `notebookWriter` dual-destination was **removed**: relevance-matched memories are injected **only** for the current turn as `## Relevant Memories`, and a small deterministic `## Cognitive Context` block (recent activity + working-memory keys) may be injected — neither is written to Notebook. Notebook holds only deliberate working state. See [memory-system.md](./memory-system.md).
+The runtime injects a small deterministic `## Cognitive Context` block (recent activity + working-memory keys) for the current turn only, and it is never written to Notebook — Notebook holds only deliberate working state. See [memory-system.md](./memory-system.md).
 
 The legacy notebook aliases `update_working_memory` / `clear_working_memory` were **removed** — use `notebook_upsert` / `notebook_clear`.
 
@@ -608,7 +607,7 @@ by `HANDOFF_CONTEXT_LIMIT` (8).
 
 #### Scenario Section (§15)
 Source: `buildScenarioSection()`.  
-Placed at the **end of Tier 2** so the identity/org prefix remains stable across mode switches (chat ↔ heartbeat ↔ a2a). Twelve distinct instruction sets depending on `scenario` parameter (see [tool-loop-harness.md](./tool-loop-harness.md) §5.9 for the full matrix). Each scenario is slim and references the global Task Workflow and Tool Usage Rules rather than re-explaining them. Each scenario includes a **Communication channel** paragraph that specifies output visibility and appropriate tools:
+Placed in the **volatile tail** (`scenarioTail`, context-engine.ts:1101; spliced at :1131, ahead of the team-docs and per-turn sections) — never in the byte-stable system `text`, so a mode switch (chat ↔ heartbeat ↔ a2a) cannot invalidate the cached prefix. Twelve distinct instruction sets depending on `scenario` parameter (see [tool-loop-harness.md](./tool-loop-harness.md) §5.9 for the full matrix). Each scenario is slim and references the global Task Workflow and Tool Usage Rules rather than re-explaining them. Each scenario includes a **Communication channel** paragraph that specifies output visibility and appropriate tools:
 
 | Scenario | Key Instructions | Output Visibility | Communication Tools |
 |----------|-----------------|-------------------|-------------------|
@@ -635,7 +634,7 @@ new human chat `preempt`, same-task comment `merge`, higher priority `preempt`, 
 
 #### Referencing Markus Resources
 
-Placed in **Tier 1 (Stable)** (`## Referencing Markus Resources`, near the Deliverable Output Format section). Teaches agents the link conventions the Web UI markdown renderer understands, so references become clickable in chat/comments/reports:
+Placed in **Tier 1 (Stable)** as `## Referencing Markus Resources` (context-engine.ts:796), between `## Security Boundaries` and `## User Language (critical)`. Teaches agents the link conventions the Web UI markdown renderer understands, so references become clickable in chat/comments/reports:
 
 - **Bare ID** in prose (`tsk_…`, `req_…`, `proj_…`, `dlv_…`, `agt_…`, `team_…`) → inline clickable chip (auto-linked by `preprocessEntityIds` in `markdown-utils.ts`).
 - **Titled link** `[Title](task:tsk_…)` (types: `task`, `requirement`, `project`, `deliverable`, `agent`, `team`) → chip showing the title.
@@ -646,7 +645,7 @@ This closes the previous gap where the renderer silently auto-linked IDs but no 
 
 #### Async Work, Callbacks & Timing
 
-Placed in **Tier 1 (Stable)** (`## Async work, callbacks & timing`, after the agent-communication rules). Establishes the event-driven behavioral model that backs the callback/wakeup infrastructure (see [mailbox-system.md](./mailbox-system.md) §3.4/§11.3):
+No dedicated prompt section: the async/timing model is carried by the tool descriptions (`schedule_wakeup`, `cancel_wakeup`, `set_heartbeat_interval`, `background_exec`), by the `**Async**` line in the L3 policy block for execute-like scenarios (context-engine.ts:1940), and by the `heartbeat` scenario's `## Patrol Reminder`. Establishes the event-driven behavioral model that backs the callback/wakeup infrastructure (see [mailbox-system.md](./mailbox-system.md) §3.4/§11.3):
 
 - **Await, don't poll**: after starting async work, register for the completion event and stop — do not busy-loop checking status. `background_exec` reports completion automatically; a tight `process poll` loop is discouraged.
 - **`schedule_wakeup` / `cancel_wakeup`**: agents set precise time-based follow-ups (`in_seconds` or ISO `at`, optional `recurring_seconds`) instead of relying on the heartbeat, which is now a coarse safety-net (default `DEFAULT_HEARTBEAT_INTERVAL_MS`, 6h) rather than a frequent poll.
@@ -656,7 +655,7 @@ Placed in **Tier 1 (Stable)** (`## Async work, callbacks & timing`, after the ag
 
 #### Behavioral Policies (coding-agent patterns)
 
-Placed in **Tier 1 (Stable)** (`## Error Recovery` + `## Autonomy & Escalation`). Production-coding-agent patterns encoded as durable rules:
+Placed in **Tier 1 (Stable)** as `## Tool Error Recovery` (context-engine.ts:780) plus `## Autonomy & Escalation` (:765). Production-coding-agent patterns encoded as durable rules:
 
 - **Bounded retry + escalate**: at most ~2 attempts at the same failing action without new evidence; then stop and escalate (`request_user_input` for a decision that has no built-in UI, `notify_user` for FYI, mark `blocked`). Never loop; never fail silently.
 - **Autonomy calibration**: reversible/low-stakes → pick a sensible default and record the assumption; irreversible/destructive/scope-expanding → `request_user_input` first. When unsure about reversibility, treat as irreversible.

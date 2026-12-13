@@ -110,9 +110,9 @@ push tag v*
   │     │
   │     └─→ build-desktop-windows  Windows x64 (.exe, signed)
   │
-  ├─→ github-release            Create GitHub Release
-  │
-  └─→ upload-to-hub             Upload artifacts + channel feeds to R2
+  └─→ github-release            Create GitHub Release
+        │
+        └─→ upload-to-hub       Upload artifacts + channel feeds to R2
         ├── prerelease writes rc-mac.yml / rc.yml / rc-linux.yml, never meta.json
         ├── stable writes latest*.yml + meta.json
         └── verify: feeds and every file they advertise must be in the bucket
@@ -120,7 +120,10 @@ push tag v*
             when the domain answers nothing
 ```
 
-**6 CI jobs.**
+**6 CI jobs** (`.github/workflows/publish.yml`): `publish-npm`, `build-server-binary`,
+`build-desktop`, `build-desktop-windows` (all four `needs: publish-npm`), `github-release`
+(needs all four), `upload-to-hub` (needs `github-release`, so the feeds are uploaded only
+after the release exists).
 
 ### Required Secrets
 

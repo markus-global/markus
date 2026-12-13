@@ -88,16 +88,6 @@ flowchart TD
   PROMPT -->|deterministic bounded recall| MEM
 ```
 
-### 0.3 Cross-Document Conventions
-
-- **Single source of truth**: a mechanism is fully specified only in its home document.
-- **Spec sections**: feature specs follow a fixed template — Behavior / Invariants /
-  Design rationale (with Pi/Hermes comparison where relevant) / Testing (required
-  cases + test files) / Status (planned | implemented).
-- **Doc/code accuracy**: documented behavior must match the code. When they diverge,
-  fix the code or the doc in the same change; never leave a documented-but-unimplemented
-  behavior unmarked.
-
 ---
 
 ## 0.3 System Diagrams (PlantUML)
@@ -106,7 +96,7 @@ Seven system-level views. Each answers **one** question and names the single inv
 protects; the mechanism details stay in that mechanism's home document (linked under each
 diagram). Diagrams use PlantUML so they can be rendered in any Markdown viewer with a
 PlantUML plugin (or `plantuml` locally). When a diagram and the code disagree, **the code
-wins** — send a PR to this file. Baseline: `commit:4add4a4a`.
+wins** — send a PR to this file.
 
 > Delivery state (cards / remaining work / dependency graph between them) is **not**
 > architecture; it lives in the dated delivery records, not here.
@@ -365,6 +355,18 @@ index (directory row + pull), or on-demand — never by "add another block". Det
 
 ---
 
+### 0.4 Cross-Document Conventions
+
+- **Single source of truth**: a mechanism is fully specified only in its home document.
+- **Spec sections**: feature specs follow a fixed template — Behavior / Invariants /
+  Design rationale (with Pi/Hermes comparison where relevant) / Testing (required
+  cases + test files) / Status (planned | implemented).
+- **Doc/code accuracy**: documented behavior must match the code. When they diverge,
+  fix the code or the doc in the same change; never leave a documented-but-unimplemented
+  behavior unmarked.
+
+---
+
 ## 1. Overview
 
 Markus is an **AI Digital Workforce Platform** that lets organizations hire, manage, and coordinate multiple AI Agents that work proactively like real employees. The platform provides a full governance framework including project management, task approval, workspace isolation, formal delivery review, knowledge sharing, and periodic reporting.
@@ -438,7 +440,7 @@ Each Agent consists of:
 | `HEARTBEAT.md` | Scheduled proactive tasks (e.g. daily issue checks) |
 | `POLICIES.md` | Behavior rules and boundaries |
 | `NOTEBOOK.md` | Read-only **derived view** of the `agent.focus.*` facts (situational state, triage output) — rendered by `renderFocusNotebook` (contract: focus-facts.ts:17, impl :343); the single write mouth is `upsertFocusEntry` (focus-facts.ts:250) |
-| `knowledge.md` (+ `NOTEBOOK.md`) | Long-term knowledge + working state. Both files are facts-derived read-only views: `knowledge.md` = projection of `agent.procedure.*` + `agent.conclusion.*` (`buildKnowledgeViewFromFacts`, knowledge-facts.ts:220); `NOTEBOOK.md` = projection of `agent.focus.*`. The **facts table is the single source of truth** (memory-system.md §12). `MEMORY.md` / `memories.json` / `state.md` are legacy read-only sources migrated in at load (`state.md` → `state.md.migrated`) |
+| `knowledge.md` (+ `NOTEBOOK.md`) | Long-term knowledge + working state. Both files are facts-derived read-only views: `knowledge.md` = projection of `agent.procedure.*` + `agent.conclusion.*` (`buildKnowledgeViewFromFacts`, knowledge-view.ts:253); `NOTEBOOK.md` = projection of `agent.focus.*`. The **facts table is the single source of truth** (memory-system.md §12). `MEMORY.md` / `memories.json` / `state.md` are legacy read-only sources migrated in at load (`state.md` → `state.md.migrated`) |
 | `CONTEXT.md` | Organization context (shared knowledge base) |
 
 The runtime also supports **spawning lightweight LLM subagents** (`spawn_subagent` / `spawn_subagents`) for delegated subtasks. Subagent limits (parallelism, retry policy, preview truncation) are centralized in `packages/shared/src/limits.ts` rather than hardcoded. The parent agent has a **configurable tool-use iteration limit** (`AgentOptions.maxToolIterations`, system settings; default 200, range 1–10000) on chat-style harnesses — task execution and subagent loops remain uncapped by default.
@@ -507,7 +509,7 @@ Stimulus (Mailbox) → Triage → Deterministic Context Assembly → Main LLM �
 | Component | Storage / Location | Role |
 |-----------|-------------------|------|
 | **Notebook** | `agent.focus.*` facts → `NOTEBOOK.md` (read-only derived view) | Bounded cognitive workspace — situational state, triage decisions, working-memory keys; cap/evict/TTL enforced at the single point `enforceFocusInvariants` (focus-facts.ts:150) |
-| **Memory** | `agent.procedure.*` + `agent.conclusion.*` facts → `knowledge.md` (read-only derived view) | Long-term knowledge; rendered by `buildKnowledgeViewFromFacts` (knowledge-facts.ts:220). Facts are the single source of truth (memory-system.md §12) |
+| **Memory** | `agent.procedure.*` + `agent.conclusion.*` facts → `knowledge.md` (read-only derived view) | Long-term knowledge; rendered by `buildKnowledgeViewFromFacts` (knowledge-view.ts:253). Facts are the single source of truth (memory-system.md §12) |
 | **Goal/Loop** | `GoalConfig` on Requirements | Persistent objectives with heartbeat integration |
 | **PendingCallbackRegistry** | `packages/core/src/pending-callback.ts` | Async operation tracking; completions → mailbox `callback_result` |
 
@@ -544,7 +546,7 @@ Organization (Org)
 | File | Role | Prompt injection |
 |------|------|-----------------|
 | **`NOTEBOOK.md`** | Read-only projection of non-expired `agent.focus.*` facts — situational state, triage/working-memory outputs; sole write mouth `upsertFocusEntry` (focus-facts.ts:250), renderer `renderFocusNotebook` (:343) | Always loaded as `## Notebook` |
-| **`knowledge.md`** | Read-only projection of `agent.procedure.*` + `agent.conclusion.*` facts (`buildKnowledgeViewFromFacts`, knowledge-facts.ts:220); observations excluded | Curated sections as `## Your Knowledge`; observations excluded |
+| **`knowledge.md`** | Read-only projection of `agent.procedure.*` + `agent.conclusion.*` facts (`buildKnowledgeViewFromFacts`, knowledge-view.ts:253); observations excluded | Curated sections as `## Your Knowledge`; observations excluded |
 
 The **dream cycle** (`memory_consolidation`) does not write `knowledge.md` as a writer: it consolidates through the memory tools directly (agent-manager.ts:3650-3654), and `knowledge.md` is only a facts-derived projection (facts.md §10; memory-system.md §12). Post-task learning uses a separate `distillation` scenario ([learning-loop.md](./learning-loop.md) §0 / §2).
 
@@ -577,16 +579,17 @@ Knowledge categories: `architecture`, `convention`, `api`, `decision`, `gotcha`,
 
 | Tool | Description |
 |------|-------------|
-| `shell_execute` | Run shell commands (auto-injects Agent identity into git commit) |
-| `file_read` / `file_write` / `file_edit` | File read/write/edit (writes blocked to other agents' directories and to single-writer memory files — `knowledge.md` / `NOTEBOOK.md` / `state.md` must be changed via the memory tools) |
-| `file_list` | List directory contents |
-| `web_fetch` / `web_search` | HTTP requests / web search |
+| `shell_execute` | Run shell commands; all git operations (`status` / `diff` / `log` / `commit` …) go through it |
+| `file_read` / `file_write` / `file_edit` / `apply_patch` | File read/write/edit/structured multi-file patch (writes blocked to other agents' directories and to single-writer memory files — `knowledge.md` / `NOTEBOOK.md` / `state.md` must be changed via the memory tools) |
+| `list_directory` | List directory contents with sizes and types |
+| `grep_search` / `glob_find` | Content search (ripgrep) / find files by name pattern |
+| `web_fetch` / `web_search` / `web_extract` | HTTP requests / web search / structured extraction from a page |
 | `spawn_subagent` / `spawn_subagents` | Spawn lightweight LLM subagents for focused subtasks (parallel support) |
-| `code_search` | Code search (ripgrep) |
-| `git_*` | Git operations |
 | `notify_user` | Send proactive message to user (appears in chat + notification bell) |
 | `request_user_approval` | Request user decision/approval (blocks until user responds; supports custom options + freeform) |
-| `recall_activity` | Query own execution history (activities + tool call logs) |
+| `recall_activity` / `recall_context` | Query own execution history (activities + tool call logs) / recall chat or channel context |
+| `fact_assert` / `fact_query` / `fact_verify` / `fact_supersede` | Write and read the facts table (§5); the only way knowledge is produced |
+| `memory_search` / `memory_save` / `memory_update` / `notebook_read` / `notebook_upsert` | Search observations, save an observation, curate a knowledge section, read/write the notebook |
 | `task_create` / `task_list` / `task_update` / `task_get` / `task_assign` / `task_note` | Task board ops (constrained by governance policy) |
 | `task_submit_review` | Submit delivery for review |
 | `requirement_propose` / `requirement_list` | Requirement management |
@@ -879,74 +882,90 @@ The `BuilderService` (`packages/org-manager/src/builder-service.ts`) encapsulate
 
 ## 5. Database Schema
 
-```sql
--- Users
-users (id, org_id, name, email, role, password_hash, created_at, last_login_at)
+One SQLite database. The DDL lives in `packages/storage/src/sqlite-storage.ts` (`SCHEMA_SQL`) and schema changes ship as idempotent migrations applied on open (`MIGRATIONS`), so a table's live columns are the union of both. 41 tables, grouped below by the domain that owns them.
 
--- Agent chat (each agent has one main session for activity log + optional conversation sessions)
-chat_sessions (id, agent_id, user_id, title, is_main, created_at, last_message_at)
-chat_messages (id, session_id, agent_id, role, content, metadata, tokens_used, created_at)
+Two of them are the single sources of truth the rest of this document keeps pointing at:
 
--- Channel messages (DM, group chat, team channels)
-channel_messages (id, org_id, channel, sender_id, sender_type, sender_name, text, mentions, reply_to_id, created_at)
+- **`facts`** — what a piece of work proved: one row per `subject_kind` + `subject_id` + `predicate` + `value_json`, with the identity triple `work_unit_ref` / `asserted_by` / `source_refs_json`. It is append-only: value/predicate/identity columns are protected by the `facts_no_rewrite` trigger, the only mutations are `supersede` (`superseded_by` / `superseded_at`) and `retract` (tombstone `deleted_at`). At most one non-superseded row per subject+predicate, enforced by the partial unique index `ux_facts_active`.
+- **`work_units`** — one row per unit of work (a chat turn, a task execution epoch, an A2A delivery), keyed by the idempotent `ref` (unique index `uq_work_units_ref`). `facts.work_unit_ref`, `mailbox_items.work_unit_ref`, `task_logs.work_unit_ref` and `agent_activities.work_unit_ref` all resolve here.
 
--- Group chats (custom groups with managed membership)
-group_chats (id, org_id, name, channel_key, creator_id, creator_name, created_at, updated_at)
-group_chat_members (id, group_chat_id, user_id, user_type, user_name, role, joined_at)
+Nothing else is a store of knowledge. `knowledge.md` / `NOTEBOOK.md` are rendered views over `facts` (§3.4), the project knowledge base is `deliverables` rows with `source='knowledge'` plus the directories named in `projects.knowledge_base_paths`, reports live in `ReportService` memory for the process lifetime, and team announcements live in the team data directory as `ANNOUNCEMENT.md`.
 
--- Task comments (threaded discussion on tasks)
-task_comments (id, task_id, author_id, author_name, author_type, content, attachments, mentions, activity_id, reply_to_id, created_at)
+### 5.1 Organization & identity
 
--- Requirement comments (threaded discussion on requirements)
-requirement_comments (id, requirement_id, author_id, author_name, author_type, content, attachments, mentions, activity_id, reply_to_id, created_at)
+| Table | Responsibility | Key columns |
+|-------|----------------|-------------|
+| `organizations` | Tenant root: plan limits, manager, external ingress policy, Hub link | id, name, owner_id, plan, max_agents, manager_agent_id, org_slug, cross_org_policy, external_ingress, hub_org_id, hub_synced_at, settings, created_at, updated_at |
+| `teams` | Team inside an org; owns a shared data directory and an optional manager | id, org_id, name, description, manager_id, manager_type, created_at |
+| `agents` | Digital employee: role, status, LLM config, autonomy, heartbeat | id, name, org_id, team_id, role_id, role_name, status, skills, llm_config, agent_role, heartbeat_interval_ms, autonomy, trust_level, agent_alias, container_id, tokens_used_today, profile, last_heartbeat, created_at, updated_at |
+| `users` | Human user (auth, invites, UI preferences) | id, org_id, name, email, role, team_id, password_hash, invite_token, invite_expires_at, preferences, created_at, last_login_at |
+| `external_agent_registrations` | External agent identities admitted to the org, plus platform binding | external_agent_id, org_id, agent_name, markus_agent_id, capabilities, platform, platform_config, agent_card_url, openclaw_config, connected, last_heartbeat, registered_at, updated_at |
 
--- Tasks (extended)
-tasks (id, org_id, title, description, status, priority, assigned_agent_id, subtasks,
-       project_id, requirement_id, due_at, created_at, updated_at)
+### 5.2 Work & governance
 
--- Projects
-projects (id, org_id, name, description, status, repositories,
-          team_ids, governance_policy, review_schedule, created_at, updated_at)
+| Table | Responsibility | Key columns |
+|-------|----------------|-------------|
+| `projects` | Project: repositories, teams, governance + archive + report policy, bound knowledge dirs | id, org_id, name, description, status, repositories, team_ids, governance_policy, archive_policy, report_schedule, onboarding_config, knowledge_base_paths, created_by, created_at, updated_at |
+| `requirements` | Authorized work (需求): approval state, completion criteria, acceptor | id, org_id, project_id, milestone_id, title, description, status, priority, source, created_by, approved_by, approved_at, rejected_reason, rejected_by, blocked_reason, tags, completion_criteria, acceptor, created_at, updated_at |
+| `milestones` | Project-owned checkpoint grouping requirements | id, org_id, project_id, name, description, due_date, created_by, created_at, updated_at |
+| `tasks` | Task card: assignee/reviewer, execution round, dependencies, subtask + schedule payloads | id, org_id, title, description, status, priority, execution_mode, assigned_agent_id, reviewer_agent_id, reviewer_type, execution_round, subtasks, requirement_id, blocked_by, blocked_reason, workflow_run_id, workflow_step_id, result, deliverables, notes, project_id, created_by, updated_by, started_at, completed_at, task_type, schedule_config, open_question, decisions, created_at, updated_at, status_changed_at, due_at, approval_tier |
+| `task_logs` | Append-only task timeline (notes, progress, checkpoint events) | id, task_id, agent_id, seq, type, content, metadata, work_unit_ref, execution_round, created_at |
+| `task_comments` | Threaded task discussion; @mentions are the wakeup signal | id, task_id, author_id, author_name, author_type, content, attachments, mentions, created_at |
+| `requirement_comments` | Threaded requirement discussion | id, requirement_id, author_id, author_name, author_type, content, attachments, mentions, created_at |
+| `deliverables` | Human-facing artifact registry (files, dirs, knowledge docs, Hub shares) | id, type, title, summary, reference, format, tags, status, source, knowledge_root, content, task_id, agent_id, project_id, requirement_id, diff_stats, test_results, artifact_type, artifact_data, access_count, hub_share_id, share_status, share_url, share_visibility, share_reason, created_at, updated_at |
+| `approvals` | Creation-approval / decision gates: options, responders, answers, applied intent | id, agent_id, agent_name, type, title, description, details, status, requested_at, responded_at, responded_by, response_comment, expires_at, options, allow_freeform, selected_option, approver_user_ids, target_user_id, questions, answers, applied_at, applied_intent |
+| `status_transitions` | Audit trail of entity state-machine transitions | id, entity_type, entity_id, from_status, to_status, changed_by_id, changed_by_type, changed_by_name, reason, created_at |
 
--- Requirements
-requirements (id, org_id, project_id, title, description, priority, status,
-              source, tags, created_at, updated_at)
+### 5.3 Attention, memory & notification
 
--- Deliverables
-deliverables (id, org_id, project_id, agent_id, task_id, type, title,
-              summary, reference, tags, status, created_at, updated_at)
+| Table | Responsibility | Key columns |
+|-------|----------------|-------------|
+| `mailbox_items` | Agent attention queue. `payload` + `metadata` hold the signal body; the envelope columns carry delivery routing and are NULL on rows written before envelopes existed (read path warns and falls back) | id, agent_id, source_type, priority, status, payload, metadata, queued_at, started_at, completed_at, deferred_until, merged_into, retry_count, claimed_by, lease_until, dedup_key, envelope, work_unit_ref, signal_class, intent, message_id, entity_kind, entity_id, drop_reason, bounce_target |
+| `work_units` | One row per unit of work; `status` / `budget` / `used` drive the concurrency and iteration ledger, `parent_id` self-references for delegation | id, parent_id, ref, agent_id, address_ref, task_id, model, status, budget, used, claimed_by, lease_until, stop_reason, result_ref, context_ref, archived_at |
+| `facts` | Structured, immutable facts: the single source of truth for knowledge | id, subject_kind, subject_id, predicate, value_json, work_unit_ref, asserted_by, source_refs_json, verification_json, confidence, created_at, superseded_by, superseded_at, scope_kind, scope_id, visibility, state, ttl_ms, injection, deleted_at |
+| `fact_pull_counts` | Per-fact inject/search pull counter; separate table because `facts` rows are not updatable | fact_id, kind, count, last_at |
+| `agent_decisions` | Decision log (attention triage, end-turn, overrides) with reasoning | id, agent_id, decision_type, mailbox_item_id, context, reasoning, outcome, work_unit_ref, source, overrode, created_at |
+| `user_notifications` | Persistent notification bell for humans | id, user_id, type, title, body, priority, read, action_type, action_target, metadata, created_at |
 
--- Agent knowledge (per-agent curated knowledge entries)
-agent_knowledge (id, agent_id, org_id, category, title, content, tags,
-                 source, metadata, importance, access_count, last_accessed_at,
-                 created_at, updated_at)
+### 5.4 Conversation
 
--- Project knowledge base is file-based, not a table: a knowledge-base document is a
--- deliverable with source='knowledge', and projects.knowledge_base_paths names the
--- directories that are synced into it.
+| Table | Responsibility | Key columns |
+|-------|----------------|-------------|
+| `chat_sessions` | A user↔agent session; `is_main` marks the activity-log session | id, agent_id, user_id, title, is_main, metadata, created_at, last_message_at |
+| `chat_messages` | Messages inside a chat session | id, session_id, agent_id, role, content, metadata, tokens_used, created_at |
+| `channel_messages` | Team channels, group chats and DMs (key format in §8) | id, org_id, channel, sender_id, sender_type, sender_name, text, mentions, metadata, reply_to_id, created_at |
+| `group_chats` | Group chat registry keyed by channel key | id, org_id, name, channel_key, creator_id, creator_name, created_at |
+| `group_chat_members` | Membership of a group chat | group_chat_id, member_id, member_type, member_name, role, added_at |
+| `user_read_cursors` | Per-user per-conversation read position (unread counts) | user_id, conversation_key, last_read_at, last_read_id, updated_at |
 
--- Reports / report feedback are NOT persisted in SQLite. ReportService keeps them in
--- in-memory maps for the lifetime of the process.
+### 5.5 Activity & audit
 
--- System announcements are NOT persisted in SQLite. AgentManager holds the active
--- announcements in memory and broadcasts them; per-team announcements live in the team
--- data directory as ANNOUNCEMENT.md.
+| Table | Responsibility | Key columns |
+|-------|----------------|-------------|
+| `agent_activities` | One row per agent activity (chat turn, task epoch, heartbeat) | id, agent_id, mailbox_item_id, type, label, task_id, started_at, ended_at, work_unit_ref, total_tokens, total_tools, success, summary, keywords, created_at |
+| `agent_activity_logs` | Ordered tool/turn log for an activity | id, activity_id, work_unit_ref, seq, type, content, metadata, created_at |
+| `execution_stream_logs` | Streamed execution events addressed by `source_type`/`source_id`/`seq` | id, source_type, source_id, agent_id, seq, type, content, metadata, work_unit_ref, execution_round, created_at |
+| `audit_logs` | Org-level audit events | id, event_type, agent_id, user_id, details, metadata, created_at |
 
--- Audit logs
-audit_logs (id, org_id, agent_id, task_id, project_id, event_type,
-            action, metadata, created_at)
+### 5.6 Integration, workflow & scheduling
 
--- User notifications (persistent mailbox for humans)
-user_notifications (id, user_id, type, title, body, priority,
-                    read, action_type, action_target, metadata, created_at)
+| Table | Responsibility | Key columns |
+|-------|----------------|-------------|
+| `integrations` | Org-scoped platform integration (credentials, forwarding rules) | id, org_id, platform, display_name, enabled, config, forward_rules, last_verified_at, last_error, created_at, updated_at |
+| `platform_instances` | One connectable platform instance (bot/app) with capabilities | id, org_id, platform, label, config, capabilities, enabled, last_verified_at, last_error, created_at, updated_at |
+| `channel_bindings` | Maps a native external channel to an agent mailbox address; `revoked_at` releases it | id, org_id, scope, instance_id, native_id, kind, agent_id, address, revoked_at, created_at |
+| `external_sources` | Inbound signal sources (webhook / RSS) delivering to a bound address | id, org_id, agent_id, kind, address, config, enabled, cursor, last_event_at, last_error, created_at, updated_at |
+| `agent_subscriptions` | Declared recurrence/expiry rules for waiting events | agent_id, id, wake_on, note, created_at, expires_at, once, fired_at |
+| `pending_callbacks` | Registered wakes with deadline, lease and delivery mode | id, agent_id, origin_session_id, type, delivery_mode, command, note, correlation_id, origin_scenario, work_unit_ref, wake_at, recurring_ms, registered_at, timeout_ms, claimed_by, lease_until |
+| `workflow_runs` | One execution of a workflow template (pinned template snapshot) | id, team_id, workflow_name, run_number, requirement_id, task_ids, params, role_mapping, status, triggered_by, project_id, started_at, completed_at, template_version, template_hash, template_snapshot |
+| `workflow_schedules` | Recurring workflow schedule and its next run | team_id, workflow_name, schedule, next_run_at, total_runs, last_run_at, paused, last_role_mapping, updated_at |
 
--- Mailbox items (agent attention queue)
-mailbox_items (id, agent_id, source_type, source_id, priority, summary, payload,
-               status, received_at, processed_at, decision, decision_reason)
+### 5.7 Infrastructure
 
--- Agent decisions (attention decision log)
-agent_decisions (id, agent_id, mailbox_item_id, decision, reason, context, decided_at)
-```
+| Table | Responsibility | Key columns |
+|-------|----------------|-------------|
+| `attachments` | Content-addressed index for images/files; bytes live in `~/.markus/blobs/<sha>` | sha256, mime, bytes, name, created_at |
+| `data_migrations` | Background data-move progress (distinct from `PRAGMA user_version` = structural version) | id, status, cursor, processed, total, last_error, updated_at |
 
 ---
 
@@ -1044,7 +1063,7 @@ Connection: `ws://localhost:8056`
 | `group:{teamId}` | Team group chat (all team members) |
 | `group:custom:{id}` | Custom group chat (manually managed members) |
 | `notes:{userId}` | Personal notes (not routed to any Agent) |
-| `dm:{id1}:{id2}` | Direct message between two humans (not routed to any Agent) |
+| `dm:<id1>:<id2>` | Direct message between two humans — the two user ids sorted, so both sides derive the same key (self-notes use `notes:<userId>` instead); not routed to any Agent |
 
 ### 8.1 Multi-User Communication Model
 
@@ -1065,7 +1084,7 @@ Markus supports multiple human users and agents communicating through various ch
 
 | Channel | Delivery mechanism | Notification |
 |---------|-------------------|--------------|
-| DM (`dm:{id1}:{id2}`) | WebSocket push to recipient + persisted to `channel_messages` | Bell notification (type `direct_message`) with click-to-navigate |
+| DM (`dm:<id1>:<id2>`) | WebSocket push to recipient + persisted to `channel_messages` | Bell notification (type `direct_message`) with click-to-navigate |
 | Group chat (`group:*`) | WebSocket push to all human members + persisted | Bell notification (type `group_message`) with click-to-navigate |
 | @mention in comments | Persisted in task/requirement comments | Bell notification with click-to-navigate to task/requirement |
 

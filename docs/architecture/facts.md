@@ -91,11 +91,27 @@ Its description states the division of labour (`memory_search` = "what did we di
 
 ### 4. Schema
 
-`facts` is created in `packages/storage/src/sqlite-storage.ts` (`SCHEMA_SQL`), pure additive — no
-backfill, no historical comment/deliverable migration. Columns: `id`, `subject_kind`,
-`subject_id`, `predicate`, `value_json`, `work_unit_ref`, `asserted_by`, `source_refs_json`,
-`verification_json` (`{result, verified_by, evidence_refs, verified_at?, work_unit_ref?}` or NULL — `evidence_refs` is required since C9-E), `confidence`,
-`created_at`, `superseded_by`, `superseded_at`.
+`facts` is created in `packages/storage/src/sqlite-storage.ts` (`SCHEMA_SQL`, `:743-770`), pure
+additive — no backfill, no historical comment/deliverable migration. **20 columns**, in six groups:
+
+| Group | Columns |
+|---|---|
+| subject | `id`, `subject_kind`, `subject_id`, `predicate` |
+| claim | `value_json`, `confidence` |
+| provenance | `work_unit_ref`, `asserted_by`, `source_refs_json` |
+| verdict | `verification_json` (`{result, verified_by, evidence_refs, verified_at?, work_unit_ref?}` or NULL — `evidence_refs` is required since C9-E) |
+| lifecycle | `created_at`, `superseded_by`, `superseded_at`, `deleted_at` |
+| policy | `scope_kind` (`agent`\|`team`\|`org`), `scope_id`, `visibility` (`private`\|`team`\|`org`), `state` (`draft`\|`active`\|`superseded`\|`expired`), `ttl_ms`, `injection` (`index`\|`pull`\|`prereq`\|`audit_only`) |
+
+The seven policy + tombstone columns are the **migration shape**: `openSqlite` adds them with
+`ALTER TABLE facts ADD COLUMN` (`:1456-1464`), so on an upgraded database they are nullable and
+carry no `DEFAULT` — a `DEFAULT 'team'` would silently turn a writer that forgot the column into
+`team`. The **write** shape is enforced instead: the insert guard `facts_require_claim_columns`
+aborts an INSERT with a NULL `scope_kind` / `scope_id` / `visibility` / `state` / `injection`
+(`ttl_ms` may stay NULL), each `CHECK` enum is the only rejection point for an illegal value, and
+`facts_state_transition` allows only `draft → active → superseded|expired`. `deleted_at` is a
+**tombstone timestamp** written only by `SqliteFactService.retract()` — never an empty-body
+supersede.
 
 `verification_json` lives on the asserting row (rather than a second "verification fact" row) so
 that "who verified this" can never be a second writer of the same conclusion; C9-E builds the
@@ -136,8 +152,8 @@ switch it off" as the escape hatch for what is now a core capability.
 What remains — and is the **only legal lazy form** — is a deployment that never wires the
 facts dependency. That is a *dependency absence at assembly time*, not a runtime flag:
 
-- `setFactService` is never called on `AgentManager` (`api-server.ts:2099`), so every agent
-  is built without fact tools, and never called on `TaskService` (`api-server.ts:2101`), so
+- `setFactService` is never called on `AgentManager` (`api-server.ts:2317`), so every agent
+  is built without fact tools, and never called on `TaskService` (`api-server.ts:2322`), so
   both terminal hooks stay inert;
 - the four tools (`fact_assert` / `fact_supersede` / `fact_query` / `fact_verify`) are **not registered** (they do not appear in any tool schema);
 - no `[FACTS:…]` block is rendered (the volatile tail is byte-identical to pre-C9);
@@ -319,20 +335,21 @@ and it covers five surfaces, all measured in `cut9-runtime-probe-2026-11-19.md` 
    since 方案 A — §10).
 
 Both `AgentManager.factService` and `TaskService.factService` must read `null` in that state.
-They are two independent injection points (`api-server.ts:2099` / `:2101`); verifying only
+They are two independent injection points (`api-server.ts:2317` / `:2322`); verifying only
 "the tools disappeared" would leave a half-wired instance undetected. (`Agent` no longer holds a
 facts handle: its only use was the dream's suggestion write, deleted with the mechanism.)
 
 Gate for this document itself:
 
 ```bash
-grep -rn "FACTS_ENABLED" docs/
+grep -n "FACTS_ENABLED" docs/architecture/facts.md
 ```
 
-A hit here means the doc has drifted — the flag is not a live mechanism. As of 2026-11-19 the
-only remaining places that still name it are three UI locale
-strings under `packages/web-ui/src/locales/`; they describe the disabled state of the facts
-page and are product copy, so they are reported rather than edited as part of a docs change.
+A hit means this document has drifted — the flag is not a live mechanism. The scope is
+deliberate: `docs/records/*` are dated records of the removal and may still name the flag, so a
+repo-wide grep is not the criterion. **No product source reads the variable** — the only hits
+under `packages/*/src` are two comments in `agent-manager.ts` that state the switch no longer
+exists.
 
 CI gates added on top of §7:
 

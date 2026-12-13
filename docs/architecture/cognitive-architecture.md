@@ -180,7 +180,7 @@ The Notebook is the agent's **persistent cognitive workspace** — Baddeley's ce
 
 **Limits**: 16 entries total (4 of them `agent`-managed), 6000 chars each, 6000 chars for the whole injected block. TTL per tier as above. Eviction is oldest-first; the machine-written `system` tier is evicted **before** the `agent` tier, because situational state is cheaper to lose than the agent's own deliberate notes — and it expires on its own soon anyway.
 
-The Notebook holds *situational* state. Durable knowledge flows to **facts** via `memory_save` / `memory_update` (`knowledge.md` is the read-only projection of `agent.procedure.*` + `agent.conclusion.*` facts — `buildKnowledgeViewFromFacts`, knowledge-facts.ts:220; `notebook_read` is the read-only view).
+The Notebook holds *situational* state. Durable knowledge flows to **facts** via `memory_save` / `memory_update` (`knowledge.md` is the read-only projection of `agent.procedure.*` + `agent.conclusion.*` facts — `buildKnowledgeViewFromFacts`, `memory/knowledge-view.ts:253`; `notebook_read` is the read-only view).
 
 > **Why the notebook needs its own lifecycle** (see [memory-system.md](./memory-system.md) §2): the Notebook is a *resident* prompt region, unlike `## _observations` which is retrieved on demand. Resident regions must be bounded (count), decayed (TTL), deduplicated (key discipline), size-capped (per-entry + total), and made **single-writer** — otherwise every feature that writes to them accretes forever. All four were missing or partial here: three of four writers bypassed the entry cap, there was no TTL anywhere, and the load path trimmed nothing, so a real notebook grew to 26 entries / 33 KB including month-old situational state re-injected every turn.
 

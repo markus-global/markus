@@ -21,6 +21,7 @@ use the **same** layout. Paths are resolved in exactly one place:
   ├─ data.db                   SQLite: runtime / UI state
   ├─ jwt-secret               0600
   ├─ gateway-secret           0600
+  ├─ hub-token                owner 的 Hub 会话令牌（per-user 真值在 DB；license / telemetry / MCP server 读这个镜像文件）
   ├─ initial-admin-password   0600
   └─ logs/ agents/ teams/ skills/ cache/ …
 ```
@@ -85,16 +86,7 @@ Existing installs must keep working with **zero action from the user**:
 | D4 | `adminPassword` / `gatewaySecret` settable in file **and** env | duplication | one canonical (env), legacy file read |
 | D5 | config paths computed in 20+ places via `join(homedir(), '.markus', …)` | no single source | all go through `config-paths.ts` |
 
-## 6. Rollout
-
-1. **Paths + env loader** (`config-paths.ts`, `env.ts`) — *done*.
-2. Wire every entry point through `loadEnvFile()` — *done* (CLI entry, `startBackend`).
-3. Fix D2/D3/D4 with legacy-read adapters + tests — *in progress*.
-4. Sweep remaining direct path literals (D5) onto `config-paths.ts`.
-5. Docs: `guide.md` / `remote-access.md` / `architecture.md` point here as the
-   single reference; `markus.json.example` / `.env.example` stay as templates.
-
-## 7. Industry practice (why this shape)
+## 6. Industry practice (why this shape)
 
 The shape above is not invented — it mirrors how comparable agent platforms do
 it (verified against their docs, 2026-10-11):
@@ -119,7 +111,7 @@ Common rules we adopt:
 6. **Legacy locations are read as a compat fallback** and warn on conflict
    (OpenClaw reads the old `~/.config/openclaw/gateway.env`).
 
-## 8. Implemented (2026-10-11)
+## 7. Where each rule lives
 
 - `packages/shared/src/utils/config-paths.ts` — the single path source
   (`markusHome` / `markusConfigPath` / `markusEnvPath` / `markusDbPath`).
@@ -148,9 +140,11 @@ Common rules we adopt:
   parent object** (previously `key: null` was copied verbatim on first write, so
   a fresh provider kept a literal `"apiKey": null`). This is what makes
   "drop plaintext on edit" actually remove the key from `markus.json`.
-- The seeded default **Secretary name is localized** to the owner/host locale
-  (`packages/shared/src/locale.ts` + `SECRETARY_DISPLAY_NAMES`); identification
-  stays locale-independent (the `secretary` role template is the stable key).
+- The seeded default **Secretary name is localized** to the owner/host locale:
+  `SECRETARY_DISPLAY_NAMES` (`packages/shared/src/secretary.ts:34`) is keyed by
+  the bare language subtag that `packages/shared/src/locale.ts` produces;
+  identification stays locale-independent (the `secretary` role template is the
+  stable key).
 - `org.name`: **DB is the single writer**; markus.json is a one-time seed.
 - Entry points: `loadEnvFile()` runs in both the CLI entry and `startBackend`
   (so the packaged desktop app reads `~/.markus/.env`, which it never did before).

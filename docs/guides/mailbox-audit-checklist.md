@@ -1,6 +1,6 @@
 # Mailbox System — Documentation × Code Audit Checklist
 
-> **SUPERSEDED（2026-12-10，T12 删 A2A）**：本文描述的 agent 间对话媒介（agent_send_message / agent_ask_agent / agent_delegate_task / agent_broadcast_status、dm:a2a 频道、reply_in_session/a2a_reply）已于 T12 删除。现行路径：协作走 task_create + task_comment（mentions 点名），问答走「话题 + rest({wakeOn:{sourceType}})」。下方正文保留作历史记录，**不要照它实现**。
+> **Scope**: `docs/architecture/mailbox-system.md` as of `commit:f06b84f5`. The line and section numbers below are anchors into that file — if it has moved on, re-anchor before claiming a row still holds.
 
 > 历史记录：**本文档全部内容**描述 2026-11 之前的旧机制（双时钟心跳调度 / 队列分拣 / deliberation），这些机制已在 Forever Loop 重构（M1–M7）中删除，本文仅作为当时的审计记录保留；现行机制见 docs/architecture/architecture.md。下文出现的类名/函数名均为历史符号，在 src 中已 0 命中。
 
@@ -9,7 +9,7 @@
 > [`mailbox-system.md`](../architecture/mailbox-system.md) (§1–§28). Figure references below date
 > from the 2026-10-25 audit and may have shifted.
 
-**Scope**: `docs/architecture/mailbox-system.md` (1815 lines, §1–§27)
+**Scope**: `docs/architecture/mailbox-system.md` (measured 2180 lines, §1–§29)
 **Started**: 2026-10-25
 **Method**: for every falsifiable claim — verify against code, judge, then fix whichever side is wrong, re-verify, and tick it. One row = one atomic checkable fact.
 
@@ -17,6 +17,8 @@
 - `⬜` not started
 - `🔍` verifying
 - `✅` code matches the doc (claim holds)
+- `➖` the symbols this row audits no longer exist in `src` — the verdict is a **historical
+  value**, not a statement about current behaviour
 - `📝` doc was wrong → doc updated
 - `🔧` code was wrong → code refactored
 - `🧪` test was wrong → test fixed
@@ -86,7 +88,10 @@
 | s1-54 | §8 | "Every processed item becomes an `agent_activities` row" — contradicted by createsActivity=false types | false as written; also `createsActivity` is declared in the registry but read by no runtime path at all → **field deleted**; a per-type boolean could not express the conditional rule | 📝 |
 | s1-55 | §9 | Frontend reads `MAILBOX_TYPE_REGISTRY` at render time, so new types need no frontend change | false — `AgentProfile.tsx` hardcodes its own icon map + type switch and never imports the registry → **refactored**: reads a registry projection enforced by a drift test | 📝 |
 
-> **SUPERSEDED（2026-12-10，T12）**：本节描述的机制已删除，见文首横幅。
+
+
+> Rows marked `➖` below repeat verdicts taken on symbols that no longer exist (A2A delivery
+> tools, dm:a2a channels, reply-chain fields). They are kept as an audit trail only.
 
 ## §10–§16 — Completeness, A2A, notifications, agent→user, dedup
 
@@ -95,36 +100,36 @@
 | s2-01 | §10 | Every LLM-invoking path is routed through the mailbox (no direct `llm.` calls elsewhere) | no provider/LLM call sites in agent.ts; all 7 sendMessage paths funnel into mailbox enqueue | ✅ |
 | s2-02 | §10 | Heartbeat enters via `heartbeat:trigger` and enqueues a `heartbeat` item, not a direct LLM call | heartbeat.ts:179,190 → agent.ts:1051 `mailbox.enqueue('heartbeat')` | ✅ |
 | s2-03 | §10 | Async completions reach the agent as `enqueueToMailbox('callback_result')` | agent.ts:7819 enqueues callback_result | ✅ |
-| s2-04 | §11 | `A2ABus` is retired: only exported with `@deprecated`, no live routing | bus.ts exists; core imports only DelegationManager/TaskDelegation — no live A2ABus routing | ✅ |
-| s2-05 | §11.1 | DM channel key is `dm:a2a:{sorted_a}:{sorted_b}`, one channel per pair | tools/a2a.ts:80 `sorted[0]:sorted[1]`; api-server:4475 sorts too | ✅ |
-| s2-06 | §11.1 | Sending via DM does three things: persist, broadcast, enqueue `a2a_message` with `extra.channelKey` | `sendGroupMessage` (api-server:1112) is the single path for all three | ✅ |
-| s2-07 | §11.1 | Pair messages share session id `channel_{channelKey}_{agentId}` | `channelMemorySessionId(agentId, channelKey)` used at agent.ts:2388,2972 | ✅ |
-| s2-08 | §11.1 | Without `groupChatHandlers`, A2A falls back to direct `sendMessage(sourceType='a2a_message')` | agent-manager.ts:1719-1733 fallback exists exactly as described (core layer — cannot call org-manager's deliver()) | ✅ |
-| s2-09 | §11.1.1/.4 | `enqueueToMailbox('a2a_message'` appears only in `agent-delivery.ts` | enforced by `a2a-delivery-contract.test.ts`, which caught a real bypass | ✅ |
-| s2-10 | §11.1.1 | Persisting a `channel_messages` row is not delivery; delivery needs a pending mailbox item | holds; the HTTP a2a route was the one place that conflated them and was fixed | ✅ |
-| s2-11 | §11.1.1 | `processGroupChatReply` may reply but MUST NOT hand a new message to a peer | no delivery callers; asserted by a2a-autonomy.test.ts | ✅ |
+| s2-04 | §11 | `A2ABus` is retired: only exported with `@deprecated`, no live routing | bus.ts exists; core imports only DelegationManager/TaskDelegation — no live A2ABus routing | ➖ |
+| s2-05 | §11.1 | DM channel key is `dm:a2a:{sorted_a}:{sorted_b}`, one channel per pair | tools/a2a.ts:80 `sorted[0]:sorted[1]`; api-server:4475 sorts too | ➖ |
+| s2-06 | §11.1 | Sending via DM does three things: persist, broadcast, enqueue `a2a_message` with `extra.channelKey` | `sendGroupMessage` (api-server:1112) is the single path for all three | ➖ |
+| s2-07 | §11.1 | Pair messages share session id `channel_{channelKey}_{agentId}` | `channelMemorySessionId(agentId, channelKey)` used at agent.ts:2388,2972 | ➖ |
+| s2-08 | §11.1 | Without `groupChatHandlers`, A2A falls back to direct `sendMessage(sourceType='a2a_message')` | agent-manager.ts:1719-1733 fallback exists exactly as described (core layer — cannot call org-manager's deliver()) | ➖ |
+| s2-09 | §11.1.1/.4 | `enqueueToMailbox('a2a_message'` appears only in `agent-delivery.ts` | enforced by `a2a-delivery-contract.test.ts`, which caught a real bypass | ➖ |
+| s2-10 | §11.1.1 | Persisting a `channel_messages` row is not delivery; delivery needs a pending mailbox item | holds; the HTTP a2a route was the one place that conflated them and was fixed | ➖ |
+| s2-11 | §11.1.1 | `processGroupChatReply` may reply but MUST NOT hand a new message to a peer | no delivery callers; asserted by a2a-autonomy.test.ts | ➖ |
 | s2-12 | §11.1.1 | `chainId` minted by the initiator, propagated on every hop (never reset) | false — all 5 delivery sites call `newChainId()`; nothing propagates it. Doc now records this as a known gap → **now true**: inbound chainId becomes the turn's chain (depth+1) | 📝 |
 | s2-13 | §11.1.1 | Exceeding `DM_MAX_DEPTH` only stops chain growth; never discards an addressed message | constant no longer exists (deleted with the reply chain); doc references removed | 📝 |
-| s2-14 | §11.1.1/§14.5 | `a2aCooldowns` (30s) and `wakeBudget` no longer exist | zero source hits; a2a-delivery-invariant.test.ts asserts both stay gone | ✅ |
-| s2-15 | §11.1.1 | `agent_send_message` returns `{deliveryState, deliveryId, peerPendingItems, coalescedCount}` | actual: `{status, deliveryState, conversation_id, channel_key, recipient, recipient_woken, message}` — 3 of the 4 documented fields do not exist | 📝 |
-| s2-16 | §11.1.1 | `AgentDelivery.deliver()` is the only enqueue caller for inter-agent traffic | enforced by contract test at this layer | ✅ |
-| s2-17 | §11.1.2 | `postReply()` persists + broadcasts and triggers no agent | no enqueue/handleMessage inside (agent-delivery.ts:206-247) | ✅ |
-| s2-18 | §11.1.2/.3 | A reply never triggers the peer; no automatic reply chain | verified by a2a-autonomy.test.ts guards | ✅ |
-| s2-19 | §11.1.3 | `respondedAgents` and `shouldChainDmReply` are removed | `respondedAgents` gone; `shouldChainDmReply` survived only as an unreferenced dead file + its own test — **both deleted this pass** | ✅ |
-| s2-20 | §11.1.3 | `chainId` is correlation only — never gates or drops delivery | holds: no conditional on chainId anywhere in the delivery path | ✅ |
-| s2-21 | §11.1.4 | `[MENTIONED]` prefix built only in `deliver()` from `addressedTargetIds` (id list, not boolean) | single construction site in agent-delivery.ts | ✅ |
-| s2-22 | §11.1.4 | `[FROM HUMAN]`/`[FROM AGENT]` produced only in `deliver()` from `origin` | same single site, adjacent line | ✅ |
-| s2-23 | §11.2 | `agent_send_message` is always async: returns immediately with conversation_id + channel_key, content tagged `[conversation:…]` | tools/a2a.ts:119 tags; returns without awaiting the peer | ✅ |
-| s2-24 | §11.2 | `agent_broadcast_status` writes to the daily log, no LLM, no DM channel | tools/a2a-structured.ts:89; no deliver()/ensureDmChannel call | ✅ |
-| s2-25 | §11.2 | In group channels, @mentions decide exactly which peers receive an `a2a_message` item | `addressedTargetIds` drives both delivery set and the [MENTIONED] marker (api-server:1281,3998) | ✅ |
-| s2-26 | §11.3 | `PendingCallbackRegistry` at `core/src/pending-callback.ts`; CallbackType/CallbackDelivery as documented | exact: `'background_exec'|'wakeup'|'a2a_reply'`, `'in_session'|'mailbox'` | ✅ |
+| s2-14 | §11.1.1/§14.5 | `a2aCooldowns` (30s) and `wakeBudget` no longer exist | zero source hits; a2a-delivery-invariant.test.ts asserts both stay gone | ➖ |
+| s2-15 | §11.1.1 | `agent_send_message` returns `{deliveryState, deliveryId, peerPendingItems, coalescedCount}` | actual: `{status, deliveryState, conversation_id, channel_key, recipient, recipient_woken, message}` — 3 of the 4 documented fields do not exist | ➖ |
+| s2-16 | §11.1.1 | `AgentDelivery.deliver()` is the only enqueue caller for inter-agent traffic | enforced by contract test at this layer | ➖ |
+| s2-17 | §11.1.2 | `postReply()` persists + broadcasts and triggers no agent | no enqueue/handleMessage inside (agent-delivery.ts:206-247) | ➖ |
+| s2-18 | §11.1.2/.3 | A reply never triggers the peer; no automatic reply chain | verified by a2a-autonomy.test.ts guards | ➖ |
+| s2-19 | §11.1.3 | `respondedAgents` and `shouldChainDmReply` are removed | `respondedAgents` gone; `shouldChainDmReply` survived only as an unreferenced dead file + its own test — **both deleted this pass** | ➖ |
+| s2-20 | §11.1.3 | `chainId` is correlation only — never gates or drops delivery | holds: no conditional on chainId anywhere in the delivery path | ➖ |
+| s2-21 | §11.1.4 | `[MENTIONED]` prefix built only in `deliver()` from `addressedTargetIds` (id list, not boolean) | single construction site in agent-delivery.ts | ➖ |
+| s2-22 | §11.1.4 | `[FROM HUMAN]`/`[FROM AGENT]` produced only in `deliver()` from `origin` | same single site, adjacent line | ➖ |
+| s2-23 | §11.2 | `agent_send_message` is always async: returns immediately with conversation_id + channel_key, content tagged `[conversation:…]` | tools/a2a.ts:119 tags; returns without awaiting the peer | ➖ |
+| s2-24 | §11.2 | `agent_broadcast_status` writes to the daily log, no LLM, no DM channel | tools/a2a-structured.ts:89; no deliver()/ensureDmChannel call | ➖ |
+| s2-25 | §11.2 | In group channels, @mentions decide exactly which peers receive an `a2a_message` item | `addressedTargetIds` drives both delivery set and the [MENTIONED] marker (api-server:1281,3998) | ➖ |
+| s2-26 | §11.3 | `PendingCallbackRegistry` at `core/src/pending-callback.ts`; CallbackType/CallbackDelivery as documented | exact: `'background_exec'|'wakeup'|'a2a_reply'`, `'in_session'|'mailbox'` | ➖ |
 | s2-27 | §11.3 | Default timeouts: 10 min background_exec, 30 min a2a_reply, effectively infinite wakeup | agent.ts:7862 (10min floor) and :7892 (30min) | ✅ |
 | s2-28 | §11.3 | `deliverCallback()` routes in_session→callback_result (bound to originSessionId), mailbox→system_event | agent.ts:1017 calls it with `deliveryMode: 'in_session'`; both branches present | ✅ |
 | s2-29 | §11.3 | Timed-out callbacks surface in the heartbeat prompt via `getTimedOut()` then `expireTimedOut(id)` | agent.ts:9778 / 9782 | ✅ |
 | s2-30 | §11.3 | Registry is a process singleton restored from SQLite at startup via `SqlitePendingCallbackRepo` | singleton imported at agent.ts:99 | ✅ |
 | s2-31 | §11.3 | Heartbeat default 6h; `set_heartbeat_interval` clamped 5min–24h; both go through `Agent.setHeartbeatInterval()` | limits.ts:608/616/617 + agent.ts:1365 | ✅ |
 | s2-32 | §11.4 | Periodic heartbeat at priority 3; background callback_result at priority 1 | registry heartbeat=3; task/callback enqueues use priority 1 (agent.ts:1645) | ✅ |
-| s2-33 | §11.5 | `wait_for_reply=true` is deprecated and ignored — nothing blocks awaiting an agent reply | tools/a2a.ts:90 logs deprecation and sends async | ✅ |
+| s2-33 | §11.5 | `wait_for_reply=true` is deprecated and ignored — nothing blocks awaiting an agent reply | tools/a2a.ts:90 logs deprecation and sends async | ➖ |
 | s2-34 | §13.1 | `notify_user` does three things: appendMessage (with metadata), broadcastProactiveMessage, hitl.notify | start.ts:1726 handler → appendMessage + broadcastProactiveMessage + notifyUser metadata | ✅ |
 | s2-35 | §13.2 | `request_user_input` blocks with no timeout; `request_user_approval` is a deprecated alias; waiting uses APPROVAL_WAIT_TIMEOUT_MS (24h) | limits.ts:750 = 24h, selected at attention.ts:993 | ✅ |
 

@@ -179,8 +179,9 @@ MUST: Size control is **progressive disclosure**, not truncation of always-on te
   without searching it.
 - Progressive at tool layer: Markus core schemas LIVE; skill/MCP schemas only after
   `discover_tools` (boot MUST register without activate; sticky/recent MUST NOT
-  re-activate skill/MCP). Activated skill/MCP MAY LRU-defer under toolDef budget;
-  CORE_KEEP + HITL + discover never defer.
+  re-activate skill/MCP). Activation only ever adds: once a skill/MCP schema is
+  activated it stays LIVE for the session, and nothing is deferred for budget —
+  `TOOL_DEF_CORE_KEEP` + `TOOL_DEF_PROTECTED` + HITL are LIVE unconditionally (§5).
 - Heartbeat MUST skip/defer LLM turns while `human_chat` is focused or queued.
 - Team Status SHOULD label stopped agents as `stopped` (not scary `offline`); when
   all listed teammates are stopped, hint `agent_start` and that Owner chat work may continue.
@@ -201,16 +202,20 @@ Test IDs: `A-profile-reflex-omits`, `A-profile-role-full`, `A-collab-rules-alway
 
 ---
 
-## §5 ToolDef budget eviction (Hermes Tool Search style)
+## §5 Tool facade: a fixed segment, not a budget
 
 MUST: Skill/MCP tool schemas (`feishu_*`, `*__*`, `chrome-devtools*`) MUST NOT enter
 the LIVE tool list except via explicit `discover_tools` activation.
 MUST: Markus core tools (`TOOL_DEF_CORE_KEEP`: shell/file/task/memory/…) +
 `discover_tools` + HITL MUST stay LIVE for converse/execute/govern.
 MUST NOT: Shrink the tool face to fit a token budget — no eviction mechanism exists
-(Owner 2026-11-20, PR #471). External skill/MCP schemas enter only via `discover_tools`
-activation (progressive disclosure); activation is sticky for the session. Context
-pressure compresses history, never the face.
+(`packages/core/src/capability-packs.ts`). The face is a **fixed segment**: context
+pressure compresses history, never the face. Two always-live sets carry the guard —
+`TOOL_DEF_PROTECTED` (never-dropped names: `discover_tools`, `notify_user`,
+`request_user_input` / `request_user_approval`, `end_turn`, the
+`WORK_ENTITY_LIFECYCLE_TOOLS` it spreads, the `fact_*` tools, `rest`) and
+`TOOL_DEF_CORE_KEEP` (that set plus the core builtins), which `ToolSelector` folds
+into every non-reflex face regardless of keywords.
 
 Test IDs: `S-tool-mcp-progressive`, `S-discover-activated-protected`.
 

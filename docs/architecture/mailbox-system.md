@@ -99,12 +99,8 @@ PendingCallbackRegistry ──enqueue('callback_result')──► AgentMailbox  
 All mailbox item types, their metadata, and their processing behaviour **should** be defined in one place: `MAILBOX_TYPE_REGISTRY` in `@markus/shared`. Core routing, attention heuristics and default priorities do read from it. Two things do not, and are tracked rather than assumed:
 
 - the **frontend** keeps its own icon map and type switch (§9), and
-- `activityType` and `createsActivity` were **deleted** from the descriptor on
-  2026-10-25. The activity type is a property of the turn (scenario), not of the
-  mailbox type — one mapping now lives in `SCENARIO_ACTIVITY_TYPE` (§6.3). A
-  per-type `createsActivity` boolean could not express the real rule (a comment
-  creates an activity only when it falls through to handleMessage), and nothing
-  read it.
+- the **activity type**, which is a property of the turn (scenario), not of the
+  mailbox type — its one mapping is `SCENARIO_ACTIVITY_TYPE` (§6.3).
 
 > **Target — not yet enforced: no string literals for type values outside the registry and the shared type union.** At present some consumers still hardcode type values as literals, e.g. the attention heuristics in `packages/core/src/attention.ts` (`heuristicDecision` and its R0/R1/R1.5 rules) and the `USER_INTERACTION_TYPES` / `PEER_INTERACTION_TYPES` static sets on `AttentionController`. The goal is to converge these onto registry-driven predicates; until then this constraint is aspirational, **not** a completed invariant.
 
@@ -149,45 +145,56 @@ idle WU, and the transition reuses the same row (ensure is insert-or-nothing).
 **Definition of record**: `packages/shared/src/types/mailbox.ts` — `MAILBOX_TYPE_REGISTRY`,
 typed `Record<MailboxItemType, MailboxTypeDescriptor>`, so a missing or misspelt
 type fails `tsc`. Shape invariants (per-type priority, category membership, and the
-`entityScopes` suffix rule) are asserted in `packages/shared/test/shared-types.test.ts`.
+`policy.affinity` "last element is `system`" rule) are asserted in
+`packages/shared/test/shared-types.test.ts`.
 
-> This document deliberately does **not** paste the literal. A pasted copy drifts
-> silently — the copy that used to live here had already lost the `entityScopes`
-> field added for concurrent entity locking, so a reader would conclude the
-> descriptor has 7 fields when it has 8.
-
-The part worth stating in prose is the data contract:
+The data contract:
 
 | Priority | Meaning | Types |
 |---|---|---|
 | 0 | critical | `human_chat` |
 | 1 | high | `system_event`, `mention`, `session_reply`, `task_status_update`, `review_request`, `requirement_update`, `callback_result` |
-| 2 | normal | `task_comment`, `requirement_comment`, `a2a_message`, `daily_report`, `workflow_update` |
+| 2 | normal | `task_comment`, `requirement_comment`, `a2a_message`, `daily_report`, `workflow_update`, `external_signal` |
 | 3 | low | `heartbeat` |
 | 4 | background | `memory_consolidation` |
 
-Only two types have `createsActivity: false` — `task_comment` and
-`requirement_comment`; every other type creates an activity row. `activityType` is
-`null` for exactly `task_comment`, `requirement_comment` and `task_status_update`
-(derived at runtime instead, see §6.3).
-
-<!-- verified-against-code: 2026-10-25, packages/shared/src/types/mailbox.ts (MAILBOX_TYPE_REGISTRY), packages/shared/test/shared-types.test.ts (entityScopes invariants) -->
+<!-- verified-against-code: 2026-10-25, packages/shared/src/types/mailbox.ts (MAILBOX_TYPE_REGISTRY), packages/shared/test/shared-types.test.ts (policy.affinity invariants) -->
 
 ### 3.2 Type Descriptor Schema
 
+Four faces, deliberately split: display (`MailboxTypePresentation`), routing
+(`MailboxTypePolicy`), identity (`signalClass` / `producedBy`), and the join
+(`MailboxTypeDescriptor`).
+
 ```typescript
-export interface MailboxTypeDescriptor {
-  label: string;                    // Human-readable display name
-  defaultPriority: MailboxPriority; // 0=critical, 1=high, 2=normal, 3=low, 4=background
-  category: MailboxCategory;        // Filter group for UI
-  icon: string;                     // Emoji/icon for UI display
-  invokesLLM: boolean;              // Whether processing invokes an LLM call
-  entityScopes: readonly MailboxEntityScope[]; // Concurrent entity-lock dimensions; MUST end with 'system'
+export interface MailboxTypePresentation {
+  label: string;                  // display name
+  icon: string;                   // icon key for the UI
+  category: MailboxCategory;      // UI filter group
 }
-// `activityType` and `createsActivity` were removed here — see §3.1 for why.
+
+export interface MailboxTypePolicy {
+  priority: MailboxPriority;      // 0=critical, 1=high, 2=normal, 3=low, 4=background
+  invokesLLM: boolean;            // processing this type owes an LLM turn
+  affinity: readonly MailboxEntityScope[]; // entity-lock dimensions, precedence order, MUST end with 'system'
+  dedupePerRound: boolean;        // at most one per (type, taskId, round)
+  triageStaleDrop: boolean;       // may be dropped by age at triage
+  backgroundWork: boolean;        // counts as background/system work for preemption
+  strictState: boolean;           // authoritative: never defer / drop / merge / batch
+  actionRequiredStrict: boolean;  // intent='action_required' is authoritative for THIS type
+}
+
+export interface MailboxTypeDescriptor extends MailboxTypePresentation {
+  signalClass: SignalClass;                 // source of the envelope's signalClass (closed set of 6)
+  producedBy?: readonly ChannelMode[];      // channel modes that can produce this type; omitted = all
+  policy: MailboxTypePolicy;
+}
 
 export type MailboxCategory = 'interaction' | 'task' | 'notification' | 'system';
 ```
+
+`policy` has exactly one reader: `routeMailboxItem(item)`. Nothing else may read
+`MAILBOX_TYPE_REGISTRY[t].policy.*`, so "how is this item routed" has one answer.
 
 ### 3.3 Filter Categories
 
@@ -197,7 +204,7 @@ The frontend uses `category` for filtering. Users can also filter by individual 
 |----------|-------|-------------|
 | `interaction` | `human_chat`, `a2a_message`, `mention` | Direct conversations with humans or agents |
 | `task` | `task_status_update`, `task_comment`, `requirement_comment`, `review_request`, `session_reply`, `workflow_update` | Task & requirement lifecycle events (including execution triggers) |
-| `notification` | `requirement_update` | Status change notifications |
+| `notification` | `requirement_update`, `external_signal` | Status change and external-event notifications |
 | `system` | `system_event`, `heartbeat`, `daily_report`, `memory_consolidation`, `callback_result` | Internal agent processes |
 
 <!-- verified-against-code: 2026-10-25, packages/shared/src/types/mailbox.ts (MAILBOX_CATEGORIES) -->
@@ -239,12 +246,13 @@ There are three exceptions where `extra.actionRequired = true` triggers an LLM c
 
 `requirement_comment` is dedicated to threaded comments on requirements (analogous to `task_comment` for tasks). Unlike `requirement_update` (which covers status/decision notifications), `requirement_comment` represents interactive dialogue — questions, feedback, coordination.
 
-Processing follows the same pattern as `task_comment`: `createsActivity: false`, `invokesLLM: false`. If the requirement has an active agent context, the comment is injected; otherwise it falls back to `handleMessage` with `scenario: 'comment_response'`, following the context-first protocol (§3.5).
+Processing follows the same pattern as `task_comment`: `invokesLLM: false`, and it creates no
+activity of its own. If the requirement has an active agent context, the comment is injected; otherwise it falls back to `handleMessage` with `scenario: 'comment_response'`, following the context-first protocol (§3.5).
 
 **`task_comment` — Live Session Injection**
 
 `task_comment` has a unique behaviour: when the referenced task is **actively being executed**, the comment is **injected into the running LLM session** (`injectUserMessage`) rather than creating a new activity. This means:
-- `createsActivity: false` — it does not always create an activity (but the merge decision IS recorded)
+- no activity of its own while it is injected — it does not always create an activity (but the merge decision IS recorded)
 - `invokesLLM: false` — it does not invoke a new LLM call; the injected text becomes part of the current task's next LLM turn
 - If the task is NOT active, it falls back to `handleMessage` and DOES create an activity
 
@@ -317,7 +325,7 @@ Payload shape (`payload.extra`):
 }
 ```
 
-Processing: `in_session` callbacks route to `handleMessage()` with the **originating session** (`originSessionId`) so the agent continues where it left off. Falls back to a fresh system session if origin is unknown. `invokesLLM: true`, `createsActivity: true`.
+Processing: `in_session` callbacks route to `handleMessage()` with the **originating session** (`originSessionId`) so the agent continues where it left off. Falls back to a fresh system session if origin is unknown. `invokesLLM: true`; it creates an activity row.
 
 Registration flow: when an agent starts an async operation the completion is registered as a `PendingCallback` in `PendingCallbackRegistry` and persisted to SQLite:
 
@@ -604,21 +612,36 @@ CREATE TABLE IF NOT EXISTS mailbox_items (
   deferred_until TEXT,
   merged_into TEXT,
   -- claim/lease + dedup columns: required by the crash-safe recovery in §17.
-  -- An earlier revision of this document omitted them, which made §17's
-  -- "staleness is judged by claim/lease state" unreadable: the columns it
-  -- describes did not appear anywhere in the schema listing.
   retry_count INTEGER NOT NULL DEFAULT 0,
   claimed_by TEXT,
   lease_until TEXT,
-  dedup_key TEXT
+  dedup_key TEXT,
+  -- Envelope + delivery state (all nullable; NULL = no envelope).
+  -- Read paths warn and fall back; history is never backfilled.
+  envelope TEXT,
+  work_unit_ref TEXT,
+  signal_class TEXT,
+  intent TEXT,
+  message_id TEXT,
+  -- Work-record: materialised entity key (the aggregation key of the left pane).
+  -- NULL = not backfilled; the read path falls back to on-the-fly resolution.
+  entity_kind TEXT,
+  entity_id TEXT,
+  drop_reason TEXT,
+  bounce_target TEXT
 );
--- Actual indexes. Note the names and columns: the recovery path queries
--- (agent_id, status, lease_until), and the queue drains by (priority, queued_at).
+-- Indexes, in creation order. The recovery path queries
+-- (agent_id, status, lease_until); the queue drains by (priority, queued_at);
+-- paging orders by queued_at DESC.
 CREATE INDEX IF NOT EXISTS idx_mailbox_agent_status ON mailbox_items(agent_id, status);
 CREATE INDEX IF NOT EXISTS idx_mailbox_agent_queued ON mailbox_items(agent_id, priority, queued_at);
+CREATE INDEX IF NOT EXISTS idx_mailbox_agent_history ON mailbox_items(agent_id, queued_at DESC);
 CREATE INDEX IF NOT EXISTS idx_mailbox_agent_source ON mailbox_items(agent_id, source_type);
-CREATE INDEX IF NOT EXISTS idx_mailbox_agent_lease  ON mailbox_items(agent_id, status, lease_until);
-```
+-- Both are created after migrations run (which ALTER the columns onto old files):
+-- naming them in SCHEMA_SQL would fail storage init on an old database with
+-- "no such column" → the agent boots without storage.
+CREATE INDEX IF NOT EXISTS idx_mailbox_agent_lease ON mailbox_items(agent_id, status, lease_until);
+CREATE INDEX IF NOT EXISTS idx_mailbox_entity ON mailbox_items(agent_id, entity_kind, entity_id);
 
 CREATE TABLE agent_decisions (
   id TEXT PRIMARY KEY,
@@ -667,15 +690,13 @@ CREATE INDEX idx_activity_logs_activity ON agent_activity_logs(activity_id, seq)
 The `agent_activities.type` field is **not an independent enum**, and it is not a
 property of the mailbox type either — it is a property of the **turn**, i.e. the
 scenario. The mailbox type is a lossy proxy: `review_request` arrives as scenario
-`review` (internal work), while the same type previously claimed `chat` in the
-registry.
+`review` (internal work), not as `chat`.
 
-There is now exactly one mapping: `SCENARIO_ACTIVITY_TYPE` in
+There is exactly one mapping: `SCENARIO_ACTIVITY_TYPE` in
 `packages/core/src/session-workspace.ts`, typed
 `Record<AgentScenario, AgentActivityType>` so that adding a scenario fails the
-build until someone decides what activity it produces. The registry's
-`activityType` field was **deleted** — no runtime path read it, and it disagreed
-with the switch on `review_request`.
+build until someone decides what activity it produces. The mailbox registry holds no
+activity type at all.
 
 | `mailbox_items.source_type` | `agent_activities.type` | Notes |
 |-----------------------------|------------------------|-------|
@@ -694,7 +715,9 @@ with the switch on `review_request`.
 | `daily_report` | `internal` | |
 | `memory_consolidation` | `internal` | |
 
-The `activityType` is set to `null` in the registry for `task_comment`, `requirement_comment`, and `task_status_update` because it depends on the processing mode. `Agent.startActivity()` sets the type explicitly: `executeTask()` creates a `task` activity, while `handleMessage()` creates the appropriate type based on scenario.
+The activity type depends on the processing mode, so nothing in the type registry
+declares it: `Agent.startActivity()` sets the type explicitly — `executeTask()` creates
+a `task` activity, while `handleMessage()` creates the appropriate type based on scenario.
 
 ### 6.4 Migration Plan
 
@@ -982,14 +1005,20 @@ After dequeuing a non-user item, the attention loop pauses for `MAILBOX_COALESCE
 
 **Coalescing at enqueue is the only mechanism allowed to reduce the number of mailbox items for
 a channel.** There is no time-window drop, no per-(channel, peer) cooldown and no global wake
-budget: every one of those discards the wake while keeping the row, which produces "persisted but
+budget: each of those discards the wake while keeping the row, which produces "persisted but
 not awake" — a forbidden state.
 
 The judgement must be on *repetition*, not on *time*: a 30-second window cannot tell "the same
 question twelve times" (must be coalesced) from "twelve different messages" (all must arrive).
 
-Regression detector: a `suppressed by cooldown` log line, or a `wakeBudget.tryConsume` call,
-anywhere in the tree.
+What `APIServer` still carries from the old storm-guard design is scaffolding, not enforcement:
+`A2A_MAX_DEPTH = 20` (`packages/org-manager/src/api-server.ts:3113`),
+`A2A_COOLDOWN_MS = 30_000` (:3115) and the `a2aCooldowns` map (:3124). None of the three sits on
+a delivery path — `a2aCooldowns` is only *drained* by `cleanStaleCooldowns()` and never written,
+so no cooldown and no depth ceiling is ever applied.
+
+Regression detector: a `suppressed by cooldown` log line, a `wakeBudget.tryConsume` call, a write
+to `a2aCooldowns`, anywhere in the tree.
 
 ---
 

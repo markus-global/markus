@@ -16394,6 +16394,8 @@ EXPLANATION_END`;
       // ── Handled in route(), previously missing from this table ───────────
       // Without an entry here a wrong-method request falls through to 404 instead
       // of the 405 it deserves, which made the surface look smaller than it is.
+
+      /** System initialization status — tells the frontend whether to show Login or InitialSetup */
       exact('/api/auth/status', 'GET'),
       exact('/api/auth/init', 'POST'),
       exact('/api/unread', 'GET'),

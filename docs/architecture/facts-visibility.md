@@ -114,10 +114,10 @@ uri 台账失真 —— 这正是本卡要收口的那类缺陷。
   **只允许引用，不允许再手写一份谓词**；四个读点全部引用它：
   | 读点 | 位置 | 用途 |
   |---|---|---|
-  | 唯一索引 `ux_facts_active` | `storage/src/sqlite-storage.ts` 的 post-migration 重建块 | 库层执行点 |
-  | `findActive` | 同上 | 单条当前行 |
-  | `queryActive({ activeOnly })` | `org-manager/src/fact-service.ts` | 读口过滤 |
-  | 审计判据 #9 | `shared/src/identity-audit.ts` | 「同一 subject+predicate 不得有两条当前值」 |
+  | 唯一索引 `ux_facts_active` | `storage/src/sqlite-storage.ts` 的 `rebuildFactsActiveIndex`（post-migration 重建块，:1167） | 库层执行点 |
+  | `findActive`（私有） | `org-manager/src/fact-service.ts:1082` | assert / supersede 取单条当前行 |
+  | `queryActive({ activeOnly })` | `org-manager/src/fact-service.ts:593`（过滤在 :620） | **facts 的唯一对外读口**：`fact_query` / 知识视图 / 焦点视图 / `[CLAIMS:]` 目录全部经它 |
+  | 审计判据 #9 | `shared/src/identity-audit.ts:171` | 「同一 subject+predicate 不得有两条当前值」 |
 - **例外且必须留在旧谓词的只有一处**：`SCHEMA_SQL` 里 `CREATE UNIQUE INDEX ... ux_facts_active`
   的 DDL 文本。它跑在 migrations **之前**——旧库那时还没有 `deleted_at` 列，写进新谓词就是
   `no such column`，打开即失败。升级块随后按 `sqlite_master` 实况幂等 DROP+CREATE 换成新谓词

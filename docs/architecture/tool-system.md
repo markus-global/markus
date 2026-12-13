@@ -31,12 +31,15 @@ instead of carrying its own copy; on 2026-11-15 the two copies had already drift
 
 MUST: Each scenario maps to exactly one pack: `reflex` | `converse` | `execute` | `govern`.
 
-| Pack | Scenarios | `toolDefTokens` budget |
-|------|-----------|------------------------|
-| `reflex` | `memory_consolidation` (dream), `memory_flush`, `distillation` | 3_000 |
-| `converse` | `heartbeat`, `chat`, `a2a`, `group_chat`, `comment_response`, `requirement_action`, `workflow_action` | 8_000 |
-| `execute` | `task_execution` | 10_000 |
-| `govern` | `review`, `deliberation` | 8_000 |
+| Pack | Scenarios |
+|------|-----------|
+| `reflex` | `memory_consolidation` (dream), `memory_flush`, `distillation` |
+| `converse` | `heartbeat`, `chat`, `a2a`, `group_chat`, `comment_response`, `requirement_action`, `workflow_action` |
+| `execute` | `task_execution` |
+| `govern` | `review` |
+
+`scenarioToPack()` ends in `default: return 'converse'`, so every scenario name not listed above
+(including `loop`) lands in `converse`. `govern` is reached by `review` alone.
 
 `heartbeat` is `converse`, not `reflex`: a heartbeat turn is a full conversational turn with the
 same capability as a chat turn, and it no longer runs on a slim reflex toolset.
