@@ -248,11 +248,17 @@ export interface ApprovalInfo {
   respondedAt?: string;
   respondedBy?: string;
   responseComment?: string;
-  options?: Array<{ id: string; label: string; description?: string; direction?: 'approve' | 'request_changes' | 'reject' }>;
+  /** 过期时刻（ISO）—— 后端 `ApprovalRequest.expiresAt`，只在 set 时出现。 */
+  expiresAt?: string;
+  options?: Array<{ id: string; label: string; description?: string; direction?: 'approve' | 'request_changes' | 'reject'; requiresComment?: boolean }>;
   allowFreeform?: boolean;
   selectedOption?: string;
   questions?: UserInputQuestion[];
   answers?: UserInputAnswer[];
+  /** 审批人白名单 —— 只在 set 时出现（`hitl-service.ApprovalRequest`）。 */
+  approverUserIds?: string[];
+  /** 定向接收人类用户 —— 只在 set 时出现；`'all'` 表示全员。 */
+  targetUserId?: string;
 }
 
 export interface UserInputOption {
@@ -3170,11 +3176,27 @@ export interface WSEvent {
   timestamp: string;
 }
 
+/**
+ * 服务端在 pending 审批**创建的那一刻**广播（`hitl-service.requestApproval` →
+ * `emitApprovalRequested`）。契约冻结自后端制品，逐字段对齐：
+ *   · `packages/org-manager/test/fixtures/approval-requested-v1.sample.json`
+ *   · `docs/api/guides/websocket.md` §Contract: approval-requested v1
+ * `payload.approval` 与 `GET /api/approvals` 的 `approvals[]` 条目逐字段相同
+ * （后端整对象回显），`status` 在该事件里恒为 `'pending'`；可选字段只在 set
+ * 时出现。消费端用 `lib/approvalRequested.ts` 的解析函数，不在各处各自断言。
+ */
+export interface ApprovalRequestedEvent {
+  type: 'approval:requested';
+  payload: { approval: ApprovalInfo };
+  timestamp: string;
+}
+
 type WSEventHandler = (event: WSEvent) => void;
 
-class WSClient {
+export class WSClient {
   private ws: WebSocket | null = null;
   private handlers = new Map<string, Set<WSEventHandler>>();
+  private stateListeners = new Set<(connected: boolean) => void>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private intentionalClose = false;
@@ -3217,6 +3239,7 @@ class WSClient {
     ws.onopen = () => {
       this.reconnectAttempts = 0;
       this.startHeartbeat(ws);
+      this.emitState(true);
     };
 
     ws.onmessage = (e) => {
@@ -3238,6 +3261,7 @@ class WSClient {
 
     ws.onclose = () => {
       this.stopHeartbeat();
+      this.emitState(false);
       if (this.intentionalClose) return;
       const delay = Math.min(
         WSClient.BACKOFF_BASE * Math.pow(2, this.reconnectAttempts),
@@ -3283,6 +3307,24 @@ class WSClient {
     if (!this.handlers.has(type)) this.handlers.set(type, new Set());
     this.handlers.get(type)!.add(handler);
     return () => this.handlers.get(type)?.delete(handler);
+  }
+
+  /**
+   * Socket 当前是否 OPEN。连接状态的唯一事实源是 `readyState` 本身 ——
+   * 消费方（如审批横幅的轮询兜底）读它，不在 UI 侧维护第二个布尔。
+   */
+  isConnected(): boolean {
+    return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  /** 订阅连接状态迁移（open→true / close→false 各触发一次）。返回退订函数。 */
+  onStateChange(listener: (connected: boolean) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => { this.stateListeners.delete(listener); };
+  }
+
+  private emitState(connected: boolean): void {
+    for (const listener of this.stateListeners) listener(connected);
   }
 }
 

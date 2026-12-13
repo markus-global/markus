@@ -114,6 +114,7 @@ import { searchChatHistory } from '../lib/chatSearch.ts';
 import { collectJumpWindow, trimJumpWindow } from '../lib/jumpWindow.ts';
 import { scrollDebug } from '../lib/scrollDebug.ts';
 import { selectToolApprovals } from '../lib/toolApproval.ts';
+import { parseApprovalRequested, approvalRequestedUpdaters, shouldPollForApprovalRequests } from '../lib/approvalRequested.ts';
 import {
   selectAgentReviewNotifications, resolveReviewLanding, notifySessionId,
 } from '../lib/notifyReview.ts';
@@ -4802,6 +4803,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     } catch { /* */ }
   }, [previewMode, chatMode, selectedAgent, activeSessionId, authUser?.id]);
 
+  // WS 连接状态：唯一事实源是 socket 的 readyState（WSClient.isConnected），
+  // 不是 UI 侧自维护的第二个布尔。在线时审批横幅走事件驱动（0 周期请求），
+  // 断开时 2.5s 回读才作为兜底启用（判定单点导出于 lib/approvalRequested.ts）。
+  const [wsOnline, setWsOnline] = useState(() => wsClient.isConnected());
+  useEffect(() => wsClient.onStateChange(setWsOnline), []);
+  // 'connected' 是服务端在每次（重）连接时发的事件。首连由下面 effect 顶部的
+  // 全量回读覆盖，跳过；重连时补一次回读，盖住断线窗口内创建的审批 ——
+  // 服务端不重放断线期间发出的事件（`since` 参数被忽略）。
+  const wsEverConnectedRef = useRef(false);
+
   useEffect(() => {
     refreshUserInputs();
     refreshSessionNotifies();
@@ -4814,10 +4825,30 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         void refreshSessionNotifies();
       }, 400);
     };
-    const unsubA = wsClient.on('approval:requested', scheduleRefresh);
-    // ↑ 服务端**从未发出过** `approval:requested`（`hitl-service` 只在终态走
-    //   `emitApprovalChanged` → 广播 `approval:resolved`）。保留订阅是为了服务端哪天
-    //   补上时立刻生效；在那之前，新提问靠下面的低频回读兜住。
+    // 事件驱动的正常路径：服务端在 pending 创建的那一刻广播 `approval:requested`
+    // （`hitl-service.emitApprovalRequested`），收到后**增量插入**该条横幅（按 id
+    // 幂等），不重拉全量列表。payload 与 `GET /api/approvals` 条目逐字段相同
+    // （契约：docs/api/guides/websocket.md §Contract: approval-requested v1 +
+    // 后端 JSON 样例）；解析与分类走 lib/approvalRequested.ts，与全量路径共用
+    // 同一谓词（isUserInputApproval / isToolExecutionApproval / selectToolApprovals）。
+    const unsubA = wsClient.on('approval:requested', (event) => {
+      if (previewMode || chatMode !== 'direct' || !selectedAgent) return;
+      const approval = parseApprovalRequested(event.payload);
+      if (!approval) return;
+      const updaters = approvalRequestedUpdaters(approval, {
+        agentId: selectedAgent,
+        sessionId: activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID ? activeSessionId : null,
+      });
+      setUserInputApprovals(updaters.userInput);
+      setToolApprovals(updaters.tool);
+    });
+    // 重连补读：断线窗口内创建的审批不会靠重放送达，连接恢复时全量回读一次。
+    const unsubReconnect = wsClient.on('connected', () => {
+      const first = !wsEverConnectedRef.current;
+      wsEverConnectedRef.current = true;
+      if (first) return; // 首连：本 effect 顶部的全量回读已覆盖
+      void refreshUserInputs();
+    });
     // A terminal approval transition, from ANY surface — including an external
     // IM (Feishu card tap) that never touches this client. Without this the
     // banner above the composer would linger after the approval was already
@@ -4833,26 +4864,33 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       unsubA();
+      unsubReconnect();
       unsubR();
       unsubN();
       window.removeEventListener('markus:notifications-changed', onNotifChanged);
     };
-  }, [refreshUserInputs, refreshSessionNotifies]);
+    // selectedAgent / chatMode / previewMode / activeSessionId 是增量插入 handler
+    // 的直接依赖（refreshUserInputs 同源于这四个，但 exhaustive-deps 不认传递性）。
+  }, [refreshUserInputs, refreshSessionNotifies, previewMode, chatMode, selectedAgent, activeSessionId]);
 
   /**
-   * 「Agent 提问」没有可靠的服务端推送 —— 这就是 Owner 2026-12-10 报的
-   * 「横幅不及时出现，要退出聊天页再进来才看到」：
-   *   · `hitl-service.requestApproval()` 新建时只发一条 notification，且
-   *     `targetUserId` 缺省为 `'all'`（`ws.sendToUser('all')` 到不了这个浏览器）；
-   *   · 上面订阅的 `approval:requested` 服务端**从未发出**（只有终态 `approval:resolved`）。
-   * 于是新提问只有「页面重新挂载时的全量拉取」这一条来路。
+   * 周期回读已降级为**断线兜底**：正常路径是事件驱动 —— 服务端在 pending 创建
+   * 的那一刻广播 `approval:requested`，横幅在上面增量插入（Owner 2026-12-10 报的
+   * 「横幅要退出聊天页再进来才看到」的根因「服务端不广播」已由后端修复，
+   * tsk_417600d61bc48b16c58266d1）。WS 在线时这里 0 周期请求；仅当 socket 非 OPEN
+   * （断开 / 事件可能漏收）且一轮进行中，才按 2.5s 回读 pending 列表。
    *
-   * 这里在一轮进行中按固定间隔回读 pending 列表：真相仍然只有服务端那一份，这只是
-   * 补一个触发点。有界 —— 轮次结束（sending=false）自动停，不常驻轮询；移动端从
-   * 后台回到前台时由 hook 立刻补一次。
+   * 真相仍然只有服务端那一份，回读只补触发点。有界 —— 轮次结束（sending=false）
+   * 或 WS 恢复即停，不常驻轮询；移动端从后台回到前台时由 hook 立刻补一次。
    */
   usePeriodicRefresh(
-    !previewMode && chatMode === 'direct' && !!selectedAgent && sending,
+    shouldPollForApprovalRequests({
+      previewMode: !!previewMode,
+      chatMode,
+      hasSelectedAgent: !!selectedAgent,
+      sending: !!sending,
+      wsOnline,
+    }),
     refreshUserInputs,
     2500,
   );
