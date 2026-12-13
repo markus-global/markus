@@ -10507,6 +10507,28 @@ export class Agent {
       type RawOption = { id?: string; label: string; description?: string; requires_freeform?: boolean };
       const rawOptions = toolCall.arguments.options as RawOption[] | undefined;
 
+      // Shape guard (2026-12-13 实测事故)：questions[] 与顶层 options 是同一件事的两种
+      // 形状。旧实现两者并存时静默丢弃顶层 options ⇒ 弹窗里渲染出一个没有任何选项的
+      // choice 问题（人点不动，agent 却以为已经问出去了）。无歧义的情况（唯一一个问题、
+      // 且它自己没有 options）自动合并；其余一律拒绝，并把「该怎么改后重调」写进错误。
+      let effectiveQuestions = rawQuestions;
+      const hasShorthandOptions = !!rawOptions && rawOptions.length > 0;
+      if (rawQuestions && rawQuestions.length > 0 && hasShorthandOptions) {
+        const only = rawQuestions.length === 1 ? rawQuestions[0] : undefined;
+        const ownOptions = only?.['options'] as unknown[] | undefined;
+        if (only && (!ownOptions || ownOptions.length === 0)) {
+          effectiveQuestions = [{ ...only, options: rawOptions }];
+        } else {
+          return JSON.stringify({
+            status: 'error',
+            message: 'request_user_input rejected: both questions[] and the top-level options shorthand were provided. '
+              + 'Only one shape is honoured, so the top-level options were being dropped and your choice question would render with no clickable choices. '
+              + 'Fix one of two ways, then call the tool again: (a) put the choices inside the question — questions[0].options = [{id, label, description?}] (keep its allow_multiple/allow_freeform); '
+              + 'or (b) drop questions[] and pass options + allow_multiple + allow_freeform at the top level.',
+          });
+        }
+      }
+
       // Normalize into a canonical questions[] array.
       // `requires_freeform` is carried through because a tap on such an option is
       // not an answer: the human still owes text (see assessResponseCompleteness).
@@ -10523,15 +10545,19 @@ export class Agent {
       // silent defaults — an unspecified value is rejected below so the agent
       // re-calls the tool with a clear, unambiguous intent.
       const missingIntent: string[] = [];
+      const emptyChoice: string[] = [];
       let questions: UserInputQuestion[] | undefined;
-      if (rawQuestions && rawQuestions.length > 0) {
-        questions = rawQuestions.map((q, i) => {
+      if (effectiveQuestions && effectiveQuestions.length > 0) {
+        questions = effectiveQuestions.map((q, i) => {
           const opts = normalizeOptions(q['options'] as RawOption[] | undefined);
           const inputType = (q['input_type'] as 'choice' | 'text' | undefined)
             ?? (opts && opts.length > 0 ? 'choice' : 'text');
           if (inputType === 'choice') {
             if (typeof q['allow_multiple'] !== 'boolean') missingIntent.push(`questions[${i}].allow_multiple`);
             if (typeof q['allow_freeform'] !== 'boolean') missingIntent.push(`questions[${i}].allow_freeform`);
+            if ((!opts || opts.length === 0) && q['allow_freeform'] !== true) {
+              emptyChoice.push(`questions[${i}].options`);
+            }
           }
           return {
             id: (q['id'] as string) ?? `q_${i + 1}`,
@@ -10560,6 +10586,16 @@ export class Agent {
         return JSON.stringify({
           status: 'error',
           message: `request_user_input rejected: you must explicitly set a boolean (true or false) for each of the following, then call the tool again — ${missingIntent.join(', ')}. For every choice question you must state allow_multiple (false = single-select, true = multi-select) and allow_freeform (true = also allow a custom text answer, false = options only). There is no default; the intent must be explicit.`,
+        });
+      }
+
+      // 一个 choice 问题没有任何选项 = 弹窗里给不出可点的东西（人只能关掉），
+      // 这是「参数传错」而不是「合法但简洁」。必须报错让 agent 重调。
+      if (emptyChoice.length > 0) {
+        return JSON.stringify({
+          status: 'error',
+          message: `request_user_input rejected: ${emptyChoice.join(', ')} is a choice question with no options — the human would get a question with nothing to click. `
+            + 'Fix: give every choice question at least one option ({id, label}) inside questions[i].options, or set input_type:"text" for a free-text answer (or allow_freeform:true). Then call the tool again.',
         });
       }
 
