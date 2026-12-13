@@ -1,6 +1,6 @@
 /**
  * C10-A — Identity columns + slug ownership (card tsk_80517bb773ae1f41145ba8f3).
- * Design SSOT: docs/design/c10-a-identity-columns-2026-11-22.md
+ * Rule: docs/architecture/architecture.md §5.1 (identity columns).
  *
  * All behavioral assertions: real SQLite files, real views, real return bodies.
  * The "legacy DB" fixture strips the C10-A objects off a fresh DB and re-adds

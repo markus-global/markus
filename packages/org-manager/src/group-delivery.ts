@@ -1,7 +1,7 @@
 /**
  * D4 / T8 · 一条**人类**群消息到底该进谁的 mailbox（点名制投递的唯一判定点）。
  *
- * 设计稿（`docs/design/agent-model-review-2026-12-10.md` §D4）把 agent 的义务收敛成
+ * 义务模型（docs/architecture/task-attention-economy.md）：
  * 四种来源：人类点名 / 频道 owner / 卡 / 自己登记的等待。本文件只回答**人类群消息**
  * 这一种入口该把义务交给谁 —— 其余三种不在这里。
  *

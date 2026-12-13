@@ -1,7 +1,7 @@
 /**
  * C10-C §2.2 —— 跨组织策略的「人类批准抬升」（org-manager 唯一裁决点）。
  *
- * SSOT: docs/design/c10-c-trust-boundary-2026-11-23.md §2.1 / §2.2 / §4
+ * Rule: docs/architecture/agent-runtime.md §autonomy.
  *       （验收条款来源 c10-external-adapters-plan-2026-11-19.md §C）
  *
  * 这一组锁的是「放宽信任边界必须留下一个人类」这条结构事实：

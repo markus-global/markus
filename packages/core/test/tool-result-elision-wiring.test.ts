@@ -1,8 +1,8 @@
 /**
  * T3 — the stale-tool-result cost lever must be WIRED, not just implemented.
  *
- * The design review's exact finding (R3, `docs/design/agent-model-review-2026-12-10.md`
- * §"闭环验收缺席"): `elideStaleToolResults` existed, was unit-tested, and had ZERO
+ * The finding this locks (R3, `docs/architecture/tool-loop-harness.md`):
+ * `elideStaleToolResults` existed, was unit-tested, and had ZERO
  * production callers. So this file does not re-test the algorithm (that is
  * `tool-result-elision.test.ts`) — it locks the WIRING and the two leverage points:
  *

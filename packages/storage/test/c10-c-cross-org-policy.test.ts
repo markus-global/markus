@@ -1,7 +1,7 @@
 /**
  * C10-C — cross_org_policy: default 'observe', single writer, dual-write schema.
  * Card tsk_bcf3988a624bca685574aad8 · design SSOT:
- * docs/design/c10-c-trust-boundary-2026-11-23.md §2.1.
+ * docs/architecture/agent-runtime.md §autonomy.
  *
  * Real SQLite files only (no mocks). The legacy fixture strips the C10-C column
  * off a fresh DB (DROP COLUMN in a TEST FIXTURE only — production migrations

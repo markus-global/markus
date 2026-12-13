@@ -1103,7 +1103,7 @@ END;
 `;
 
 // ─── facts「当前行」唯一索引：存量库升级健壮性（R12-A） ──────────────────────
-// 设计：docs/design/r12-facts-upgrade-compat-2026-12-12.md §2.2。
+// 设计：docs/architecture/facts.md（存量库升级兼容）。
 // 这是**存量兼容**路径，不是功能：任何形状的库都必须能打开（P1），升级永不静默破坏（P2），
 // 形状判定一律用结构读数（pragma / 规划器），不嗅探 sqlite_master 的 SQL 文本（P3）。
 

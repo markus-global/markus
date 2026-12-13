@@ -1,7 +1,7 @@
 /**
  * D3 / T-E · Channel 的 member / guest 边界（「身份 → 频道权限」的**唯一**判定点）。
  *
- * 设计稿（`docs/design/agent-model-review-2026-12-10.md` §D3）把外部人命名为 **guest**：
+ * 外部人的建模（docs/architecture/team-chat.md）：
  * 外部人永远 guest，只单点直聊、不可被 @、不可进团队频道；变 member 只能走显式邀请。
  *
  * 本文件只做一件事：把「能不能被 @ / 能不能进团队频道 / 能不能扇出 / 能不能发言」从

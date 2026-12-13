@@ -1,7 +1,7 @@
 /**
  * R12-A · facts 存量库升级健壮性（真实 SQLite，L2）
  *
- * 设计：docs/design/r12-facts-upgrade-compat-2026-12-12.md §2.2 / §2.3。
+ * 设计：docs/architecture/facts.md（存量库升级兼容）。
  * 这是**数据兼容性**用例：任何形状的存量库都必须能打开（P1），升级永不静默破坏（P2），
  * 形状判定用结构读数（P3：pragma + 规划器可用性，不嗅探 SQL 文本）。
  *
