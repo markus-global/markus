@@ -99,6 +99,271 @@ flowchart TD
 
 ---
 
+## 0.3 System Diagrams (PlantUML)
+
+Seven system-level views. Each answers **one** question and names the single invariant it
+protects; the mechanism details stay in that mechanism's home document (linked under each
+diagram). Diagrams use PlantUML so they can be rendered in any Markdown viewer with a
+PlantUML plugin (or `plantuml` locally). When a diagram and the code disagree, **the code
+wins** — send a PR to this file. Baseline: `commit:4add4a4a`.
+
+> Delivery state (cards / remaining work / dependency graph between them) is **not**
+> architecture; it lives in the dated delivery records, not here.
+
+### 0.3.1 Concept model — seven concepts, one entry point each
+
+```plantuml
+@startuml
+!theme plain
+title Concept model: seven concepts, one entry point each
+
+package "Runtime" {
+  [① Agent\nidentity + tools + clock] as A
+  [⑥ Interrupt\nmailbox item types;\nrecord-family silent] as I
+}
+package "Work" {
+  [② Card\none owner + one state + one review round] as C
+  [⑦ Mandate\nApprovalTier + governance trust_level] as M
+}
+package "Shared" {
+  [③ Channel\nhuman dialogue · member/guest distinct] as CH
+  [④ Conclusion\nfacts table · index same-source] as K
+  [⑤ EventLog\ncanonical turns + token rollup] as E
+}
+
+I --> A
+I --> C
+C --> M
+M --> A
+A --> CH
+A --> K
+A --> E
+component "derived views\nknowledge.md / NOTEBOOK.md\n/ [CLAIMS:] directory" as V
+K ..> V : projections (zero writers)
+@enduml
+```
+
+**Invariant**: one action ⇒ one named owner (criterion ①). Each concept box has exactly one
+write entry point; everything else is read/project. Details: [agent-runtime.md](./agent-runtime.md),
+[work-hierarchy.md](./work-hierarchy.md), [state-machines.md](./state-machines.md).
+
+### 0.3.2 One turn — from a signal to storage
+
+```plantuml
+@startuml
+!theme plain
+autonumber
+actor "Human / external system" as SRC
+participant "Entry\napi-server · IM adapter" as IN
+participant "mailbox\nitem types · record-family silent" as MB
+participant "AttentionController\npriority + lease + preemption" as AT
+participant "ContextEngine\nsystem prefix + inbox + history" as CE
+participant "LLM tool loop" as LLM
+database "stores\nagent_activities · facts · tasks\nNOTEBOOK.md / knowledge.md (derived)" as DB
+
+SRC -> IN : speak / click / webhook
+IN -> MB : enqueue(source_type, payload)\nwork_unit_ref written on the item (sole writer)
+note right of MB
+  record-family pure notifications are
+  NOT enqueued at all — only premise-
+  terminating task transitions deliver
+end note
+MB -> AT : mailbox:new-item (coalesce window)
+AT -> AT : dequeue → lock entity → pick decision
+AT -> CE : processFocusedItem(item)
+note right of AT : turn count uses ONE canonical\nwindow query over agent_activities
+CE -> LLM : first call
+loop every tool call
+  LLM -> CE : needs resend
+  CE -> LLM : whole history + all tool definitions again
+  note over CE, LLM : cost grows quadratically here
+end
+LLM -> DB : tool writes (facts / card / conclusion)
+LLM --> AT : text reply / end_turn
+AT -> MB : completed · requeue · bounced
+@enduml
+```
+
+**Invariant**: one turn = one tool loop; every call re-sends the session. Cost is therefore
+Σ(session length × call count) — quadratic in the wrong direction. Details:
+[mailbox-system.md](./mailbox-system.md), [agent-runtime.md](./agent-runtime.md),
+[derived-views.md](./derived-views.md).
+
+### 0.3.3 Cache structure — three tiers, two system-level breakpoints
+
+```plantuml
+@startuml
+!theme plain
+title Physical structure of one request: stable + semiStable (cached) + volatile tail
+
+rectangle "system prefix (cacheable)" {
+  rectangle "stable · 13 segments\nL0 platform rules · changes only on release" as S1
+  rectangle "★ cache breakpoint ① (system)" as B1
+  rectangle "semiStable · few segments + ROLE body\nPolicies · Your Identity · Team Data Directory · Workspace" as S2
+  rectangle "★ cache breakpoint ② (system)" as B2
+}
+rectangle "session history (append-only)\nmessage-level breakpoints: turn origin + rolling tail (mid-turn only)" as H
+rectangle "volatile tail (not cached)\nper-turn data: attention, task board, history, [FACTS:] / [CLAIMS:] (always last)" as V
+rectangle "segments whose content changes every turn\norg context · About the Owner · Environment\nscenario policy · activated skills" as T5
+rectangle "time / locale / language rows carry own ## headings\n⇒ change-gating invalidates only that section" as TL
+
+S1 --> B1
+B1 --> S2
+S2 --> B2
+B2 --> H
+H --> V
+T5 --> V
+TL --> V
+@enduml
+```
+
+**Invariant**: a segment's cache tier must match its change frequency. Anything that changes
+per turn belongs to the volatile tail; anything that changes per release belongs to stable.
+Details: [prompt-engineering.md](./prompt-engineering.md),
+[context-assembly.md](./context-assembly.md).
+
+### 0.3.4 Obligation — which signal owes whom a turn
+
+```plantuml
+@startuml
+!theme plain
+title Obligation: which signal owes whom an action
+start
+:one signal arrives;
+if (who owns this?) then (a human named you)
+  :obligation A: the named party\nruns one turn; replying is their call;
+elseif (no name, but you own the channel?) then (yes)
+  :obligation B: channel owner\nresolveChannelOwner is the sole judgment\n(team channel = manager; own channel = role=owner);
+elseif (card assigned to you / bounced back?) then (yes)
+  :obligation C: card assignee or rework side;
+elseif (your registered wait fired?) then (yes)
+  :obligation D: wait expired or satisfied;
+else (someone else talking / report / webhook)
+  :Ambient: record a watermark, do not wake;
+  stop
+endif
+note right
+  agent→agent has no private channel:
+  two legitimate exits — write a Conclusion,
+  or open a card
+end note
+:one turn;
+stop
+@enduml
+```
+
+**Invariant**: obligation has exactly four sources; everything else is ambient (visible, not
+owed). Mailbox item *types* are carriers, not obligations. Details:
+[task-attention-economy.md](./task-attention-economy.md),
+[mailbox-system.md](./mailbox-system.md).
+
+### 0.3.5 Card — the state machine and where evidence is written
+
+```plantuml
+@startuml
+!theme plain
+title Card state machine: declarative transition matrix (one write entry)
+[*] --> pending
+pending --> in_progress : human approves (manager tier ⇒ reviewer approves)
+pending --> blocked : unresolved dependencies
+pending --> cancelled : rejected / cancelled
+in_progress --> review : submitReview (no self-review)
+in_progress --> blocked : blocked by dependency
+in_progress --> failed : execution-layer non-retryable error
+in_progress --> cancelled : human cancels
+blocked --> in_progress : dependency satisfied / resumed
+review --> completed : reviewer passes (verifier ≠ author)
+review --> in_progress : sent back (execution round + 1)
+review --> failed : review-layer non-retryable error
+completed --> [*]
+cancelled --> [*]
+failed --> [*]
+note right of review
+  Evidence is written by the GATE, not remembered by the model:
+  · completion-evidence assertion sits in the service layer,
+    so REST and agent entry points pass the same gate
+  · pending subtasks not resolved ⇒ submission rejected
+  Evidence rows feed humans/audit views only, never a prompt
+end note
+@enduml
+```
+
+**Invariant**: state transitions are a data matrix, not scattered `if`s; completion evidence is
+produced by the gate at the method layer. Details: [state-machines.md](./state-machines.md),
+[work-hierarchy.md](./work-hierarchy.md).
+
+### 0.3.6 Memory — one table, everything else is a projection
+
+```plantuml
+@startuml
+!theme plain
+title Memory media map: facts is the only source of truth
+
+database "facts table (single row contract)\ncurrent row = not superseded AND not deleted\nunique index materialises that predicate" as DB
+
+package "family policy (data, not if-else)" {
+  [agent.focus.* · per-tier TTL · sole write entry] as F
+  [agent.procedure.* · no TTL] as P
+  [agent.conclusion.* · requires evidence] as C
+  [task.* / requirement.* · audit views only] as A
+  [memory.consolidation_* · writer deleted · pending rollback] as X
+}
+
+package "derived views (zero writers)" {
+  [knowledge.md = procedure + conclusion projection] as V1
+  [NOTEBOOK.md = focus projection\n(direct writes denied by the write guard)] as V2
+  component "[CLAIMS:] directory = subject + recency top-N" as V3
+}
+
+database "observations.json\nprivate raw record · no migration" as OBS
+
+DB --> F
+DB --> P
+DB --> C
+DB --> A
+DB --> X
+P --> V1
+C --> V1
+F --> V2
+C --> V3
+OBS --> DB : distillation (sole path)
+@enduml
+```
+
+**Invariant**: one fact, one writer (criterion ②); a file is an export, not storage. Deleting is
+a tombstone event, so "current row" is a two-condition predicate. Details:
+[memory-system.md](./memory-system.md), [facts.md](./facts.md).
+
+### 0.3.7 Injection — how one fact reaches a turn
+
+```plantuml
+@startuml
+!theme plain
+title Injection: how one fact reaches a turn
+start
+:turn starts, prompt assembled;
+if (needed every turn?) then (yes · prereq)
+  :goes into the matching system-prefix tier\n(stable / semiStable / volatile tail);
+  note right : test = change frequency vs cache tier
+elseif (indexable by subject?) then (yes · index)
+  :only a directory row enters\n([CLAIMS:] / task-board summary, capped) ;
+  :agent pulls the full text when needed;
+else (no · on-demand)
+  :not injected; read via tools
+  (kb_read / fact_get);
+endif
+:turn ends;
+stop
+@enduml
+```
+
+**Invariant**: a fact enters a prompt by exactly one of three modes — prereq (cache-aligned),
+index (directory row + pull), or on-demand — never by "add another block". Details:
+[facts.md](./facts.md), [context-assembly.md](./context-assembly.md),
+[prompt-engineering.md](./prompt-engineering.md).
+
+---
+
 ## 1. Overview
 
 Markus is an **AI Digital Workforce Platform** that lets organizations hire, manage, and coordinate multiple AI Agents that work proactively like real employees. The platform provides a full governance framework including project management, task approval, workspace isolation, formal delivery review, knowledge sharing, and periodic reporting.
