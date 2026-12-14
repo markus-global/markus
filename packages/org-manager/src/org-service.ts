@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import {
@@ -7,6 +7,7 @@ import {
   generateId,
   userId,
   HEARTBEAT_STARTUP_JITTER_MS,
+  markusPath,
   DEFAULT_HEARTBEAT_INTERVAL_MS,
   type Organization,
   type Team,
@@ -22,6 +23,7 @@ import {
 import { RoleLoader, type AgentManager, type CreateAgentRequest, type SkillRegistry, discoverSkillsInDir, WELL_KNOWN_SKILL_DIRS, getAgentSkillWarnings } from '@markus/core';
 import type { StorageBridge } from './storage-bridge.js';
 import type { DeliverableService } from './deliverable-service.ts';
+import type { DeletionJobService, DeletionPlan } from './deletion-job-service.js';
 
 const log = createLogger('org-service');
 
@@ -34,6 +36,7 @@ export class OrganizationService {
   private roleLoader: RoleLoader;
   private storage?: StorageBridge;
   private deliverableService?: DeliverableService;
+  private deletionJobs?: DeletionJobService;
 
   constructor(agentManager: AgentManager, roleLoader?: RoleLoader, storage?: StorageBridge) {
     this.agentManager = agentManager;
@@ -43,6 +46,16 @@ export class OrganizationService {
 
   setDeliverableService(svc: DeliverableService): void {
     this.deliverableService = svc;
+  }
+
+  /**
+   * The deletion job service is the **only** place that removes files for a team /
+   * agent / skill deletion. Wiring it here (not in a start script) mirrors
+   * `setDeliverableService`: every boot path that wants async deletion must wire it,
+   * and a missing wiring is visible (deletion falls back to inline, never silent).
+   */
+  setDeletionJobService(svc: DeletionJobService): void {
+    this.deletionJobs = svc;
   }
 
   // ─── Human User Management ───
@@ -265,7 +278,11 @@ export class OrganizationService {
   }
 
   getTeamDataDir(teamId: string): string {
-    return join(homedir(), '.markus', 'teams', teamId);
+    // ONE definition of "where team data lives" — must follow markusHome(), because
+    // DeletionJobService's allowed roots are derived from markusHome() too. Hardcoding
+    // `homedir()/.markus` here made a MARKUS_HOME install fail its own delete
+    // validation (team dir outside the allowed roots → 400, directory never removed).
+    return markusPath('teams', teamId);
   }
 
   ensureTeamDataDir(teamId: string, announcements?: string, norms?: string): void {
@@ -346,60 +363,172 @@ export class OrganizationService {
     return team;
   }
 
-  async deleteTeam(teamId: string, deleteMembers = false, opts?: { purgeFiles?: boolean }): Promise<void> {
+  /**
+   * Delete a team. **The request path only books the work** — it never removes a
+   * directory here.
+   *
+   * Why: a member home directory can hold ~2M entries (worktrees). Removing that
+   * synchronously blocks the single Node event loop, freezing every page and poll
+   * in the app. So this method does three cheap things and returns:
+   *   1. in-memory bookkeeping (team / membership maps),
+   *   2. ONE transaction that clears DB references and writes one deletion job row,
+   *   3. returns the job id — the caller answers 202 and the background runner
+   *      removes the directories with async fs ops.
+   *
+   * `deletionJobs` being unwired is not silent: with no job service the team
+   * directory removal falls back to inline async `purgeTeamDataDir` so the delete
+   * still completes (just not deferred), and the caller gets `jobId: undefined`.
+   */
+  /**
+   * Delete a team. **The request path only books the work** — it never removes a
+   * directory here.
+   *
+   * Why: a member home directory can hold ~2M entries (worktrees). Removing that
+   * synchronously blocks the single Node event loop, freezing every page and poll
+   * in the app. So this method does three cheap things and returns:
+   *   1. validate the paths (fail-closed, before touching anything),
+   *   2. in-memory bookkeeping (team / membership maps),
+   *   3. ONE transaction that clears DB references and writes one deletion job row.
+   * The background runner then removes the directories with async fs ops.
+   *
+   * Throws `UnsafeDeletionPathError` (`code = 'UNSAFE_DELETE_PATH'`) when a path
+   * escapes the allowed roots. That throw happens **before** any mutation, so a
+   * rejected delete leaves memory and DB untouched and the directory in place:
+   * better to fail the delete than to delete the wrong directory.
+   */
+  async deleteTeam(
+    teamId: string,
+    deleteMembers = false,
+    opts?: { purgeFiles?: boolean },
+  ): Promise<{ jobId?: string }> {
     const team = this.teams.get(teamId);
-    if (!team) return;
+    if (!team) {
+      const err = new Error(`Team not found: ${teamId}`) as Error & { code?: string };
+      err.code = 'TEAM_NOT_FOUND';
+      throw err;
+    }
 
-    if (deleteMembers) {
-      for (const agentId of [...team.memberAgentIds]) {
-        try { await this.fireAgent(agentId, { purgeFiles: opts?.purgeFiles }); } catch { /* already gone */ }
+    const orgId = team.orgId;
+    const memberAgentIds = [...team.memberAgentIds];
+    const memberHumanIds = [...(team.humanMemberIds ?? [])];
+
+    // Members we are allowed to delete (the org owner / protected Secretary are not).
+    const agentIds = deleteMembers ? memberAgentIds.filter(id => !this.isProtectedAgent(id)) : [];
+    const humanIds = deleteMembers
+      ? memberHumanIds.filter(id => this.humans.get(id)?.role !== 'owner')
+      : [];
+
+    // ── 1. path validation, BEFORE any mutation (fail-closed) ───────────────
+    const rawPaths: string[] = [];
+    if (opts?.purgeFiles) {
+      for (const id of agentIds) rawPaths.push(join(this.agentManager.getDataDir(), id));
+      rawPaths.push(this.getTeamDataDir(teamId));
+    }
+    const paths = this.deletionJobs ? this.deletionJobs.assertPaths(rawPaths) : rawPaths;
+
+    // ── labels snapshot, taken while the objects still exist ────────────────
+    // Decorative and write-once: after the 202 these rows are gone, so this is the
+    // last photo the UI can show. Never refreshed, never used for any decision.
+    const labels: string[] = [];
+    try {
+      if (team.name) labels.push(team.name);
+      for (const id of agentIds) {
+        try { const n = this.agentManager.getAgent(id).config.name; if (n) labels.push(n); } catch { /* gone */ }
       }
-      for (const userId of [...(team.humanMemberIds ?? [])]) {
-        const user = this.humans.get(userId);
-        if (user?.role === 'owner') continue; // never delete the org owner
-        this.removeHumanUser(userId);
-      }
-    } else {
-      for (const agentId of team.memberAgentIds) {
+    } catch { /* fail-open: labels may be empty */ }
+
+    // ── 2. in-memory bookkeeping (no IO) ────────────────────────────────────
+    if (!deleteMembers) {
+      for (const agentId of memberAgentIds) {
         try {
           const agent = this.agentManager.getAgent(agentId);
           if (agent.config.teamId === teamId) agent.config.teamId = undefined;
         } catch { /* agent may not exist */ }
       }
-      for (const userId of team.humanMemberIds ?? []) {
+      for (const userId of memberHumanIds) {
         const user = this.humans.get(userId);
         if (user && user.teamId === teamId) user.teamId = undefined;
       }
     }
+    this.teams.delete(teamId);
+    for (const userId of humanIds) this.humans.delete(userId);
 
-    // Bulk-clear ALL DB references to this team before deleting (avoids FK constraint failures)
+    // ── 3. durable bookkeeping: refs + the one job row, atomically ──────────
+    // Re-Deleting a team id must not stack a second job (e.g. id reused after a
+    // failed create): reuse the unfinished one, org-scoped so another org's row
+    // can never suppress this delete or leak its paths.
+    const existing = this.deletionJobs?.findUnfinishedTeamJob(orgId, teamId);
+    const plan: DeletionPlan = { orgId, kind: 'team', teamId, agentIds, humanUserIds: humanIds, paths, labels };
+
+    let jobId: string | undefined = existing?.id;
     if (this.storage) {
       try {
         this.storage.runInTransaction(() => {
+          // Bulk-clear ALL DB references to this team before deleting (avoids FK failures)
           this.storage!.agentRepo.clearTeamReferences(teamId);
           this.storage!.userRepo.clearTeamReferences(teamId);
           this.storage!.teamRepo.delete(teamId);
+          for (const id of agentIds) {
+            // soft-delete the member row in the SAME transaction: after the 202 the
+            // agent must already be 404, not "alive until the runner gets to it".
+            try { this.storage!.agentRepo.delete(id); } catch (err) {
+              log.warn('Failed to delete member agent row', { teamId, agentId: id, error: String(err) });
+            }
+          }
+          for (const id of humanIds) {
+            try { this.storage!.userRepo.delete(id); } catch (err) {
+              log.warn('Failed to delete member user row', { teamId, userId: id, error: String(err) });
+            }
+          }
+          if (jobId === undefined) jobId = this.deletionJobs?.enqueue(plan);
         });
       } catch (error) {
-        log.error('Failed to delete team from DB', { teamId, error: String(error) });
+        // The transaction rolled back, so the team row is still there — but the
+        // in-memory maps were already mutated above. This catch keeps the old
+        // behaviour on purpose (refs may outlive the failure); it is recorded
+        // loudly because the ledger can now disagree with disk until the next
+        // reconcile. Not silently swallowed.
+        log.error('Failed to delete team from DB — in-memory state already changed', {
+          teamId,
+          error: String(error),
+        });
       }
+    } else {
+      if (jobId === undefined) jobId = this.deletionJobs?.enqueue(plan);
     }
 
-    this.teams.delete(teamId);
-
-    if (opts?.purgeFiles) {
-      const teamDir = join(homedir(), '.markus', 'teams', teamId);
-      if (existsSync(teamDir)) {
-        try {
-          rmSync(teamDir, { recursive: true, force: true });
-          log.info(`Team data directory purged: ${teamDir}`);
-        } catch (err) {
-          log.warn('Failed to purge team data directory', { teamId, error: String(err) });
-        }
-      }
+    // Fallback: no job service wired → still must not rmSync. Use async rm and let
+    // the background promise clean up (old behaviour, without blocking the loop).
+    if (jobId === undefined && paths.length > 0) {
+      void this.purgeDirsInline(paths);
     }
 
-    log.info(`Team deleted: ${teamId}`, { deleteMembers, purgeFiles: !!opts?.purgeFiles });
+    for (const userId of humanIds) {
+      const user = this.humans.get(userId);
+      if (user) this.refreshIdentityContextsForOrg(user.orgId);
+    }
+
+    log.info(`Team deleted: ${teamId}`, {
+      deleteMembers,
+      purgeFiles: !!opts?.purgeFiles,
+      jobId,
+      pendingPaths: paths.length,
+    });
+    return { jobId };
+  }
+
+  /** Inline (but **async**) directory removal — only used when no job service is wired. */
+  private async purgeDirsInline(paths: string[]): Promise<void> {
+    const { rm } = await import('node:fs/promises');
+    for (const p of paths) {
+      try {
+        await rm(p, { recursive: true, force: true, maxRetries: 3 });
+        log.info(`Deletion path purged inline: ${p}`);
+      } catch (err) {
+        log.warn('Failed to purge deletion path inline', { path: p, error: String(err) });
+      }
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
   }
 
   addMemberToTeam(teamId: string, memberId: string, memberType: 'human' | 'agent'): void {
@@ -705,7 +834,10 @@ export class OrganizationService {
     return !!orgSecretary && orgSecretary.id === agentId;
   }
 
-  async fireAgent(agentId: string, opts?: { purgeFiles?: boolean }): Promise<void> {
+  async fireAgent(
+    agentId: string,
+    opts?: { purgeFiles?: boolean; deferFiles?: boolean },
+  ): Promise<void> {
     if (this.isProtectedAgent(agentId)) {
       throw new Error('The Secretary agent is a protected system agent and cannot be deleted.');
     }
@@ -723,8 +855,12 @@ export class OrganizationService {
       }
     }
 
-    const agentInfo = this.agentManager.listAgents().find(a => a.id === agentId);
-    await this.agentManager.removeAgent(agentId, { purgeFiles: opts?.purgeFiles });
+    // `deferFiles` = the caller (a deletion job) owns the unbounded directory
+    // removal; here we only do runtime teardown so the request path stays short.
+    const orgIdToRefresh = this.findAgentOrgId(agentId);
+    await this.agentManager.removeAgent(agentId, {
+      purgeFiles: opts?.purgeFiles && !opts?.deferFiles,
+    });
 
     for (const org of this.orgs.values()) {
       if (org.managerAgentId === agentId) {
@@ -748,9 +884,73 @@ export class OrganizationService {
       team.memberAgentIds = team.memberAgentIds.filter(id => id !== agentId);
     }
 
-    const orgIdToRefresh = agentInfo ? this.findAgentOrgId(agentId) : undefined;
     if (orgIdToRefresh) this.refreshIdentityContextsForOrg(orgIdToRefresh);
     log.info(`Agent offboarded: ${agentId}`);
+  }
+
+  /**
+   * Delete one agent, deferring the (unbounded) home-directory removal to the
+   * background deletion job. Returns the job id the caller should answer 202 with.
+   *
+   * Semantics (DB row, team membership, org manager, identity contexts) stay in
+   * `fireAgent` — this is only the "who removes the directory, now or later"
+   * decision that the request path must not make inline.
+   */
+  async requestAgentDeletion(
+    agentId: string,
+    opts?: { purgeFiles?: boolean },
+  ): Promise<{ jobId?: string }> {
+    const purgeFiles = !!opts?.purgeFiles;
+    // Capture identity + paths BEFORE the agent row and runtime disappear.
+    const orgId = this.findAgentOrgId(agentId) ?? 'default';
+    let label: string | undefined;
+    try { label = this.agentManager.getAgent(agentId).config.name; } catch { /* already gone */ }
+    const rawPaths = purgeFiles ? [join(this.agentManager.getDataDir(), agentId)] : [];
+    // Fail-closed validation before the irreversible part (row + runtime).
+    const paths = this.deletionJobs ? this.deletionJobs.assertPaths(rawPaths) : rawPaths;
+
+    await this.fireAgent(agentId, { purgeFiles, deferFiles: purgeFiles });
+
+    let jobId: string | undefined;
+    if (purgeFiles) {
+      const plan: DeletionPlan = {
+        orgId,
+        kind: 'agent',
+        agentIds: [agentId],
+        paths,
+        labels: label ? [label] : [],
+      };
+      jobId = this.deletionJobs?.enqueue(plan);
+      if (jobId === undefined) {
+        // No job service wired: still never rmSync — async inline removal.
+        void this.purgeDirsInline(paths);
+      }
+    }
+    return { jobId };
+  }
+
+  /**
+   * Enqueue removal of plain directories (skill uninstall / builder uninstall).
+   * Never removes inline-blocking, and validates fail-closed exactly like the
+   * team/agent paths — this is the same "delayed arbitrary directory delete"
+   * capability, so it must not have a laxer door.
+   */
+  requestPathDeletion(
+    orgId: string,
+    kind: 'skill' | 'agent' | 'team',
+    paths: string[],
+    extra?: {
+      teamId?: string;
+      agentIds?: string[];
+      humanUserIds?: string[];
+      labels?: string[];
+    },
+  ): string | undefined {
+    const validated = this.deletionJobs ? this.deletionJobs.assertPaths(paths) : paths;
+    const plan: DeletionPlan = { orgId, kind, paths: validated, ...extra };
+    const jobId = this.deletionJobs?.enqueue(plan);
+    if (jobId === undefined && validated.length > 0) void this.purgeDirsInline(validated);
+    return jobId;
   }
 
   /** Alias for fireAgent — offboard semantics */

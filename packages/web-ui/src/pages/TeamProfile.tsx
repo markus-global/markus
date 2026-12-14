@@ -8,6 +8,7 @@ import { PageLoading, ListLoading, EmptyState } from '../components/AsyncState.t
 import { ConfirmModal } from '../components/ConfirmModal.tsx';
 import { TeamSettingsCard } from '../components/TeamSettingsCard.tsx';
 import { agentStatusPresentation } from '../lib/agentOverview.ts';
+import { deletionJobStore } from '../lib/deletionJobStore.ts';
 
 const LazyMarkdownMessage = lazy(() =>
   import('../components/MarkdownMessage.tsx').then(m => ({ default: m.MarkdownMessage }))
@@ -477,6 +478,7 @@ function DangerZone({ teamId, teamName, onDeleted }: { teamId: string; teamName:
   const [purgeFiles, setPurgeFiles] = useState(false);
   const [deleteMembers, setDeleteMembers] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   return (
     <div className="p-4 bg-surface-secondary rounded-xl border border-red-900/30 space-y-3">
@@ -500,8 +502,23 @@ function DangerZone({ teamId, teamName, onDeleted }: { teamId: string; teamName:
           <div className="flex gap-2">
             <button disabled={deleting} onClick={async () => {
               setDeleting(true);
-              try { await api.teams.delete(teamId, deleteMembers, { purgeFiles }); window.dispatchEvent(new CustomEvent('markus:data-changed')); onDeleted(); }
-              catch { setDeleting(false); }
+              setDeleteError(null);
+              try {
+                const result = await api.teams.delete(teamId, deleteMembers, { purgeFiles });
+                // 202 accepted: the team row is already gone server-side, the file cleanup
+                // keeps running in the background. Leave the page immediately and let the
+                // team sidebar show the tracked job instead of blocking on the cleanup.
+                if (result?.jobId) {
+                  deletionJobStore.trackResponse({ jobId: result.jobId, kind: 'team', labels: [teamName], teamId });
+                }
+                window.dispatchEvent(new CustomEvent('markus:data-changed'));
+                onDeleted();
+              } catch (err) {
+                // 400 UNSAFE_DELETE_PATH / 5xx: nothing was deleted — keep the user here
+                // and say why. Never swallow a failed delete.
+                setDeleting(false);
+                setDeleteError(err instanceof Error ? err.message : String(err));
+              }
             }} className="px-4 py-1.5 text-xs bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors disabled:opacity-50">
               {deleting ? t('common:deleting') : t('common:confirmDelete')}
             </button>
@@ -510,6 +527,11 @@ function DangerZone({ teamId, teamName, onDeleted }: { teamId: string; teamName:
               {t('common:cancel')}
             </button>
           </div>
+          {deleteError && (
+            <div data-deletion-error className="text-[11px] text-red-400 break-words">
+              {t('common:deletionJobs.requestFailed', { error: deleteError })}
+            </div>
+          )}
         </div>
       )}
     </div>

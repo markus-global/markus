@@ -9,6 +9,8 @@ export type AuditEventType =
   | 'task_update'
   | 'agent_hire'
   | 'agent_fire'
+  // 删除异步化：failed 的删除任务被显式重投（唯一恢复出口，必须留痕）
+  | 'deletion_job_retry'
   | 'approval_request'
   | 'approval_response'
   | 'error'

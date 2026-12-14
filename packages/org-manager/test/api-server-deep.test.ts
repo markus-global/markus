@@ -716,12 +716,14 @@ describe('APIServer deep route coverage', () => {
   describe('Builder uninstall team branch', () => {
     it('POST /api/builder/artifacts/team/:name/uninstall removes team agents', async () => {
       const res = await requestAsync(ctx.server, 'POST', '/api/builder/artifacts/team/team-one/uninstall');
-      expect([200, 404, 500]).toContain(res.status);
+      // 202 = 受理（uninstall 契约改为 202 + jobId）；404/500 分别对应未找到/意外失败
+      expect([200, 202, 404, 500]).toContain(res.status);
     });
 
     it('POST /api/builder/artifacts/skill/:name/uninstall removes skill directory', async () => {
       const res = await requestAsync(ctx.server, 'POST', '/api/builder/artifacts/skill/test-skill/uninstall');
-      expect([200, 404, 500]).toContain(res.status);
+      // 202 = 受理（目录删除交后台任务）
+      expect([200, 202, 404, 500]).toContain(res.status);
     });
   });
 

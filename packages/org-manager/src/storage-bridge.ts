@@ -89,6 +89,8 @@ export interface StorageBridge {
   addressBindingRepo?: any;
   /** C10-B：外部信号源（webhook/RSS）持久配置 + kill switch 的唯一写者。 */
   externalSourceRepo?: any;
+  /** 删除异步化：删除任务的唯一 durable 真相（唯一写者 = DeletionJobService）。 */
+  deletionJobRepo?: any;
 }
 
 function resolveSqlitePath(url?: string): string {
@@ -316,6 +318,8 @@ async function initSqliteStorage(url?: string): Promise<StorageBridge | null> {
       externalSourceRepo: new storage.SqliteExternalSourceRepo(db),
       pendingCallbackRepo: new storage.SqlitePendingCallbackRepo(db),
       subscriptionRepo: new storage.SqliteSubscriptionRepo(db),
+      // 删除异步化：请求路径只写这一行，文件清理在后台 runner。
+      deletionJobRepo: new storage.SqliteDeletionJobRepo(db),
     };
     log.info('SQLite storage initialized', { path: dbPath });
     return bridge;
