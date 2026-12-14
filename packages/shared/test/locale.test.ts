@@ -9,7 +9,40 @@
  * OS" case goes red immediately.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { resolveUiLocale, splashStatus, SPLASH_COPY, SUPPORTED_UI_LOCALES } from '../src/locale.js';
+
+/**
+ * 品牌副标题只有**一个说法**：启动页（`SPLASH_COPY`，desktop 注入）与登录页
+ * （`web-ui/locales/<locale>/auth.json`）是同一个概念的两块渲染面。两处各写一份
+ * 文案 = 同一事实两个写者，改一处忘另一处时用户会在两个屏幕上看到两个名字。
+ *
+ * 咬人点：把任一侧改回旧文案（或只改一侧）本用例立刻变红。
+ */
+describe('brand subtitle', () => {
+  const authSubtitle = (locale: string): string => {
+    const path = new URL(`../../web-ui/src/locales/${locale}/auth.json`, import.meta.url);
+    const json = JSON.parse(readFileSync(path, 'utf8')) as {
+      subtitle?: string;
+      login?: { subtitle?: string };
+    };
+    return json.login?.subtitle ?? json.subtitle ?? '';
+  };
+
+  it('splash and login page say the same thing in every shipped locale', () => {
+    for (const locale of SUPPORTED_UI_LOCALES) {
+      expect(SPLASH_COPY[locale].subtitle).toBe(authSubtitle(locale));
+    }
+  });
+
+  it('names the product as AI digital employees, not an abstract "workforce"', () => {
+    // Owner 口径（2026-12-14）：「数字劳动力平台」太抽象，应叫「AI 数字员工平台」。
+    expect(SPLASH_COPY['zh-CN'].subtitle).toContain('数字员工');
+    expect(SPLASH_COPY['zh-CN'].subtitle).not.toContain('劳动力');
+    expect(SPLASH_COPY.en.subtitle).toContain('Employees');
+    expect(SPLASH_COPY.es.subtitle).toContain('Empleados');
+  });
+});
 
 describe('resolveUiLocale', () => {
   it('lets an explicit user choice beat the OS locale', () => {

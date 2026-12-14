@@ -60,8 +60,8 @@ export async function quickInit(options?: InitOptions) {
 
   console.log(`
   ┌─────────────────────────────────────┐
-  │         Markus v${APP_VERSION.padEnd(22)}│
-  │   AI Digital Workforce Platform     │
+  │         Markus v${APP_VERSION.padEnd(20)}│
+  │   AI Digital Employees Platform     │
   └─────────────────────────────────────┘
   `);
 

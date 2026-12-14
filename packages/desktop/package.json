@@ -8,7 +8,7 @@
     "email": "team@markus.global"
   },
   "homepage": "https://www.markus.global",
-  "description": "Markus Desktop App — Electron wrapper for the AI Digital Workforce Platform",
+  "description": "Markus Desktop App — Electron wrapper for the AI Digital Employees Platform",
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
