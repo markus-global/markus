@@ -1304,6 +1304,33 @@ describe('LLMRouter local/live model sync', () => {
     expect(enhanced.models.some(m => m.id === 'llama3.1')).toBe(false);
   });
 
+  it('records a failed reachability probe without emptying the last-good model list', async () => {
+    const router = LLMRouter.createDefault({
+      ollama: { provider: 'ollama', model: 'qwen3.8:27b-mlx', baseUrl: 'http://localhost:11434' },
+    });
+    mockFetchOnce({
+      models: [{ name: 'qwen3.8:27b-mlx', details: { parameter_size: '27B' } }],
+    });
+    await router.refreshOllamaLocalModels();
+    expect(router.getEnhancedSettings().providers['ollama'].probe?.ok).toBe(true);
+
+    // The daemon is stopped: every probe now fails.
+    globalThis.fetch = vi.fn(async () => {
+      throw new Error('connect ECONNREFUSED 127.0.0.1:11434');
+    }) as unknown as typeof fetch;
+
+    await router.refreshOllamaLocalModels();
+
+    const ollama = router.getEnhancedSettings().providers['ollama'];
+    // `configured` means "there is a config row", reachability is a SEPARATE fact.
+    expect(ollama.configured).toBe(true);
+    expect(ollama.probe?.ok).toBe(false);
+    expect(typeof ollama.probe?.at).toBe('number');
+    expect(ollama.probe?.error).toContain('ECONNREFUSED');
+    // Last-known-good models survive: an offline daemon must not empty the picker.
+    expect(ollama.models?.map(m => m.id)).toEqual(['qwen3.8:27b-mlx']);
+  });
+
   it('maps ollama /api/show capabilities into vision/reasoning on local models', async () => {
     const router = LLMRouter.createDefault({
       ollama: { provider: 'ollama', model: 'qwen3.8:27b-mlx', baseUrl: 'http://localhost:11434' },

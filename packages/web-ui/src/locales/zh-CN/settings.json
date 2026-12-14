@@ -243,6 +243,7 @@
     "hubCatalogError": "加载 Hub 模型目录失败：{{error}}",
     "moreCatalogModels": "目录中还有 {{count}} 个模型可用...",
     "modelsAvailable": "{{count}} 个模型可用",
+    "probeFailed": "最近检测（{{time}}）连不上 {{url}}，下方模型列表为上次成功的缓存",
     "andMoreModels": "... 以及另外 {{count}} 个模型",
     "catalogModelsAvailable": "该提供商还支持 {{count}} 个其他模型",
     "showAllModels": "显示全部 {{count}} 个模型",

@@ -45,6 +45,7 @@ interface ProviderInfo {
   apiKeyPreview?: string; apiKeySource?: 'config' | 'env' | 'oauth';
   contextWindow?: number; maxOutputTokens?: number; cost?: ModelCost; models?: ModelDef[];
   authType?: string; oauthConnected?: boolean; oauthAccountId?: string;
+  probe?: { ok: boolean; at: number; error?: string };
 }
 interface LLMSettings { defaultProvider: string; autoFallback?: boolean; providers: Record<string, ProviderInfo> }
 interface OAuthProvider { name: string; displayName: string }
@@ -1625,6 +1626,11 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
                           <>{info.models && info.models.length > 0 ? t('modelProviders.modelsAvailable', { count: info.models.length }) : ''}{name !== 'markus' && info.apiKeyPreview && <> · <code className="text-fg-secondary">{info.apiKeyPreview}</code></>}</>
                         ) : t('modelProviders.notConfigured')}
                       </div>
+                      {info.probe && !info.probe.ok && (
+                        <div className="text-xs text-amber-500 mt-0.5" title={info.probe.error}>
+                          {t('modelProviders.probeFailed', { time: new Date(info.probe.at).toLocaleTimeString(), url: info.baseUrl ?? name })}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-4">

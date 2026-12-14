@@ -205,6 +205,23 @@ export class LLMRouter {
   private liveModelProviders = new Set<string>();
   /** Last successful live discovery per provider (throttles repeat syncs). */
   private liveModelSyncedAt = new Map<string, number>();
+  /**
+   * Outcome of the last model-list probe per provider.
+   *
+   * `configured: true` in the settings payload only means "a config row
+exists" — it says nothing about whether the endpoint answers. A local daemon
+   * (ollama) can be stopped while its config stays, and before this map existed
+   * the UI had no way to tell that apart from "healthy": the last-good model
+   * list kept being served with no indication it was stale.
+   *
+   * Written only by the probe paths below; read by `getEnhancedSettings()`.
+   * GET /api/settings/llm must stay a pure read (see the Hub round-trip fix) —
+   * it reports this fact, it never refreshes it.
+   */
+  private providerProbe = new Map<string, { ok: boolean; at: number; error?: string }>();
+  private recordProbe(providerName: string, ok: boolean, error?: string): void {
+    this.providerProbe.set(providerName, { ok, at: Date.now(), ...(error ? { error } : {}) });
+  }
   private disabledProviders = new Set<string>();
 
   /** Per-provider in-flight request counter for concurrency-aware jitter */
@@ -792,6 +809,7 @@ export class LLMRouter {
       clearTimeout(tmr);
       if (!res.ok) {
         log.warn('Ollama /api/tags HTTP error', { baseUrl: base, status: res.status });
+        this.recordProbe('ollama', false, `HTTP ${res.status}`);
         return this.customModelCatalog.get('ollama')?.length ?? 0;
       }
       const data = await res.json() as {
@@ -821,10 +839,12 @@ export class LLMRouter {
         };
       }));
       this.customModelCatalog.set('ollama', models);
+      this.recordProbe('ollama', true);
       log.info(`Synced ${models.length} local Ollama models`, { baseUrl: base });
       return models.length;
     } catch (err) {
       log.warn('Ollama local model sync failed', { error: String(err), baseUrl: base });
+      this.recordProbe('ollama', false, String(err));
       return this.customModelCatalog.get('ollama')?.length ?? 0;
     }
   }
@@ -919,6 +939,7 @@ export class LLMRouter {
         log.warn(`Live model list for ${providerName} returned no usable models — keeping previous list`, {
           baseUrl: configuredBase,
         });
+        this.recordProbe(providerName, false, 'empty model list');
         return this.customModelCatalog.get(providerName)?.length ?? 0;
       }
 
@@ -938,6 +959,7 @@ export class LLMRouter {
       this.customModelCatalog.set(providerName, this.withBuiltinMediaModels(providerName, defs));
       this.liveModelProviders.add(providerName);
       this.liveModelSyncedAt.set(providerName, Date.now());
+      this.recordProbe(providerName, true);
       log.info(`Synced ${defs.length} live models for provider ${providerName}`, {
         baseUrl: configuredBase,
       });
@@ -949,6 +971,7 @@ export class LLMRouter {
         error: String(err),
         baseUrl: configuredBase,
       });
+      this.recordProbe(providerName, false, String(err));
       return this.customModelCatalog.get(providerName)?.length ?? 0;
     }
   }
@@ -2210,6 +2233,7 @@ export class LLMRouter {
         authType: oauthProfile?.authType,
         oauthConnected: oauthProfile?.authType === 'oauth' && !!oauthProfile?.oauth,
         oauthAccountId: oauthProfile?.oauth?.accountId,
+        probe: this.providerProbe.get(name),
       };
     }
 
