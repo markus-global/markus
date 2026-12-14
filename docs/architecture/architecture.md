@@ -369,7 +369,7 @@ index (directory row + pull), or on-demand — never by "add another block". Det
 
 ## 1. Overview
 
-Markus is an **AI Digital Workforce Platform** that lets organizations hire, manage, and coordinate multiple AI Agents that work proactively like real employees. The platform provides a full governance framework including project management, task approval, workspace isolation, formal delivery review, knowledge sharing, and periodic reporting.
+Markus is an **AI Digital Employees Platform** that lets organizations hire, manage, and coordinate multiple AI Agents that work proactively like real employees. The platform provides a full governance framework including project management, task approval, workspace isolation, formal delivery review, knowledge sharing, and periodic reporting.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐

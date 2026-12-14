@@ -25,7 +25,7 @@ const program = new Command();
 
 program
   .name('markus')
-  .description('Markus — AI Digital Workforce Platform CLI')
+  .description('Markus — AI Digital Employees Platform CLI')
   .version(`v${APP_VERSION}`, '-v, --version')
   .option('-s, --server <url>', 'API server URL', process.env['MARKUS_API_URL'] || 'http://localhost:8056')
   .option('-k, --api-key <key>', 'API key for authentication')

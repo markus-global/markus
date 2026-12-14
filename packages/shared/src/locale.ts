@@ -82,7 +82,7 @@ export interface SplashCopy {
 
 export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
   en: {
-    subtitle: 'Digital Workforce',
+    subtitle: 'AI Digital Employees',
     statuses: {
       boot: 'Preparing Markus…',
       config: 'Loading your settings…',
@@ -99,7 +99,7 @@ export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
     ],
   },
   'zh-CN': {
-    subtitle: '数字劳动力平台',
+    subtitle: 'AI 数字员工平台',
     statuses: {
       boot: '正在准备 Markus…',
       config: '正在加载你的设置…',
@@ -116,7 +116,7 @@ export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
     ],
   },
   es: {
-    subtitle: 'Fuerza laboral digital',
+    subtitle: 'Empleados digitales con IA',
     statuses: {
       boot: 'Preparando Markus…',
       config: 'Cargando tu configuración…',
