@@ -306,13 +306,17 @@ export function clearBrowserHistory(): BrowserHistoryEntry[] {
  *
  * Token AND-match (every whitespace-separated token must appear somewhere in
  * `location + title`), then scored so that prefix hits on the location and
- * frequently / recently visited targets float to the top. An empty query
- * returns recency order.
+ * frequently / recently visited targets float to the top.
+ *
+ * An empty query returns the FULL list in recency order — the dropdown is
+ * scrollable (`max-h-72 overflow-y-auto`), so "no filter" must mean "all
+ * history", not an arbitrary first page. `limit` only caps ranked matches
+ * once the user actually types a filter.
  */
 export function searchBrowserHistory(query: string, limit = 8): BrowserHistoryEntry[] {
   const entries = loadBrowserHistory();
   const q = (query || '').trim().toLowerCase();
-  if (!q) return entries.slice(0, limit);
+  if (!q) return entries;
 
   const tokens = q.split(/\s+/).filter(Boolean);
   const scored: Array<{ entry: BrowserHistoryEntry; score: number }> = [];
