@@ -243,6 +243,7 @@
     "hubCatalogError": "Failed to load Hub catalog: {{error}}",
     "moreCatalogModels": "{{count}} más modelos disponibles en catálogo...",
     "modelsAvailable": "{{count}} modelos disponibles",
+    "probeFailed": "La última comprobación ({{time}}) no pudo conectar con {{url}}; la lista de modelos es de la última comprobación correcta",
     "andMoreModels": "... y {{count}} más modelos",
     "catalogModelsAvailable": "{{count}} más modelos apoyados por este proveedor",
     "showAllModels": "Mostrar todo {{count}} modelos",

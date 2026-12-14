@@ -143,6 +143,13 @@ export interface EnhancedProviderSettings {
   authType?: LLMAuthType;
   oauthConnected?: boolean;
   oauthAccountId?: string;
+  /**
+   * Outcome of the last model-list probe for this provider.
+   * `configured` only means "a config row exists"; this says whether the
+   * endpoint actually answered. Absent until a probe has run in this process.
+   * Read-only here: GET /api/settings/llm never probes, it only reports.
+   */
+  probe?: { ok: boolean; at: number; error?: string };
 }
 
 export interface EnhancedLLMSettings {
