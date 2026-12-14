@@ -39,7 +39,7 @@ import { TONE } from './tone.ts';
 const here = dirname(fileURLToPath(import.meta.url));
 const localesDir = join(here, '..', 'locales');
 
-const LOCALES = ['zh-CN', 'en', 'es'] as const;
+const LOCALES = ['zh-CN', 'en', 'es', 'ja', 'ko', 'fr', 'de'] as const;
 
 type Json = Record<string, unknown>;
 

@@ -1,0 +1,110 @@
+{
+  "title": "Berichte",
+  "tabs": {
+    "dashboard": "Dashboard",
+    "history": "Verlauf"
+  },
+  "kpi": {
+    "tasksCompleted": "Erledigte Aufgaben",
+    "ofTotal": "von insgesamt {{total}}",
+    "activeContributors": "Aktive Mitwirkende",
+    "agentsAndHumans": "{{agents}} Agenten · {{humans}} Personen",
+    "cuConsumed": "Verbrauchte CU",
+    "tokensConsumed": "Verwendete Token",
+    "todayAmount": "Heute: {{amount}}",
+    "successRate": "Erfolgsquote",
+    "healthScore": "Zustand: {{score}}/100"
+  },
+  "quota": {
+    "title": "Cloud AI",
+    "personalLimitLabel": "Persönliches Limit",
+    "personalLimit": "Dein Organisations-Admin hat ein persönliches Guthabenlimit für dich festgelegt.",
+    "notConnected": "Nicht mit Markus Hub verbunden",
+    "connect": "Verbinden",
+    "bonus": "Bonus: {{amount}}",
+    "resetsAt": "Zurücksetzung am {{date}}",
+    "topUp": "Aufladen",
+    "windowQuota": "5-Stunden-Fenster: {{amount}} CU (erweiterbar)",
+    "windowUsageLabel": "Nutzung im 5-Stunden-Fenster",
+    "windowQuotaNone": "5-Stunden-Fenster: nicht begrenzt",
+    "rateLimit": "Keine Begrenzung der Anfragefrequenz durch Markus; vorgelagerte Modellanbieter können weiterhin Ratenlimits anwenden"
+  },
+  "agents": {
+    "title": "Agenten-Ranking",
+    "noData": "Noch keine Agentendaten. Starte Agenten, um ihre Aktivität hier zu sehen.",
+    "name": "Agent",
+    "team": "Team",
+    "tasks": "Aufgaben",
+    "cuUsed": "Verbrauchte CU",
+    "tokens": "Token",
+    "efficiency": "Effizienz",
+    "total": "Gesamt ({{count}} Agenten)",
+    "mixedProviders": "Gemischte Anbieter — CU erfasst nur Cloud AI",
+    "showAll": "Alle {{count}} anzeigen",
+    "showLess": "Weniger anzeigen"
+  },
+  "humans": {
+    "title": "Teammitglieder",
+    "name": "Name",
+    "role": "Rolle",
+    "team": "Team"
+  },
+  "teamPerf": {
+    "title": "Teamleistung",
+    "members": "{{agents}}A · {{humans}}H",
+    "tasks": "Aufgaben",
+    "cuUsed": "CU",
+    "tokens": "Token",
+    "managedBy": "Verwaltet von {{name}}"
+  },
+  "trends": {
+    "title": "Nutzungstrends",
+    "byDay": "Pro Tag",
+    "byHour": "Pro Stunde",
+    "days": "Tage",
+    "totalCredits": "Verbrauchtes Guthaben",
+    "totalTokens": "Verwendete Token",
+    "totalRequests": "Anfragen",
+    "creditsChart": "Guthaben",
+    "tokensChart": "Token",
+    "max": "Max",
+    "noData": "Noch keine Nutzungsdaten. Verbinde dich mit Markus Hub, um Trends zu sehen.",
+    "models": "Modelle"
+  },
+  "history": {
+    "planPending": "Plan ausstehend",
+    "planStatus": "Plan {{status}}",
+    "taskMetrics": "Aufgabenmetriken",
+    "metric": {
+      "completed": "Abgeschlossen",
+      "inProgress": "In Bearbeitung",
+      "created": "Erstellt",
+      "blocked": "Blockiert",
+      "failed": "Fehlgeschlagen"
+    },
+    "costOverview": "Kostenübersicht",
+    "totalTokens": "Token gesamt",
+    "cuUsed": "Verbrauchte CU",
+    "trend": "Trend",
+    "taskSummary": "Aufgabenübersicht",
+    "completedCount": "Abgeschlossen ({{count}})",
+    "inProgressCount": "In Bearbeitung ({{count}})",
+    "blockedCount": "Blockiert ({{count}})",
+    "noTasks": "Keine Aufgaben in diesem Zeitraum.",
+    "highlights": "Highlights",
+    "blockers": "Blocker",
+    "upcomingPlan": "Nächster Plan",
+    "approvePlan": "Plan genehmigen",
+    "rejectPlan": "Plan ablehnen",
+    "rejectionReason": "Ablehnungsgrund:",
+    "planApproved": "Plan genehmigt",
+    "planRejected": "Plan abgelehnt",
+    "noDetailedMetrics": "Dieser Bericht enthält keine detaillierten Messdaten.",
+    "feedbackTitle": "Feedback ({{count}})",
+    "feedbackPlaceholder": "Feedback oder Anweisungen hinzufügen…",
+    "feedbackAdded": "Feedback hinzugefügt"
+  },
+  "noReportsYet": "Noch keine Berichte erstellt.",
+  "reportType": "{{type}}-Bericht",
+  "backToList": "← Zurück zur Liste"
+}

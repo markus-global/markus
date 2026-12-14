@@ -1,0 +1,281 @@
+{
+  "title": "Vue d'ensemble",
+  "subtitle": "Voici ce qui se passe aujourd'hui dans votre effectif IA.",
+  "hireAgent": "Déployer un agent",
+  "metricCards": {
+    "working": "En activité",
+    "tasksDone": "Tâches terminées",
+    "projects": "Projets",
+    "health": "Santé"
+  },
+  "statusBar": {
+    "agentsWorking": "en activité",
+    "tasksDone": "tâches terminées",
+    "projects": "projets",
+    "health": "Santé"
+  },
+  "systemHealth": {
+    "title": "Santé du système",
+    "successRate": "Taux de réussite",
+    "tasksTotal": "Terminées / Total",
+    "tokenUsage": "Utilisation des tokens",
+    "currentWorking": "En cours d'exécution",
+    "storage": "Stockage",
+    "cuQuota": "Quota CU",
+    "cuUsedToday": "CU utilisés aujourd'hui"
+  },
+  "gettingStarted": {
+    "title": "Votre effectif IA est prêt",
+    "subtitle": "Commencez en moins d'une minute — décrivez votre besoin et laissez votre équipe prendre le relais.",
+    "describeGoal": "Décrivez votre objectif",
+    "describeGoalDesc": "Discutez avec le Secrétaire — il constituera une équipe et décomposera les tâches",
+    "hireAgents": "Recruter des agents",
+    "hireAgentsDesc": "Parcourez les modèles : développeurs, chercheurs, rédacteurs, analystes et plus",
+    "createProject": "Créer un projet",
+    "createProjectDesc": "Définissez les exigences et laissez les agents planifier, exécuter et livrer"
+  },
+  "claim": {
+    "title": "Réclamer des crédits de récompense",
+    "subtitle": "Commencez avec Markus Cloud AI — aucune configuration de clé API requise.",
+    "provider": "Fournisseur par défaut",
+    "creditsUnit": "crédits",
+    "oneTimeNote": "Crédits de récompense uniques pour votre compte.",
+    "loading": "Vérification de votre compte…",
+    "claimNow": "Réclamer maintenant",
+    "claiming": "Réclamation…",
+    "tooSoon": "Presque prêt — veuillez patienter {{seconds}} s et réessayer.",
+    "success": "{{amount}} crédits de récompense ont été ajoutés à votre compte. Vous êtes prêt !",
+    "startUsing": "Vous pouvez commencer à utiliser Markus Cloud dès maintenant.",
+    "openHub": "Ouvrir Hub pour réclamer",
+    "openHubHint": "Continuez sur Markus Hub pour réclamer vos {{amount}} crédits de récompense.",
+    "notClaimable": "Ces crédits ne sont pas disponibles pour ce compte.",
+    "loadFailed": "Impossible de charger l'état de la réclamation. Veuillez réessayer.",
+    "claimFailed": "Impossible de réclamer les crédits. Veuillez réessayer.",
+    "retry": "Réessayer"
+  },
+  "checklist": {
+    "title": "Premiers pas avec Markus",
+    "subtitle": "Suivez ces étapes pour configurer votre effectif IA et commencer à travailler.",
+    "progress": "{{done}}/{{total}} terminés",
+    "setup": {
+      "title": "Configuration du système",
+      "claim": "Réclamer les crédits de récompense Markus",
+      "claimDesc": "Réclamez 1 000 crédits de récompense Markus Cloud et commencez à discuter",
+      "claimAction": "Réclamer les crédits",
+      "markus": "Réclamer les crédits de récompense Markus",
+      "markusDesc": "Réclamez 1 000 crédits de récompense Markus Cloud et commencez à discuter",
+      "markusAction": "Réclamer les crédits",
+      "markusActionConfigured": "Gérer les modèles",
+      "llm": "Configurer le modèle d'IA",
+      "llmDesc": "Définissez la clé API de votre fournisseur LLM — indispensable au fonctionnement des agents",
+      "llmDescHub": "Utilisez Markus Cloud AI ou ajoutez la clé API de votre propre fournisseur — indispensable au fonctionnement des agents",
+      "llmDescConfigured": "Fournisseur par défaut actuel : {{provider}}. Vous pouvez le changer à tout moment dans les Paramètres.",
+      "llmAction": "Configurer",
+      "search": "Configurer le moteur de recherche",
+      "searchDesc": "Définissez une clé API de recherche pour que les agents puissent chercher sur Internet",
+      "searchAction": "Configurer",
+      "browser": "Configurer l'automatisation du navigateur",
+      "browserDesc": "Installez l'extension Chrome pour permettre aux agents de piloter le navigateur",
+      "browserAction": "Configurer",
+      "optional": "Facultatif",
+      "update": "Mettre à jour"
+    },
+    "explore": {
+      "title": "Commencer à explorer",
+      "greet": "Dites bonjour au Secrétaire",
+      "greetDesc": "Rencontrez votre secrétaire IA et découvrez ce qu'il peut faire pour vous",
+      "greetAction": "Démarrer la discussion",
+      "project": "Créer votre premier projet",
+      "projectDesc": "Laissez le Secrétaire créer un projet d'exploration pour vous",
+      "projectAction": "Demander au Secrétaire",
+      "requirements": "Ajouter des exigences",
+      "requirementsDesc": "Ajoutez des exigences à votre projet — les agents les décomposeront en tâches",
+      "requirementsAction": "Demander au Secrétaire",
+      "team": "Créer le Think Tank Tech Frontier",
+      "teamDesc": "Créez un think tank IA avec 4 personnalités visionnaires de la tech — Elon Musk, Steve Jobs, Sam Altman et Jensen Huang — pour analyser les tendances technologiques de pointe sous différents angles",
+      "teamAction": "Créer maintenant",
+      "greetPrompt": "Bonjour ! Je suis un nouvel utilisateur — pourriez-vous me présenter brièvement ce que vous pouvez faire pour moi ?",
+      "projectPrompt": "Créez un projet appelé \"Explorer Markus\" pour que je puisse découvrir et essayer tout ce que Markus sait faire.",
+      "requirementsPrompt": "Dans le projet \"Explorer Markus\", créez deux exigences : 1. Comprendre l'architecture et la philosophie de conception du projet open source Markus 2. Explorer ce que les agents Markus savent faire et comment les utiliser.",
+      "teamPrompt": "Créez-moi une équipe appelée \"Think Tank Tech Frontier\" avec quatre agents jouant le rôle de leaders de la tech : Elon Musk (espace, véhicules électriques, sécurité de l'IA), Steve Jobs (design produit et expérience utilisateur), Sam Altman (AGI et écosystème des startups IA) et Jensen Huang (GPU, calcul IA et centres de données). L'objectif de l'équipe est d'analyser les tendances technologiques de pointe sous différents angles.",
+      "shortcuts": "Apprendre les raccourcis clavier",
+      "shortcutsDesc": "Pratiquez les raccourcis essentiels : navigation, affichage et masquage des barres latérales, nouvelle conversation et changement d'onglet",
+      "shortcutsAction": "Ouvrir la liste des raccourcis"
+    },
+    "shortcutLesson": {
+      "title": "Leçon sur les raccourcis clavier",
+      "subtitle": "Appuyez sur chaque raccourci ci-dessous pour le cocher — terminez-les tous pour valider cette étape.",
+      "allDone": "Bravo ! Vous maîtrisez tous les raccourcis.",
+      "done": "Terminé",
+      "markAllLearned": "Je les connais déjà — marquer comme terminé"
+    }
+  },
+  "heroBanner": {
+    "title": "Créez. Collaborez. Passez à l'échelle.",
+    "subtitle": "Markus est votre plateforme d'effectif IA. Déployez des agents spécialisés, automatisez les tâches complexes et accomplissez davantage ensemble.",
+    "watchDemo": "Voir la démo",
+    "learnMore": "En savoir plus"
+  },
+  "attention": {
+    "title": "Nécessite votre attention",
+    "newCount": "{{count}} nouveau(x)",
+    "more": "{{count}} de plus",
+    "kind": {
+      "agent_question": "En attente de votre réponse",
+      "approval_request": "Demande d'approbation",
+      "requirement_approval": "Examen de l'exigence",
+      "task_review": "En attente de votre relecture",
+      "blocked_hold": "En pause",
+      "task_failed": "Échouée",
+      "unread_message": "Message non lu"
+    },
+    "act": {
+      "agent_question": "Répondre",
+      "approval_request": "Approuver",
+      "requirement_approval": "Examiner",
+      "task_review": "Examiner",
+      "blocked_hold": "Débloquer",
+      "task_failed": "Traiter",
+      "unread_message": "Ouvrir"
+    },
+    "history": "Historique",
+    "allClear": "Tout est en ordre — rien ne requiert votre attention pour le moment.",
+    "approvals": "approbation(s) en attente",
+    "requirements": "exigence(s) à examiner",
+    "tasksReview": "tâche(s) à relire",
+    "reportPlans": "plan(s) de rapport en attente",
+    "blocked": "tâche(s) bloquée(s)",
+    "blockedAbnormal": "tâche(s) bloquée(s) anormalement",
+    "blockedNormal": "tâche(s) en attente de dépendances",
+    "viewBlocked": "Voir les tâches bloquées →",
+    "report": "rapport",
+    "planItems": "éléments",
+    "goReview": "Examiner",
+    "goApprove": "Approuver",
+    "viewDetails": "Voir"
+  },
+  "globalOverview": {
+    "title": "Vue d'ensemble",
+    "projects": "Projets",
+    "requirements": "Exigences",
+    "tasks": "Tâches",
+    "deliverables": "Livrables",
+    "active": "actifs"
+  },
+  "liveActivity": {
+    "whosWorking": "En activité maintenant",
+    "recentChanges": "Changements récents",
+    "dirtyRecovered": "Récupéré automatiquement",
+    "dirtyNeedsHuman": "Nécessite une intervention"
+  },
+  "agentFocus": {
+    "title": "Focus agents",
+    "totalQueued": "{{count}} en file d'attente",
+    "working": "En cours...",
+    "heartbeatCheckIn": "Point de contrôle heartbeat",
+    "heartbeatSkip": "Heartbeat ignoré (inactif)",
+    "phaseThinking": "Réflexion…",
+    "phaseRunning": "Traitement…",
+    "phaseWaitingDep": "En attente d'une dépendance…",
+    "phaseBlocked": "Bloqué",
+    "phaseDegraded": "Dégradé",
+    "phaseError": "Erreur",
+    "blockedBy": "Bloqué sur la dépendance \"{{title}}\"",
+    "runningFor": "En cours depuis {{n}} min",
+    "lastActivity": "Dernière activité {{time}}",
+    "stallStaleBadge": "aucun progrès",
+    "stallDeadBadge": "dép. morte",
+    "stallStale": "Aucun progrès depuis {{minutes}} min (tâche peut-être longue, ou bloquée)",
+    "stallDeadDep": "Bloqué : la dépendance \"{{title}}\" a échoué mais reste attendue"
+  },
+  "teamOverview": {
+    "title": "Équipes",
+    "subtitle": "{{teams}} équipes · {{members}} membres",
+    "activeCount": "{{count}} actives"
+  },
+  "teamStatus": {
+    "title": "Statut des équipes",
+    "noTeams": "Aucune équipe pour l'instant. Créez une équipe ou recrutez des agents pour commencer.",
+    "unassignedAgents": "Agents non affectés",
+    "workingCount": "{{count}} en activité",
+    "activeCount": "{{count}} actifs"
+  },
+  "topPerformers": {
+    "title": "Meilleures performances",
+    "tasksCompleted": "{{count}} tâches terminées",
+    "done": "terminées"
+  },
+  "ranking": {
+    "title": "Agents et classement",
+    "workingNow": "En activité maintenant",
+    "subtitle": "{{count}} agents au total",
+    "agent": "Agent",
+    "health": "Santé",
+    "tasks": "Tâches",
+    "tokens": "Tokens",
+    "errorRate": "Erreurs",
+    "noData": "Aucune donnée d'agent disponible pour l'instant.",
+    "sortBy": "Trier par"
+  },
+  "recentDeliverables": {
+    "title": "Livrables récents",
+    "empty": "Aucun livrable pour l'instant.",
+    "file": "Fichier",
+    "directory": "Dossier"
+  },
+  "createMenu": {
+    "agent": "Créer un agent",
+    "team": "Créer une équipe",
+    "skill": "Créer une compétence",
+    "discover": "Découvrir plus"
+  },
+  "usage": {
+    "sectionTitle": "Utilisation et classements",
+    "creditsTitle": "Utilisation des crédits",
+    "kpi": {
+      "cuConsumed": "CU consommés",
+      "tokensConsumed": "Tokens utilisés",
+      "todayAmount": "Aujourd'hui : {{amount}}"
+    },
+    "quota": {
+      "title": "Markus Cloud AI",
+      "personalLimitLabel": "Limite personnelle",
+      "personalLimit": "L'administrateur de votre organisation a défini une limite de crédits personnelle pour vous.",
+      "notConnected": "Non connecté à Markus Hub",
+      "connect": "Connecter",
+      "connectedAs": "Connecté en tant que @{{username}}",
+      "resetsAt": "Réinitialisation {{date}}",
+      "topUp": "Recharger"
+    },
+    "agents": {
+      "title": "Classement des agents",
+      "noData": "Aucune donnée d'agent pour l'instant. Démarrez des agents pour voir leur activité ici.",
+      "name": "Agent",
+      "team": "Équipe",
+      "tasks": "Tâches",
+      "cuUsed": "CU utilisés",
+      "tokens": "Tokens",
+      "efficiency": "Efficacité",
+      "total": "Total ({{count}} agents)",
+      "mixedProviders": "Fournisseurs mixtes — les CU ne suivent que Cloud AI",
+      "showAll": "Afficher les {{count}}",
+      "showLess": "Afficher moins"
+    },
+    "trends": {
+      "title": "Tendances d'utilisation",
+      "expand": "Développer",
+      "collapse": "Réduire",
+      "byDay": "Par jour",
+      "byHour": "Par heure",
+      "days": "jours",
+      "totalCredits": "Crédits utilisés",
+      "totalTokens": "Tokens utilisés",
+      "totalRequests": "Requêtes",
+      "creditsChart": "Crédits",
+      "tokensChart": "Tokens",
+      "max": "Max",
+      "noData": "Aucune donnée d'utilisation pour l'instant. Connectez-vous à Markus Hub pour voir les tendances.",
+      "models": "Modèles"
+    }
+  }
+}

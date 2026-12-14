@@ -61,7 +61,7 @@ const NAMESPACES = readdirSync(join(localesDir, 'en'))
 
 describe('locale parity', () => {
   it('ships the locales this suite assumes', () => {
-    expect(LOCALES.sort()).toEqual(['en', 'es', 'zh-CN']);
+    expect(LOCALES.sort()).toEqual(['de', 'en', 'es', 'fr', 'ja', 'ko', 'zh-CN']);
     expect(NAMESPACES.length).toBeGreaterThan(5);
   });
 

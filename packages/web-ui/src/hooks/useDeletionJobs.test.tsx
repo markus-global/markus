@@ -11,6 +11,8 @@ import type { DeletionJob } from '../lib/deletionJobs.ts';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
+  // api.ts imports the real i18n instance, which calls `.use(initReactI18next)` at module load.
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 
 function makeJob(partial: Partial<DeletionJob> & { id: string }): DeletionJob {

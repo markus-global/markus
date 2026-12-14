@@ -1,0 +1,1648 @@
+{
+  "title": "Einstellungen",
+  "tabDesc": {
+    "appearance": "Design, Sprache und Oberflächeneinstellungen",
+    "storage": "Speicherbelegung und Speicherort deiner Daten",
+    "providers": "Modellanbieter verbinden und API-Schlüssel verwalten",
+    "execution": "Laufzeitlimits für Agenten und Parallelitätskontrolle",
+    "browser": "Browser-Automatisierungs-Backend und Erweiterung",
+    "search": "Websuchanbieter und API-Schlüssel",
+    "integrations": "Externe Messaging-Plattformen verbinden",
+    "network": "Zugriffsbereich, Proxy und Egress-Routing",
+    "account": "Dein Konto, deine Organisation und deine Lizenz",
+    "external-sources": "Wer von außen auf deine Agenten zugreifen darf und was ein externes Signal bewirken darf",
+    "facts": "Das Prüfprotokoll der Schlussfolgerungen und der Belege dahinter"
+  },
+  "nav": {
+    "appearance": "Allgemein",
+    "providers": "Modellanbieter",
+    "execution": "Agent-Konfiguration",
+    "browser": "Browser-Automatisierung",
+    "search": "Websuche",
+    "codingTools": "Coding-Tools",
+    "storage": "Daten & Speicher",
+    "facts": "Fakten-Prüfung",
+    "users": "Benutzerverwaltung",
+    "remote": "Remote-Zugriff",
+    "network": "Netzwerk & Zugriff",
+    "integrations": "Integrationen",
+    "externalSignals": "Externe Signale",
+    "license": "Lizenz",
+    "organization": "Organisation",
+    "account": "Konto",
+    "orgIdentity": "Organisationsidentität",
+    "group": {
+      "general": "Voreinstellungen",
+      "aiConfig": "KI-Konfiguration",
+      "tools": "Tools & Fähigkeiten",
+      "connections": "Verbindungen",
+      "account": "Konto",
+      "data": "Daten & Prüfung"
+    }
+  },
+  "orgIdentity": {
+    "label": "Organisations-Slug",
+    "unset": "Nicht festgelegt",
+    "synced": "Synchronisiert"
+  },
+  "appearance": {
+    "title": "Allgemein",
+    "theme": "Design",
+    "themeDesc": "Wähle ein visuelles Design für die Oberfläche",
+    "language": "Sprache",
+    "languageDesc": "Wähle die Anzeigesprache",
+    "launchAtLogin": "Beim Anmelden starten",
+    "launchAtLoginDesc": "Markus beim Anmelden an deinem Computer automatisch im Hintergrund starten",
+    "modes": {
+      "system": "System",
+      "light": "Hell",
+      "dark": "Dunkel",
+      "cyberpunk": "Cyberpunk",
+      "mono": "Mono"
+    }
+  },
+  "setupGuide": {
+    "title": "Willkommen – richte dein LLM ein",
+    "subtitle": "Markus benötigt mindestens einen LLM-Anbieter, um zu funktionieren. Wähle einen Einstieg:",
+    "skip": "Überspringen",
+    "fromEnv": {
+      "step": "1",
+      "title": "Aus Umgebungsvariablen",
+      "description": "Automatisch erkannte API-Schlüssel aus .env oder der Systemumgebung.",
+      "noKeysHint": "Keine API-Schlüssel gefunden. Setze Umgebungsvariablen wie <code>ANTHROPIC_API_KEY</code> oder <code>OPENAI_API_KEY</code> und starte den Server neu."
+    },
+    "fromOllama": {
+      "step": "2",
+      "title": "Lokales Ollama",
+      "description": "Ein lokal laufendes Ollama automatisch erkennen und ein Modell auswählen."
+    },
+    "fromOpenClaw": {
+      "step": "3",
+      "title": "Aus OpenClaw-Konfiguration",
+      "description": "Modellkonfigurationen aus einer bestehenden OpenClaw-Installation importieren."
+    },
+    "manual": {
+      "step": "4",
+      "title": "Manuelle Konfiguration",
+      "description": "<code>~/.markus/markus.json</code> direkt bearbeiten und anschließend den Server neu starten."
+    },
+    "browserExtension": {
+      "step": "5",
+      "title": "Browser-Automatisierungs-Erweiterung installieren",
+      "description": "KI-Agenten können Chrome steuern, um zu surfen, Apps zu testen und Seiten zu untersuchen – ohne jedes Mal einen Berechtigungsdialog.",
+      "notChrome": "Dein aktueller Browser ist nicht Chrome. Öffne Markus in Chrome, um die Erweiterung zu installieren.",
+      "alreadyConnected": "Die Erweiterung ist bereits verbunden.",
+      "downloadBtn": "Erweiterung herunterladen",
+      "openChromeBtn": "Erweiterungsseite öffnen",
+      "loadHint": "Nach dem Entpacken: Chrome-Erweiterungsseite öffnen → „Entwicklermodus“ aktivieren → „Entpackte Erweiterung laden“ → den entpackten Ordner auswählen"
+    },
+    "applyProviders": "{{count}} Anbieter übernehmen",
+    "foundPrefix": "Gefunden:"
+  },
+  "systemStatus": {
+    "title": "Systemstatus",
+    "status": "Status",
+    "healthy": "Fehlerfrei",
+    "version": "Version",
+    "activeAgents": "Aktive Agenten"
+  },
+  "defaultProvider": {
+    "title": "Standard-LLM-Anbieter",
+    "primaryProvider": "Hauptanbieter",
+    "primaryProviderDesc": "Wird für alle Agent-Interaktionen verwendet, sofern nicht anders festgelegt",
+    "noProviders": "Keine Anbieter konfiguriert",
+    "updated": "Standardanbieter auf {{name}} gesetzt",
+    "autoFallback": "Modell automatisch wechseln",
+    "autoFallbackDesc": "Standardmäßig aus. Wenn aktiviert, werden andere Anbieter/Modelle versucht, falls der Hauptanbieter ausfällt; wenn deaktiviert, wird der Fehler angezeigt, damit du manuell wechseln kannst."
+  },
+  "modelRouting": {
+    "title": "Modell-Routing",
+    "defaultModelTitle": "Standardmodell",
+    "defaultModelDesc": "Wird als Rückfall verwendet, wenn für eine Fähigkeit kein bestimmtes Modell zugewiesen ist.",
+    "defaultModelPlaceholder": "Standardmodell auswählen...",
+    "capabilityAssignTitle": "Fähigkeitszuweisungen",
+    "capabilityAssignDesc": "Jeder Fähigkeitstyp verwendet das zugewiesene Modell. Nicht zugewiesene Fähigkeiten verwenden das Standardmodell oben.",
+    "capabilityGroups": {
+      "text": "Text",
+      "image": "Bild",
+      "audio": "Audio",
+      "video": "Video",
+      "other": "Sonstige"
+    },
+    "capabilities": {
+      "text": "Allgemein",
+      "image_recognition": "Bilderkennung",
+      "image_generation": "Bilderzeugung",
+      "audio_tts": "Text-to-Speech",
+      "audio_stt": "Speech-to-Text",
+      "video_generation": "Videoerzeugung"
+    },
+    "auto": "Standard verwenden",
+    "selectModel": "Modell auswählen...",
+    "suggested": "empfohlen",
+    "noModelAvailable": "Kein passendes Modell verfügbar",
+    "addProviderHint": "füge oben einen Anbieter hinzu, der diese Fähigkeit unterstützt",
+    "clear": "Zurücksetzen",
+    "loadError": "Routing-Einstellungen konnten nicht geladen werden: {{error}}",
+    "saving": "Wird gespeichert...",
+    "saved": "Gespeichert",
+    "saveError": "Speichern fehlgeschlagen",
+    "mismatchHint": "Das Modell passt nicht zu diesem Fähigkeitstyp – bitte wähle ein kompatibles Modell",
+    "staleProvider": "Anbieter nicht konfiguriert – zurücksetzen oder neu konfigurieren",
+    "noProvidersHint": "Konfiguriere oben mindestens einen Anbieter, um Fähigkeiten Modelle zuzuweisen.",
+    "restoreRecommended": "Markus-Empfehlungen wiederherstellen",
+    "restoreWorking": "Wird wiederhergestellt…",
+    "restoreConfirm": "Dein Modell-Routing durch die Markus-Empfehlungen ersetzen und Markus als Standardanbieter setzen? Deine aktuellen Fähigkeitszuweisungen werden überschrieben.",
+    "loadingModels": "Modellliste wird geladen…",
+    "tier": {
+      "base": "Base",
+      "pro": "Pro",
+      "max": "Max"
+    }
+  },
+  "perAgentModel": {
+    "section": "Agent-Standardmodelle",
+    "title": "Standardmodell pro Agent",
+    "desc": "Binde einen bestimmten Anbieter+Modell an einen Agenten oder lasse ihn dem globalen Standard folgen. Das ist dieselbe Einstellung, die die Eingabe „Auf aktuellen Agenten anwenden“ schreibt.",
+    "noAgents": "Keine Agenten verfügbar.",
+    "followGlobal": "Global folgen",
+    "reset": "Zurücksetzen",
+    "ungrouped": "Ohne Gruppe"
+  },
+  "modelPicker": {
+    "loading": "Modelle werden geladen...",
+    "empty": "Für diesen Anbieter sind keine Modelle verfügbar.",
+    "filterPlaceholder": "Modelle filtern...",
+    "searchPlaceholder": "Modelle suchen...",
+    "showAll": "Alle {{count}} Modelle anzeigen...",
+    "showLess": "Weniger anzeigen",
+    "allCount": "Alle ({{count}})",
+    "tierCount": "{{tier}} ({{count}})",
+    "active": "Aktiv",
+    "perMillion": "pro 1 Mio.",
+    "ctx": "Kontext",
+    "costFree": "Kostenlos",
+    "useTyped": "Eingegebenen Wert verwenden",
+    "capabilities": {
+      "tools": "Tools",
+      "vision": "Vision",
+      "reasoning": "Reasoning",
+      "caching": "Caching",
+      "search": "Suche"
+    }
+  },
+  "modelProviders": {
+    "title": "Modellanbieter & Preise",
+    "disabled": "deaktiviert",
+    "notConfigured": "Klicken zum Einrichten",
+    "addProvider": "+ Anbieter hinzufügen",
+    "addNewProvider": "Neuen Anbieter hinzufügen",
+    "providerName": "Anbieter",
+    "selectProvider": "Anbieter auswählen...",
+    "customProvider": "Benutzerdefiniert (OpenAI-kompatibel)",
+    "customName": "Name des benutzerdefinierten Anbieters",
+    "validatingKey": "Schlüssel wird geprüft und Modelle werden geladen...",
+    "selectModel": "Modell auswählen",
+    "advancedSettings": "Erweiterte Einstellungen (Basis-URL, Preisüberschreibungen...)",
+    "providerNameHint": "Verwende anthropic, openai, google, ollama für Erstanbieter; jeder andere Name nutzt eine OpenAI-kompatible API",
+    "apiKey": "API-Schlüssel",
+    "apiKeyPlaceholder": "Leer lassen, um den aktuellen zu behalten",
+    "baseUrl": "Basis-URL (optional)",
+    "baseUrlLabel": "Basis-URL",
+    "defaultModel": "Standardmodell",
+    "contextWindow": "Kontextfenster",
+    "maxOutputTokens": "Max. Ausgabe-Token",
+    "inputCost": "$/1 Mio. Eingabe",
+    "outputCost": "$/1 Mio. Ausgabe",
+    "editProvider": "Anbieter bearbeiten",
+    "deleteConfirm": "Anbieter „{{name}}“ löschen?",
+    "providerAdded": "Anbieter {{name}} hinzugefügt",
+    "notConfiguredHint": "Nicht konfiguriert. Nutze die Schaltfläche „Anbieter hinzufügen“ unten oder setze API-Schlüssel in Umgebungsvariablen.",
+    "quickSetupHint": "Gib deinen API-Schlüssel ein, um diesen Anbieter sofort zu nutzen.",
+    "markusKeyHint": "Hol dir deinen Markus Cloud AI API-Schlüssel unter",
+    "markusKeyLink": "Hub-Einstellungen",
+    "quickSetupPlaceholder": "API-Schlüssel hier einfügen...",
+    "quickSetupSubmit": "Aktivieren",
+    "quickSetupSaving": "Wird aktiviert...",
+    "quickSetupSuccess": "{{name}} ist jetzt einsatzbereit!",
+    "keyReadOnly": "Schlüssel (nur Lesen)",
+    "pricingTitle": "Preise (pro 1 Mio. Token)",
+    "input": "Eingabe",
+    "output": "Ausgabe",
+    "cacheRead": "Cache-Lesen",
+    "cacheWrite": "Cache-Schreiben",
+    "availableModels": "Verfügbare Modelle",
+    "addModel": "+ Modell hinzufügen",
+    "addModelTitle": "Modell hinzufügen",
+    "browseFromCatalog": "Katalog durchsuchen",
+    "browse": "Durchsuchen",
+    "selectFromCatalog": "Aus Katalog auswählen",
+    "loadingCatalog": "Modelle werden aus dem Katalog geladen...",
+    "loadingHubCatalog": "Modelle werden aus Hub geladen…",
+    "hubCatalogEmpty": "Keine Modelle geladen. Prüfe, ob Hub unter der Adresse in Einstellungen → Hub läuft, und klappe Markus dann zu und wieder auf.",
+    "hubCatalogError": "Hub-Katalog konnte nicht geladen werden: {{error}}",
+    "moreCatalogModels": "{{count}} weitere Modelle aus dem Katalog verfügbar...",
+    "modelsAvailable": "{{count}} Modelle verfügbar",
+    "probeFailed": "Die letzte Prüfung ({{time}}) konnte {{url}} nicht erreichen – die Modellliste unten stammt von der letzten erfolgreichen Prüfung",
+    "andMoreModels": "... und {{count}} weitere Modelle",
+    "catalogModelsAvailable": "{{count}} weitere von diesem Anbieter unterstützte Modelle",
+    "showAllModels": "Alle {{count}} Modelle anzeigen",
+    "filterModels": "Modelle filtern…",
+    "noFilterMatches": "Keine Modelle entsprechen diesem Filter",
+    "collapseModels": "Einklappen",
+    "modelId": "Modell-ID",
+    "displayName": "Anzeigename",
+    "reasoning": "reasoning",
+    "vision": "vision",
+    "capImageGen": "image",
+    "capTts": "tts",
+    "capStt": "stt",
+    "capVideo": "video",
+    "custom": "custom",
+    "use": "Verwenden",
+    "switching": "Wird gewechselt...",
+    "model": "Modell",
+    "ctxTokens": "{{size}}K Kontext",
+    "costPerMillion": "${{input}}/{{output}} pro 1 Mio.",
+    "badgeDefault": "Standard",
+    "badgeOAuth": "OAuth",
+    "clickToDisable": "Klicken zum Deaktivieren",
+    "clickToEnable": "Klicken zum Aktivieren",
+    "maxOutput": "Max. Ausgabe",
+    "kTokens": "{{k}}K Token",
+    "notApplicable": "k. A.",
+    "baseUrlDisplayDefault": "Standard",
+    "active": "aktiv",
+    "deleteCustomModelTitle": "Benutzerdefiniertes Modell löschen",
+    "costPair": "${{input}}/{{output}}",
+    "adding": "Wird hinzugefügt...",
+    "costPerMillionIn": "$/1 Mio. ein:",
+    "costPerMillionOut": "aus:",
+    "placeholderContextTokens": "Kontext (Token)",
+    "placeholderProviderName": "z. B. deepseek, openrouter, my-provider",
+    "placeholderApiKeySk": "sk-...",
+    "placeholderBaseUrl": "https://api.example.com/v1",
+    "placeholderDefaultModel": "z. B. deepseek-chat, gpt-4o",
+    "placeholderContextExample": "z. B. 128000",
+    "placeholderMaxOutputExample": "z. B. 16384",
+    "placeholderCostInput": "z. B. 1",
+    "placeholderCostOutput": "z. B. 5",
+    "addProviderSubmit": "Anbieter hinzufügen",
+    "saveFailed": "Speichern fehlgeschlagen",
+    "failedToAdd": "Hinzufügen fehlgeschlagen",
+    "test": "Testen",
+    "testing": "Wird getestet...",
+    "testOk": "OK ({{ms}} ms)",
+    "testModel": "Modell testen",
+    "testDefaultModel": "(Standardmodell verwenden)",
+    "testFailed": "Fehlgeschlagen",
+    "testFailedCode": "Fehler {{code}}",
+    "testDisabled": "Dieser Anbieter ist deaktiviert. Aktiviere ihn in den Einstellungen, bevor du testest.",
+    "testNotFound": "Anbieter nicht gefunden oder nicht konfiguriert – Test nicht möglich.",
+    "testSuccess": "Verbunden in {{ms}} ms – Antwort: {{reply}}",
+    "testDetail": {
+      "requestUrl": "Anfrage-URL",
+      "model": "Modell",
+      "requestBody": "Anfragetext",
+      "response": "Antwort",
+      "duration": "Dauer",
+      "tokens": "Token",
+      "inputTokens": "Eingabe",
+      "outputTokens": "Ausgabe"
+    },
+    "configuredCount": "konfiguriert",
+    "groupConfigured": "Konfiguriert ({{count}})",
+    "groupUnconfigured": "Weitere Anbieter",
+    "addProviderCta": "Anbieter hinzufügen",
+    "manageProvidersHint": "Aufklappen, um alle Anbieter zu sehen und einen neuen hinzuzufügen",
+    "markusHint": "Mit dem Markus Cloud AI-Dienst verbinden",
+    "markusSetup": "Gib deinen Markus-API-Schlüssel ein, um dich zu verbinden. Du erhältst einen in deinem Markus Hub-Konto.",
+    "markusSetupLogin": "Melde dich bei deinem Markus Hub-Konto an, um automatisch mit Markus Cloud AI verbunden zu werden.",
+    "markusConnected": "Verbunden",
+    "markusConnectedHint": "Deine Markus Cloud AI-Verbindung wird über dein Hub-Konto verwaltet. Besuche die Einstellungen, um Abonnement und Guthaben zu verwalten.",
+    "goToAccount": "Zum Konto",
+    "connect": "Verbinden"
+  },
+  "accessScope": {
+    "bindHost": "Listen-Adresse",
+    "scopeLabel": "Zugriffsmodus",
+    "remote": "Remote-Zugriff",
+    "remoteHint": "Über einen Tunnel aus dem Internet erreichbar – kein LAN muss geöffnet werden",
+    "title": "Zugriffsbereich",
+    "description": "Steuert, ob die Markus-API von außerhalb dieses Rechners erreichbar ist. Für den Zugriff aus dem Internet nutze den Remote-Zugriff, statt das LAN zu öffnen.",
+    "localOnly": "Nur dieser Rechner",
+    "lan": "LAN erlauben",
+    "current": "Lauscht auf {{host}}:8056",
+    "localOnlyHint": "nur Browser und die CLI auf diesem Computer können sich verbinden",
+    "lanHint": "andere Geräte im selben Netzwerk können sich verbinden (Anmeldung weiterhin erforderlich)",
+    "envControlled": "Wird über die Umgebungsvariable MARKUS_HOST gesteuert und ist hier schreibgeschützt",
+    "saveFailed": "Wechsel fehlgeschlagen – die Einstellung konnte nicht gespeichert werden",
+    "applying": "Wird gewechselt… (die Verbindung bricht für einige Sekunden ab)",
+    "applied": "Auf die neue Listen-Adresse gewechselt",
+    "applyFailed": "Zeitüberschreitung beim Wechsel – die Adresse hat sich möglicherweise nicht geändert; aktualisiere zum Prüfen",
+    "remoteNote": "Der Remote-Zugriffstunnel verbindet sich mit 127.0.0.1, daher erfordert das Aktivieren des Remote-Zugriffs kein Öffnen des LAN."
+  },
+  "networkProxy": {
+    "active": "Aktiv",
+    "enabledLabel": "Proxy aktivieren",
+    "addressLabel": "Proxy-Adresse",
+    "title": "Netzwerk-Proxy",
+    "description": "Gilt für jede ausgehende HTTP-Anfrage des Servers: Modellanbieter, Hub, IM, Suche, Update-Prüfungen und untergeordnete Prozesse. Leer lassen, um aus Umgebung und Systemeinstellungen zu übernehmen.",
+    "noProxyTitle": "Umgehungsliste",
+    "noProxyEmpty": "noch keine",
+    "noProxyPlaceholder": "z. B. 192.168.1.0/24",
+    "noProxyHint": "Loopback, private Bereiche und .local sind standardmäßig enthalten. Exakte Hosts, .suffix und CIDR werden unterstützt.",
+    "remove": "Entfernen",
+    "test": "Route testen",
+    "testHint": "Die gesamte Route gegen einen Prüf-Endpunkt verifizieren: Ausgangs-IP und Latenz",
+    "testing": "Wird getestet…",
+    "testResult": "Ausgangs-IP {{ip}} · {{ms}} ms · {{route}}",
+    "failRefused": "Der Proxy hat die Verbindung abgelehnt ({{detail}}). Der Proxy läuft möglicherweise nicht oder der Port ist falsch.",
+    "failDns": "Der Proxy-Host konnte nicht aufgelöst werden ({{detail}}). Prüfe die Adresse auf Tippfehler.",
+    "failTimeout": "Zeitüberschreitung der Verbindung ({{detail}}). Der Proxy ist möglicherweise nicht erreichbar oder das Netzwerk ist eingeschränkt.",
+    "failUnreachable": "Der Prüf-Endpunkt konnte nicht erreicht werden ({{detail}}). Prüfe, ob der Proxy läuft und Adresse/Port korrekt sind.",
+    "failProbeHttp": "Die Kette funktioniert, aber der Prüf-Endpunkt hat {{detail}} zurückgegeben. Das ist meist kein Proxy-Problem.",
+    "failUnknown": "Test fehlgeschlagen ({{detail}}).",
+    "failClient": "Der Test-Endpunkt konnte nicht aufgerufen werden ({{detail}}). Prüfe, ob du angemeldet bist und das Backend läuft.",
+    "viaProxy": "über Proxy",
+    "direct": "direkt",
+    "noProxy": "Kein Proxy erkannt",
+    "sourceConfig": "markus.json",
+    "sourceEnv": "Umgebungsvariable",
+    "sourceSystem": "macOS-System",
+    "placeholder": "http://127.0.0.1:7890 (leer lassen für automatische Erkennung)",
+    "saving": "Wird gespeichert...",
+    "save": "Speichern",
+    "saved": "Gespeichert. Server neu starten, um es anzuwenden.",
+    "saveFailed": "Speichern fehlgeschlagen",
+    "networkError": "Netzwerkfehler",
+    "refresh": "Neu erkennen",
+    "disabled": "Proxy deaktiviert"
+  },
+  "oauthAuth": {
+    "title": "OAuth-Authentifizierung",
+    "description": "Melde dich mit deinem ChatGPT-Konto an, um Codex-Modelle über dein Abonnement zu nutzen (kein API-Schlüssel erforderlich).",
+    "signInWith": "Mit {{name}} anmelden",
+    "connecting": "Verbindung wird hergestellt...",
+    "device": "Gerät",
+    "deviceTitle": "Gerätecode-Anmeldung (für Remote-/Headless-Umgebungen)",
+    "deviceCodeTitle": "Gerätecode-Anmeldung",
+    "deviceInstructions": "Öffne die Bestätigungs-URL und gib den Code ein:",
+    "deviceWaiting": "Warten auf Autorisierung... (läuft in 15 Min. ab)",
+    "manualCallbackHint": "Wenn sich der Browser nicht geöffnet hat oder du auf einem Remote-Rechner bist, füge die Callback-URL unten ein:",
+    "manualPlaceholder": "http://localhost:1455/auth/callback?code=...",
+    "submit": "Absenden",
+    "connectedAccounts": "Verbundene Konten",
+    "expired": "Token abgelaufen / ungültig",
+    "reconnect": "Neu authentifizieren",
+    "disconnect": "Trennen",
+    "noProviders": "Keine OAuth-Anbieter verfügbar",
+    "deviceCodeFailed": "Gerätecode-Anmeldung fehlgeschlagen"
+  },
+  "oauth": {
+    "loginFailed": "Anmeldung fehlgeschlagen",
+    "networkErrorDuringLogin": "Netzwerkfehler während der OAuth-Anmeldung",
+    "callbackFailed": "Callback fehlgeschlagen"
+  },
+  "autoDetect": {
+    "title": "Automatisch erkennen & importieren",
+    "description": "LLM-Anbieter aus Umgebungsvariablen, einem lokalen Ollama-Dienst oder bestehenden Konfigurationen ermitteln."
+  },
+  "ollama": {
+    "title": "Lokales Ollama",
+    "description": "Ein lokal laufendes Ollama automatisch erkennen und als Modellanbieter konfigurieren. Kein API-Schlüssel erforderlich.",
+    "detect": "Ollama erkennen",
+    "detecting": "Wird erkannt...",
+    "foundModels": "{{count}} Modell(e) unter {{url}} gefunden",
+    "notRunning": "Ollama läuft nicht lokal. Starte zuerst Ollama und klicke dann auf Erkennen.",
+    "detectFailed": "Ollama-Dienst konnte nicht erkannt werden",
+    "useModel": "{{model}} verwenden",
+    "configured": "Ollama mit dem Modell {{model}} konfiguriert",
+    "applyFailed": "Ollama konnte nicht konfiguriert werden",
+    "switchModel": "Modell wechseln"
+  },
+  "envConfig": {
+    "title": "Konfiguration über Umgebungsvariablen",
+    "description": "Modell-API-Schlüssel aus Umgebungsvariablen erkennen und in die Konfigurationsdatei schreiben.",
+    "refreshEnv": "Umgebungsvariablen aktualisieren",
+    "detectedProviders": "Erkannte Anbieter – zum Übernehmen auswählen:",
+    "noKeysFound": "Keine Modell-API-Schlüssel in den Umgebungsvariablen gefunden",
+    "detectionFailed": "Erkennung fehlgeschlagen",
+    "failedToDetect": "Umgebungsvariablen konnten nicht erkannt werden",
+    "applyToConfig": "{{count}} Anbieter in die Konfiguration übernehmen",
+    "selectAtLeastOne": "Wähle mindestens einen Anbieter zum Übernehmen aus",
+    "applyFailed": "Übernehmen fehlgeschlagen (HTTP {{status}})",
+    "failedToApply": "Umgebungskonfigurationen konnten nicht übernommen werden",
+    "detectionFailedHttp": "Erkennung fehlgeschlagen (HTTP {{status}})",
+    "keyLabel": "Schlüssel:",
+    "modelLabel": "Modell:",
+    "urlLabel": "URL:",
+    "llmTimeout": "LLM-Zeitlimit: {{ms}} ms (aus LLM_TIMEOUT_MS)"
+  },
+  "agentExecution": {
+    "title": "Agent-Ausführung",
+    "maxToolIterations": "Max. Tool-Iterationen",
+    "maxToolIterationsDesc": "Sicherheitsgrenze für Tool-Aufrufschleifen pro Agent-Durchlauf. 0 bedeutet kein Limit – ein einzelner Durchlauf kann dann unbegrenzt Token verbrauchen; setze es nur für einen Agenten, dem du voll vertraust.",
+    "maxPendingTasksPerAgent": "Aufgabenlimit pro Agent",
+    "maxPendingTasksPerAgentDesc": "Maximale Anzahl nicht abgeschlossener Aufgaben, die jeder Agent besitzen kann (Standard 20). Neue Aufgaben werden abgelehnt, sobald das Limit erreicht ist; pro Agent unabhängig gezählt.",
+    "maxPendingRequirementProposals": "Offene Anforderungsvorschläge pro Agent",
+    "maxPendingRequirementProposalsDesc": "Wie viele Anforderungsvorschläge ein Agent in Wartestellung auf deine Prüfung halten darf. Über dem Limit werden seine neuen Vorschläge mit einem Hinweis auf diese Einstellung abgelehnt.",
+    "saved": "Gespeichert",
+    "failedToSave": "Speichern fehlgeschlagen"
+  },
+  "concurrent": {
+    "title": "Parallele Verarbeitung",
+    "description": "Lass deinen Agenten mehrere Unterhaltungen, Aufgaben und Nachrichten gleichzeitig über isolierte Worker bearbeiten. Ein **Worker** ist eine Kopie desselben Agenten, die für parallele Arbeit geöffnet wird: Sie teilt Identität, Gedächtnis und Berechtigungen des Agenten, hat aber einen eigenen Unterhaltungskontext. Wenn deaktiviert, verarbeitet der Agent streng nacheinander (seriell).",
+    "enabled": "Parallele Verarbeitung aktivieren",
+    "enabledDesc": "Empfohlen. Agenten können mehrere unabhängige Elemente parallel bearbeiten; jeder Worker erhält einen isolierten Sitzungszustand.",
+    "maxWorkers": "Max. Worker",
+    "maxWorkersDesc": "1 (seriell) bis 10. Wenn nicht festgelegt, wird der Wert aus den CPU-Kernen dieses Rechners abgeleitet (max. 8). Jeder Worker läuft mit einer eigenen Verarbeitungsschleife, und dieselbe Zahl begrenzt die parallele Aufgabenausführung (Aufgabenparallelität = min(Worker, Aufgabenlimit pro Agent)). Höhere Werte bedeuten mehr gleichzeitige Modellaufrufe und höhere Kosten.",
+    "conflictPolicy": "Konfliktrichtlinie",
+    "conflictPolicyDesc": "Was passiert, wenn zwei Worker dasselbe ändern wollen (dieselbe Aufgabe oder Anforderung): Automatisch = der Verlierer kommt zurück in die Warteschlange und versucht es erneut; Melden = an dich oder den Parent eskalieren.",
+    "policyAuto": "Automatisch (zurück in die Warteschlange & erneut versuchen)",
+    "policyReport": "An Parent melden (eskalieren)",
+    "saved": "Gespeichert",
+    "failedToSave": "Speichern fehlgeschlagen"
+  },
+  "searchApi": {
+    "title": "Websuche",
+    "description": "Priorität: Hub verbunden mit Guthaben → zuerst von Markus gehostet; andernfalls zuerst deine eigenen API-Schlüssel.",
+    "serper": "Serper (Google)",
+    "serperHint": "serper.dev",
+    "tavily": "Tavily",
+    "tavilyHint": "tavily.com",
+    "bing": "Bing Web Search",
+    "bingHint": "Azure Cognitive Services",
+    "google": "Google Custom Search",
+    "googleHint": "API-Schlüssel + Suchmaschinen-ID",
+    "googleCxPlaceholder": "Suchmaschinen-ID (cx)...",
+    "serpapi": "SerpAPI",
+    "serpapiHint": "serpapi.com",
+    "brave": "Brave Search",
+    "braveHint": "brave.com",
+    "exa": "Exa",
+    "exaHint": "exa.ai",
+    "bocha": "Bocha (博查)",
+    "bochaHint": "bochaai.com",
+    "configured": "Konfiguriert",
+    "notConfigured": "Nicht konfiguriert",
+    "apiKeyPlaceholder": "API-Schlüssel hier einfügen...",
+    "saved": "Such-API-Schlüssel gespeichert",
+    "failedToSave": "Such-API-Schlüssel konnten nicht gespeichert werden",
+    "envDetected": "aus Umgebung",
+    "markus": "Von Markus gehostete Suche",
+    "markusBadge": "Empfohlen",
+    "markusHint": "Kein Drittanbieter-Schlüssel · nutzt dein Markus Cloud-Guthaben",
+    "markusProviderLabel": "Suchmaschine",
+    "markusProviderBocha": "Bocha (Chinesisch)",
+    "markusProviderTavily": "Tavily",
+    "markusUnavailable": "Bei Markus anmelden",
+    "markusUnavailableHint": "Verbinde Markus unter Modellanbieter, um die gehostete Suche zu aktivieren.",
+    "modelLabel": "Retrieval-Modell",
+    "modelHint": "Die gehostete Suche wird pro Aufruf abgerechnet. Bevorzuge wenn möglich deine eigenen API-Schlüssel oben – diese umgehen dieses Modell. Sonar ist günstiger als Sonar Pro.",
+    "modelSonar": "Perplexity Sonar (Standard, geringere Kosten)",
+    "modelSonarPro": "Perplexity Sonar Pro (höhere Qualität)",
+    "ownKeysTitle": "Deine eigenen API-Schlüssel",
+    "ownKeysHint": "Optionaler Rückfall",
+    "test": "Testen",
+    "testing": "Wird getestet…",
+    "testOk": "Erfolgreich – {{count}} Ergebnisse",
+    "testFailed": "Test fehlgeschlagen",
+    "enabled": "Aktiviert",
+    "disabled": "Deaktiviert"
+  },
+  "browserAutomation": {
+    "title": "Browser-Automatisierung",
+    "description": "Einstellungen für den Chrome-DevTools-Browser-Skill. Agenten nutzen Chrome, um zu surfen, Web-Apps zu testen und Seiten zu untersuchen.",
+    "bringToFront": "In den Vordergrund holen",
+    "bringToFrontDesc": "Wenn aktiviert, werden Chrome-Tabs in den Vordergrund geholt, während Agenten navigieren. Wenn deaktiviert (Standard), arbeiten Agenten still im Hintergrund, ohne den Fokus zu stehlen.",
+    "autoCloseTabs": "Tabs automatisch schließen",
+    "autoCloseTabsDesc": "Browser-Tabs des Agenten automatisch schließen, wenn die Agent-Aufgabe abgeschlossen oder der Agent entfernt wird.",
+    "remoteDebuggingPort": "Remote-Debugging-Port",
+    "remoteDebuggingPortDesc": "Setze einen festen Debugging-Port (z. B. 9222), um Chrome's Berechtigungsdialog jedes Mal zu vermeiden, wenn sich ein Agent verbindet.",
+    "remoteDebuggingPortDescLead": "Setze einen festen Debugging-Port (z. B. 9222), um Chrome's Berechtigungsdialog jedes Mal zu vermeiden, wenn sich ein Agent verbindet. Starte Chrome mit",
+    "remoteDebuggingPortDescTail": "und setze dann denselben Port hier. Auf 0 setzen, um Auto-Connect zu verwenden (erfordert manuelle Berechtigungsfreigabe).",
+    "tabsForeground": "Tabs werden in den Vordergrund geholt",
+    "tabsBackground": "Tabs bleiben im Hintergrund",
+    "usingPort": "Feste Verbindung über Port {{port}} (keine Berechtigungsdialoge mehr)",
+    "usingAutoConnect": "Auto-Connect-Modus (Berechtigungsdialog bei jeder Verbindung erforderlich)",
+    "autoClickAllowDialog": "Chrome-Debugging-Dialog automatisch erlauben",
+    "autoClickAllowDialogDesc": "Chrome zeigt jedes Mal einen Dialog „Remote-Debugging erlauben?“ wenn sich Markus verbindet. Wenn aktiviert, klickt Markus „Erlauben“ automatisch über die Barrierefreiheits-APIs des Betriebssystems an.",
+    "autoClickAllowDialogMacNote": "macOS: Erteile die Bedienungshilfen-Berechtigung in den Systemeinstellungen > Datenschutz & Sicherheit > Bedienungshilfen für die App, die Markus ausführt (Markus.app / Terminal / iTerm).",
+    "autoClickAllowDialogWinNote": "Windows: Keine zusätzlichen Berechtigungen erforderlich. Nutzt die integrierte UI Automation.",
+    "autoClickAllowDialogLinuxNote": "Linux: Noch nicht unterstützt. Nutze alternativ den Remote-Debugging-Port (oben).",
+    "autoClickAllowDialogSupported": "Auf dieser Plattform unterstützt",
+    "autoClickAllowDialogUnsupported": "Auf dieser Plattform nicht unterstützt",
+    "autoClickTest": "Testen",
+    "autoClickTesting": "Wird getestet...",
+    "autoClickTestSuccess": "Auto-Klick verifiziert! Erfolgreich mit Chrome verbunden und eine Testseite geladen ({{title}}).",
+    "autoClickTestNoPermission": "Bedienungshilfen-Berechtigung nicht erteilt. Die Systemeinstellungsseite wurde geöffnet – bitte füge diese App zur Liste hinzu.",
+    "autoClickTestChromeNotRunning": "Chrome läuft nicht. Bitte starte zuerst Chrome.",
+    "autoClickTestUnsupported": "Auto-Klick wird auf dieser Plattform nicht unterstützt. Nutze stattdessen den Remote-Debugging-Port.",
+    "autoClickTestError": "Test fehlgeschlagen: {{error}}",
+    "modeExtension": "Chrome-Erweiterung (aktiv)",
+    "modeExtensionDesc": "Browser-Tools laufen über die Erweiterung – kein Debugging-Dialog, keine zusätzlichen Berechtigungen, funktioniert bei gesperrtem Bildschirm.",
+    "modeDebuggingPort": "Remote-Debugging-Port :{{port}} (aktiv)",
+    "modeDebuggingPortDesc": "Über einen festen Debugging-Port verbunden – kein Berechtigungsdialog bei jeder Verbindung.",
+    "modeAutoClick": "Auto-Connect + Auto-Klick (aktiv)",
+    "modeAutoClickDesc": "Verwendet chrome-devtools-mcp mit OS-Auto-Klick zur Behandlung des Debugging-Dialogs. Funktioniert möglicherweise nicht bei gesperrtem Bildschirm.",
+    "modeManual": "Auto-Connect (manuelle Freigabe erforderlich)",
+    "modeManualDesc": "Chrome zeigt jedes Mal einen Berechtigungsdialog, wenn sich ein Agent verbindet. Du musst „Erlauben“ manuell anklicken.",
+    "modeRecommended": "empfohlen",
+    "embeddedActiveTitle": "Integrierter Browser aktiv",
+    "embeddedActiveDesc": "Agenten nutzen den in die Desktop-App integrierten Browser – keine Erweiterung, keine zusätzliche Einrichtung nötig.",
+    "advancedOptions": "Erweitert",
+    "generalSettings": "Allgemein",
+    "fallbackModes": "Verbindungsmodus (Rückfall)",
+    "backendTitle": "Browser-Backend",
+    "backendDesc": "Wähle, welches Browser-Backend Agenten für Web-Automatisierung verwenden. Wird sofort wirksam.",
+    "elementSelectionTitle": "Elementauswahl",
+    "elementSelectionDesc": "Wähle, wie Agenten entscheiden, WELCHES Element sie ansprechen. Unabhängig vom Browser-Backend oben – beides lässt sich frei kombinieren.",
+    "elementSelectionDirect": "Direkt",
+    "elementSelectionDirectDesc": "Das Modell liest den Barrierefreiheits-Snapshot und wählt das Element selbst. Standard; passt für die meisten Seiten.",
+    "elementSelectionJev": "Jev-unterstützt",
+    "elementSelectionJevDesc": "Der Code listet Kandidatenelemente auf und ein Entscheidungsmodell bewertet sie. Genauer und günstiger auf dichten Seiten; hält an, um nachzufragen, statt zu raten.",
+    "elementSelectionSwitchToDirect": "Auf direkte Elementauswahl umgestellt",
+    "elementSelectionSwitchToJev": "Auf Jev-unterstützte Elementauswahl umgestellt",
+    "backendEmbedded": "Integrierter Browser",
+    "backendEmbeddedDesc": "Verwendet den in die Desktop-App eingebetteten Browser. Keine Erweiterung erforderlich. Für die meisten Fälle am besten.",
+    "backendSystemChrome": "System-Chrome (Erweiterung)",
+    "backendSystemChromeDesc": "Steuert dein echtes Chrome über die Erweiterung. Einmalige Installation; kein Debugging-Dialog, funktioniert auch bei gesperrtem Bildschirm.",
+    "backendSwitchToEmbedded": "Auf den integrierten Browser umgestellt. Agenten werden ihn für Web-Automatisierung nutzen.",
+    "backendSwitchToSystemChrome": "Auf System-Chrome umgestellt. Falls die Erweiterung noch nicht verbunden ist, installiere und verbinde sie unten.",
+    "backendVerify": "Verbindung prüfen",
+    "backendVerifyDesc": "Einen echten Browser-Aufruf ausführen, um zu prüfen, ob der aktuelle Backend-Kanal funktioniert",
+    "backendVerifying": "Wird geprüft...",
+    "backendVerifyOk": "Backend-Prüfung bestanden.",
+    "backendVerifyFail": "Backend-Prüfung fehlgeschlagen: {{error}}",
+    "backendCurrentTag": "aktuelles Backend",
+    "backendOptionalTag": "optionaler Kanal",
+    "backendInstallUnmet": "System-Chrome ist noch nicht verbunden – installiere und aktiviere die Erweiterung unten, sonst schlagen Browser-Aktionen der Agenten fehl.",
+    "extensionStatus": "Chrome-Erweiterung",
+    "extensionStatusDesc": "Ermöglicht Browser-Automatisierung ohne Debugging-Dialog. Keine Bedienungshilfen-Berechtigungen nötig, funktioniert auch bei gesperrtem Bildschirm.",
+    "extensionConnected": "Verbunden",
+    "extensionDisconnected": "Nicht verbunden",
+    "extensionActiveNote": "Erweiterung aktiv – Browser-Tools laufen über die Erweiterung (kein Debugging-Dialog)",
+    "extensionSetupTitle": "Chrome-Erweiterung installieren",
+    "extensionStep1": "Herunterladen & entpacken",
+    "extensionStep1Desc": "Lade die ZIP-Datei herunter und entpacke sie an einen beliebigen Ort (z. B. Desktop)",
+    "extensionStep1Btn": "markus-browser-extension.zip herunterladen",
+    "extensionStep1Downloading": "Download wird vorbereitet...",
+    "extensionStep2": "Chrome-Erweiterungen öffnen",
+    "extensionStep2Desc": "Öffne die Erweiterungsverwaltungsseite in Chrome",
+    "extensionStep2Btn": "chrome://extensions öffnen",
+    "extensionStep3": "Erweiterung laden",
+    "extensionStep3Desc": "Aktiviere den „Entwicklermodus“ (Schalter oben rechts), klicke auf „Entpackte Erweiterung laden“ und wähle den in Schritt 1 entpackten Ordner",
+    "extensionDownloadError": "Erweiterung konnte nicht heruntergeladen werden",
+    "extensionOpenError": "Chrome-Erweiterungsseite konnte nicht geöffnet werden"
+  },
+  "dataStorage": {
+    "title": "Daten & Speicher",
+    "scanning": "Speicher wird durchsucht...",
+    "scanningHint": "Der Speicherverbrauch der Organisation wird ermittelt. Der erste Scan kann etwas dauern; andere Seiten bleiben währenddessen bedienbar.",
+    "openInFinder": "Im Finder öffnen",
+    "storageBreakdown": "Speicheraufschlüsselung",
+    "agentStorage": "Agent-Speicher ({{count}})",
+    "openFolder": "Ordner öffnen",
+    "orphanedDirectories": "Verwaiste Verzeichnisse",
+    "orphanedDesc": "Diese Verzeichnisse haben keinen passenden Datenbankeintrag und wurden wahrscheinlich beim Löschen von Agenten oder Teams zurückgelassen.",
+    "orphanedTotal": "Gesamt: {{size}} in {{count}} Verzeichnis(sen).",
+    "cleanSelected": "Ausgewählte bereinigen ({{size}})",
+    "cleanAll": "Alle bereinigen ({{size}})",
+    "cleaning": "Wird bereinigt...",
+    "cleaned": "{{count}} Verzeichnis(se) bereinigt, {{size}} freigegeben",
+    "bytesZero": "0 B",
+    "unitB": "B",
+    "unitKB": "KB",
+    "unitMB": "MB",
+    "unitGB": "GB",
+    "teamKind": "Team",
+    "selectedWithSize": "{{count}} ausgewählt ({{size}})",
+    "cleanupFailed": "Bereinigung fehlgeschlagen",
+    "cleanedWithFailureNote": "{{base}} ({{count}} fehlgeschlagen)",
+    "sortedBySize": "Nach Größe sortiert",
+    "clearableHint": "Etwa {{size}} ({{percent}} %) sind löschbare Debug-Protokolle und beeinträchtigen die tägliche Nutzung nicht.",
+    "safetyLevel": {
+      "safe": "Löschbar"
+    },
+    "items": {
+      "database": {
+        "label": "Datenbank",
+        "blurb": "Kerndaten für Aufgaben, Agenten und Chat"
+      },
+      "agents": {
+        "label": "Agenten",
+        "blurb": "Arbeitsbereiche, Gedächtnis, Rollen und Sitzungen"
+      },
+      "skills": {
+        "label": "Skills",
+        "blurb": "Installierte Skill-Pakete"
+      },
+      "llmLogs": {
+        "label": "LLM-Protokolle",
+        "blurb": "Anfrage-/Antwort-Prüfprotokolle – können bedenkenlos gelöscht werden, um Platz zu schaffen"
+      },
+      "builderArtifacts": {
+        "label": "Erstellungen",
+        "blurb": "Lokale Quelldateien für Assets → Meine Erstellungen"
+      },
+      "teams": {
+        "label": "Teams",
+        "blurb": "Team-Ankündigungen und Normen"
+      },
+      "shared": {
+        "label": "Geteilte Dateien",
+        "blurb": "Agentenübergreifend geteilte Dateien und Ergebnisse"
+      },
+      "knowledge": {
+        "label": "Wissen",
+        "blurb": "Wissensdatenbank-Einträge für die Suche"
+      }
+    }
+  },
+  "oauthConnected": "Über OAuth mit {{provider}} verbunden",
+  "authProfileDeleted": "Authentifizierungsprofil gelöscht",
+  "browserOpened": "Der Browser wurde zur Autorisierung geöffnet. Schließe die Anmeldung im Browserfenster ab...",
+  "remoteAccess": {
+    "title": "Remote-Zugriff",
+    "description": "Öffne dein eigenes Markus vom Smartphone. Deinen Tunnel bringst du selbst mit (Cloudflare oder Tailscale); Markus Hub ist nur Einstiegsdomain und Anmeldeschranke – dein Datenverkehr läuft nie über unsere Server.",
+    "loginRequired": "Melde dich bei Markus Hub an, um einen Remote-Endpunkt zu registrieren.",
+    "signIn": "Anmelden",
+    "signedInAs": "Angemeldet als",
+    "methodTitle": "Verbindungsmethode",
+    "methodCloudflareQuick": "Cloudflare Quick Tunnel",
+    "methodCloudflareQuickDesc": "Zufällige *.trycloudflare.com-Adresse, kein Konto nötig. Ideal zum Ausprobieren.",
+    "methodCloudflareNamed": "Cloudflare Named Tunnel",
+    "methodCloudflareNamedDesc": "Deine eigene Domain, stabile Adresse. Empfohlen für den Dauerbetrieb.",
+    "methodTailscaleFunnel": "Tailscale Funnel",
+    "methodTailscaleFunnelDesc": "Stabiles öffentliches HTTPS in deinem Tailnet. Erfordert ein Tailscale-Konto.",
+    "methodTailscaleServe": "Tailscale Serve",
+    "methodTailscaleServeDesc": "Nur innerhalb deines Tailnets erreichbar – keine öffentliche Exposition.",
+    "methodCustom": "Eigener Relay / Proxy",
+    "methodCustomDesc": "Bringe deinen eigenen Reverse-Proxy oder Relay mit (z. B. frp, nginx, ngrok).",
+    "badgeRecommended": "Empfohlen",
+    "badgeNeedsAccount": "Konto erforderlich",
+    "badgeNoAccount": "Kein Konto",
+    "badgeNeedsDomain": "Domain erforderlich",
+    "badgeNoDomain": "Keine Domain nötig",
+    "badgeDetected": "erkannt",
+    "badgeNotDetected": "nicht gefunden",
+    "barrierLow": "Einfache Einrichtung",
+    "barrierMedium": "Mittlerer Aufwand",
+    "barrierHigh": "Fortgeschrittene Einrichtung",
+    "stabilityHigh": "Stabile Adresse",
+    "stabilityMedium": "Ziemlich stabil",
+    "stabilityLow": "Adresse kann sich ändern",
+    "platformMacos": "macOS",
+    "platformLinux": "Linux",
+    "platformWindows": "Windows",
+    "stepInstall": "Installieren",
+    "stepStart": "Starten",
+    "stepResolve": "Adresse ermitteln",
+    "addressPrompt": "Füge die Adresse ein, die dein Tunnel ausgegeben hat, z. B. https://xxxx.trycloudflare.com",
+    "stepRegister": "Registrieren",
+    "stepVerify": "Prüfen",
+    "stepReady": "Bereit",
+    "pathTitle": "Wie sollen wir es einrichten?",
+    "pathSelfTitle": "Ich führe es selbst aus",
+    "pathSelfDesc": "Kopiere die Befehle, führe sie auf deinem Rechner aus und sag uns dann Bescheid.",
+    "pathAgentTitle": "Einen Agenten damit beauftragen",
+    "pathAgentDesc": "Ein Agent installiert und konfiguriert den Tunnel für dich und meldet sich zurück.",
+    "path": {
+      "agent": {
+        "pickFirst": "Wähle zuerst eine Verbindungsmethode.",
+        "unavailable": "Die Agent-gestützte Einrichtung ist noch nicht verfügbar. Führe die Befehle vorerst selbst aus.",
+        "handed": "Die Aufgabe wurde im Chat des Agenten vorausgefüllt. Prüfe sie und drücke dort auf Senden.",
+        "desc": "Ein Agent installiert und konfiguriert den Tunnel für dich. Er öffnet seinen Chat mit den vorausgefüllten Befehlen, damit du sie prüfen und senden kannst – nichts läuft hinter deinem Rücken.",
+        "pickAgent": "Welcher Agent soll das ausführen?",
+        "recommended": "empfohlen",
+        "noTargets": "Kein Agent verfügbar. Erstelle oder starte zuerst einen.",
+        "willRun": "Der Agent wird ausführen (⚠ = sensibel)",
+        "sensitive": "⚠",
+        "handOff": "Im Chat des Agenten öffnen"
+      }
+    },
+    "commandsMissingBinary": "{{binary}} scheint nicht installiert zu sein. Führe zuerst den Installationsbefehl aus.",
+    "commandsInstall": "Installieren",
+    "commandsRun": "Ausführen",
+    "commandsCopy": "Kopieren",
+    "commandsCopied": "Kopiert!",
+    "commandsDone": "Ich habe es ausgeführt",
+    "wizard": {
+      "reconnecting": "Verbindung wird wiederhergestellt…",
+      "reconnectingHint": "Der Tunnel ist abgebrochen. Die Verbindung wird automatisch wiederhergestellt – diese Seite aktualisiert sich, sobald er zurück ist."
+    },
+    "errorTitle": "Einrichtung fehlgeschlagen",
+    "errorGeneric": "Beim Einrichten des Tunnels ist etwas schiefgegangen.",
+    "errorBlockedHint": "Die Adresse war nicht erreichbar. Falls dein Netzwerk sie blockiert, versuche eine andere Verbindungsmethode.",
+    "errorManualToggle": "Adresse manuell eingeben",
+    "errorManualPlaceholder": "https://deine-tunnel-domain",
+    "errorManualSubmit": "Diese Adresse verwenden",
+    "errorRetry": "Erneut versuchen",
+    "errorStartOver": "Von vorn beginnen",
+    "verifyReasonUnreachable": "Wir konnten diese Adresse nicht aus dem Internet erreichen.",
+    "verifyReasonNonHttps": "Die Adresse muss HTTPS sein.",
+    "verifyReasonBlockedTarget": "Diese Adresse zeigt auf ein blockiertes oder unsicheres Ziel.",
+    "verifyReasonTooManyRedirects": "Zu viele Weiterleitungen.",
+    "verifyReasonResponseTooLarge": "Die Antwort war zu groß für eine Prüfung.",
+    "verifyReasonTokenMismatch": "Das Bestätigungstoken stimmte nicht überein – die Adresse gehört möglicherweise jemand anderem.",
+    "verifyReasonMalformedResponse": "Die Prüfantwort war fehlerhaft formatiert.",
+    "readyOnline": "Online",
+    "readyDegraded": "Beeinträchtigt",
+    "readyLatency": "{{ms}} ms",
+    "readyEntry": "Diesen Einstieg teilen",
+    "readyEntryHint": "Teile diesen Link. Er erfordert eine Hub-Anmeldung und ist durch die Authentifizierungsschranke geschützt.",
+    "readyScanQr": "Mit dem Smartphone scannen, um Markus zu öffnen",
+    "readyAuthGateNote": "Melde dich zuerst bei Markus Hub an – der Zugriff ist durch die Authentifizierungsschranke geschützt.",
+    "readyPublicUrl": "Tatsächliche Tunnel-Adresse",
+    "readyAddressBarNote": "Nach der Anmeldung springt die Adressleiste auf deine Tunnel-Domain (z. B. *.trycloudflare.com).",
+    "readyRestart": "Neu starten",
+    "readyRotate": "Adresse rotieren",
+    "readyClose": "Ausschalten",
+    "copy": "Kopieren",
+    "copied": "Kopiert!",
+    "tipsTitle": "Gut zu wissen",
+    "tipAddressBar": "Nach der Anmeldung zeigt deine Adressleiste die Tunnel-Domain, nicht deine eigene Domain.",
+    "tipRateLimit": "Kostenlose Tunnel sind ratenbegrenzt und nicht für hohen Datenverkehr gedacht.",
+    "tipRandomDomain": "Quick Tunnels erhalten bei jedem Neustart eine neue zufällige Adresse – wir synchronisieren sie automatisch.",
+    "tipChina": "In Festlandchina können Cloudflare/Tailscale instabil sein. Erwäge stattdessen ein selbst gehostetes FRP-Relay.",
+    "tipSecurity": "Ein Tunnel macht deine Instanz direkt aus dem Internet erreichbar. Setze immer ein Passwort.",
+    "tipSecuritySteps": "Dringend empfohlen: Cloudflare Access vorschalten oder den Zugriff mit Tailscale-ACLs einschränken. Schritt für Schritt: docs/guides/remote-access.md."
+  },
+  "userManagement": {
+    "title": "Lokales Markus",
+    "sharedInstanceDesc": "Alle Konten auf diesem Rechner teilen sich einen Arbeitsbereich, eine Gruppe von KI-Agenten und ein Team.",
+    "orgHint": "Wenn Mitglieder ihr eigenes Markus betreiben, siehe „Markus-Abonnementkonto“ unten für Organisationsdetails.",
+    "orgLink": "",
+    "name": "Name",
+    "email": "E-Mail",
+    "role": "Rolle",
+    "actions": "Aktionen",
+    "noUsers": "Keine Benutzer gefunden",
+    "editUser": "Bearbeiten",
+    "deleteUser": "Löschen",
+    "resetPassword": "Passwort zurücksetzen",
+    "save": "Speichern",
+    "cancel": "Abbrechen",
+    "confirmDelete": "Möchtest du diesen Benutzer wirklich entfernen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "confirmDeleteTitle": "Benutzer entfernen",
+    "newPassword": "Neues Passwort",
+    "confirmReset": "Zurücksetzen",
+    "resetSuccess": "Das Passwort wurde zurückgesetzt",
+    "addUser": "Benutzer hinzufügen",
+    "addSuccess": "Benutzer erstellt",
+    "password": "Passwort",
+    "updateSuccess": "Benutzer aktualisiert",
+    "deleteSuccess": "Benutzer entfernt",
+    "error": "Vorgang fehlgeschlagen",
+    "cannotDeleteSelf": "Du kannst dein eigenes Konto nicht löschen",
+    "cannotDeleteOwner": "Der primäre Inhaber kann nicht entfernt werden",
+    "inviteLink": "Einladen",
+    "inviteLinkGenerated": "Einladungslink erstellt – kopieren und an den Benutzer senden",
+    "copyInviteLink": "Sende diesen Link an den Benutzer, damit er sein Konto einrichten kann:",
+    "linkCopied": "Link in die Zwischenablage kopiert",
+    "copy": "Kopieren",
+    "roles": {
+      "owner": "Inhaber",
+      "admin": "Admin",
+      "member": "Mitglied",
+      "guest": "Gast"
+    }
+  },
+  "account": {
+    "title": "Konto",
+    "subtitle": "Cloud AI-Abonnement, Organisation und lokale Benutzer verwalten.",
+    "localTitle": "Lokale Konten",
+    "localDesc": "Lokal auf diesem Rechner. Alle Konten hier teilen sich einen Arbeitsbereich und eine Gruppe von Agenten; Organisations- und Abonnementdetails stehen unten.",
+    "subscriptionTitle": "Markus-Abonnement",
+    "subscriptionDesc": "Deine Organisation, dein Tarif und dein Guthaben auf markus.global.",
+    "cloudAiTitle": "Cloud AI",
+    "currentPlan": "Aktueller Tarif",
+    "credits": "Guthaben",
+    "personalLimit": "Persönliches Limit",
+    "bonus": "Bonus",
+    "manageBilling": "Abonnement verwalten",
+    "manageOrg": "Organisation verwalten",
+    "orgSection": "Organisation",
+    "memberCount": "Mitglieder",
+    "noOrg": "Kein Mitglied einer Organisation"
+  },
+  "orgSummary": {
+    "notConnectedTitle": "Markus Hub nicht verbunden",
+    "notConnectedDesc": "Verbinde dich, um Organisation, Tarif, Mitglieder und Guthaben zu lesen. Derzeit ist nichts davon verfügbar – was nicht dasselbe ist, wie nichts zu haben.",
+    "connectHub": "Markus Hub verbinden",
+    "plan": "Tarif",
+    "planUnknown": "Kein Tarif",
+    "manageBilling": "Tarif & Abrechnung verwalten",
+    "manageMembers": "Mitglieder verwalten"
+  },
+  "org": {
+    "title": "Meine Organisation",
+    "description": "Verwalte deine Organisation auf Markus Hub. Organisationsmitglieder installieren Markus jeweils auf ihrem eigenen Rechner und teilen sich eine einzige Unternehmenslizenz. Zum Beispiel: ein Team von 5 Personen, die jeweils eine unabhängige Markus-Instanz auf ihrem eigenen Laptop betreiben und das Lizenzkontingent der Organisation teilen.",
+    "usersHint": "Wenn dein Team Markus auf einem gemeinsamen Server betreibt (z. B. ein einzelner Linux-Server, den mehrere Personen nutzen), wechsle zum Tab „Lokales Markus“, um lokale Benutzerkonten hinzuzufügen.",
+    "nameLabel": "Name der Organisation",
+    "nameSaved": "Name aktualisiert",
+    "orgId": "Org-ID",
+    "licenseStatus": "Lizenz",
+    "seats": "Plätze",
+    "members": "Mitglieder",
+    "inviteLabel": "Mitglied einladen",
+    "invitePlaceholder": "E-Mail-Adresse eingeben",
+    "invite": "Einladen",
+    "invited": "Einladung gesendet",
+    "seatsFullHint": "Mitgliederlimit erreicht. Aktualisiere deinen Tarif oder kontaktiere den Vertrieb für mehr Kapazität.",
+    "invalidEmail": "Bitte gib eine gültige E-Mail-Adresse ein",
+    "errorUserNotFound": "Kein Benutzer für diese E-Mail gefunden, die Einladungs-E-Mail wurde gesendet",
+    "errorAlreadyMember": "Dieser Benutzer ist bereits Mitglied oder hat eine offene Einladung",
+    "errorAlreadySent": "An diese E-Mail-Adresse wurde bereits eine Einladung gesendet",
+    "errorInviteFailed": "Einladung fehlgeschlagen",
+    "invitedBy": "eingeladen von",
+    "accept": "Annehmen",
+    "remove": "Entfernen",
+    "leave": "Organisation verlassen",
+    "leaveConfirmTitle": "Organisation verlassen",
+    "leaveConfirmMsg": "Möchtest du „{{name}}“ wirklich verlassen? Du verlierst den Zugriff auf die Ressourcen dieser Organisation und musst erneut eingeladen werden, um wieder beizutreten.",
+    "leaveConfirmBtn": "Verlassen bestätigen",
+    "leaveCancel": "Abbrechen",
+    "pending": "ausstehend",
+    "noMembers": "Keine Mitglieder",
+    "noOrg": "Keine Organisation gefunden. Verbinde dich mit Markus Hub, um zu starten.",
+    "roleOwner": "Inhaber",
+    "roleAdmin": "Admin",
+    "roleMember": "Mitglied",
+    "connectHub": "Mit Markus Hub verbinden",
+    "reconnectHub": "Markus Hub erneut verbinden",
+    "staleSessionHint": "Lokal wurde eine Hub-Anmeldung gefunden, aber die Organisation konnte nicht geladen werden. Verbinde dich erneut, um die Sitzung zu aktualisieren.",
+    "popupBlocked": "Popup vom Browser blockiert. Bitte erlaube Popups für diese Seite und versuche es erneut.",
+    "loginCancelled": "Anmeldung abgebrochen.",
+    "connecting": "Verbindung wird hergestellt…",
+    "loadFailed": "Organisationen konnten nicht geladen werden. Bitte prüfe dein Netzwerk.",
+    "connectFailed": "Verbindung zu Markus Hub fehlgeschlagen. Bitte versuche es erneut.",
+    "noOrgAfterConnect": "Erfolgreich verbunden, aber keine Organisationen gefunden. Möglicherweise musst du eine auf Markus Hub erstellen.",
+    "switchOrg": "Organisation wechseln:",
+    "roleUpdated": "Rolle aktualisiert",
+    "yourRole": "Deine Rolle",
+    "changeRole": "Rolle ändern"
+  },
+  "integrations": {
+    "agentSelect": {
+      "none": "Nicht gebunden",
+      "search": "Agenten suchen…",
+      "empty": "Kein passender Agent"
+    },
+    "subtitle": "Verbinde externe Messaging-Plattformen. Jede Plattform wird durch ihr Manifest beschrieben, daher erscheint ihr Formular automatisch.",
+    "loadFailed": "Integrationen konnten nicht geladen werden",
+    "save": "Speichern",
+    "test": "Verbindung testen",
+    "disconnect": "Trennen",
+    "enable": "Integration aktivieren",
+    "enableHint": "Wenn aus, bleibt die Plattform konfiguriert, sendet und empfängt aber nichts.",
+    "docs": "Einrichtungsdokumentation",
+    "saved": "Gespeichert",
+    "saveAndTest": "Speichern & testen",
+    "status": {
+      "connected": "Verbunden",
+      "disconnected": "Nicht verbunden",
+      "verified": "Verbunden",
+      "unverified": "Nicht verifiziert",
+      "off": "Aus",
+      "unconfigured": "Nicht konfiguriert"
+    },
+    "connectionTest": {
+      "title": "Verbindungsprüfung",
+      "subtitle": "Sendet eine echte Nachricht und wartet auf deine Antwort – belegt beide Richtungen.",
+      "outbound": "Ausgehend (Bot → IM)",
+      "outboundPending": "Noch nicht gesendet",
+      "inbound": "Eingehend (IM → Bot)",
+      "inboundPending": "Wartet auf deine Antwort",
+      "legOk": "Verifiziert",
+      "legFailed": "Fehlgeschlagen",
+      "idle": "Noch nicht verifiziert. Starte die Prüfung, um eine echte Nachricht an den Bot zu senden und den Roundtrip zu bestätigen.",
+      "lastVerified": "Verifiziert am {{when}}.",
+      "start": "Verbindung verifizieren",
+      "retry": "Erneut verifizieren",
+      "awaitingReply": "Eine Testnachricht wurde an {{target}} gesendet. Antworte darauf in {{platform}}, um abzuschließen – wenn möglich mit {{code}}.",
+      "awaitingInbound": "Sende eine beliebige Nachricht an diesen Bot in {{platform}} – wir werden sie beantworten, um beide Richtungen zu bestätigen.",
+      "verified": "Beide Richtungen funktionieren – Markus kann an diesen Bot senden und von ihm empfangen.",
+      "expired": "Keine Antwort rechtzeitig eingegangen. Prüfe, ob der Bot in der Unterhaltung ist, und versuche es dann erneut."
+    },
+    "savingAndTesting": "Wird gespeichert…",
+    "savedNotVerified": "Gespeichert, aber der Verbindungstest ist fehlgeschlagen: {{reason}}",
+    "savedNotVerifiedNetwork": "Gespeichert, aber der Server der Plattform war nicht erreichbar (keine Netzwerkroute). Wenn du hinter einer Firewall bist oder in einer Region, in der diese Plattform blockiert ist, konfiguriere einen Proxy unter Einstellungen → Netzwerk-Proxy und versuche es erneut.",
+    "disconnectConfirmTitle": "Diesen Bot trennen?",
+    "disconnectConfirmMessage": "Seine gespeicherten Zugangsdaten werden entfernt und er sendet und empfängt keine Nachrichten mehr. Das kann nicht rückgängig gemacht werden.",
+    "disconnected": "Getrennt",
+    "missingRequired": "Erforderlich: {{fields}}",
+    "secretStored": "Ein Wert ist bereits gespeichert. Leer lassen, um ihn zu behalten.",
+    "secretStoredPlaceholder": "•••••••• (gespeichert – leer lassen zum Behalten)",
+    "loadGroups": "Gruppen laden",
+    "configuredTip": "Feishu ist konfiguriert. Lege oben einen Standard-Chat fest, um Benachrichtigungen zu erhalten.",
+    "capability": {
+      "inbound": "Empfängt",
+      "outbound": "Sendet"
+    },
+    "credentials": "Zugangsdaten",
+    "options": "Optionen",
+    "hide": "Ausblenden",
+    "show": "Anzeigen",
+    "guide": {
+      "heading": "Einrichtungsanleitung",
+      "openConsole": "Entwicklerkonsole öffnen",
+      "destinationStep": {
+        "title": "Benachrichtigungsziel festlegen",
+        "desc": "Wähle den Chat oder Benutzer, der Genehmigungen und Benachrichtigungen erhalten soll – ohne ihn haben sie kein Ziel."
+      },
+      "selectChatStep": {
+        "title": "Benachrichtigungsgruppe auswählen",
+        "desc": "Füge den Bot in deinem IM zu einer Gruppe hinzu → klicke auf „Gruppen laden“ → wähle sie aus der Liste."
+      },
+      "fallback": "Trage unten die Zugangsdaten aus der Entwicklerkonsole der Plattform ein."
+    },
+    "platforms": {
+      "agentSelect": {
+        "none": "Nicht gebunden",
+        "search": "Agenten suchen…",
+        "empty": "Kein passender Agent"
+      },
+      "webui": {
+        "label": "Web-UI",
+        "description": "Der integrierte Chat-Kanal. Keine Einrichtung nötig – er ist sofort verfügbar.",
+        "fields": {
+          "port": {
+            "label": "Port",
+            "help": "Lokaler HTTP-Port, auf dem der integrierte Web-UI-Kanal lauscht."
+          }
+        }
+      },
+      "feishu": {
+        "label": "Feishu / Lark",
+        "description": "Verbinde Feishu, um Nachrichten zu empfangen und Benachrichtigungen sowie Genehmigungen weiterzuleiten.",
+        "guide": {
+          "step1": {
+            "title": "Feishu-Agent-App erstellen",
+            "desc": "Für einen neuen Bot: klicke auf „QR-Code scannen, um App zu erstellen“, um den Code zu erzeugen – das Scannen richtet alles in einem Schritt ein (Bot, Berechtigungen und Ereignis-Abonnement inklusive). Oder erstelle eine „Agent-App“ auf der Feishu Open Platform und trage die Zugangsdaten manuell ein."
+          },
+          "step2": {
+            "title": "Bot aktivieren",
+            "desc": "App → Funktionen → Bot: Bot-Fähigkeit einschalten."
+          },
+          "step3": {
+            "title": "Berechtigungen hinzufügen",
+            "desc": "App → Berechtigungen: im:message und im:message.receive_v1 aktivieren."
+          },
+          "step4": {
+            "title": "Ereignisse abonnieren",
+            "desc": "App → Ereignisse & Callbacks: Long-Connection-Modus verwenden und im.message.receive_v1 abonnieren."
+          },
+          "step5": {
+            "title": "Zugangsdaten kopieren",
+            "desc": "App → Zugangsdaten: App ID und App Secret kopieren, unten einfügen und die Verbindung testen."
+          }
+        },
+        "fields": {
+          "appId": {
+            "label": "App ID",
+            "placeholder": "cli_xxxxxxxxxxxxxxxx"
+          },
+          "appSecret": {
+            "label": "App Secret"
+          },
+          "domain": {
+            "label": "API-Domain",
+            "help": "Überschreibung für Lark (international) – z. B. https://open.larksuite.com."
+          },
+          "wsMode": {
+            "label": "WebSocket-Modus",
+            "help": "Ereignisse über ein WebSocket-Abonnement empfangen statt über einen Webhook-Server."
+          },
+          "webhookPort": {
+            "label": "Webhook-Port",
+            "help": "Port für den Webhook-Server, wenn der WebSocket-Modus aus ist."
+          },
+          "encryptKey": {
+            "label": "Encrypt Key",
+            "help": "AES-Schlüssel zum Entschlüsseln verschlüsselter Webhook-Payloads."
+          },
+          "verificationToken": {
+            "label": "Verification Token",
+            "help": "Bestätigungstoken für das Ereignis-Abonnement."
+          },
+          "notifyEnabled": {
+            "label": "Benachrichtigungen",
+            "help": "Genehmigungen und Benachrichtigungen dieses Bots an das unten stehende Ziel zustellen."
+          },
+          "notifyChatId": {
+            "label": "Standard-Chat",
+            "help": "Gruppenchat, der Benachrichtigungen erhält. Leer lassen, um Direktnachrichten zu verwenden."
+          },
+          "notifyOpenId": {
+            "label": "Standardbenutzer",
+            "help": "Benutzer-open_id für Direktnachrichten („an mein Feishu senden“)."
+          },
+          "notifyOnApproval": {
+            "label": "Bei Genehmigungen benachrichtigen",
+            "help": "Genehmigungsanfragen an den oben genannten Chat / Benutzer weiterleiten."
+          },
+          "notifyOnNotification": {
+            "label": "Bei Ereignissen benachrichtigen",
+            "help": "Agent- und Aufgabenereignisse an den oben genannten Chat / Benutzer weiterleiten."
+          },
+          "notifyPriority": {
+            "label": "Benachrichtigungspriorität",
+            "help": "Nur Ereignisse mit diesen Prioritäten weiterleiten.",
+            "options": {
+              "normal": "Normal",
+              "low": "Niedrig",
+              "medium": "Mittel",
+              "high": "Hoch",
+              "urgent": "Dringend"
+            }
+          },
+          "agentId": {
+            "label": "Gebundener Agent",
+            "help": "Agent, der eingehende Nachrichten dieser Plattform beantwortet. Leer lassen, um eine ausdrückliche Bindung pro Kanal zu verlangen.",
+            "placeholder": "agt_…"
+          }
+        }
+      },
+      "telegram": {
+        "label": "Telegram",
+        "description": "Verbinde einen Telegram-Bot, um Nachrichten zu senden und zu empfangen.",
+        "guide": {
+          "step1": {
+            "title": "@BotFather öffnen",
+            "desc": "Starte in Telegram einen Chat mit @BotFather und sende /newbot."
+          },
+          "step2": {
+            "title": "Bot erstellen",
+            "desc": "Folge den Anweisungen; BotFather gibt einen Bot-Token zurück."
+          },
+          "step3": {
+            "title": "Token einfügen",
+            "desc": "Füge den Token unten ein und teste die Verbindung."
+          },
+          "step4": {
+            "title": "Nachrichten empfangen",
+            "desc": "Aktiviere Long Polling – keine öffentliche URL nötig."
+          }
+        },
+        "fields": {
+          "botToken": {
+            "label": "Bot-Token",
+            "placeholder": "123456:ABC-DEF…",
+            "help": "Token von @BotFather. Wird mit getMe geprüft, wenn der Adapter sich verbindet."
+          },
+          "agentId": {
+            "label": "Gebundener Agent",
+            "help": "Agent, der eingehende Nachrichten beantwortet. Leer lassen, um eine ausdrückliche Bindung pro Kanal zu verlangen.",
+            "placeholder": "agt_…"
+          },
+          "apiUrl": {
+            "label": "API-URL",
+            "help": "Überschreibung für einen selbst gehosteten Bot-API-Server.",
+            "placeholder": "https://api.telegram.org"
+          },
+          "notifyEnabled": {
+            "label": "Benachrichtigungen",
+            "help": "Genehmigungen und Benachrichtigungen dieses Bots an das unten stehende Ziel zustellen."
+          },
+          "notifyChatId": {
+            "label": "Benachrichtigungs-Chat-ID",
+            "help": "Telegram-Chat-ID (Gruppe oder Kanal), an die Genehmigungen und Benachrichtigungen zugestellt werden."
+          },
+          "pollingEnabled": {
+            "label": "Long Polling",
+            "help": "Updates per Polling statt per Webhook empfangen (keine öffentliche URL nötig)."
+          },
+          "webhookPort": {
+            "label": "Webhook-Port",
+            "help": "Lokaler Port für den Webhook-Server. Leer lassen, um eingehende Webhooks zu deaktivieren."
+          },
+          "webhookSecret": {
+            "label": "Webhook-Secret",
+            "help": "Wird an Telegram als Webhook-Secret-Token gesendet und bei jedem Update geprüft."
+          },
+          "webhookPath": {
+            "label": "Webhook-Pfad"
+          },
+          "webhookUrl": {
+            "label": "Öffentliche Webhook-URL",
+            "help": "Telegram benötigt eine öffentlich erreichbare HTTPS-URL zum Aufrufen. Nur nötig, wenn Long Polling aus ist.",
+            "placeholder": "https://example.com/webhook/telegram"
+          }
+        }
+      },
+      "slack": {
+        "label": "Slack",
+        "description": "Verbinde eine Slack-App, um Nachrichten zu senden und zu empfangen.",
+        "guide": {
+          "step1": {
+            "title": "Slack-App erstellen",
+            "desc": "Öffne api.slack.com/apps → Create New App → „From scratch“."
+          },
+          "step2": {
+            "title": "Bot-Scopes hinzufügen",
+            "desc": "OAuth & Permissions → Bot Token Scopes: chat:write hinzufügen (plus im:history und channels:history zum Lesen), dann Install to Workspace."
+          },
+          "step3": {
+            "title": "Socket Mode aktivieren",
+            "desc": "Settings → Socket Mode: einschalten, dann ein App-Level-Token (xapp-…) mit dem Scope connections:write erzeugen."
+          },
+          "step4": {
+            "title": "Ereignisse abonnieren",
+            "desc": "Event Subscriptions → Subscribe to bot events: message.im und message.channels hinzufügen. Mit Socket Mode ist keine öffentliche URL nötig."
+          },
+          "step5": {
+            "title": "Zugangsdaten eintragen",
+            "desc": "Bot-Token (xoxb-…) und App-Token (xapp-…) einfügen, Socket Mode einschalten, dann Speichern und testen."
+          }
+        },
+        "fields": {
+          "botToken": {
+            "label": "Bot-Token",
+            "placeholder": "xoxb-…",
+            "help": "Wird mit auth.test geprüft, wenn der Adapter sich verbindet."
+          },
+          "agentId": {
+            "label": "Gebundener Agent",
+            "help": "Agent, der eingehende Nachrichten beantwortet. Leer lassen, um eine ausdrückliche Bindung pro Kanal zu verlangen.",
+            "placeholder": "agt_…"
+          },
+          "signingSecret": {
+            "label": "Signing Secret",
+            "help": "Verifiziert eingehende Webhook-Anfragen. Erforderlich für den eingehenden Webhook-Pfad."
+          },
+          "appToken": {
+            "label": "App-Token",
+            "placeholder": "xapp-…",
+            "help": "App-Level-Token (xapp-…) für Socket Mode. Benötigt den Scope connections:write; keine öffentliche URL erforderlich."
+          },
+          "socketMode": {
+            "label": "Socket Mode"
+          },
+          "webhookPort": {
+            "label": "Webhook-Port",
+            "help": "Lokaler Port für den Webhook-Server. Leer lassen, um eingehende Webhooks zu deaktivieren."
+          },
+          "webhookPath": {
+            "label": "Webhook-Pfad"
+          },
+          "apiUrl": {
+            "label": "API-URL",
+            "placeholder": "https://slack.com/api"
+          },
+          "notifyEnabled": {
+            "label": "Benachrichtigungen",
+            "help": "Genehmigungen und Benachrichtigungen dieses Bots an das unten stehende Ziel zustellen."
+          },
+          "notifyChannelId": {
+            "label": "Benachrichtigungskanal",
+            "help": "Slack-Kanal-ID (z. B. C0123456789), an die Genehmigungen und Benachrichtigungen zugestellt werden."
+          }
+        }
+      },
+      "whatsapp": {
+        "label": "WhatsApp",
+        "description": "Verbinde WhatsApp über die Meta Cloud API.",
+        "guide": {
+          "step1": {
+            "title": "Meta-App erstellen",
+            "desc": "Öffne developers.facebook.com/apps → Create App → Business und füge dann das Produkt WhatsApp hinzu. Mit dem Abschluss von „Get Started“ wird automatisch eine kostenlose Testnummer erstellt."
+          },
+          "step2": {
+            "title": "Telefonnummern-ID kopieren",
+            "desc": "WhatsApp → API Setup: kopiere die Phone number ID (nicht die Telefonnummer selbst)."
+          },
+          "step3": {
+            "title": "Zugriffstoken erstellen",
+            "desc": "Das API-Setup-Token läuft in ~24 Std. ab – für Tests ausreichend. Für den Produktivbetrieb erstelle in den Business Settings ein dauerhaftes System-User-Token."
+          },
+          "step4": {
+            "title": "Webhook konfigurieren (erforderlich)",
+            "desc": "WhatsApp unterstützt kein Polling: Richte Metas Callback-URL auf einen öffentlich erreichbaren HTTPS-Endpunkt, setze das Verify-Token und abonniere das Feld messages. Für Nachrichten an echte Benutzer ist eine Meta Business-Verifizierung erforderlich."
+          }
+        },
+        "fields": {
+          "phoneNumberId": {
+            "label": "Telefonnummern-ID",
+            "help": "Telefonnummern-ID der Meta Cloud API, die als Absender verwendet wird.",
+            "placeholder": "123456789012345"
+          },
+          "notifyEnabled": {
+            "label": "Benachrichtigungen",
+            "help": "Genehmigungen und Benachrichtigungen dieses Bots an das unten stehende Ziel zustellen."
+          },
+          "notifyWaId": {
+            "label": "WhatsApp-ID für Benachrichtigungen",
+            "help": "Empfänger-wa_id (Telefonnummer im internationalen Format) für Genehmigungen und Benachrichtigungen."
+          },
+          "accessToken": {
+            "label": "Access Token",
+            "help": "Cloud-API-Zugriffstoken. Das temporäre API-Setup-Token (~24 Std.) reicht für Tests; verwende im Produktivbetrieb ein dauerhaftes System-User-Token."
+          },
+          "agentId": {
+            "label": "Gebundener Agent",
+            "help": "Agent, der eingehende Nachrichten beantwortet. Leer lassen, um eine ausdrückliche Bindung pro Kanal zu verlangen.",
+            "placeholder": "agt_…"
+          },
+          "businessAccountId": {
+            "label": "Business-Account-ID"
+          },
+          "apiVersion": {
+            "label": "API-Version",
+            "help": "Graph-API-Versionssegment, das an die Basis-URL angehängt wird."
+          },
+          "baseUrl": {
+            "label": "Basis-URL",
+            "placeholder": "https://graph.facebook.com"
+          },
+          "webhookPort": {
+            "label": "Webhook-Port",
+            "help": "Lokaler Port für den Webhook-Server. Leer lassen, um eingehende Webhooks zu deaktivieren."
+          },
+          "webhookPath": {
+            "label": "Webhook-Pfad"
+          },
+          "webhookVerifyToken": {
+            "label": "Webhook-Verify-Token",
+            "help": "Wird bei Metas GET-Webhook-Verifizierungs-Handshake zurückgegeben."
+          },
+          "appSecret": {
+            "label": "App Secret",
+            "help": "Verifiziert den Header X-Hub-Signature-256 bei eingehenden Webhooks."
+          }
+        }
+      },
+      "discord": {
+        "label": "Discord",
+        "description": "Verbinde einen Discord-Bot, um Nachrichten zu senden und zu empfangen.",
+        "guide": {
+          "step1": {
+            "title": "Anwendung erstellen",
+            "desc": "Öffne discord.com/developers/applications und erstelle eine neue Anwendung."
+          },
+          "step2": {
+            "title": "Bot hinzufügen",
+            "desc": "Bot → Add Bot, dann den Bot-Token kopieren."
+          },
+          "step3": {
+            "title": "Intents aktivieren",
+            "desc": "Bot → Privileged Gateway Intents: MESSAGE CONTENT aktivieren, damit der Bot Nachrichten lesen kann."
+          },
+          "step4": {
+            "title": "Bot einladen",
+            "desc": "OAuth2 → URL Generator: wähle den Scope bot und lade ihn auf deinen Server ein."
+          },
+          "step5": {
+            "title": "Token einfügen",
+            "desc": "Füge den Bot-Token unten ein und teste die Verbindung."
+          }
+        },
+        "fields": {
+          "botToken": {
+            "label": "Bot-Token",
+            "help": "Bot-Token aus dem Discord-Entwicklerportal."
+          },
+          "agentId": {
+            "label": "Gebundener Agent",
+            "help": "Agent, der eingehende Nachrichten beantwortet. Leer lassen, um eine ausdrückliche Bindung pro Kanal zu verlangen.",
+            "placeholder": "agt_…"
+          },
+          "apiUrl": {
+            "label": "API-URL",
+            "placeholder": "https://discord.com/api/v10"
+          },
+          "gatewayUrl": {
+            "label": "Gateway-URL",
+            "placeholder": "wss://gateway.discord.gg"
+          },
+          "notifyEnabled": {
+            "label": "Benachrichtigungen",
+            "help": "Genehmigungen und Benachrichtigungen dieses Bots an das unten stehende Ziel zustellen."
+          },
+          "notifyChannelId": {
+            "label": "Benachrichtigungskanal",
+            "help": "Discord-Kanal-ID, an die Genehmigungen und Benachrichtigungen zugestellt werden."
+          }
+        }
+      }
+    }
+  },
+  "feishu": {
+    "description": "Feishu-Integration für Benachrichtigungen und Genehmigungen konfigurieren",
+    "connectionSettings": "Verbindungseinstellungen",
+    "longConnectionMode": "Long-Connection-Modus (WebSocket) aktiv – keine öffentliche IP erforderlich",
+    "actions": "Aktionen",
+    "testConnection": "Verbindung testen",
+    "integrationState": "Integrationsstatus",
+    "enableIntegration": "Feishu-Integration aktivieren",
+    "enableHint": "Wenn aktiviert, baut Markus eine Long Connection zu Feishu auf und beginnt mit der Verarbeitung von Ereignissen",
+    "notificationForwarding": "Benachrichtigungsweiterleitung",
+    "notifyChatId": "Benachrichtigungen senden an",
+    "notifyChatIdHint": "Wähle einen Gruppenchat oder nutze private Nachrichten (Standard).",
+    "forwardApprovals": "Genehmigungsanfragen weiterleiten",
+    "forwardApprovalsHint": "Genehmigungsanfragen als interaktive Karten an Feishu senden",
+    "forwardNotifications": "Allgemeine Benachrichtigungen weiterleiten",
+    "forwardNotificationsHint": "Systembenachrichtigungen an den Feishu-Chat senden",
+    "notifyPriority": "Minimale Benachrichtigungspriorität",
+    "priorityHint": "Nur Benachrichtigungen mit den ausgewählten Prioritätsstufen werden weitergeleitet",
+    "setupGuide": "Einrichtungsanleitung",
+    "setupGuideDesc": "Folge diesen Schritten, um die Feishu-Integration einzurichten:",
+    "guideStep1": "Öffne die Feishu Open Platform (open.feishu.cn) und erstelle eine selbstgebaute Unternehmens-App",
+    "guideStep2": "Gehe zu App → Funktionen → Bot und aktiviere die Bot-Fähigkeit",
+    "guideStep3": "Gehe zu App → Berechtigungen und aktiviere im:message und im:message.receive_v1",
+    "guideStep4": "Gehe zu App → Ereignisse & Callbacks → Abonnementmodus und wähle „Long Connection verwenden“",
+    "guideStep5": "Abonniere auf der Seite Ereignisse & Callbacks „Nachrichten empfangen v2.0“ (im.message.receive_v1)",
+    "guideStep6": "Gehe zu App → Zugangsdaten und kopiere App ID und App Secret in die Felder oben",
+    "guideStep7": "Klicke auf „Verbindung testen“, um die Zugangsdaten zu prüfen, und aktiviere dann die Integration",
+    "guideStep8": "Füge den Bot zu einem Gruppenchat hinzu (oder sende dem Bot eine Direktnachricht)",
+    "longConnectionNote": "Der Long-Connection-Modus erfordert eine selbstgebaute Unternehmens-App. Store-Apps werden nicht unterstützt. Keine öffentliche IP oder Domain erforderlich.",
+    "quickSetup": "Schnelleinrichtung",
+    "oneClickTitle": "Feishu-Integration mit einem Klick",
+    "oneClickDesc": "Klicke auf „QR-Code scannen, um App zu erstellen“ und scanne ihn mit Feishu – die App wird erstellt und für dich konfiguriert, ohne manuelle Einrichtung.",
+    "scanToCreate": "QR-Code scannen, um App zu erstellen",
+    "bindAgent": "Agent, der für diesen Bot antwortet",
+    "bindAgentHint": "Nachrichten an diesen Bot werden von diesem Agenten beantwortet. Wähle ihn jetzt, damit der Bot nie mit dem falschen verbunden wird.",
+    "bindAgentLocked": "Dieser Agent ist im QR-Code festgeschrieben – brich den Scan ab, um ihn zu ändern.",
+    "oneClickPermissions": "Die App wird mit folgenden Berechtigungen erstellt: Bot-Nachrichtenversand, Nachrichtenempfang, Lesen von Benutzerinformationen und Gruppenchat-Verwaltung.",
+    "generatingQR": "QR-Code wird erzeugt...",
+    "scanWithFeishu": "Mit der Feishu-App scannen",
+    "scanHint": "Scanne und autorisiere mit deiner Feishu-Mobil-App. Die App wird in deiner Organisation erstellt.",
+    "qrExpire": "QR-Code läuft in {{minutes}} Minuten ab",
+    "registerSuccess": "App erstellt! Dein Bot ist bereit – wähle als Nächstes den Agenten, der für ihn antwortet.",
+    "registerFailed": "Registrierung fehlgeschlagen",
+    "manualConfig": "Manuelle Konfiguration (erweitert)",
+    "appInfo": "App-Informationen",
+    "removeApp": "Entfernen",
+    "sendTestMessage": "Testnachricht senden",
+    "chatIdPlaceholder": "Chat-ID eingeben (oc_xxxxxxxx)",
+    "send": "Senden",
+    "chatIdHint": "Die Chat-ID findest du in der URL des Feishu-Gruppenchats oder über die API",
+    "chatIdRequired": "Bitte wähle einen Gruppenchat aus",
+    "selectChat": "— Private Nachricht (Standard) —",
+    "loadingChats": "Gruppen werden geladen...",
+    "refreshChats": "Aktualisieren",
+    "noChatHint": "Keine Gruppen gefunden. Füge den Bot zu einem Gruppenchat hinzu, um Gruppenbenachrichtigungen zu ermöglichen.",
+    "noChatFallbackHint": "Keine Gruppe ausgewählt – Benachrichtigungen werden dir als private Nachrichten gesendet.",
+    "selectTestChat": "— Gruppenchat auswählen —",
+    "testMsgSent": "Testnachricht gesendet",
+    "testMsgFailed": "Testnachricht konnte nicht gesendet werden",
+    "saved": "Feishu-Konfiguration gespeichert",
+    "fillRequired": "Bitte trage zuerst App ID und App Secret ein",
+    "testSuccess": "Verbindung erfolgreich",
+    "testFailed": "Verbindung fehlgeschlagen",
+    "disconnected": "Von Feishu getrennt",
+    "disconnect": "Trennen",
+    "qrAlt": "Feishu-QR-Code"
+  },
+  "codingTools": {
+    "title": "Coding-Tools",
+    "description": "Konfiguriere externe KI-Coding-Tools (Claude Code, Codex, Cursor), die Agenten für Implementierungsaufgaben aufrufen können.",
+    "globalEnable": "Coding-Tools aktivieren",
+    "globalEnableDesc": "Agenten mit dem Skill für Coding-Tools erlauben, externe CLI-Coding-Assistenten aufzurufen.",
+    "ready": "Bereit",
+    "needsAuth": "Authentifizierung erforderlich",
+    "available": "Installiert",
+    "notInstalled": "Nicht installiert",
+    "installHint": "Installieren:",
+    "enabled": "Aktiviert",
+    "stepInstall": "CLI-Tool installieren",
+    "stepAuth": "Authentifizieren",
+    "stepEnable": "In Markus aktivieren",
+    "authHint": "Melde dich über den Browser an oder gib einen API-Schlüssel ein, um dich zu authentifizieren",
+    "sectionModelExec": "Modell & Ausführung",
+    "sectionAdvanced": "Erweitert",
+    "loginBtn": "Über den Browser anmelden",
+    "apiKeyBtn": "API-Schlüssel verwenden",
+    "loginWaiting": "Warten auf Browser-Anmeldung…",
+    "authSuccess": "Authentifizierung erfolgreich!",
+    "authFailed": "Authentifizierung fehlgeschlagen. Bitte versuche es erneut.",
+    "authBrowserHint": "Browser geöffnet. Schließe die Anmeldung dort ab – der Status wird automatisch aktualisiert.",
+    "authPolling": "Warten auf den Abschluss der Anmeldung… wird alle 15 Sek. automatisch geprüft",
+    "authPollTimeout": "Zeitüberschreitung bei der automatischen Erkennung. Bitte schließe die Anmeldung ab und klicke auf Neu erkennen.",
+    "apiKeySaved": "API-Schlüssel in {{envVar}} gespeichert",
+    "useApiKeyInstead": "Stattdessen API-Schlüssel verwenden",
+    "binaryPath": "Benutzerdefinierter Binary-Pfad",
+    "binaryPathPlaceholder": "Leer lassen, um PATH zu verwenden",
+    "defaultArgs": "Standard-CLI-Argumente",
+    "defaultArgsPlaceholder": "z. B. --verbose",
+    "testConfig": "Konfiguration testen",
+    "testing": "Wird getestet…",
+    "testConfigHint": "Sendet eine minimale Anfrage, um Zugangsdaten, API-Schlüssel und Konnektivität zu prüfen",
+    "timeout": "Zeitlimit",
+    "timeoutUnit": "Min.",
+    "defaultModel": "Standardmodell",
+    "defaultModelHint": "Leer lassen, um den Standard des Tools zu verwenden. Der Agent kann es pro Aufruf überschreiben.",
+    "modelPlaceholder": "Modellnamen auswählen oder eingeben…",
+    "noModelsFound": "Modellnamen manuell eingeben",
+    "modelsEmpty": "Keine Modelle zurückgegeben – die CLI ist möglicherweise langsam oder muss neu gestartet werden. Du kannst manuell eingeben.",
+    "modelsFetchError": "Modelle konnten nicht abgerufen werden – der Server muss nach dem Update möglicherweise neu gestartet werden",
+    "modelsLoading": "Verfügbare Modelle werden abgerufen (kann einige Sekunden dauern)…",
+    "modelsRetry": "Modelle erneut abrufen",
+    "useToolDefault": "Tool-Standard verwenden (keine Überschreibung)",
+    "budgetCap": "Sitzungsbudget-Obergrenze",
+    "budgetCapHint": "Harte Grenze, durchgesetzt von Claude Code über --max-budget-usd",
+    "approvalRequired": "Genehmigung vor der Nutzung erforderlich",
+    "approvalRequiredHint": "Der Agent muss vor jedem Aufruf dieses Tools die Zustimmung des Benutzers einholen",
+    "redetect": "Neu erkennen",
+    "detecting": "Wird erkannt…",
+    "detectingTool": "Wird erkannt…",
+    "saved": "Einstellungen für Coding-Tools gespeichert",
+    "failedToSave": "Einstellungen für Coding-Tools konnten nicht gespeichert werden",
+    "failedToLoad": "Einstellungen für Coding-Tools konnten nicht geladen werden",
+    "detectionRefreshed": "Tool-Erkennung aktualisiert",
+    "detectionFailed": "Tool-Erkennung fehlgeschlagen",
+    "modelSourceApi": "über API",
+    "modelSourceCli": "über CLI",
+    "modelSourceStatic": "integriert",
+    "cursorApiKeyHint": "Für die vollständige Modellliste füge einen Cursor-API-Schlüssel aus deinem <0>Dashboard</0> hinzu",
+    "cursorApiKeyNote": "Cursor-API-Schlüssel (Pro-Tarif) – ermöglicht die vollständige Modellliste",
+    "cursorDashboardUrl": "https://cursor.com/dashboard/cloud-agents",
+    "recheckAuth": "Jetzt prüfen",
+    "testSuccess": "Konfiguration verifiziert",
+    "testFailed": "Konfigurationstest fehlgeschlagen",
+    "testModel": "Modell: {{model}}",
+    "testAuthVia": "Authentifizierung: {{source}}",
+    "testFailedHint": "Prüfe oben deinen API-Schlüssel, die Endpunkt-URL oder die CLI-Installation",
+    "modelGuidanceCursor": "Modelle, die in der Cursor-CLI verfügbar sind. Wähle „auto“, damit Cursor automatisch das beste Modell auswählt.",
+    "modelGuidanceClaude": "Standardmodelle werden angezeigt. Benutzerdefinierte Modelle können manuell eingegeben werden.",
+    "modelGuidanceCodex": "Standardmodelle werden angezeigt. Benutzerdefinierte Modelle können manuell eingegeben werden."
+  },
+  "instances": {
+    "setup": {
+      "title": "Verbindung",
+      "configuredTitle": "Bot-Einrichtung",
+      "guided": "Scannen zum Erstellen (empfohlen)",
+      "manual": "Zugangsdaten manuell eingeben"
+    },
+    "subtitle": "Jeder Bot ist eine Instanz: eigene Zugangsdaten, eigener Agent, eigene Chats. Eine Plattform kann mehrere beherbergen.",
+    "botCount": "{{count}} Bots",
+    "botCount_one": "{{count}} Bot",
+    "botCount_other": "{{count}} Bots",
+    "noBots": "Noch keine Bots.",
+    "boundAgent": "Gebundener Agent",
+    "newBot": "Neuer Bot",
+    "toggleLabel": "Diesen Bot ein- oder ausschalten",
+    "credentials": "Zugangsdaten",
+    "credentialsSet": "Zugangsdaten gesetzt",
+    "credentialsEdit": "Ändern",
+    "credentialsHide": "Ausblenden",
+    "moreSettings": "Erweitert",
+    "moreSettingsHint": "Chat-Routing und Plattformoptionen",
+    "advancedTitle": "Plattformoptionen",
+    "advancedHint": "Diese Werte passen für fast jede Einrichtung – lass sie in Ruhe, außer du weißt, dass du sie brauchst.",
+    "notify": {
+      "title": "Benachrichtigungen",
+      "masterLabel": "Benachrichtigungen aktivieren",
+      "destination": "Ziel",
+      "content": "Was gesendet wird",
+      "configured": "Ziel festgelegt – Genehmigungen und Benachrichtigungen werden hierhin zugestellt.",
+      "notConfigured": "Noch kein Ziel – Genehmigungen und Benachrichtigungen haben kein Ziel und werden verworfen.",
+      "unsupported": "Diese Plattform deklariert kein Benachrichtigungsziel.",
+      "reachConfigured": "Konfiguriert",
+      "reachNotConfigured": "Nicht festgelegt",
+      "reachUnsupported": "Nicht unterstützt",
+      "conversations": "Unterhaltungen",
+      "pickEmpty": "Füge den Bot in deinem IM zu einer Gruppe hinzu → klicke auf „Gruppen laden“ → wähle sie aus der Liste.",
+      "manualInput": "ID manuell eingeben",
+      "currentDestination": "Aktuelles Ziel",
+      "guidanceFallback": "Diese Plattform kann ihre Unterhaltungen nicht auflisten – gib die Ziel-ID manuell ein."
+    },
+    "channels": {
+      "refresh": "Aktualisieren",
+      "refreshing": "Wird aktualisiert…"
+    },
+    "autosave": {
+      "saving": "Wird gespeichert…",
+      "saved": "Gespeichert"
+    },
+    "addBot": {
+      "label": "Bot hinzufügen",
+      "create": "Erstellen",
+      "name": "Bot-Name",
+      "namePlaceholder": "z. B. Vertrieb",
+      "labelRequired": "Gib dem Bot einen Namen."
+    },
+    "routing": {
+      "title": "Routing",
+      "hint": "Wähle, welcher Agent in welchem Chat antwortet und wohin dieser Bot Benachrichtigungen sendet.",
+      "notifyTarget": "Benachrichtigungsziel",
+      "notifyTargetHint": "Lege das Ziel im Bereich Benachrichtigungen oben fest – Genehmigungen und Benachrichtigungen werden dorthin zugestellt.",
+      "notifyFallback": "Rückfall: diesen Agenten benachrichtigen",
+      "notifyFallbackHint": "Optional. Benachrichtigungen gehen an das oben konfigurierte Ziel; nur wenn keines gesetzt ist, werden sie in der Unterhaltung dieses Agenten zugestellt.",
+      "chats": "Chat-Routing",
+      "chatsHint": "Der oben gebundene Agent beantwortet standardmäßig jeden Chat. Leite einen bestimmten Chat hier an einen anderen Agenten weiter.",
+      "unsupported": "Diese Plattform erlaubt es uns nicht, ihre Chats aufzulisten.",
+      "chatAgent": "Agent für diesen Chat",
+      "searchChats": "Chats suchen…",
+      "autoSaved": "Änderungen werden automatisch gespeichert.",
+      "save": "Routing speichern",
+      "agentRequired": "Wähle für jeden ausgewählten Chat einen Agenten ({{count}} noch nicht zugewiesen).",
+      "guidance": {
+        "telegram": "Telegram-Bots können ihre Chats nicht auflisten – füge den Bot zur Gruppe hinzu und füge dann die Chat-ID der Gruppe hier ein.",
+        "whatsapp": "WhatsApp erlaubt es uns nicht, deine Chats aufzulisten – gib hier die Zielnummer oder Gruppen-ID ein."
+      }
+    }
+  },
+  "modelCatalog": {
+    "subject": "Modellkatalog",
+    "noModels": "Dieser Anbieter hat keine Modelle",
+    "retryHint": "Wähle den Anbieter später erneut aus, um es noch einmal zu versuchen"
+  },
+  "externalSignals": {
+    "title": "Externe Signale",
+    "intro": "Entscheide, ob diese Organisation Eingaben von außen annimmt – Webhooks, RSS-Feeds, andere Systeme – und was ein angenommenes Signal tun darf. Der Schalter und die Quellenliste sind bewusst auf einem Bildschirm: Eine Tür, die niemand sieht, ist keine verwaltete Tür.",
+    "policy": {
+      "off": {
+        "label": "Aus – alles abweisen",
+        "detail": "Eingehende Anfragen werden an der Tür abgewiesen. Nichts wird gespeichert und kein Agent wird aufgeweckt."
+      },
+      "observe": {
+        "label": "Beobachten – nur aufzeichnen",
+        "detail": "Signale werden angenommen und aufgezeichnet, lösen aber keinen Durchlauf aus: Ein Agent sieht sie beim nächsten Lauf. Nichts reagiert von selbst."
+      },
+      "accept": {
+        "label": "Annehmen – Signale lösen einen Durchlauf aus",
+        "detail": "Ein angenommenes Signal löst beim empfangenden Agenten einen Durchlauf aus, damit er sofort reagieren kann. Der großzügigste Zustand."
+      },
+      "current": "aktuell"
+    },
+    "saving": "wird gespeichert…",
+    "agentCaveat": "Agenten dürfen für sich selbst Quellen registrieren (es ist ihr eigenes Tool), aber nur ein Inhaber oder Admin kann diesen Schalter ändern – ein Agent kann die Tür der Organisation nicht öffnen.",
+    "sourcesTitle": "Quellen pro Agent",
+    "sourcesIntro": "Jeder eingehende Pfad, den ein Agent registriert hat, mit der Adresse, an die er zustellt. Pausiere eine Quelle, ohne den Schalter anzufassen.",
+    "agentFilter": "Agent",
+    "agentFilterHint": "Wähle einen Agenten, um die für ihn registrierten eingehenden Pfade zu sehen.",
+    "noTunnel": "Es ist kein Tunnel konfiguriert, daher sind die URLs unten reine lokale Pfade. Starte den Remote-Zugriff (Einstellungen → Konto → Remote-Zugriff), bevor ein externes System zuzustellen versucht.",
+    "tunnelUnknown": "Der Tunnelstatus konnte nicht gelesen werden, daher sind die URLs unten möglicherweise reine lokale Pfade. Bestätige in Einstellungen → Konto → Remote-Zugriff, bevor du eine an ein externes System weitergibst.",
+    "empty": "Dieser Agent hat noch keine externen Quellen. Er kann selbst eine im Chat erstellen (Webhook oder RSS), und sie wird hier erscheinen.",
+    "state": {
+      "delivering": "zustellend",
+      "paused": "pausiert",
+      "blocked_by_policy": "durch Schalter blockiert"
+    },
+    "toggleSource": "Diese Quelle pausieren oder fortsetzen",
+    "copy": "Kopieren",
+    "copied": "Kopiert",
+    "copyFailed": "Kopieren nicht möglich – markiere den Text manuell.",
+    "secretSet": "Gemeinsames Secret {{preview}}",
+    "secretMissing": "Kein gemeinsames Secret – diese Quelle weist Eingaben ab, bis sie eines hat.",
+    "rotate": "Secret rotieren",
+    "secretOnce": "Neues Secret – kopiere es jetzt, es wird nicht erneut angezeigt.",
+    "lastEvent": "Letztes Ereignis: {{at}}",
+    "noEventYet": "Noch kein Ereignis empfangen."
+  },
+  "sounds": {
+    "title": "Benachrichtigungstöne",
+    "description": "Spielt ein kurzes Signal ab, wenn diese Ereignisse eintreten. Der Hauptschalter schaltet alles stumm.",
+    "enabled": "Töne aktivieren",
+    "enabledDesc": "Ein Signal abspielen, wenn ein Agent seine Antwort beendet, eine Genehmigung oder Prüfung wartet, eine Aufgabe fehlschlägt oder eine Benachrichtigung eingeht",
+    "volume": "Lautstärke",
+    "volumeDesc": "Die Vorschau wird sofort in der gewählten Lautstärke abgespielt",
+    "volumes": {
+      "quiet": "Leise",
+      "normal": "Normal",
+      "loud": "Laut"
+    },
+    "preview": "Vorschau",
+    "deviceNote": "Ton-Einstellungen werden auf diesem Gerät gespeichert und nicht zwischen Geräten synchronisiert.",
+    "cues": {
+      "chime": "Aufsteigend, zwei Töne",
+      "attention": "Dreifaches Ping",
+      "ding": "Einfaches Ding",
+      "pop": "Sanftes Pop",
+      "alert": "Absteigend, zwei Töne",
+      "ask": "Sanfte Rückfrage"
+    },
+    "events": {
+      "agentReplyComplete": {
+        "label": "Agent-Antwort abgeschlossen",
+        "desc": "Die Streaming-Ausgabe im Team-Chat ist beendet (der Server bestätigte den abgeschlossenen Durchlauf)"
+      },
+      "inputRequested": {
+        "label": "Der Agent fragt dich",
+        "desc": "Ein Agent hat dir mit request_user_input eine Frage gestellt (er braucht eine Antwort, keine Genehmigung)"
+      },
+      "approvalRequested": {
+        "label": "Genehmigung wartet",
+        "desc": "Ein Agent hat eine Genehmigungsanfrage eingereicht, über die du entscheiden sollst"
+      },
+      "reviewRequested": {
+        "label": "Aufgabe wartet auf Prüfung",
+        "desc": "Eine Aufgabe ist in den Prüfstatus übergegangen"
+      },
+      "notification": {
+        "label": "Benachrichtigung erhalten",
+        "desc": "Ein Agent hat dir eine reguläre Benachrichtigung gesendet"
+      },
+      "agentReplyError": {
+        "label": "Agent-Antwort fehlgeschlagen",
+        "desc": "Ein Streaming-Durchlauf endete mit einem Fehler (Modellfehler, Guthaben aufgebraucht, …)"
+      },
+      "taskFailed": {
+        "label": "Aufgabe fehlgeschlagen",
+        "desc": "Eine Aufgabe ist in den Status fehlgeschlagen übergegangen"
+      }
+    }
+  }
+}

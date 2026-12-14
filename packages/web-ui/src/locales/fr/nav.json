@@ -1,0 +1,41 @@
+{
+  "home": "Vue d'ensemble",
+  "team": "Équipe",
+  "work": "Tâches",
+  "store": "Explorer",
+  "builder": "Ressources",
+  "deliverables": "Livrables",
+  "reports": "Rapports",
+  "settings": "Paramètres",
+  "sections": {
+    "workspace": "ESPACE DE TRAVAIL",
+    "build": "CRÉATION",
+    "system": "SYSTÈME"
+  },
+  "sidebar": {
+    "collapseSidebar": "Réduire la barre latérale",
+    "expandSidebar": "Développer la barre latérale",
+    "signOut": "Se déconnecter",
+    "newProject": "Nouveau projet",
+    "createFirstProject": "Créez votre premier projet",
+    "showAllProjects": "Afficher les {{count}} projets...",
+    "hubConnected": "Hub connecté",
+    "hubConnectedAs": "Hub : @{{username}}",
+    "hubDisconnected": "Hub non connecté",
+    "hubAccountMismatch": "L'utilisateur local diffère du compte Hub — les crédits suivent Hub (@{{username}})",
+    "hubLogin": "Se connecter",
+    "hubLoginShort": "Se connecter",
+    "hubConnecting": "…",
+    "hubShort": "Hub",
+    "hubAccount": "Compte"
+  },
+  "tabs": {
+    "create": "Créer",
+    "discover": "Découvrir",
+    "agents": "Agents",
+    "teams": "Équipes",
+    "skills": "Compétences",
+    "installed": "Installés"
+  },
+  "externalSignals": "Signaux externes"
+}

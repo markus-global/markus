@@ -27,6 +27,7 @@ import {
 } from './lib/remoteAccess.ts';
 import type { ExternalIngressPolicy, ExternalSourcesResponse } from './lib/externalSources.ts';
 import type { DeletionJobsListResponse, DeletionJobResponse } from './lib/deletionJobs.ts';
+import i18n from './i18n/index.ts';
 
 export type { RemoteStatusV2 } from './lib/remoteAccess.ts';
 
@@ -3942,10 +3943,12 @@ export const hubApi = {
     if (opts?.sort) params.set('sort', opts.sort);
     if (opts?.page) params.set('page', String(opts.page));
     if (opts?.limit) params.set('limit', String(opts.limit));
+    // 探索页按当前 UI 语言搜：Hub 侧 `resolveLocales` 用 `lang` 选 item 的标题/描述
+    params.set('lang', i18n.language || 'en');
     const qs = params.toString();
     return hubRequest<{ items: HubItem[]; total: number }>(`/items${qs ? `?${qs}` : ''}`);
   },
-  getItem: (id: string) => hubRequest<{ item: HubItem }>(`/items/${id}`),
+  getItem: (id: string) => hubRequest<{ item: HubItem }>(`/items/${id}?lang=${encodeURIComponent(i18n.language || 'en')}`),
   download: async (id: string) => {
     await ensureHubAuth();
     try {

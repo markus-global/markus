@@ -18,7 +18,7 @@ import { join, relative } from 'node:path';
 
 const WEB_UI_ROOT = join(__dirname, '..', '..');
 const SRC = join(WEB_UI_ROOT, 'src');
-const LOCALES = ['en', 'zh-CN', 'es'] as const;
+const LOCALES = ['en', 'zh-CN', 'es', 'ja', 'ko', 'fr', 'de'] as const;
 
 type Flat = Record<string, Record<string, string>>;
 

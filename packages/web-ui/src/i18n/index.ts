@@ -47,10 +47,74 @@ import esDeliverables from '../locales/es/deliverables.json';
 import esReports from '../locales/es/reports.json';
 import esShowcase from '../locales/es/showcase.json';
 
+import jaCommon from '../locales/ja/common.json';
+import jaNav from '../locales/ja/nav.json';
+import jaAuth from '../locales/ja/auth.json';
+import jaHome from '../locales/ja/home.json';
+import jaTeam from '../locales/ja/team.json';
+import jaWork from '../locales/ja/work.json';
+import jaSettings from '../locales/ja/settings.json';
+import jaOnboarding from '../locales/ja/onboarding.json';
+import jaBuilder from '../locales/ja/builder.json';
+import jaStore from '../locales/ja/store.json';
+import jaAgent from '../locales/ja/agent.json';
+import jaDeliverables from '../locales/ja/deliverables.json';
+import jaReports from '../locales/ja/reports.json';
+import jaShowcase from '../locales/ja/showcase.json';
+
+import koCommon from '../locales/ko/common.json';
+import koNav from '../locales/ko/nav.json';
+import koAuth from '../locales/ko/auth.json';
+import koHome from '../locales/ko/home.json';
+import koTeam from '../locales/ko/team.json';
+import koWork from '../locales/ko/work.json';
+import koSettings from '../locales/ko/settings.json';
+import koOnboarding from '../locales/ko/onboarding.json';
+import koBuilder from '../locales/ko/builder.json';
+import koStore from '../locales/ko/store.json';
+import koAgent from '../locales/ko/agent.json';
+import koDeliverables from '../locales/ko/deliverables.json';
+import koReports from '../locales/ko/reports.json';
+import koShowcase from '../locales/ko/showcase.json';
+
+import frCommon from '../locales/fr/common.json';
+import frNav from '../locales/fr/nav.json';
+import frAuth from '../locales/fr/auth.json';
+import frHome from '../locales/fr/home.json';
+import frTeam from '../locales/fr/team.json';
+import frWork from '../locales/fr/work.json';
+import frSettings from '../locales/fr/settings.json';
+import frOnboarding from '../locales/fr/onboarding.json';
+import frBuilder from '../locales/fr/builder.json';
+import frStore from '../locales/fr/store.json';
+import frAgent from '../locales/fr/agent.json';
+import frDeliverables from '../locales/fr/deliverables.json';
+import frReports from '../locales/fr/reports.json';
+import frShowcase from '../locales/fr/showcase.json';
+
+import deCommon from '../locales/de/common.json';
+import deNav from '../locales/de/nav.json';
+import deAuth from '../locales/de/auth.json';
+import deHome from '../locales/de/home.json';
+import deTeam from '../locales/de/team.json';
+import deWork from '../locales/de/work.json';
+import deSettings from '../locales/de/settings.json';
+import deOnboarding from '../locales/de/onboarding.json';
+import deBuilder from '../locales/de/builder.json';
+import deStore from '../locales/de/store.json';
+import deAgent from '../locales/de/agent.json';
+import deDeliverables from '../locales/de/deliverables.json';
+import deReports from '../locales/de/reports.json';
+import deShowcase from '../locales/de/showcase.json';
+
 export const SUPPORTED_LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'zh-CN', label: '中文' },
+  { code: 'ja', label: '日本語' },
+  { code: 'ko', label: '한국어' },
   { code: 'es', label: 'Español' },
+  { code: 'fr', label: 'Français' },
+  { code: 'de', label: 'Deutsch' },
 ] as const;
 
 export const DEFAULT_NS = 'common';
@@ -112,6 +176,70 @@ void i18n
         deliverables: esDeliverables,
         reports: esReports,
         showcase: esShowcase,
+      },
+      ja: {
+        common: jaCommon,
+        nav: jaNav,
+        auth: jaAuth,
+        home: jaHome,
+        team: jaTeam,
+        work: jaWork,
+        settings: jaSettings,
+        onboarding: jaOnboarding,
+        builder: jaBuilder,
+        store: jaStore,
+        agent: jaAgent,
+        deliverables: jaDeliverables,
+        reports: jaReports,
+        showcase: jaShowcase,
+      },
+      ko: {
+        common: koCommon,
+        nav: koNav,
+        auth: koAuth,
+        home: koHome,
+        team: koTeam,
+        work: koWork,
+        settings: koSettings,
+        onboarding: koOnboarding,
+        builder: koBuilder,
+        store: koStore,
+        agent: koAgent,
+        deliverables: koDeliverables,
+        reports: koReports,
+        showcase: koShowcase,
+      },
+      fr: {
+        common: frCommon,
+        nav: frNav,
+        auth: frAuth,
+        home: frHome,
+        team: frTeam,
+        work: frWork,
+        settings: frSettings,
+        onboarding: frOnboarding,
+        builder: frBuilder,
+        store: frStore,
+        agent: frAgent,
+        deliverables: frDeliverables,
+        reports: frReports,
+        showcase: frShowcase,
+      },
+      de: {
+        common: deCommon,
+        nav: deNav,
+        auth: deAuth,
+        home: deHome,
+        team: deTeam,
+        work: deWork,
+        settings: deSettings,
+        onboarding: deOnboarding,
+        builder: deBuilder,
+        store: deStore,
+        agent: deAgent,
+        deliverables: deDeliverables,
+        reports: deReports,
+        showcase: deShowcase,
       },
     },
     fallbackLng: 'en',

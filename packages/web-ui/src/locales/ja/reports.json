@@ -1,0 +1,110 @@
+{
+  "title": "レポート",
+  "tabs": {
+    "dashboard": "ダッシュボード",
+    "history": "履歴"
+  },
+  "kpi": {
+    "tasksCompleted": "完了タスク",
+    "ofTotal": "全体 {{total}} 件中",
+    "activeContributors": "アクティブな貢献者",
+    "agentsAndHumans": "エージェント {{agents}} · 人間 {{humans}}",
+    "cuConsumed": "CU 消費量",
+    "tokensConsumed": "トークン使用量",
+    "todayAmount": "本日: {{amount}}",
+    "successRate": "成功率",
+    "healthScore": "ヘルス: {{score}}/100"
+  },
+  "quota": {
+    "title": "Cloud AI",
+    "personalLimitLabel": "個人上限",
+    "personalLimit": "組織の管理者があなたに個人クレジット上限を設定しています。",
+    "notConnected": "Markus Hub に未接続",
+    "connect": "接続",
+    "bonus": "ボーナス: {{amount}}",
+    "resetsAt": "{{date}} にリセット",
+    "topUp": "チャージ",
+    "windowQuota": "5 時間枠: {{amount}} CU（アップグレード可能）",
+    "windowUsageLabel": "5 時間枠の使用量",
+    "windowQuotaNone": "5 時間枠: 制限なし",
+    "rateLimit": "Markus 側のリクエスト頻度上限はありませんが、上流のモデルプロバイダーが制限をかける場合があります"
+  },
+  "agents": {
+    "title": "エージェントランキング",
+    "noData": "エージェントのデータはまだありません。エージェントを開始すると、ここに活動が表示されます。",
+    "name": "エージェント",
+    "team": "チーム",
+    "tasks": "タスク",
+    "cuUsed": "CU 使用量",
+    "tokens": "トークン",
+    "efficiency": "効率",
+    "total": "合計（{{count}} エージェント）",
+    "mixedProviders": "複数のプロバイダーが混在 — CU は Cloud AI のみを計測します",
+    "showAll": "{{count}} 件をすべて表示",
+    "showLess": "折りたたむ"
+  },
+  "humans": {
+    "title": "チームメンバー",
+    "name": "名前",
+    "role": "役割",
+    "team": "チーム"
+  },
+  "teamPerf": {
+    "title": "チームパフォーマンス",
+    "members": "{{agents}}A · {{humans}}H",
+    "tasks": "タスク",
+    "cuUsed": "CU",
+    "tokens": "トークン",
+    "managedBy": "{{name}} が管理"
+  },
+  "trends": {
+    "title": "使用量の推移",
+    "byDay": "日別",
+    "byHour": "時間別",
+    "days": "日",
+    "totalCredits": "クレジット使用量",
+    "totalTokens": "トークン使用量",
+    "totalRequests": "リクエスト",
+    "creditsChart": "クレジット",
+    "tokensChart": "トークン",
+    "max": "最大",
+    "noData": "使用量データはまだありません。Markus Hub に接続すると推移を確認できます。",
+    "models": "モデル"
+  },
+  "history": {
+    "planPending": "プラン承認待ち",
+    "planStatus": "プラン {{status}}",
+    "taskMetrics": "タスク指標",
+    "metric": {
+      "completed": "完了",
+      "inProgress": "進行中",
+      "created": "作成済み",
+      "blocked": "ブロック中",
+      "failed": "失敗"
+    },
+    "costOverview": "コスト概要",
+    "totalTokens": "トークン合計",
+    "cuUsed": "CU 使用量",
+    "trend": "推移",
+    "taskSummary": "タスク概要",
+    "completedCount": "完了（{{count}}）",
+    "inProgressCount": "進行中（{{count}}）",
+    "blockedCount": "ブロック中（{{count}}）",
+    "noTasks": "この期間のタスクはありません。",
+    "highlights": "ハイライト",
+    "blockers": "ブロッカー",
+    "upcomingPlan": "今後のプラン",
+    "approvePlan": "プランを承認",
+    "rejectPlan": "プランを却下",
+    "rejectionReason": "却下理由:",
+    "planApproved": "プランを承認しました",
+    "planRejected": "プランを却下しました",
+    "noDetailedMetrics": "このレポートには詳細な指標データが含まれていません。",
+    "feedbackTitle": "フィードバック（{{count}}）",
+    "feedbackPlaceholder": "フィードバックや指示を追加…",
+    "feedbackAdded": "フィードバックを追加しました"
+  },
+  "noReportsYet": "レポートはまだ生成されていません。",
+  "reportType": "{{type}} レポート",
+  "backToList": "← 一覧に戻る"
+}
