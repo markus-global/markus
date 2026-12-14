@@ -9,6 +9,14 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.12.6-rc.1
+
+**预发布（rc）** — 两处「假事实」纠正，都在 LLM provider 的配置与可达性上：**没装 Ollama 的机器不再显示 Ollama 已连接**，**本地 daemon 停了不再假装模型列表还新鲜**。
+
+### 修复
+- **启动不再凭空注册 Ollama provider**（#548）。Ollama 没有 API key，所以「已配置」只能由**显式意图**推断：`markus.json` 里的 `baseUrl`/`model`，或 `OLLAMA_*` 环境变量。此前启动接线回退到 `PROVIDERS[].baseUrl`（`http://localhost:11434`）——那是**默认地址，不是用户意图**——于是每次启动都注册。后果是三重的：`GET /api/settings/llm` 报 `ollama configured=true / model=llama3`；设置页在从未装过 Ollama 的机器上显示已连接；`hasConfiguredProviders` 恒为 true，**首次运行的环境自动探测从不执行**。现在只在显式配置时接线（`OllamaProvider` 自身仍默认 `localhost:11434`）。回归：全新安装不注册 ollama（修复前红）。
+- **provider 可达性变成事实，不再是猜测**（#549）。`configured: true` 原本只表示「有一行配置」——本地 daemon 停了配置还在，接口继续吐上一次的模型列表，与健康 provider 无从区分（Ollama 停止时页面仍显示 `configured/enabled` + 三个可选模型，只有 `/api/settings/detect-ollama` 知道 daemon 没了）。现在每次模型列表探测的结果（`ok` / `at` / `error`）记录在 router 中，作为 `provider.probe` 暴露；**`GET` 仍是纯读、绝不探测**（网络工作留在后台预热与显式刷新路径），UI 在最近一次探测失败时显示琥珀色提示——过期的模型列表**看得见过期**，而不是被静默信任。
+
 ## v0.12.6-rc.0
 
 **预发布（rc）** — 自 v0.12.5 以来最大的一批变更：**agent 平台重构**（结论层/等待/审批投递/数据兼容/HITL）+ **R9 等待线** + **删除异步化** + **前端 UX 横切整改**。本条目只做收口索引，逐条机制与证伪记录见各 PR 与 commit body。
