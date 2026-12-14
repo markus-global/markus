@@ -16,7 +16,6 @@ export { MCPClientManager } from './mcp-client.js';
 export { createBuiltinTools } from './builtin.js';
 export { createManagerTools, type ManagerToolsContext, createPackageTools, type PackageToolsContext, createSecretaryTools, type SecretaryToolsContext } from './manager.js';
 export { createA2ATools, type A2AContext } from './a2a.js';
-export { createStructuredA2ATools, type StructuredA2AContext } from './a2a-structured.js';
 export { createAgentTaskTools, type AgentTaskContext } from './task-tools.js';
 export { createMemoryTools, type AgentMemoryContext } from './memory.js';
 export { createSubagentTool, createParallelSubagentTool, runSubagentLoop, type SubagentContext, type SubagentProgressCallback, type SubagentLoopResult, type SubagentLoopOptions, type SubagentStopStatus } from './subagent.js';

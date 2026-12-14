@@ -2,7 +2,7 @@
  * C10-C — autonomy axis: ONE predicate, ONE consumer, witnessed.
  *
  * Rebuild of the #462 axis that #464 physically deleted (plan §0.1 fact 2).
- * Design SSOT: docs/design/c10-c-trust-boundary-2026-11-23.md §1, §4.
+ * Rule: docs/architecture/agent-runtime.md §autonomy.
  *
  * Three load-bearing assertions:
  *   1. truth table — only 'observe' blocks; undefined/dirty values fail OPEN to

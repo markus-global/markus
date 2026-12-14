@@ -600,7 +600,9 @@
     "bulkApproveConfirm": "确认批准并开始",
     "changeStatus": "切换状态",
     "noStatusChange": "暂无可用状态变更",
-    "terminalHint": "终态"
+    "terminalHint": "终态",
+    "awaitingAcceptor": "等待 {{name}} 裁决",
+    "acceptorFallback": "受理人"
   },
   "milestone": {
     "title": "里程碑",
@@ -669,6 +671,7 @@
     "requirement": {
       "pending": "待处理",
       "in_progress": "进行中",
+      "review": "评审中",
       "blocked": "已阻塞",
       "completed": "完成",
       "rejected": "已拒绝",

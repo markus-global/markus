@@ -7,8 +7,10 @@
  * 也就是说那条「回合被取消时不再烧 token」的路径，在真实系统里结构上不可达。
  *
  * 本测试钉住唯一的自然生产者：任务进入终态/被取消时，投给执行方的
- * `task_status_update` 必须带 `invalidatesPremise: true`；而「打回重做」
- * （rejected）与「已提交待审」（review）**不得**带——前提仍然成立。
+ * `task_status_update` 必须带 `invalidatesPremise: true`。R13-T4 起（评审稿
+ * §6.2「三个噪音产物」）**纯通知不再入队**：「打回重做」（rejected）、「等待
+ * 依赖」（blocked）、「暂停后恢复」与「已提交待审」（review）的事实留在卡面
+ * ——边界纪律由「投了但不带标志」收紧为「不投」：凡投递必带标志。
  *
  * 断言写在**行为**上（投递选项），不是源码文本：把 task-service 里那行
  * `...(PREMISE_INVALIDATING.has(to) ? { invalidatesPremise: true } : {})` 删掉，
@@ -92,22 +94,19 @@ describe('C8-B ②：任务被终止时，在跑的回合必须收到「前提�
     },
   );
 
-  it('rejected（打回重做）→ 不带：前提仍然成立', () => {
+  it('rejected（打回重做）→ 不投递：前提仍然成立，纯通知留在卡面（R13-T4）', () => {
     notify(svc, 'review', 'rejected');
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.options?.invalidatesPremise).toBeUndefined();
+    expect(calls).toHaveLength(0);
   });
 
-  it('blocked（等待依赖）→ 不带：只是暂时停摆，不是前提没了', () => {
+  it('blocked（等待依赖）→ 不投递：只是暂时停摆，不是前提没了（R13-T4）', () => {
     notify(svc, 'pending', 'blocked');
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.options?.invalidatesPremise).toBeUndefined();
+    expect(calls).toHaveLength(0);
   });
 
-  it('暂停后恢复 → 不带', () => {
+  it('暂停后恢复 → 不投递（R13-T4）', () => {
     notify(svc, 'review', 'in_progress');
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.options?.invalidatesPremise).toBeUndefined();
+    expect(calls).toHaveLength(0);
   });
 
   it('自己提交评审 → 根本不投递（assignee 自己知道）', () => {

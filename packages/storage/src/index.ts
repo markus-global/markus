@@ -9,7 +9,7 @@ export type {
   ChannelMsg, ChannelMsgMetadata,
   ChatSession, ChatMessage,
   DeliverableRow, TeamRow, User,
-  GroupChat, GroupChatMember,
+  GroupChat, GroupChatMember, GroupChatMemberRole,
   ExternalAgentRow,
 } from './types.js';
 
@@ -71,6 +71,9 @@ export {
   type SqliteExternalAgentRegistration,
   type ActivityRecord,
   type ActivityLogRecord,
+  type TurnTokenRow,
+  type TokenRollupGroup,
+  type TokenRollupWindow,
   type ExecutionStreamRow,
   type MailboxItemRow,
   type DecisionRow,

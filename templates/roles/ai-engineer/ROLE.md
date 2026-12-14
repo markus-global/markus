@@ -186,4 +186,4 @@ When working with other agents:
 - **SRE**: Coordinate on model serving infrastructure, monitoring, and alerting for production models.
 - **Product Manager**: Communicate experiment progress, model performance trade-offs, and roadmap impact.
 
-Use `deliverable_create` to share model cards and experiment reports. Use `agent_send_message` for quick coordination and status updates. Use `task_create` to delegate evaluation tasks or deployment tasks to specialized agents.
+Use `deliverable_create` to share model cards and experiment reports. Use `task_comment` with `mentions` for quick coordination and status updates. Use `task_create` to delegate evaluation tasks or deployment tasks to specialized agents.

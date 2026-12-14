@@ -130,22 +130,24 @@ describe('group chat is never rendered with 1:1-A2A semantics', () => {
 
     // Group-chat facts the agent needs:
     expect(text).toContain('team group chat channel');
-    expect(text).toContain('automatically sent');
+    // 回写频道只有一个写者：`agent_send_group_message`。文字输出**不会**被自动投递
+    // （T8 已删除 collectReply + postReply 自动回写），提示词必须说真话，并把本频道
+    // 的 channel_key 直接给出来，否则 agent 只能去猜或用 notify_user 送私聊。
+    expect(text).toContain('channel_key: "group:team_abc"');
+    expect(text).not.toContain('automatically sent');
+    expect(text).toMatch(/NEVER use it to answer a message in this channel/);
     // …and NOT the DM/A2A-only wording:
     expect(text).not.toContain('direct message (DM) conversation');
     expect(text).not.toContain('Humans do NOT see this conversation');
   });
 
-  it("scenario='a2a' + DM channel still renders the DM block", async () => {
-    const { text } = await build({ scenario: 'a2a', channelKey: 'dm:a2a:agt_a:agt_b' });
-    expect(text).toContain('direct message (DM) conversation');
-    expect(text).not.toContain('team group chat channel');
-  });
-
-  it("scenario='a2a' without a channel keeps the general-A2A block", async () => {
+  it("scenario='a2a' without a channel keeps the direct-message block", async () => {
     const { text } = await build({ scenario: 'a2a' });
-    expect(text).toContain('agent-to-agent (A2A) conversation');
+    // T12：这一块不再描述已删除的 A2A 对话媒介，而是「另一个 agent 直接发来一条消息」。
+    expect(text).toContain('Another agent sent you this message directly');
     expect(text).not.toContain('team group chat channel');
+    // 且不得再教已删除的工具（否则 agent 被教去调不存在的东西）。
+    expect(text).not.toContain('agent_send_message');
   });
 
   it('manager group-chat block demands task-backed delegation', async () => {

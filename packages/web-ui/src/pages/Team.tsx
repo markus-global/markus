@@ -108,11 +108,13 @@ import { renderMentionText } from '../components/CommentInput.tsx';
 import { ChatTeamSidebar } from '../components/ChatTeamSidebar.tsx';
 import { RightPanel } from '../components/RightPanel.tsx';
 import { GroupMemberPanel, type PanelCandidate } from './teamPanels.tsx';
+import { foldChannelThreads, type ThreadMeta } from '../lib/channelThreads.ts';
 import { ChatHistorySearch } from '../components/ChatHistorySearch.tsx';
 import { searchChatHistory } from '../lib/chatSearch.ts';
 import { collectJumpWindow, trimJumpWindow } from '../lib/jumpWindow.ts';
 import { scrollDebug } from '../lib/scrollDebug.ts';
 import { selectToolApprovals } from '../lib/toolApproval.ts';
+import { parseApprovalRequested, approvalRequestedUpdaters, shouldPollForApprovalRequests, isUserInputApproval } from '../lib/approvalRequested.ts';
 import {
   selectAgentReviewNotifications, resolveReviewLanding, notifySessionId,
 } from '../lib/notifyReview.ts';
@@ -1096,7 +1098,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const historyPanelRef = useRef<HTMLDivElement>(null);
 
   // Group chats
-  const [groupChats, setGroupChats] = useState<Array<{ id: string; name: string; type: string; channelKey: string; memberCount?: number; teamId?: string; creatorId?: string; creatorName?: string; members?: Array<{ id: string; name: string; type: 'human' | 'agent' }> }>>(previewData?.groupChats ?? []);
+  const [groupChats, setGroupChats] = useState<Array<{ id: string; name: string; type: string; channelKey: string; memberCount?: number; teamId?: string; creatorId?: string; creatorName?: string; ownerId?: string | null; members?: Array<{ id: string; name: string; type: 'human' | 'agent'; role?: 'owner' | 'member' }> }>>(previewData?.groupChats ?? []);
   const groupChatsRef = useRef(groupChats);
   groupChatsRef.current = groupChats;
   const pendingSelectTeamRef = useRef<string | null>(null);
@@ -2268,7 +2270,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // Unread notify_user items are shown as bottom cards — suppress the duplicate bubble
   // until the user acknowledges (then the history message reappears).
   const hiddenNotifyMsgIdSet = useMemo(() => new Set(hiddenNotifyMsgIds), [hiddenNotifyMsgIds]);
-  const visibleMessages = useMemo(() => {
+  // 频道「话题折叠」：默认折叠「根在本页」的回复，根上显示条数；expandedThreads 记录已展开的根 id。
+  // 只作用于 chatMode==='channel'；无回复时 foldChannelThreads 与输入逐条相等（零行为变化）。
+  const [expandedThreads, setExpandedThreads] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const channelFold = useMemo(() => {
     const base = chatMode === 'channel' ? messages : messages.filter(m => !m.isActivityLog);
     const shown = hiddenNotifyMsgIdSet.size === 0
       ? base
@@ -2284,10 +2289,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // preview typewriter — which deliberately clears the last message's text to
     // retype it.
     const previewTyping = previewMode && streamingVisual ? shown.length - 1 : -1;
-    return shown.filter((m, i) =>
+    const renderable = shown.filter((m, i) =>
       shouldRenderChatMsg(m, i === previewTyping || (!!m.isStreaming && liveStreamForView)),
     );
-  }, [messages, chatMode, hiddenNotifyMsgIdSet, liveStreamForView, previewMode, streamingVisual]);
+    if (chatMode !== 'channel') {
+      return { rows: renderable, threadMeta: new Map<string, ThreadMeta>() };
+    }
+    return foldChannelThreads(renderable, expandedThreads);
+  }, [messages, chatMode, hiddenNotifyMsgIdSet, liveStreamForView, previewMode, streamingVisual, expandedThreads]);
+  const visibleMessages = channelFold.rows;
+  const channelThreadMeta = channelFold.threadMeta;
 
   // Keep composer height in sync when switching empty ↔ non-empty sessions.
   useEffect(() => {
@@ -4742,9 +4753,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       // shadow the WS-driven refresh for up to DEDUP_TTL_MS and hide the chat card.
       invalidateApiCache('/approvals');
       const { approvals } = await api.approvals.list('pending');
+      // 「是不是提问型审批」只在 lib/approvalRequested.ts 维护一份（isUserInputApproval），
+      // 与事件驱动路径共用同一谓词 —— 不在这里再算一遍（R2：同一判据两套度量）。
       setUserInputApprovals(approvals.filter(a =>
-        a.status === 'pending' &&
-        Array.isArray(a.questions) && a.questions.length > 0 &&
+        isUserInputApproval(a) &&
         ((a.details?.agentId as string | undefined) ?? a.agentId) === selectedAgent,
       ));
       setToolApprovals(selectToolApprovals(approvals, {
@@ -4792,6 +4804,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     } catch { /* */ }
   }, [previewMode, chatMode, selectedAgent, activeSessionId, authUser?.id]);
 
+  // WS 连接状态：唯一事实源是 socket 的 readyState（WSClient.isConnected），
+  // 不是 UI 侧自维护的第二个布尔。在线时审批横幅走事件驱动（0 周期请求），
+  // 断开时 2.5s 回读才作为兜底启用（判定单点导出于 lib/approvalRequested.ts）。
+  const [wsOnline, setWsOnline] = useState(() => wsClient.isConnected());
+  useEffect(() => wsClient.onStateChange(setWsOnline), []);
+  // 'connected' 是服务端在每次（重）连接时发的事件。首连由下面 effect 顶部的
+  // 全量回读覆盖，跳过；重连时补一次回读，盖住断线窗口内创建的审批 ——
+  // 服务端不重放断线期间发出的事件（`since` 参数被忽略）。
+  const wsEverConnectedRef = useRef(false);
+
   useEffect(() => {
     refreshUserInputs();
     refreshSessionNotifies();
@@ -4804,10 +4826,30 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         void refreshSessionNotifies();
       }, 400);
     };
-    const unsubA = wsClient.on('approval:requested', scheduleRefresh);
-    // ↑ 服务端**从未发出过** `approval:requested`（`hitl-service` 只在终态走
-    //   `emitApprovalChanged` → 广播 `approval:resolved`）。保留订阅是为了服务端哪天
-    //   补上时立刻生效；在那之前，新提问靠下面的低频回读兜住。
+    // 事件驱动的正常路径：服务端在 pending 创建的那一刻广播 `approval:requested`
+    // （`hitl-service.emitApprovalRequested`），收到后**增量插入**该条横幅（按 id
+    // 幂等），不重拉全量列表。payload 与 `GET /api/approvals` 条目逐字段相同
+    // （契约：docs/api/guides/websocket.md §Contract: approval-requested v1 +
+    // 后端 JSON 样例）；解析与分类走 lib/approvalRequested.ts，与全量路径共用
+    // 同一谓词（isUserInputApproval / isToolExecutionApproval / selectToolApprovals）。
+    const unsubA = wsClient.on('approval:requested', (event) => {
+      if (previewMode || chatMode !== 'direct' || !selectedAgent) return;
+      const approval = parseApprovalRequested(event.payload);
+      if (!approval) return;
+      const updaters = approvalRequestedUpdaters(approval, {
+        agentId: selectedAgent,
+        sessionId: activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID ? activeSessionId : null,
+      });
+      setUserInputApprovals(updaters.userInput);
+      setToolApprovals(updaters.tool);
+    });
+    // 重连补读：断线窗口内创建的审批不会靠重放送达，连接恢复时全量回读一次。
+    const unsubReconnect = wsClient.on('connected', () => {
+      const first = !wsEverConnectedRef.current;
+      wsEverConnectedRef.current = true;
+      if (first) return; // 首连：本 effect 顶部的全量回读已覆盖
+      void refreshUserInputs();
+    });
     // A terminal approval transition, from ANY surface — including an external
     // IM (Feishu card tap) that never touches this client. Without this the
     // banner above the composer would linger after the approval was already
@@ -4823,26 +4865,33 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       unsubA();
+      unsubReconnect();
       unsubR();
       unsubN();
       window.removeEventListener('markus:notifications-changed', onNotifChanged);
     };
-  }, [refreshUserInputs, refreshSessionNotifies]);
+    // selectedAgent / chatMode / previewMode / activeSessionId 是增量插入 handler
+    // 的直接依赖（refreshUserInputs 同源于这四个，但 exhaustive-deps 不认传递性）。
+  }, [refreshUserInputs, refreshSessionNotifies, previewMode, chatMode, selectedAgent, activeSessionId]);
 
   /**
-   * 「Agent 提问」没有可靠的服务端推送 —— 这就是 Owner 2026-12-10 报的
-   * 「横幅不及时出现，要退出聊天页再进来才看到」：
-   *   · `hitl-service.requestApproval()` 新建时只发一条 notification，且
-   *     `targetUserId` 缺省为 `'all'`（`ws.sendToUser('all')` 到不了这个浏览器）；
-   *   · 上面订阅的 `approval:requested` 服务端**从未发出**（只有终态 `approval:resolved`）。
-   * 于是新提问只有「页面重新挂载时的全量拉取」这一条来路。
+   * 周期回读已降级为**断线兜底**：正常路径是事件驱动 —— 服务端在 pending 创建
+   * 的那一刻广播 `approval:requested`，横幅在上面增量插入（Owner 2026-12-10 报的
+   * 「横幅要退出聊天页再进来才看到」的根因「服务端不广播」已由后端修复，
+   * tsk_417600d61bc48b16c58266d1）。WS 在线时这里 0 周期请求；仅当 socket 非 OPEN
+   * （断开 / 事件可能漏收）且一轮进行中，才按 2.5s 回读 pending 列表。
    *
-   * 这里在一轮进行中按固定间隔回读 pending 列表：真相仍然只有服务端那一份，这只是
-   * 补一个触发点。有界 —— 轮次结束（sending=false）自动停，不常驻轮询；移动端从
-   * 后台回到前台时由 hook 立刻补一次。
+   * 真相仍然只有服务端那一份，回读只补触发点。有界 —— 轮次结束（sending=false）
+   * 或 WS 恢复即停，不常驻轮询；移动端从后台回到前台时由 hook 立刻补一次。
    */
   usePeriodicRefresh(
-    !previewMode && chatMode === 'direct' && !!selectedAgent && sending,
+    shouldPollForApprovalRequests({
+      previewMode: !!previewMode,
+      chatMode,
+      hasSelectedAgent: !!selectedAgent,
+      sending: !!sending,
+      wsOnline,
+    }),
     refreshUserInputs,
     2500,
   );
@@ -4851,11 +4900,19 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // is not enough — so when a fresh one lands on the chat the user is actually looking
   // at, open its dialog once. Auto-open exactly once per approval id; if the user
   // dismisses it, the banner above the composer stays as their entry point.
+  // 只在「审批新到达」时自动开一次弹窗——不得在用户关掉一条后连锁打开下一条。
+  // 旧写法 `find(a => !autoOpenedApprovalIds.has(a.id))` 在多条 pending 时会形成
+  // 「关一条弹一条」的循环，表现就像「关不掉批准弹窗」（Owner 2026-12-13 实测）。
+  const prevToolApprovalIds = useRef<Set<string>>(new Set());
   useEffect(() => {
+    const prev = prevToolApprovalIds.current;
+    prevToolApprovalIds.current = new Set(toolApprovals.map(a => a.id));
     if (!isActive || previewMode || chatMode !== 'direct' || mainTab !== 'chat') return;
-    if (toolApprovals.length === 0) return;
     if (activeToolApproval || activeInputModal || activeNotifyModal) return;
-    const next = toolApprovals.find(a => !autoOpenedApprovalIds.current.has(a.id));
+    const newlyArrived = toolApprovals.filter(
+      a => !prev.has(a.id) && !autoOpenedApprovalIds.current.has(a.id),
+    );
+    const next = newlyArrived[0];
     if (!next) return;
     autoOpenedApprovalIds.current.add(next.id);
     setActiveToolApproval(next);
@@ -4869,11 +4926,18 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     try {
       await api.approvals.respond(approvalId, r.approved, authUser?.id, r.comment, r.selectedOption, r.answers);
       setUserInputApprovals(prev => prev.filter(a => a.id !== approvalId));
-      setActiveInputModal(null);
       window.dispatchEvent(new CustomEvent('markus:notifications-changed'));
-    } catch { /* */ }
-    setRespondingInputId(null);
-  }, [authUser?.id]);
+    } catch {
+      // 审批可能已在别处被判掉（另一个标签页 / IM / 已过期 / 行已被清理）：静默吞错
+      // 会让用户卡在「点了没反应、又关不掉弹窗」的死胡同（Owner 2026-12-13 实测）。
+      // 失败也必须给出口 —— 关弹窗 + 重读 pending 让服务端那一份收敛（R1：不拿本地
+      // 猜测当事实；行若仍 pending 会经回读重新出现在横幅上）。
+      void refreshUserInputs();
+    } finally {
+      setActiveInputModal(null);
+      setRespondingInputId(null);
+    }
+  }, [authUser?.id, refreshUserInputs]);
 
   const handleToolApprovalDecision = useCallback(async (
     approvalId: string,
@@ -4884,11 +4948,15 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     try {
       await api.approvals.respond(approvalId, approved, authUser?.id, comment);
       setToolApprovals(prev => prev.filter(a => a.id !== approvalId));
-      setActiveToolApproval(null);
       window.dispatchEvent(new CustomEvent('markus:notifications-changed'));
-    } catch { /* */ }
-    setRespondingApprovalId(null);
-  }, [authUser?.id]);
+    } catch {
+      // 同上：审批已在别处判掉（或行已被清理）时，不能把用户锁在弹窗里。
+      void refreshUserInputs();
+    } finally {
+      setActiveToolApproval(null);
+      setRespondingApprovalId(null);
+    }
+  }, [authUser?.id, refreshUserInputs]);
 
   /**
    * Close the review queue and apply its landing decision.
@@ -5601,6 +5669,21 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 candidates={allCandidates}
                 currentUserId={authUser?.id}
                 memberCount={currentMembers.length}
+                ownerId={gc.ownerId ?? null}
+                onSetOwner={(ownerId) => {
+                  // 唯一写入口：后端 PATCH 只写 group_chat_members.role 这一列。
+                  // 成功后按后端新值（ownerId）刷新本地投影，不本地推断分组。
+                  void api.groupChats.update(gc.id, { ownerId }).then(() => {
+                    setGroupChats(prev => prev.map(g => g.id === gc.id ? {
+                      ...g,
+                      ownerId,
+                      members: (g.members ?? []).map(m => ({
+                        ...m,
+                        role: ownerId && m.id === ownerId ? 'owner' as const : 'member' as const,
+                      })),
+                    } : g));
+                  }).catch(() => {});
+                }}
                 onClose={() => setShowMemberPanel(false)}
                 onRemoveMember={(memberId) => {
                   void api.groupChats.removeMember(gc.id, memberId).then(() => {
@@ -5938,6 +6021,31 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                         <span className="truncate max-w-[250px]">{msg.replyToText ?? '...'}</span>
                       </button>
                     )}
+                    {(() => {
+                      const meta = channelThreadMeta.get(msg.id);
+                      if (!meta) return null;
+                      const expanded = !meta.collapsed;
+                      return (
+                        <button
+                          data-testid={`thread-toggle-${msg.id}`}
+                          onClick={() => {
+                            setExpandedThreads(prev => {
+                              const next = new Set(prev);
+                              if (next.has(msg.id)) next.delete(msg.id);
+                              else next.add(msg.id);
+                              return next;
+                            });
+                          }}
+                          className="flex items-center gap-1 mt-0.5 mb-1 pl-2 text-xs text-brand-500 hover:text-brand-400 transition-colors"
+                        >
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={expanded ? '' : '-rotate-90'}>
+                            <polyline points="6 9 12 15 18 9" />
+                          </svg>
+                          <span>{expanded ? t('page.threadHide') : t('page.threadShow')}</span>
+                          <span className="text-fg-tertiary">· {t('page.threadReplies', { count: meta.replyCount })}</span>
+                        </button>
+                      );
+                    })()}
                     <div className={`mt-0.5 ${msg.sender === 'agent' ? 'py-1' : 'bg-surface-secondary rounded-2xl px-3.5 py-2.5 w-fit max-w-full'} ${
                       showStreamingBubble && msg.sender === 'agent' ? 'streaming-bubble' : ''
                     }`}>

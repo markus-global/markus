@@ -155,7 +155,7 @@ After the JSON is saved, write each file individually using `file_write`. The ba
    - A section for each workflow phase (e.g., "### 1. Plan", "### 2. Implement", "### 3. Review & Merge")
    - Each phase explains what happens, who is responsible, and which platform capabilities to use
    - Include file/module ownership rules if the team does parallel development
-   - Include communication protocols (when to use `agent_send_message`, `agent_broadcast_status`)
+   - Include communication protocols (when to use `task_comment` with `mentions`, `task_create` with `assigned_agent_id`, `notify_user`)
    - Reference platform capabilities: `spawn_subagent`, `background_exec`, `shell_execute` (git/gh), worktree isolation, `deliverable_create`, etc.
 
 4. **Each member's ROLE.md** — Write one at a time. **Before writing, read the existing base role template** via `file_read` to understand the expected depth and conventions. Each ROLE.md should be at least 5 paragraphs, covering:

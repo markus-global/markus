@@ -24,8 +24,8 @@ import path from 'node:path';
 import os from 'node:os';
 import {
   MemoryStore,
-  serializeObservationBuffer,
   serializeFragmentRegion,
+  escapeEntryBodyLine,
 } from '../src/memory/store.js';
 import type { MemoryEntry } from '../src/memory/types.js';
 
@@ -33,10 +33,23 @@ let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mem-boundary-')); });
 afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
-/** Round-trip entries through the REAL serializer + the REAL parser. */
+/**
+ * LEGACY fixture: the retired `## _observations` markdown region (pre-H24 bytes), built with the
+ * same escaping the old writer used. The production serializer is gone; the read/migration path
+ * still has to survive historical files, which is what this suite pins.
+ */
+function legacyObservationRegion(entries: MemoryEntry[]): string {
+  const lines = ['## _observations', '<!-- legacy observation buffer -->', ''];
+  for (const e of entries) {
+    lines.push(`### ${e.id}`, `<!-- type: ${e.type} -->`, ...e.content.split('\n').map(escapeEntryBodyLine), '');
+  }
+  return lines.join('\n');
+}
+
+/** Round-trip entries through the LEGACY serializer + the REAL parser. */
 function roundTrip(entries: MemoryEntry[]): MemoryEntry[] {
   const store = new MemoryStore(dir);
-  const buf = serializeObservationBuffer(entries);
+  const buf = legacyObservationRegion(entries);
   const region = buf.slice(buf.indexOf('\n### '));
   // parseEntryBlocks is the single reader shared by obs region / fragment region / archive.
   return (store as unknown as { parseEntryBlocks: (s: string) => MemoryEntry[] }).parseEntryBlocks(region);

@@ -171,7 +171,16 @@ export interface GroupChatInfo {
   creatorId?: string;
   creatorName?: string;
   memberCount?: number;
-  members?: Array<{ id: string; name: string; type: 'human' | 'agent' }>;
+  /**
+   * 「谁该回这个频道」——T7 后端 `resolveChannelOwner()` 的答案，随列表/详情下发：
+   *   · 自建群 `group:custom:<id>` → 群成员里 `role='owner'` 那一个 agent；
+   *   · 团队群 `group:<teamId>`    → 团队 manager（派生，**不落**群成员表）；
+   *   · 无 owner                   → `null`（**绝不兜底成全员**，D4）。
+   * 缺失与 `null` 是同一语义（都表示「没有人欠这一回合」），不是第二事实源。
+   * 该字段的**唯一写入口**是后端 `PATCH /group-chats/:id { ownerId }`，前端只读它、不本地推断。
+   */
+  ownerId?: string | null;
+  members?: Array<{ id: string; name: string; type: 'human' | 'agent'; role?: 'owner' | 'member' }>;
 }
 
 // ─── Governance types ────────────────────────────────────────────────
@@ -240,11 +249,17 @@ export interface ApprovalInfo {
   respondedAt?: string;
   respondedBy?: string;
   responseComment?: string;
-  options?: Array<{ id: string; label: string; description?: string; direction?: 'approve' | 'request_changes' | 'reject' }>;
+  /** 过期时刻（ISO）—— 后端 `ApprovalRequest.expiresAt`，只在 set 时出现。 */
+  expiresAt?: string;
+  options?: Array<{ id: string; label: string; description?: string; direction?: 'approve' | 'request_changes' | 'reject'; requiresComment?: boolean }>;
   allowFreeform?: boolean;
   selectedOption?: string;
   questions?: UserInputQuestion[];
   answers?: UserInputAnswer[];
+  /** 审批人白名单 —— 只在 set 时出现（`hitl-service.ApprovalRequest`）。 */
+  approverUserIds?: string[];
+  /** 定向接收人类用户 —— 只在 set 时出现；`'all'` 表示全员。 */
+  targetUserId?: string;
 }
 
 export interface UserInputOption {
@@ -1318,7 +1333,7 @@ export interface ScheduledWakeup {
 
 export interface PendingCallbackInfo {
   id: string;
-  type: 'background_exec' | 'wakeup' | 'a2a_reply';
+  type: 'background_exec' | 'wakeup';
   label: string;
   correlationId?: string;
   registeredAt: string;
@@ -1355,8 +1370,6 @@ export interface RoleUpdateStatus {
 
 export interface AgentConfigInfo {
   llmConfig: { modelMode?: 'default' | 'custom'; primary: string; defaultModel?: string; fallback?: string; maxTokensPerRequest?: number; maxTokensPerDay?: number };
-  computeConfig: { type: string; image?: string; cpu?: number; memoryMb?: number };
-  channels: Array<{ platform: string; channelId: string; role: string }>;
   heartbeatIntervalMs: number;
   orgId: string;
   teamId?: string;
@@ -1364,7 +1377,23 @@ export interface AgentConfigInfo {
 }
 
 export interface AgentMemorySummary {
-  entries: Array<{ type: string; content: string; timestamp: string; importance?: number }>;
+  /**
+   * `GET /agents/:id/memory` 的 entries —— 四键闭集（`MemoryReadEntry`，后端 T10b 契约）。
+   *  - `provenance`：这条记忆从哪来（curated 策展段 / observation 观察 / claims 结论表）。
+   *  - `state`：行状态三值。`draft` = 未被判断过的观察；`active` = 当前结论；
+   *    `null` = **这个概念不适用**（curated 段 / 归档 / 无状态列的行），不是「未知」。
+   *  - `timestamp`：`null` = 该来源没有单一时间（curated 段），不是空串。
+   *  - 旧的四键（含被 provenance 取代的类型键、以及后端从未生产、已删掉的 P 徽标字段）都不在 wire 上。
+   *
+   * `state` 写字面量联合、**不 import `FactState`**：web-ui 不反向依赖 producer 的 facts
+   * 类型，且 `superseded`/`expired` 不进这条 wire（路由 `states:['active','draft']`）。
+   */
+  entries: Array<{
+    provenance: 'curated' | 'observation' | 'claims';
+    state: 'active' | 'draft' | null;
+    timestamp: string | null;
+    content: string;
+  }>;
   sessions: Array<{ id: string; agentId: string; messageCount: number; createdAt: string; updatedAt: string }>;
   dailyLog: string | null;
   recentDailyLogs: string | null;
@@ -3091,8 +3120,13 @@ export const api = {
     create: (data: { name: string; memberIds: string[]; memberTypes?: Record<string, string>; memberNames?: Record<string, string>; creatorId?: string; creatorName?: string }) =>
       request<{ chat: GroupChatInfo }>('/group-chats', { method: 'POST', body: JSON.stringify(data) }),
     getById: (id: string) => request<{ chat: GroupChatInfo }>(`/group-chats/${id}`),
-    update: (id: string, data: { name: string }) =>
-      request<{ ok: boolean }>(`/group-chats/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    /**
+     * `ownerId` 走 T7 的窄写通道：只写 `group_chat_members.role` 这一列。
+     * `string` = 设为 owner（必须已是该群 agent 成员，否则后端 400）；
+     * `null`   = 清空 owner；团队频道 `group:<teamId>` 请求 ownerId 会 400（owner 由 team manager 派生）。
+     */
+    update: (id: string, data: { name?: string; ownerId?: string | null }) =>
+      request<{ ok: boolean; ownerId?: string | null }>(`/group-chats/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
     delete: (id: string) => request<{ ok: boolean }>(`/group-chats/${id}`, { method: 'DELETE' }),
     addMember: (id: string, memberId: string, memberType: string, memberName: string) =>
       request<{ ok: boolean }>(`/group-chats/${id}/members`, { method: 'POST', body: JSON.stringify({ memberId, memberType, memberName }) }),
@@ -3189,11 +3223,27 @@ export interface WSEvent {
   timestamp: string;
 }
 
+/**
+ * 服务端在 pending 审批**创建的那一刻**广播（`hitl-service.requestApproval` →
+ * `emitApprovalRequested`）。契约冻结自后端制品，逐字段对齐：
+ *   · `packages/org-manager/test/fixtures/approval-requested-v1.sample.json`
+ *   · `docs/api/guides/websocket.md` §Contract: approval-requested v1
+ * `payload.approval` 与 `GET /api/approvals` 的 `approvals[]` 条目逐字段相同
+ * （后端整对象回显），`status` 在该事件里恒为 `'pending'`；可选字段只在 set
+ * 时出现。消费端用 `lib/approvalRequested.ts` 的解析函数，不在各处各自断言。
+ */
+export interface ApprovalRequestedEvent {
+  type: 'approval:requested';
+  payload: { approval: ApprovalInfo };
+  timestamp: string;
+}
+
 type WSEventHandler = (event: WSEvent) => void;
 
-class WSClient {
+export class WSClient {
   private ws: WebSocket | null = null;
   private handlers = new Map<string, Set<WSEventHandler>>();
+  private stateListeners = new Set<(connected: boolean) => void>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private intentionalClose = false;
@@ -3236,6 +3286,7 @@ class WSClient {
     ws.onopen = () => {
       this.reconnectAttempts = 0;
       this.startHeartbeat(ws);
+      this.emitState(true);
     };
 
     ws.onmessage = (e) => {
@@ -3257,6 +3308,7 @@ class WSClient {
 
     ws.onclose = () => {
       this.stopHeartbeat();
+      this.emitState(false);
       if (this.intentionalClose) return;
       const delay = Math.min(
         WSClient.BACKOFF_BASE * Math.pow(2, this.reconnectAttempts),
@@ -3302,6 +3354,24 @@ class WSClient {
     if (!this.handlers.has(type)) this.handlers.set(type, new Set());
     this.handlers.get(type)!.add(handler);
     return () => this.handlers.get(type)?.delete(handler);
+  }
+
+  /**
+   * Socket 当前是否 OPEN。连接状态的唯一事实源是 `readyState` 本身 ——
+   * 消费方（如审批横幅的轮询兜底）读它，不在 UI 侧维护第二个布尔。
+   */
+  isConnected(): boolean {
+    return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  /** 订阅连接状态迁移（open→true / close→false 各触发一次）。返回退订函数。 */
+  onStateChange(listener: (connected: boolean) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => { this.stateListeners.delete(listener); };
+  }
+
+  private emitState(connected: boolean): void {
+    for (const listener of this.stateListeners) listener(connected);
   }
 }
 

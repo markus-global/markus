@@ -45,38 +45,39 @@ function addUntilRefused(store: MemoryStore, max: number) {
   return results;
 }
 
-describe('H19 — curated 预算：报告而不静默归档；硬天花板 fail-closed', () => {
-  it('curated 超软预算但未到硬天花板 → 写入全部成功，且文件里没有任何新指针存根', () => {
+describe('H19 — curated 预算：报告而不静默归档；超预算拒绝新增段落', () => {
+  it('预算内新增段落成功；越过预算后**新增**段落被拒（fail-closed），文件里没有任何新指针存根', () => {
     const store = new MemoryStore(dir);
     const n = Math.ceil(MEMORY_MD_CURATED_MAX_CHARS / MEMORY_MD_SECTION_MAX_CHARS) + 2; // 越过软预算
     const results = addUntilRefused(store, n);
 
-    expect(results.every((r) => r.ok)).toBe(true); // 软预算不拒绝
+    // 越过预算的那一次是「新增段落」→ 拒绝；之前的所有写入都成功。
+    expect(results.slice(0, -1).every((r) => r.ok)).toBe(true);
+    const refused = results[results.length - 1]!;
+    expect(refused.ok).toBe(false);
+    expect(refused.reason).toMatch(/ceiling|budget|上限/i);
+
     const curatedLen = store.getLongTermMemory().length;
-    expect(curatedLen).toBeGreaterThan(MEMORY_MD_CURATED_MAX_CHARS); // 确实越过了软预算
+    expect(curatedLen).toBeLessThanOrEqual(MEMORY_MD_CURATED_MAX_CHARS + MEMORY_MD_SECTION_MAX_CHARS);
     expect(curatedLen).toBeLessThan(MEMORY_MD_CURATED_HARD_MAX_CHARS);
     expect(stubCount(read())).toBe(0); // 绝不静默归档
   });
 
-  it('curated 超硬天花板 → 拒绝写入（fail-closed），文件未被改动', () => {
+  it('越过预算后再次新增 → 仍是拒绝，且文件一个字节都没改（fail-closed）', () => {
     const store = new MemoryStore(dir);
-    const results = addUntilRefused(store, 40);
-    const refused = results.find((r) => !r.ok);
-    expect(refused).toBeTruthy();
-    expect(refused!.reason).toMatch(/limit|ceiling|上限/i);
+    addUntilRefused(store, 40);
 
-    // 被拒绝的那次调用没有写入任何东西
     const before = read();
     const again = store.addLongTermMemory('secXX', bigBody('one more'));
     expect(again.ok).toBe(false);
+    expect(again.reason).toMatch(/ceiling|budget|上限/i);
     expect(read()).toBe(before);
   });
 
-  it('合并路径不被软预算阻塞（中间态变大是必要的）', () => {
+  it('合并路径不被软预算阻塞（改写已有段落永远放行，中间态变大是必要的）', () => {
     const store = new MemoryStore(dir);
-    // 先填到略超软预算
     addUntilRefused(store, Math.ceil(MEMORY_MD_CURATED_MAX_CHARS / MEMORY_MD_SECTION_MAX_CHARS) + 2);
-    expect(store.getLongTermMemory().length).toBeGreaterThan(MEMORY_MD_CURATED_MAX_CHARS);
+    expect(store.getLongTermMemory().length).toBeGreaterThan(MEMORY_MD_SECTION_MAX_CHARS * 4);
 
     // 往已存在段落写更大的合并正文 —— 必须仍然成功（否则唯一的收敛路径被锁死）
     const merged = store.addLongTermMemory('sec0', 'm'.repeat(MEMORY_MD_SECTION_MAX_CHARS - 10));

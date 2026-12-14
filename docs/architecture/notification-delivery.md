@@ -489,6 +489,6 @@ The system prompt includes scenario-specific guidance on which tool to use:
   `a2a_message` items these paths produce — [`mailbox-system.md`](./mailbox-system.md) §4-§6,
   §14, §17-§18.
 - **Which agent gets an inter-agent message and how** —
-  [`a2a-communication.md`](./a2a-communication.md) §11.
+  [`mailbox-system.md`](./mailbox-system.md) §11.
 - **Addresses, envelopes and bounces** (`refOrigin`, delivery facts, `bounced`) —
   [`mailbox-system.md`](./mailbox-system.md) §28.

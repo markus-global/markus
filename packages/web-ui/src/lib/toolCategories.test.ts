@@ -21,7 +21,7 @@ describe('categorizeTools', () => {
       'file_read', 'shell_execute', 'web_fetch', 'generate_image',
       'describe_image', 'upload_reference', 'task_create', 'requirement_propose',
       'deliverable_create', 'spawn_subagent', 'spawn_subagents', 'memory_save',
-      'session', 'agent_send_message', 'llm_list_providers', 'agent_model_get',
+      'session', 'agent_send_group_message', 'llm_list_providers', 'agent_model_get',
       'list_teams', 'goal_create', 'check_mailbox', 'discover_tools',
       // C10-B：外部信号源自助工具（注册 / 列表 / 持久 kill switch）与邮箱同组。
       'external_source_register', 'external_source_list', 'external_source_toggle',
@@ -50,7 +50,7 @@ describe('categorizeTools', () => {
     expect(catOf('spawn_subagents')).toBe('subagents');
     expect(catOf('memory_save')).toBe('memory');
     expect(catOf('session')).toBe('memory');
-    expect(catOf('agent_send_message')).toBe('communication');
+    expect(catOf('agent_send_group_message')).toBe('communication');
     expect(catOf('llm_list_providers')).toBe('llm');
     expect(catOf('agent_model_get')).toBe('llm');
     expect(catOf('list_teams')).toBe('teamManager');

@@ -103,6 +103,29 @@ describe('Agent mailbox item routing', () => {
     await agent.stop();
   });
 
+  it('a group-channel item reaches the prompt as group chat, not the A2A "humans do not see this" block', async () => {
+    // 事故（2026-12-11）：群消息经 mailbox 到达时 `channelKey` 没有被交给引擎，
+    // `isGroupChannel` 恒 false ⇒ 群回合渲染成 A2A 段（"Humans do NOT see this …
+    // to reach a human use notify_user"）⇒ agent 用 notify_user 把回复送进私聊。
+    const router = makeRouter();
+    const agent = createAgent(router);
+    await agent.start();
+
+    await processViaMailbox(agent, 'a2a_message', {
+      summary: 'group message',
+      content: 'hello team',
+      extra: { channelKey: 'group:team_abc' },
+    } as never, { senderId: 'human_1', senderName: 'Boss', senderRole: 'owner' } as never);
+
+    const calls = JSON.stringify((router.chat as unknown as { mock: { calls: unknown[][] } }).mock.calls);
+    expect(calls).toContain('team group chat channel');
+    // JSON.stringify 会把提示词里的引号转义，断言用转义后的形状。
+    expect(calls).toContain('channel_key: \\"group:team_abc\\"');
+    expect(calls).not.toContain('Humans do NOT see this');
+
+    await agent.stop();
+  });
+
   it('routes mention items with a2a scenario', async () => {
     const router = makeRouter();
     const agent = createAgent(router);

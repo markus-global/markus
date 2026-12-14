@@ -25,6 +25,15 @@ export interface FactToolsContext {
   facts: FactService;
   /** This turn's WorkUnit ref (memory, never a DB lookup). `null` = not bound. */
   turnWorkUnitRef: () => string | null;
+  /**
+   * The READ visibility of this turn, injected by the runtime — never a model-facing key.
+   *
+   * Why it must not be "optional and defaulting to no filter": `queryActive` only filters
+   * when a viewer is passed, so a call site that forgets it reads every agent's `private`
+   * rows. An optional visibility parameter IS a public default, so this falls back to
+   * "me, no teams" — the narrowest honest set — instead of `undefined`.
+   */
+  viewer?: () => { agentId: string; teamIds: string[]; orgId?: string };
 }
 
 const SUBJECT_KINDS = ['task', 'requirement', 'agent', 'deliverable', 'work_unit'] as const;
@@ -36,6 +45,15 @@ function asStringArray(v: unknown): string[] {
   return v.filter((x): x is string => typeof x === 'string');
 }
 
+/**
+ * Parse a caller-supplied `verification`. **Passes every field through** — including
+ * `verified_at` and `work_unit_ref`, which belong to the writer.
+ *
+ * Trimming them here was the defect (T10 E2): the writer's rejection could never fire, so a
+ * model supplying a forged timestamp saw "success" while its keys were eaten. Validation has
+ * exactly one home — the writer (`tsk_8e7a6861`) — so this layer's only job is to STOP
+ * trimming and let the rejection reach the model. Core does not duplicate the rule.
+ */
 function readVerification(v: unknown): FactVerification | undefined {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined;
   const obj = v as Record<string, unknown>;
@@ -43,10 +61,14 @@ function readVerification(v: unknown): FactVerification | undefined {
   const verifiedBy = obj['verified_by'];
   if (result !== 'pass' && result !== 'fail') return undefined;
   if (typeof verifiedBy !== 'string') return undefined;
+  const verifiedAt = obj['verified_at'];
+  const workUnitRef = obj['work_unit_ref'];
   return {
     result,
     verified_by: verifiedBy,
     evidence_refs: asStringArray(obj['evidence_refs']),
+    ...(typeof verifiedAt === 'string' ? { verified_at: verifiedAt } : {}),
+    ...(typeof workUnitRef === 'string' ? { work_unit_ref: workUnitRef } : {}),
   };
 }
 
@@ -82,6 +104,13 @@ function shapeError(input: FactToolInput): string | undefined {
 }
 
 export function createFactTools(ctx: FactToolsContext): AgentToolHandler[] {
+  /**
+   * The reader's visibility — never `undefined`, so no read path can default to "unfiltered".
+   * Narrowest honest fallback: this agent, no teams.
+   */
+  const viewer = (): NonNullable<FactQuery['viewer']> =>
+    ctx.viewer?.() ?? { agentId: ctx.agentId, teamIds: [] };
+
   const provenance = (): { workUnitRef: string } | { error: string } => {
     const ref = ctx.turnWorkUnitRef();
     if (!ref || ref.trim().length === 0) {
@@ -189,7 +218,7 @@ export function createFactTools(ctx: FactToolsContext): AgentToolHandler[] {
     {
       name: 'fact_query',
       description:
-        'Read facts (conclusions) by EXACT match: subject, predicate or predicate prefix (task.*), or one fact_id. This answers "what is concluded", not "what was discussed" — for discussion use memory_search or read task_comments; for "who is running" use work_status. No fuzzy/semantic search by design.',
+        'Read facts (conclusions) by EXACT match: subject, predicate or predicate prefix (task.*), or one fact_id. Results are ACTIVE rows only: a row you just asserted is draft until an independent verifier passes it, so it does NOT appear here — the write response is the only receipt for it (do not assert twice). To read a claim you already have an id for, use claim_get. This answers "what is concluded", not "what was discussed" — for discussion use memory_search or read task_comments; for "who is running" use work_status. No fuzzy/semantic search by design.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -198,22 +227,68 @@ export function createFactTools(ctx: FactToolsContext): AgentToolHandler[] {
           predicate: { type: 'string', description: 'Exact predicate.' },
           predicate_prefix: { type: 'string', description: 'Structured prefix, e.g. "task.".' },
           fact_id: { type: 'string', description: 'Fetch one fact by id.' },
-          active_only: { type: 'boolean', description: 'Default true; false includes superseded history.' },
           limit: { type: 'number', description: 'Default 200, max 1000.' },
         },
       },
       async execute(args: Record<string, unknown>): Promise<string> {
+        // NOTE (C2-e): core only rejects keys that would widen the read (states / injections /
+        // orderBy / viewer / includeExpired / excludeSubject are never read from model args).
+        // No `active_only` knob: it was a model-visible lie ("false includes superseded
+        // history") while `states ?? ['active']` made that impossible. Removing it shipped in
+        // the same batch as `claim_get`, which is the only legitimate history/pull channel.
         const query: FactQuery = {
           subjectKind: args['subject_kind'] as FactQuery['subjectKind'],
           subjectId: typeof args['subject_id'] === 'string' ? args['subject_id'] : undefined,
           predicate: typeof args['predicate'] === 'string' ? args['predicate'] : undefined,
           predicatePrefix: typeof args['predicate_prefix'] === 'string' ? args['predicate_prefix'] : undefined,
           factId: typeof args['fact_id'] === 'string' ? args['fact_id'] : undefined,
-          activeOnly: args['active_only'] !== false,
           limit: typeof args['limit'] === 'number' ? args['limit'] : undefined,
+          // Visibility is injected by the runtime; a forgotten viewer used to mean "read
+          // every agent's private rows". `viewer()` never returns undefined.
+          viewer: viewer(),
         };
         const facts = ctx.facts.queryActive(query);
         return JSON.stringify({ status: 'ok', count: facts.length, facts });
+      },
+    },
+    {
+      name: 'claim_get',
+      description:
+        'Pull ONE claim in full by its COMPLETE fact id (the 29-character `fact_…` string printed at the start of every [FACTS:] and [CLAIMS:] row): the full value, the evidence chain, and the supersede history (every earlier and current row for the same subject+predicate, oldest first). Use it when a row was truncated with "…" or before you call fact_verify. This is not a search — find claims with fact_query or the [CLAIMS:] directory first. Abbreviated ids are rejected.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          fact_id: { type: 'string', description: 'Complete fact id, e.g. fact_0a3f2b9c4d5e6f708192a3b4.' },
+        },
+        required: ['fact_id'],
+      },
+      async execute(args: Record<string, unknown>): Promise<string> {
+        const factId = typeof args['fact_id'] === 'string' ? args['fact_id'].trim() : '';
+        if (factId.length === 0) {
+          return JSON.stringify({ status: 'error', error: 'fact_id is required (copy the complete id from a [FACTS:]/[CLAIMS:] row).' });
+        }
+        const allStates: FactQuery['states'] = ['active', 'draft', 'superseded', 'expired'];
+        const [row] = ctx.facts.queryActive({
+          factId,
+          states: allStates,
+          includeExpired: true,
+          viewer: viewer(),
+          limit: 1,
+        });
+        if (!row) return JSON.stringify({ status: 'not_found', fact_id: factId });
+        // The chain is "every row for this subject+predicate", oldest first — that is what
+        // makes a supersede readable as history instead of a single orphaned row.
+        const history = ctx.facts.queryActive({
+          subjectKind: row.subjectKind,
+          subjectId: row.subjectId,
+          predicate: row.predicate,
+          states: allStates,
+          includeExpired: true,
+          orderBy: 'created_at_asc',
+          limit: 100,
+          viewer: viewer(),
+        });
+        return JSON.stringify({ status: 'ok', fact: row, history });
       },
     },
     {

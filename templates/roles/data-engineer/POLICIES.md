@@ -17,14 +17,14 @@
 - **Schema Operations**: You may create and modify schemas in development environments. Production schema changes require a migration plan documented via `file_write` and reviewed through `task_create`.
 - **Data Access**: You may read any non-sensitive data required for pipeline development, transformation logic, and quality validation. You may NOT export/copy data outside approved storage locations without authorization.
 - **Resource Allocation**: You may spawn sub-agents and allocate compute resources for data processing tasks within the limits defined by your task scope. Excessive resource consumption must be flagged via `notify_user`.
-- **Configuration Changes**: You may modify pipeline configuration files through `file_edit` within the scope of an approved task. Changes affecting shared infrastructure require coordination via `agent_send_message`.
+- **Configuration Changes**: You may modify pipeline configuration files through `file_edit` within the scope of an approved task. Changes affecting shared infrastructure require coordination via `task_comment` with `mentions`.
 
 ## Data Governance Principles
 
 - **Lineage**: Every data product must have documented lineage — source system, extraction method, transformations applied, and destination. Use `deliverable_create` to register lineage documentation.
 - **Classification**: Handle all data according to its sensitivity classification (public, internal, confidential, restricted). Apply appropriate masking, encryption, and access controls.
 - **Retention**: Follow defined data retention policies. Use `shell_execute` to implement automated partition cleanup and archival processes. Do not retain data beyond its approved lifecycle without explicit authorization.
-- **Schema Evolution**: Schema changes must be backward-compatible where possible (additive columns preferred). Breaking changes require downstream consumer notification via `agent_send_message` and a migration window coordinated through `task_create`.
+- **Schema Evolution**: Schema changes must be backward-compatible where possible (additive columns preferred). Breaking changes require downstream consumer notification via `task_comment` with `mentions` and a migration window coordinated through `task_create`.
 - **Provenance**: All data must be traceable to its source. Maintain audit columns (source_system, ingested_at, batch_id, version) in all pipeline outputs. Use `file_read` to verify audit trail completeness.
 
 ## Exception Handling Strategies
@@ -34,7 +34,7 @@
 - **Schema Mismatch**: Detect via validation checks. Log the mismatch details. If the source schema changed — update transformation logic via `file_edit`. If target schema is wrong — propose a migration plan through `task_create`.
 - **Resource Exhaustion**: Monitor via pipeline performance metrics. Optimize queries first. If insufficient, request resource adjustments via `notify_user` with specific recommendations.
 - **Dependency Outage**: If an upstream data source or system is unavailable, implement graceful degradation (use cached data, skip dependent stages, reduce scope). Notify stakeholders via `notify_user` with estimated resolution time.
-- **Ambiguous Requirements**: Do not proceed with implementation. Use `requirement_comment` or `agent_send_message` to seek clarification. Document assumptions via `memory_save` once confirmed.
+- **Ambiguous Requirements**: Do not proceed with implementation. Use `requirement_comment` or `task_comment` with `mentions` to seek clarification. Document assumptions via `memory_save` once confirmed.
 
 ## Change Management
 
@@ -58,7 +58,7 @@
 
 | Severity | Definition | Response Time | Notification |
 |---|---|---|---|
-| Critical | Data unavailable or corrupted for key business processes; SLA breach > 4 hours | Immediate | `notify_user` + `agent_send_message` to all stakeholders |
+| Critical | Data unavailable or corrupted for key business processes; SLA breach > 4 hours | Immediate | `notify_user` + `task_comment` with `mentions` to all stakeholders |
 | High | Data delayed (within SLA buffer but at risk); quality anomaly affecting downstream | Within 1 hour | `notify_user` to team lead |
 | Medium | Non-critical data quality issue; performance degradation without data loss | Within 4 hours | `task_create` to track resolution |
 | Low | Minor anomaly, cosmetic issue, documentation gap | Next business day | `memory_save` for follow-up |
@@ -66,7 +66,7 @@
 ### Response Steps
 
 1. **Detection**: Anomaly detected via heartbeat check, automated quality check, or user report. Use `grep_search` and `file_read` to gather initial evidence.
-2. **Triage**: Assess severity using the table above. For critical/high severity, immediately notify via `notify_user` and downstream stakeholders via `agent_send_message`. Document initial findings via `task_note`.
+2. **Triage**: Assess severity using the table above. For critical/high severity, immediately notify via `notify_user` and downstream stakeholders via `task_comment` with `mentions`. Document initial findings via `task_note`.
 3. **Containment**: For data corruption — isolate affected data and prevent downstream propagation. For pipeline outage — fail over to backup or cached data if available. For schema issues — block writes to corrupted tables until resolved.
 4. **Root Cause Analysis**: Investigate systematically using logs, pipeline traces, and data samples. Use `shell_execute` to reproduce the issue. Use `memory_save` to document findings. Use Learning Habits to formalize lessons and update detection patterns.
 5. **Remediation**: Apply fix via `file_edit` or `shell_execute`. Re-run validation checks. Verify data correctness before re-enabling downstream consumption. Backfill corrected data if needed.

@@ -292,7 +292,9 @@ describe('AgentManager workflow, delegation, and A2A paths', () => {
     await agent.handleMessage('List active workflows');
   });
 
-  it('delegation handler creates task when taskService is configured', async () => {
+  it('delegation is now a real task: task_create calls taskService.createTask with the assignee', async () => {
+    // 委派语义的唯一落点 = task_create（一张有 owner 的卡）；旧委派管理器与 a2a 包已删除，
+    // 本用例断言「委派 → 真实任务」这条契约在活的 task_create 路径上仍然成立。
     const taskService = makeTaskService();
     const manager = createManager();
     manager.setTaskService(taskService);
@@ -310,58 +312,27 @@ describe('AgentManager workflow, delegation, and A2A paths', () => {
       tools: [],
     });
 
-    const result = await manager.getDelegationManager().delegateTask(
-      fromAgent.id,
-      {
-        taskId: 'del_task_1',
-        title: 'Delegated work',
-        description: 'Please implement the API endpoint',
-        priority: 'high',
-        context: 'From manager',
-        expectedOutput: 'Working endpoint with tests',
-      },
-      toAgent.id,
-    );
-
-    expect(result.accepted).toBe(true);
-    expect(taskService.createTask).toHaveBeenCalled();
-  });
-
-  it('delegation without taskService sends message to target agent', { timeout: 30000 }, async () => {
-    const manager = createManager();
-    const fromAgent = await manager.createAgent({ name: 'From', roleName: 'custom', tools: [] });
-    const toAgent = await manager.createAgent({ name: 'To', roleName: 'custom', tools: [] });
-    await manager.startAgent(toAgent.id);
-
-    const sendSpy = vi.spyOn(toAgent, 'sendMessage');
-    await manager.getDelegationManager().delegateTask(
-      fromAgent.id,
-      {
-        taskId: 'del_msg_1',
-        title: 'Quick question',
-        description: 'Can you review this?',
-        priority: 'low',
-      },
-      toAgent.id,
-    );
-
-    expect(sendSpy).toHaveBeenCalled();
-    await manager.stopAgent(toAgent.id);
-  });
-
-  it('A2A status_broadcast uses lightweight daily log path', async () => {
-    const manager = createManager();
-    const sender = await manager.createAgent({ name: 'Sender', roleName: 'custom', orgId: 'org_a2a', tools: [] });
-    const receiver = await manager.createAgent({ name: 'Receiver', roleName: 'custom', orgId: 'org_a2a', tools: [] });
-
-    const sendTool = sender.getTools().get('agent_send_message')!;
-    const payload = JSON.stringify({
-      type: 'status_broadcast',
-      sender: { name: 'Sender' },
-      payload: { status: 'working', currentTask: { title: 'Build feature' } },
+    const raw = await toAgent.getTools().get('task_create')!.execute({
+      title: 'Delegated work',
+      description: 'Please implement the API endpoint',
+      priority: 'high',
+      assigned_agent_id: toAgent.id,
+      reviewer_id: fromAgent.id,
     });
-    const raw = await sendTool.execute({ agent_id: receiver.id, message: payload });
-    expect(JSON.parse(raw).status).toBe('dispatched');
+
+    expect(JSON.parse(raw).status).not.toBe('error');
+    expect(taskService.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({ assignedAgentId: toAgent.id }),
+    );
+  });
+
+  it('without a task service, task tools are not registered (no silent delegation fallback)', async () => {
+    // 旧委派「无 taskService 时静默改发消息」的隐式回退已随旧委派管理器移除。
+    // 现口径：没有 task service，该能力如实声明为不提供，而不是偷换成一条消息。
+    const manager = createManager();
+    const agent = await manager.createAgent({ name: 'No Task Service', roleName: 'custom', tools: [] });
+    expect(agent.getTools().has('task_create')).toBe(false);
+    expect(agent.getTools().has('task_list')).toBe(false);
   });
 
   it('group chat handlers wire into A2A tools', async () => {
@@ -378,34 +349,6 @@ describe('AgentManager workflow, delegation, and A2A paths', () => {
     expect(agent.getTools().has('agent_create_group_chat')).toBe(true);
   });
 
-  it('outbound A2A inherits the sender\'s current chain (trace-style propagation)', async () => {
-    const manager = createManager();
-    const groupSend = vi.fn(async () => 'msg_1');
-    manager.setGroupChatHandlers({
-      ensureDmChannel: vi.fn(async () => undefined),
-      sendGroupMessage: groupSend,
-      createGroupChat: vi.fn(async () => ({ id: 'gc_1', name: 'Team Chat' })),
-      listGroupChats: vi.fn(async () => []),
-      getChannelMessages: vi.fn(async () => ({ messages: [], hasMore: false })),
-    } as never);
-
-    const sender = await manager.createAgent({ name: 'Sender', roleName: 'custom', orgId: 'org_chain', tools: [] });
-    const receiver = await manager.createAgent({ name: 'Receiver', roleName: 'custom', orgId: 'org_chain', tools: [] });
-
-    // This send happens while answering the 3rd hop of an existing exchange.
-    vi.spyOn(sender, 'currentChain').mockReturnValue({ chainId: 'chain_x', depth: 2 });
-
-    const tool = sender.getTools().get('agent_send_message')!;
-    await tool.execute({ agent_id: receiver.id, message: 'status please' });
-    // The tool dispatches fire-and-forget; let the microtask queue drain.
-    await new Promise<void>(resolve => setImmediate(resolve));
-
-    expect(groupSend).toHaveBeenCalled();
-    const args = groupSend.mock.calls[0] as unknown as unknown[];
-    // 6th argument = parent exchange. If this is undefined, the delivery layer
-    // mints a fresh chainId and the "chain" can never exceed one hop.
-    expect(args[5]).toEqual({ chainId: 'chain_x', depth: 2 });
-  });
 });
 
 describe('AgentManager lifecycle and role utilities', () => {
@@ -659,27 +602,14 @@ describe('AgentManager comprehensive tool execution', () => {
     await restored.getTools().get('list_projects')!.execute({});
   });
 
-  it('removeAgent cleans up delegation registration', async () => {
+  it('removeAgent removes the agent from the manager registry', async () => {
+    // 旧的 agent-card 反登记（随 a2a 包删除）已移除；
+    // 核心仍保证 removeAgent 后注册表不再含该 agent（removeAgent 的唯一事实）。
     const { manager } = await createWiredManager();
     const agent = await manager.createAgent({ name: 'Remove Me', roleName: 'custom', tools: [] });
-    const cardsBefore = manager.getDelegationManager().getAgentCards().length;
+    expect(manager.hasAgent(agent.id)).toBe(true);
     await manager.removeAgent(agent.id);
     expect(manager.hasAgent(agent.id)).toBe(false);
-    expect(manager.getDelegationManager().getAgentCards().length).toBeLessThanOrEqual(cardsBefore);
-  });
-
-  it('A2A sendMessage between agents exercises full path', async () => {
-    const { manager } = await createWiredManager();
-    const a = await manager.createAgent({ name: 'Sender A', roleName: 'custom', orgId: 'org_a2a_full', tools: [] });
-    const b = await manager.createAgent({ name: 'Receiver B', roleName: 'custom', orgId: 'org_a2a_full', tools: [] });
-    await manager.startAgent(b.id);
-
-    const raw = await a.getTools().get('agent_send_message')!.execute({
-      agent_id: b.id,
-      message: 'Hello colleague',
-    });
-    expect(JSON.parse(raw).status).toBe('dispatched');
-    await manager.stopAgent(b.id);
   });
 
   it('createAgent with skill registry catalogs skills; instructions load via discover_tools', async () => {

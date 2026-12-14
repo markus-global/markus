@@ -1,7 +1,7 @@
 /**
  * DR3 — `memory-meta.json` records TWO TYPED EVENTS, not one bare instant.
  *
- * Why (docs/design/c8-residual-mechanisms-2026-11-15.md §3.2/§4.3): `lastConsolidatedAt`
+ * Why: `lastConsolidatedAt`
  * was written by BOTH the dream cycle and the manual `memory_organize` tool, and the dream
  * guard read it as the boolean "has today's dream run?". One predicate answered two
  * questions, the writer was not the event the reader asked about, and a 09:00 manual tidy

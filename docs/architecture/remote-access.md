@@ -1,14 +1,4 @@
-# Markus 远程访问重构 · 冻结契约（T1）
-
-> **Moved** here from `docs/design/` on 2026-11-15. `design/` is for work that is not settled yet;
-> this contract is frozen v1.0.0 and is the implementation SSOT, so it belongs with the architecture.
-> User-facing how-to: [`guides/remote-access.md`](../guides/remote-access.md).
-
-> 作者：CTO · 2026-10-14 · 状态：**冻结（frozen v1.0.0）**
-> 地位：本文件 + `packages/remote/src/contract.ts` 是本重构**唯一实现依据（单一事实源 / SSOT）**。
-> 上游依据：`remote-access-design.md`（v2，已并入 Owner 决策 D1–D4）、`remote-access-execution-plan.md`。
-> 下游消费方：**T2 / T3 / T5 / T6 / T7 / T8 / T9 / T10** 全部按本契约实现。
-> 约束：`markus` 仓（`feat/remote-access-tunnel`）与 `markus-hub` 仓（`feat/remote-endpoints`）**均不 push、不动 main**。
+# Markus 远程访问契约
 
 ---
 
@@ -63,7 +53,7 @@ REMOTE_ENDPOINT_KINDS = [
 REMOTE_ENDPOINT_HEALTH = ['unknown', 'up', 'down']
 ```
 
-> **冻结决策**：设计稿 §7.4 的 `mode` 曾列出 `frp`/`ngrok`。本期（P0+P1）**注册表 kind 只有上表 5 个**；FRP/ngrok 统一落 `custom`。**不新增 kind**，直到有任务显式扩表。
+> **决策**：注册表 kind 只有上表 5 个；FRP/ngrok 统一落 `custom`。不新增 kind，除非显式扩表。
 
 ### 1.3 约束与索引（S2）
 
@@ -175,7 +165,7 @@ REMOTE_ENDPOINT_HEALTH = ['unknown', 'up', 'down']
 
 > legacy 灰度为**兜底**：无可用隧道端点时，入口回落旧壳（`relay_legacy`）。见 §8.3。
 
-### 2.9 错误码表（冻结 · 与 `REMOTE_ERROR_CODES` 逐字一致）
+### 2.9 错误码表（与 `REMOTE_ERROR_CODES` 逐字一致）
 
 所有非 2xx 响应使用统一信封 `{ "error": RemoteErrorCode, "message": string }`。
 
@@ -226,7 +216,7 @@ v1
 <nonce>
 ```
 
-**为什么用 `\n` 而不是设计稿写的 `|`**：URL path 或字段值里可合法出现 `|`，用 `|` 连接会产生**歧义规范串**（两个不同输入得出同一 canonical）。LF 不可能出现在任一字段中，故无歧义。**这是契约冻结时的正式决定，覆盖设计稿草稿里的 `|` 记法。**
+**为什么用 `\n` 而不是 `|`**：URL path 或字段值里可合法出现 `|`，用 `|` 连接会产生**歧义规范串**（两个不同输入得出同一 canonical）。LF 不可能出现在任一字段中，故无歧义。**这是正式决定：`|` 记法已废弃。**
 
 **服务端校验顺序（缺一不可）**：
 1. 头齐全，否则 `unauthorized`。
@@ -236,7 +226,7 @@ v1
 5. 重算 `canonical` → **常量时间比较**签名，不等 → `unauthorized`。
 6. 端点 `userId` 与签名绑定者一致（由 secret 归属保证）。
 
-> **实现注意（T3 必须落实）**：`secret` 用于 **HMAC（对称）**，服务端**必须能拿到密钥明文**才能验签。因此 DB 除 `secretHash`（用于「只存储不自证」的审计口径）外，还须保存 `secret` 的可逆/直接副本，**或**改为「服务端存 `secret` 明文、对外只发一次」的单一口径。**冻结选择**：`remote_endpoints` 增列 `secretCipher`（服务端加密存储，密钥来自环境），HMAC 验签用解密后的 `secret`；`secretHash` 仅用于「发放一次性 / 防重复发放」判定。**T2 迁移须包含 `secretCipher` 列**（本契约的字段表 §1.1 之外，T2 需补该列并在 T3 落地验签）。见 §9 变更记录 CR-1。
+> **实现注意**：`secret` 用于 **HMAC（对称）**，服务端**必须能拿到密钥明文**才能验签。因此 DB 除 `secretHash`（用于「只存储不自证」的审计口径）外，还须保存 `secret` 的可逆/直接副本，**或**改为「服务端存 `secret` 明文、对外只发一次」的单一口径。**决定**：`remote_endpoints` 增列 `secretCipher`（服务端加密存储，密钥来自环境），HMAC 验签用解密后的 `secret`；`secretHash` 仅用于「发放一次性 / 防重复发放」判定。**迁移须包含 `secretCipher` 列**（本契约的字段表 §1.1 之外，须补该列并落地验签）。见 §9 变更记录 CR-1。
 
 ### 3.3 凭据落盘（密钥纪律）
 
@@ -367,7 +357,7 @@ interface AgentTunnelTaskContract {
 
 ## 8. 本地侧契约（CLI）
 
-### 8.1 `RegistryClient`（新增 · T7）
+### 8.1 `RegistryClient`
 
 对上述 Hub API 的薄封装，方法集与 §2 一一对应：
 
@@ -381,11 +371,11 @@ interface AgentTunnelTaskContract {
 
 HUb 基址：`config.remote.hubUrl ?? config.hub.url ?? 'https://www.markus.global'`；令牌：`~/.markus/hub-token`。
 
-### 8.2 `verify-server`（本地 `/api/remote/verify` · T7）
+### 8.2 `verify-server`（本地 `/api/remote/verify`）
 
 返回 `LocalVerifyResponse`（§2.7）。数据源 = `TunnelManager` 当前持有的 `verifyToken`（单一事实源，不得二次缓存）。
 
-### 8.3 `config.remote` 扩展（T8）
+### 8.3 `config.remote` 扩展
 
 现状：`{ enabled?, autoConnect?, hubUrl?, instanceName? }`。
 扩展（意图 + 当前隧道信息；**端点权威状态在 Hub 注册表，本地不重复写**）：
@@ -404,46 +394,30 @@ remote?: {
 }
 ```
 
-### 8.4 `RemoteStatusV2` 事件接线（T8）
+### 8.4 `RemoteStatusV2` 事件接线
 
 `RemoteAccessAgent.getStatus()` 的 V2 实现 + `api-server.ts` 广播点载荷切换为 `RemoteStatusV2`（`type:'remote:status'` 不变，仅 `payload` 形状升级）。
 
 ### 8.5 legacy 兜底
 
-`hub_instances` / `/api/remote/instances` / `remote-shell.ts` / signal / TURN **本期保留**（`relay_legacy`）；入口「优先隧道，无隧道回落旧壳」。P2 删除（见设计 §8）。
+`hub_instances` / `/api/remote/instances` / `remote-shell.ts` / signal / TURN **保留为** `relay_legacy`；入口「优先隧道，无隧道回落旧壳」。P2 删除（见设计 §8）。
 
 ---
 
-## 9. 契约变更策略 & 冻结记录
+## 9. 契约变更策略
 
 ### 9.1 版本与变更
 
 - `REMOTE_CONTRACT_VERSION`：破坏性变更递增主/次版本；改动**必须**同时更新本文件 + `contract.ts` + `contract.test.ts` 探针。
 - **漂移防线**：`packages/remote/test/contract.test.ts` 逐值锁死枚举 / CIDR / 限值 / canonical 算法；下游任务改契约而不改探针 → 探针变红。
-- Hub 仓镜像：本契约变动时，`markus-hub` 侧镜像类型须同步（T2/T3/T5 责任）。
+- Hub 仓镜像：本契约变动时，`markus-hub` 侧镜像类型须同步（两侧须同步维护）。
 
-### 9.2 冻结记录（相对设计稿的**正式决定**）
+### 9.2 已定的契约决策
 
 | CR | 项 | 决定 | 理由 |
 |---|---|---|---|
-| **CR-1** | 服务端 HMAC 验签密钥 | `remote_endpoints` 除 `secretHash` 外**增列 `secretCipher`**（服务端加密存储）；HMAC 用解密后的 `secret`，`secretHash` 仅用于「一次性发放 / 防重复发放」判定 | HMAC 是对称验签，服务端必须持有密钥明文；仅存 hash 无法验签。T2 迁移须含该列 |
-| **CR-2** | canonical 分隔符 | 用 **LF (`\n`)**，不用设计稿的 `|` | `|` 可合法出现在 path/值中 → 歧义规范串；LF 不可能出现在任一字段 |
-| **CR-3** | `mode` 枚举 | = `RemoteEndpointKind ∪ {'relay_legacy'}`，**删去**设计稿草列的 `frp`/`ngrok` | P0/P1 不落地 FRP/ngrok；统一归 `custom`，避免「枚举列了却不实现」的漂移 |
+| **CR-1** | 服务端 HMAC 验签密钥 | `remote_endpoints` 除 `secretHash` 外**增列 `secretCipher`**（服务端加密存储）；HMAC 用解密后的 `secret`，`secretHash` 仅用于「一次性发放 / 防重复发放」判定 | HMAC 是对称验签，服务端必须持有密钥明文；仅存 hash 无法验签。迁移须含该列 |
+| **CR-2** | canonical 分隔符 | 用 **LF (`\n`)**，不用 `|` 连接 | `|` 可合法出现在 path/值中 → 歧义规范串；LF 不可能出现在任一字段 |
+| **CR-3** | `mode` 枚举 | = `RemoteEndpointKind ∪ {'relay_legacy'}`，**不含** `frp`/`ngrok` | FRP/ngrok 统一归 `custom`，避免「枚举列了却不实现」的漂移 |
 | **CR-4** | cookie 前缀 | 用 `Domain=.markus.global`，**不用** `__Host-` 前缀 | `__Host-` 要求 `Domain` 为空，与跨子域共享登录态**不可兼得**；本需求选跨子域（O3 定死） |
 | **CR-5** | `GET /api/remote/verify` 响应 | JSON `{ token }`（`application/json; charset=utf-8`） | 可扩展、无编码歧义；空 token 返回 `{ "token": "" }` |
-
-### 9.3 与设计稿的关系
-
-- 本契约**覆盖** `remote-access-design.md` 中与本文件冲突的草稿记法（上表 CR-2/CR-3/CR-4）。
-- 设计稿 §7.4 的 `mode` 列表、§3.4 的 `HMAC(secret, method|path|...)` 记法以**本契约**为准。
-- 其余（入口鉴权门 §3.5、选型 §4、TunnelManager §5、向导 §6）保持设计稿不变。
-
-### 9.4 待定项（不阻塞 P0 · 沿用设计 §10.2.1）
-
-- **O1**：入口门是否支持「非所有者成员访问」（团队共享）？—— 建议 P3，归属判定扩展为 `endpoint.userId===userId || allowedUserIds.includes(userId)`。
-- **O2**：Agent 代跑（路径 B）的默认接收 Agent —— 建议指定一个运维/秘书类 Agent（T10 定）。
-- **O3**：跨子域 cookie —— 本契约 §7.2 已按「允许」定死口径，实现期若安全评审否决，须回来走 CR。
-
-
-
-

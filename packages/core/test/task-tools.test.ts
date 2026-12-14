@@ -414,6 +414,54 @@ describe('requirement tools', () => {
     }));
     expect(result.status).toBe('success');
   });
+
+  // ── D2（T6）：creator 只能 propose_completion，完成由 acceptor 裁决 ─────────
+  // 这三条锁的是「工具层没把新动作挡在外面」——不是同义反复：每条都以一个字面量清单为准。
+
+  it('requirement_update_status accepts proposed_completion and forwards it with the reason', async () => {
+    const ctx = createMockContext();
+    const tool = findTool(ctx, 'requirement_update_status');
+    const result = JSON.parse(await tool.execute({
+      requirement_id: 'req_001',
+      status: 'proposed_completion',
+      reason: 'all linked cards completed',
+    }));
+    expect(result.status).toBe('success');
+    expect(ctx.updateRequirementStatus).toHaveBeenCalledWith(
+      'req_001',
+      'proposed_completion',
+      'all linked cards completed',
+    );
+  });
+
+  it('requirement_update_status still refuses an unknown status and names the accepted set', async () => {
+    const ctx = createMockContext();
+    const tool = findTool(ctx, 'requirement_update_status');
+    const result = JSON.parse(await tool.execute({
+      requirement_id: 'req_001',
+      status: 'propose_completion_nonsense',
+      reason: 'typo',
+    }));
+    expect(result.status).toBe('error');
+    expect(String(result.error)).toContain('proposed_completion');
+    expect(ctx.updateRequirementStatus).not.toHaveBeenCalled();
+  });
+
+  it('requirement_propose declares completion_criteria as required and forwards it', async () => {
+    const ctx = createMockContext();
+    const tool = findTool(ctx, 'requirement_propose');
+    expect(tool.inputSchema.required).toContain('completion_criteria');
+    const result = JSON.parse(await tool.execute({
+      title: 'User auth',
+      description: 'Implement user auth',
+      project_id: 'proj_001',
+      completion_criteria: 'login works end to end with a test',
+    }));
+    expect(result.status).toBe('success');
+    expect(ctx.proposeRequirement).toHaveBeenCalledWith(
+      expect.objectContaining({ completionCriteria: 'login works end to end with a test' }),
+    );
+  });
 });
 
 describe('comment tools', () => {

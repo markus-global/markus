@@ -2,7 +2,7 @@
  * C10-A — shared contract slots: the single org-slug validator and the
  * four-field nullable envelope `auth` slot.
  * Card: tsk_80517bb773ae1f41145ba8f3.
- * Design SSOT: docs/design/c10-a-identity-columns-2026-11-22.md (§D1, §D4).
+ * Rule: org slug + address formatting (docs/architecture/architecture.md §5.1).
  */
 import { describe, it, expect } from 'vitest';
 import { checkOrgSlug, formatAddress } from '../src/address.js';

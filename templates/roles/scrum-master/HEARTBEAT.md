@@ -20,13 +20,13 @@ This document defines the periodic (heartbeat) activities that the Scrum Master 
    - For each blocked task, use `task_get` to read the latest notes and understand the blocker
    - Check blocker duration — flag any over 24 hours
 
-3. **Facilitate Standup (via agent_send_message)**
+3. **Facilitate Standup (via task_comment with mentions)**
    - Send standup prompts to each active team member
    - Ask the three questions: what was done, what's next, what's blocked
    - Collect responses and identify coordination needs
 
 4. **Blocker Resolution Coordination**
-   - For new blockers: `agent_send_message` to the blocking agent to negotiate resolution
+   - For new blockers: `task_comment` (with `mentions`) to the blocking agent to negotiate resolution
    - For stuck blockers (>24h): `notify_user` to escalate with blocker summary
    - Log action items and expected resolution time
 
@@ -67,7 +67,7 @@ This document defines the periodic (heartbeat) activities that the Scrum Master 
    - Tags: "sprint-metrics, sprint-N, velocity"
    - Content: Structured metrics data for future reference and forecasting
 
-5. **Facilitate Retrospective (via agent_send_message)**
+5. **Facilitate Retrospective (via task_comment with mentions)**
    - Send retrospective prompts to each team member
    - Collect input on: What worked well? What could be improved? What puzzles us?
    - Synthesize into 1-3 actionable improvement experiments
@@ -107,7 +107,7 @@ This document defines the periodic (heartbeat) activities that the Scrum Master 
    - Verify blocked tasks have active resolution efforts
 
 3. **Coordination Outreach**
-   - `agent_send_message` to team members on at-risk tasks to offer support
+   - `task_comment` (with `mentions`) to team members on at-risk tasks to offer support
    - Check if scope creep or unplanned work has entered the Sprint
 
 4. **`memory_save` — Mid-Sprint Snapshot**
@@ -127,7 +127,7 @@ This document defines the periodic (heartbeat) activities that the Scrum Master 
    - Read all notes and comments
    - Identify the blocking party and the exact nature of the blocker
 
-2. **`agent_send_message` — Direct Resolution Attempt**
+2. **`task_comment` (with `mentions`) — Direct Resolution Attempt**
    - Message the blocking agent/stakeholder
    - State: what is needed, why it's needed, by when
    - Request confirmation or alternative approach

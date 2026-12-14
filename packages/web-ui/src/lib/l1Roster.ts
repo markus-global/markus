@@ -58,14 +58,16 @@ export interface L1RosterInput {
   groupChats: L1RosterGroupChat[];
   /** Teams whose member rows are visible (nested right after the team row). */
   expandedTeams?: ReadonlySet<string>;
-  /** Whether the agent-DM section is expanded (its channels join the roster). */
-  dmSectionExpanded?: boolean;
 }
 
 export interface GroupChatSplit {
   byTeam: Map<string, L1RosterGroupChat[]>;
   unmatched: L1RosterGroupChat[];
   custom: L1RosterGroupChat[];
+  /**
+   * 遗留的 `dm:a2a:` 频道（T12 删 A2A 后不再有生产者）。留着桶是为了**隔离**：
+   * 这些行若落进 custom/unmatched 就会在 L1 里冒充成正常群聊。
+   */
   dmChannels: L1RosterGroupChat[];
 }
 
@@ -119,70 +121,7 @@ export function splitGroupChats(
   return { byTeam, unmatched, custom, dmChannels };
 }
 
-// ── Canonical agent order (shared by roster + DM ordering) ──────────────────
-
-/**
- * The ONE agent order: ungrouped members first (input order), then each
- * team's members in `teams` order. An agent whose teamId no longer resolves
- * counts as ungrouped (same rule as the sidebar's agentsByTeam bucketing).
- * `deriveL1Roster` emits agents in this order; `orderDmChannels` uses the
- * positions as sort keys — one derivation, two consumers.
- */
-function canonicalAgentOrder(agents: L1RosterAgent[], teams: L1RosterTeam[]): Map<string, number> {
-  const teamIds = new Set(teams.map(t => t.id));
-  const grouped = new Map<string, L1RosterAgent[]>();
-  const order = new Map<string, number>();
-  let idx = 0;
-  for (const a of agents) {
-    if (a.teamId && teamIds.has(a.teamId)) {
-      const list = grouped.get(a.teamId) ?? [];
-      list.push(a);
-      grouped.set(a.teamId, list);
-    } else {
-      order.set(a.id, idx++);
-    }
-  }
-  for (const tm of teams) {
-    for (const a of grouped.get(tm.id) ?? []) order.set(a.id, idx++);
-  }
-  return order;
-}
-
-// ── Agent-DM channel ordering ───────────────────────────────────────────────
-
-/**
- * Deterministic order for `dm:a2a:<idA>:<idB>` channels.
- *
- * Sort key = the positions of the two participants in the canonical agent
- * order (earlier participant first, then earlier second participant). Why not
- * by "initiator": A↔B and B↔A are the same conversation (channelKey is
- * normalized by sorted id), so only the EARLIER endpoint in L1 keeps
- * "secretary's DMs" stably at the top regardless of direction. Participants
- * unknown to the roster sort last; full ties break on channelKey so the order
- * never jitters between renders.
- */
-export function orderDmChannels<T extends L1RosterGroupChat>(
-  channels: T[],
-  agents: L1RosterAgent[],
-  teams: L1RosterTeam[],
-): T[] {
-  const order = canonicalAgentOrder(agents, teams);
-  const UNKNOWN = Number.MAX_SAFE_INTEGER;
-  const laneIndices = (channelKey: string): number[] => {
-    const parts = channelKey.split(':');
-    if (parts.length < 4) return [];
-    return [parts[2], parts[3]].map(p => order.get(p) ?? UNKNOWN).sort((a, b) => a - b);
-  };
-  return [...channels].sort((x, y) => {
-    const ix = laneIndices(x.channelKey);
-    const iy = laneIndices(y.channelKey);
-    const x0 = ix[0] ?? UNKNOWN, x1 = ix[1] ?? UNKNOWN;
-    const y0 = iy[0] ?? UNKNOWN, y1 = iy[1] ?? UNKNOWN;
-    if (x0 !== y0) return x0 - y0;
-    if (x1 !== y1) return x1 - y1;
-    return x.channelKey.localeCompare(y.channelKey);
-  });
-}
+// ── The flat roster ─────────────────────────────────────────────────────────
 
 // ── The flat roster ─────────────────────────────────────────────────────────
 
@@ -201,14 +140,13 @@ const channelItem = (gc: L1RosterGroupChat): L1RosterItem =>
  *   4. Each team as a row; an EXPANDED team's members follow its row, tagged
  *      with `teamId` (nested render rows). Collapsed teams contribute only
  *      their row.
- *   5. Agent-DM channels, only while the DM section is expanded, in
- *      `orderDmChannels` order.
+ *
+ * There is no agent-DM step: T12 deleted A2A, so `dm:a2a:` channels have no
+ * producer. `splitGroupChats` still routes them to the `dmChannels` bucket so
+ * legacy rows cannot leak into the custom/unmatched sections as fake groups.
  */
 export function deriveL1Roster(input: L1RosterInput): L1RosterItem[] {
-  const {
-    authUserId, humans = [], agents, teams, groupChats,
-    expandedTeams, dmSectionExpanded,
-  } = input;
+  const { authUserId, humans = [], agents, teams, groupChats, expandedTeams } = input;
   const items: L1RosterItem[] = [];
 
   const split = splitGroupChats(groupChats, teams);
@@ -242,13 +180,6 @@ export function deriveL1Roster(input: L1RosterInput): L1RosterItem[] {
           items.push({ kind: 'agent', id: `agent:${a.id}`, agentId: a.id, teamId: tm.id });
         }
       }
-    }
-  }
-
-  // 5. Agent-DM channels (section expanded only), canonical order.
-  if (dmSectionExpanded) {
-    for (const gc of orderDmChannels(split.dmChannels, agents, teams)) {
-      items.push(channelItem(gc));
     }
   }
 
@@ -304,12 +235,11 @@ export function resolveRosterCursor(roster: L1RosterItem[], sel: RosterCursorSel
 
 export interface SidebarUiPrefs {
   expandedTeams: string[];
-  dmSectionExpanded: boolean;
 }
 
 export const SIDEBAR_UI_STORAGE_KEY = 'markus_team_sidebar_ui';
 
-const DEFAULT_PREFS: SidebarUiPrefs = { expandedTeams: [], dmSectionExpanded: false };
+const DEFAULT_PREFS: SidebarUiPrefs = { expandedTeams: [] };
 
 /** Best-effort read: missing/corrupt/partial payloads fall back to defaults. */
 export function loadSidebarUiPrefs(): SidebarUiPrefs {
@@ -321,7 +251,6 @@ export function loadSidebarUiPrefs(): SidebarUiPrefs {
       expandedTeams: Array.isArray(parsed?.expandedTeams)
         ? parsed.expandedTeams.filter((x): x is string => typeof x === 'string')
         : [],
-      dmSectionExpanded: parsed?.dmSectionExpanded === true,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -333,7 +262,6 @@ export function saveSidebarUiPrefs(prefs: SidebarUiPrefs): void {
   try {
     globalThis.localStorage?.setItem(SIDEBAR_UI_STORAGE_KEY, JSON.stringify({
       expandedTeams: prefs.expandedTeams,
-      dmSectionExpanded: prefs.dmSectionExpanded,
     }));
   } catch { /* best-effort */ }
 }

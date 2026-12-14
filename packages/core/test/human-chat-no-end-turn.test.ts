@@ -52,7 +52,7 @@ function makeToolMap(names: string[]) {
   return map;
 }
 
-const TOOLS = ['agent_send_message', 'task_list', 'end_turn', 'notify_user', 'open_right_panel'];
+const TOOLS = ['agent_list_colleagues', 'task_list', 'end_turn', 'notify_user', 'open_right_panel'];
 
 describe('① 工具面：human_chat 不提供 end_turn', () => {
   it('humanFacing=true → end_turn 不在工具面里（其余工具不受影响）', () => {
@@ -67,7 +67,7 @@ describe('① 工具面：human_chat 不提供 end_turn', () => {
     const names = selected.map(t => t.name);
     expect(names).not.toContain('end_turn');
     // 反例：别的工具没被顺手削掉（证明不是整包失效）
-    expect(names).toContain('agent_send_message');
+    expect(names).toContain('agent_list_colleagues');
   });
 
   it('humanFacing=false（A2A / 心跳 / loop）→ end_turn 仍然提供', () => {

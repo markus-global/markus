@@ -3,7 +3,7 @@
 - Check task board via `task_board_health`: status counts, duplicates, stale tasks, workload.
 - If duplicates found, clean up via `task_cleanup_duplicates`.
 - Check team status via `team_status`. Note any agents newly stuck, idle, or in error.
-- **Review tasks you approved**: Use `task_list` to find tasks you previously approved or delegated. Check their progress — are they on track, stalled, or blocked? If stalled, follow up with the assignee via `agent_send_message`.
+- **Review tasks you approved**: Use `task_list` to find tasks you previously approved or delegated. Check their progress — are they on track, stalled, or blocked? If stalled, follow up with the assignee via `task_comment` (with `mentions`).
 - **Review duty (PRIORITY)**: Use `task_list` to find tasks in `review` status where you are the designated reviewer. For each one, use `task_get` to inspect deliverables, then either approve (`task_update` with status `completed` and a review note) or reject (`task_update` with status `in_progress` and a note explaining what must change — this sends the task back for revision with a new execution round). Do NOT delay — unreviewed tasks block your team.
 - Check for tasks in `pending` — approve or reject promptly so work is not stalled.
 - **Failed task recovery**: Check `task_list` for tasks assigned to you with status `failed`. If found, retry by calling `task_update(status: "in_progress")` with a note — this auto-restarts execution.
@@ -19,7 +19,7 @@
 ## New-Hire & Artifact Monitoring
 
 - Check `team_status` for recently hired agents that are idle, stuck, or in error — proactively send guidance or assign work via `task_create`.
-- For new hires in their first few heartbeats: review their task output quality. If quality is low, provide feedback via `agent_send_message` with specific improvement guidance.
+- For new hires in their first few heartbeats: review their task output quality. If quality is low, provide feedback via `task_comment` (with `mentions`) with specific improvement guidance.
 - Check `package_list` for packages that haven't been installed yet — consider if any should be deployed.
 
 ## Correction & Learning Capture

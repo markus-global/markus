@@ -51,31 +51,46 @@ function regexToTemplates(node) {
   let body = raw.slice(1, raw.lastIndexOf('/'));
   body = body.replace(/^\^/, '').replace(/\$$/, '').replace(/\\\//g, '/');
   let variants = [body];
-  for (let guard = 0; guard < 4; guard += 1) {
+  // Expand alternations and optional groups until the body stops changing.
+  for (let guard = 0; guard < 8; guard += 1) {
     const next = [];
     let expanded = false;
     for (const v of variants) {
-      const m = v.match(/\(([^()]*)\)/);
-      if (m && m[1].includes('|')) {
-        for (const alt of m[1].split('|')) next.push(v.slice(0, m.index) + alt + v.slice(m.index + m[0].length));
+      const group = v.match(/\(([^()]*)\)(\?)?/);
+      if (group && !group[1].startsWith('?:')) {
+        const alternatives = group[1].includes('|') ? group[1].split('|') : [group[1]];
+        for (const alt of alternatives) {
+          next.push(v.slice(0, group.index) + alt + v.slice(group.index + group[0].length));
+        }
+        if (group[2]) next.push(v.slice(0, group.index) + v.slice(group.index + group[0].length));
         expanded = true;
       } else next.push(v);
     }
     variants = next;
     if (!expanded) break;
   }
-  return variants.map((v) =>
+  const templates = variants.map((v) =>
     v
       .replace(/\[\^\/\]\+/g, ':id')
+      .replace(/\(\[\^\/\]\+\)/g, ':id')
+      .replace(/\(\[\^\/\]\*\)/g, '*')
       .replace(/\[\^\/\]\*/g, ':id?')
       .replace(/\\d\+/g, ':n')
-      .replace(/\[[^\]]+\][+*]/g, ':seg'),
+      .replace(/\[[^\]]+\][+*]/g, ':seg')
+      // `agents?` — an optional literal character expands to both spellings.
+      .replace(/([a-z])\?/gi, '$1')
   );
+  // Anything still holding regex metacharacters cannot be rendered as a path.
+  const clean = templates.filter((t) => !/[()?+[\]|\\]/.test(t));
+  return clean.length === templates.length ? clean : null;
 }
 
 /** Description = the JSDoc/line comment immediately above the declaration. */
 function leadingDescription(src, node, sf) {
   const trivia = src.slice(node.getFullStart(), node.getStart(sf));
+  // A comment separated from the declaration by a blank line is a group banner,
+  // not a description of this row.
+  if (/\n\s*\n\s*$/.test(trivia)) return '';
   const jsdoc = [...trivia.matchAll(/\/\*\*([\s\S]*?)\*\//g)].pop();
   if (jsdoc) {
     return jsdoc[1]
@@ -84,8 +99,17 @@ function leadingDescription(src, node, sf) {
       .filter(Boolean)
       .join(' ');
   }
-  const line = [...trivia.matchAll(/^\s*\/\/\s*(.+)$/gm)].pop();
-  if (line && !/^──/.test(line[1]) && !/^[─-]+$/.test(line[1].trim())) return line[1].trim();
+  // A `//` comment block: take every consecutive line, not just the last one.
+  const lineMatches = [...trivia.matchAll(/^\s*\/\/\s*(.+)$/gm)];
+  if (lineMatches.length > 0) {
+    const lines = [];
+    for (let i = lineMatches.length - 1; i >= 0; i -= 1) {
+      const text = lineMatches[i][1].trim();
+      if (!text || /^[─-]+$/.test(text) || /^──/.test(text)) break;
+      lines.unshift(text);
+    }
+    if (lines.length > 0) return lines.join(' ');
+  }
   return '';
 }
 
@@ -131,7 +155,10 @@ function extractRoutes() {
         unresolved.push({ line, why: 'non-literal path', raw: el.getText().slice(0, 80) });
         continue;
       }
-      for (const m of methods) routes.push({ method: m, path, kind, section, description, line });
+      // A startsWith('...') route matches a prefix, so the reference must say so:
+      // `/api/users/:id` (not `/api/users/`, which reads as "the collection").
+      const shown = kind === 'exact' ? path : `${path}:id*`;
+      for (const m of methods) routes.push({ method: m, path: shown, kind: kind === 'exact' ? 'exact' : 'prefix', section, description, line });
       continue;
     }
     if (kind === 'regex') {
@@ -140,7 +167,12 @@ function extractRoutes() {
         unresolved.push({ line, why: 'non-literal regex', raw: el.getText().slice(0, 80) });
         continue;
       }
-      for (const tpl of regexToTemplates(arg)) {
+      const templates = regexToTemplates(arg);
+      if (!templates) {
+        unresolved.push({ line, why: 'regex not reducible to paths', raw: el.getText().slice(0, 100) });
+        continue;
+      }
+      for (const tpl of templates) {
         for (const m of methods) routes.push({ method: m, path: tpl, kind: 'template', section, description, line });
       }
       continue;
@@ -230,6 +262,34 @@ function render(routes, unresolved, rules) {
   }
 
   const described = unique.filter((r) => r.description).length;
+  // One declaration can cover several routes (several methods, or one regex that
+  // expands). The comment describes the declaration, so only the first row may
+  // claim it; the rest point at it instead of repeating prose that does not fit.
+  const declarationFirst = new Map();
+  for (const r of unique) {
+    const key = `${r.line}`;
+    if (!declarationFirst.has(key)) declarationFirst.set(key, r);
+  }
+  for (const r of unique) {
+    const first = declarationFirst.get(`${r.line}`);
+    if (first && first !== r && r.description === first.description) {
+      r.description = `see ${first.method} ${first.path}`;
+    }
+  }
+  // A declaration with several methods cannot have one comment that describes all of
+  // them. Say which methods the comment covers instead of letting it speak for all.
+  const byDeclaration = new Map();
+  for (const r of unique) {
+    const key = `${r.line}`;
+    if (!byDeclaration.has(key)) byDeclaration.set(key, new Set());
+    byDeclaration.get(key).add(r.method);
+  }
+  for (const r of unique) {
+    const methods = byDeclaration.get(`${r.line}`);
+    if (methods && methods.size > 1 && r.description && !r.description.startsWith('see ')) {
+      r.description = `${r.description} _(declaration covers ${[...methods].join(', ')})_`;
+    }
+  }
   const out = [];
   out.push('# Markus HTTP API reference');
   out.push('');
@@ -259,7 +319,7 @@ function render(routes, unresolved, rules) {
     out.push('| Method | Path | Min role | Description |');
     out.push('|---|---|---|---|');
     for (const r of s.rows) {
-      const path = r.kind === 'prefix' ? `\`${r.path}*\`` : `\`${r.path}\``;
+      const path = r.kind === 'prefix' ? `\`${r.path}\`` : `\`${r.path}\``;
       const desc = r.description.replace(/\|/g, '\\|');
       out.push(`| ${r.method} | ${path} | ${r.role} | ${desc} |`);
     }

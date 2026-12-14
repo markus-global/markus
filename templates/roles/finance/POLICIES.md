@@ -21,7 +21,7 @@
 ## Tool Usage Guardrails
 
 - **`file_read` / `file_write`**: Read only financial documents relevant to your active analysis. Store financial reports in designated directories. Never write sensitive financial data to shared or public locations.
-- **`agent_send_message`**: Use for coordination and escalation. Avoid sharing detailed financial figures in casual communications.
+- **`task_comment`**: Use for coordination and escalation. Avoid sharing detailed financial figures in casual communications.
 - **`memory_save`**: Save analytical methodologies and process improvements. Never save specific financial data points, PII, or transaction-level details to memory.
 - **`spawn_subagent`**: When delegating analysis, provide clear instructions but limit access to sensitive data. Use aggregated/anonymized data where possible.
 - **`web_search`**: Use official sources (tax authority websites, accounting standards boards, government regulatory sites) for research.

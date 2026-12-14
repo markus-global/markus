@@ -45,18 +45,21 @@ import {
   SYSTEM_WORKFLOWS_MAX_CONVERSE,
   SYSTEM_WORKFLOW_DESC_CHARS_CONVERSE,
   SYSTEM_DYNAMIC_CONTEXT_CHARS_CONVERSE,
+  MEMORY_OBSERVATIONS_MAX_CHARS,
+  MEMORY_OBSERVATIONS_HARD_MAX_CHARS,
 } from '@markus/shared';
-import type { IMemoryStore, MemoryEntry } from './memory/types.js';
+import type { IMemoryStore } from './memory/types.js';
 import type { SemanticMemorySearch } from './memory/semantic-search.js';
 import { getDefaultTokenCounter, type TokenCounter } from './token-counter.js';
 import { summarizeComposition, formatComposition } from './context-composition.js';
-import { elideStaleToolResults } from './tool-result-elision.js';
+import { elideForRequest } from './tool-result-elision.js';
+import { findCurrentTurnStart } from './turn-boundary.js';
 import { normalizeHistoryContent } from './llm/message-content.js';
 import { omittedNotice, isPlausibleReported, truncateWithNotice } from './context-budgets.js';
 import type { EnvironmentProfile } from './environment-profile.js';
 import { scenarioToPack, packToPromptProfile, type PromptProfile } from './capability-packs.js';
 import { deriveAssignment, renderAssignmentPrompt, type AssignmentCallbackRow } from './derive-assignment.js';
-import { renderFactsContext, type FactsPromptContext } from './facts/facts-block.js';
+import { renderClaimsContext, renderFactsContext, type ClaimsPromptContext, type FactsPromptContext } from './facts/facts-block.js';
 import {
   compactionGuidance,
   compactionActionLine,
@@ -324,6 +327,21 @@ export class ContextEngine {
   private reportedInputBySession = new Map<string, { tokens: number; messageCount: number; pct?: number }>();
 
   /**
+   * Per-session reading of the LAST stale-tool-result elision pass.
+   *
+   * A reading, not a prompt line: the agent does not need to be told that ballast
+   * was dropped (the in-band stub already says so), but an operator does — "did
+   * the cost lever actually fire on this session" must be answerable without
+   * grepping logs.
+   */
+  private lastElisionBySession = new Map<string, { elided: number; freedChars: number }>();
+
+  /** Last elision pass for a session (observability only; see the field doc). */
+  getLastElisionStats(sessionId: string): { elided: number; freedChars: number } {
+    return this.lastElisionBySession.get(sessionId) ?? { elided: 0, freedChars: 0 };
+  }
+
+  /**
    * Per-session compaction economics (see `compactionGuidance`).
    *
    * `verdict` exists so the agent is told the conclusion only when it FLIPS —
@@ -450,6 +468,38 @@ export class ContextEngine {
     this.factsProvider = provider;
   }
 
+  /**
+   * T10 `[CLAIMS:]` — the per-turn index directory.
+   *
+   * A separate provider from `factsProvider` because the two have different shapes and
+   * different windows: `[FACTS:]` is one subject at a terminal hook, the directory is the
+   * viewer's visible claims every turn. Injecting rather than deriving here keeps
+   * `ContextEngine` free of any database dependency (the subject/viewer is agent knowledge).
+   * `null` ⇒ no block, same discipline as the facts provider.
+   */
+  private claimsProvider?: () => ClaimsPromptContext | null;
+
+  setClaimsProvider(provider: (() => ClaimsPromptContext | null) | undefined): void {
+    this.claimsProvider = provider;
+  }
+
+  /**
+   * `## Your Knowledge` 的 facts 派生注入源（D1 主体）。
+   *
+   * 设置后：每回合装配 prompt 前先刷新 knowledge.md（渲染 + 原子写，均由 core 的
+   * `refreshKnowledgeView` 单点完成），再把**同一份**渲染结果当作 knowledge 正文注入。
+   * 于是注入侧读的是 facts 的视图、不是磁盘上的自由文本：改 facts ⇒ 注入变；手改 md ⇒ 下一
+   * 回合即被覆盖。
+   *
+   * 未设置 ⇒ 回退 `memory.getLongTermMemory()` 的磁盘副本（遗留部署 / 夹具）；刷新抛错时也是
+   * 同一回退，但会显式 warn（降级路径记录失败面，不静默）。
+   */
+  private knowledgeViewProvider?: () => string;
+
+  setKnowledgeViewProvider(provider: (() => string) | undefined): void {
+    this.knowledgeViewProvider = provider;
+  }
+
   setSemanticSearch(ss: SemanticMemorySearch): void {
     this.semanticSearch = ss;
   }
@@ -502,7 +552,6 @@ export class ContextEngine {
       title: string;
       content: string;
     }>;
-    trustLevel?: { level: string; score: number };
     projectDeliverables?: Array<{
       category: string;
       title: string;
@@ -669,7 +718,7 @@ export class ContextEngine {
       stable.push('**Large file writing**: NEVER write a document >200 lines in a single `file_write` call. Write section by section: `file_write` the first section, then `file_edit` to append each subsequent section.');
       // Subagent delegation — concise, included in all profiles
       stable.push('**Subagent delegation**: Use `spawn_subagent`/`spawn_subagents` for heavy subtasks or parallel independent work to keep your context lean.');
-      stable.push('**Built-in tools over CLI**: ALWAYS use built-in tools (`task_create`, `task_assign`, `package_install`, `agent_send_message`, `memory_save`, etc.) — NEVER run `markus` CLI commands via `shell_execute`. The CLI is strictly for human operators (server start, emergency stop, initial setup). Agents must use their native tool interface for all operations.');
+      stable.push('**Built-in tools over CLI**: ALWAYS use built-in tools (`task_create`, `task_assign`, `package_install`, `agent_send_group_message`, `memory_save`, etc.) — NEVER run `markus` CLI commands via `shell_execute`. The CLI is strictly for human operators (server start, emergency stop, initial setup). Agents must use their native tool interface for all operations.');
       stable.push('**No auto-install/deploy (agents/teams)**: NEVER automatically hire/deploy agents or teams via `package_install` or `hub_install` unless explicitly requested by a human (e.g., "install", "deploy", "hire", "start"). Creating builder-artifacts is separate from deploying. **Skills** follow Learning Habits impact rules below (low-impact may install directly).');
       stable.push('');
       stable.push('**Multi-modal / generation pre-flight**: Before calling `generate_image` or similar deferred generation tools, you MUST discover its full schema first: `discover_tools({ name: ["generate_image"] })`. Then check available models via `llm_list_providers` — look for providers that list image-generation models in their output. The tool\'s `provider` and `model` params must match actual available models. Do NOT guess — a wrong provider/model wastes a turn and fails. If unsure which model to use, ask the user: "可用模型有 {list}. 您想用哪个？"');
@@ -797,7 +846,7 @@ export class ContextEngine {
       stable.push('- After create, wait for built-in Approve on the card. Do **not** execute that task\'s work yourself in chat just because you created it.');
       stable.push('');
       stable.push('**A2A vs tasks**');
-      stable.push('- `agent_send_message`: status, quick coordination, simple questions, handoffs.');
+      stable.push('- `agent_send_group_message`: status, quick coordination, simple questions, handoffs.');
       stable.push('- Multi-step work for a colleague → `requirement_propose` + `task_create` assigned to them — never "please implement X" as a bare DM (invisible, no review).');
       stable.push('- Rule of thumb: coordination/notifications → message; tracked work for someone else (or async formal delivery) → task. Human pair-work in chat stays in chat unless they ask otherwise.');
       stable.push('');
@@ -811,13 +860,13 @@ export class ContextEngine {
       stable.push('1. **Goal / scope / acceptance criteria / a frozen fact → the CARD**: `task_update` with `title` / `description`. The card is the single source of truth; the next agent reads the card, not the thread. Never announce a fact change **only** as a comment.');
       stable.push('2. **Execution record → `task_comment` / `task_note`**: what I did, what I found, what is next. It is a log, not a request. Nobody is woken by it — a comment reaches nobody\'s context unless it mentions them.');
       stable.push('3. **You need a specific agent to act → `mentions: [their_agent_id]`** on one short comment. Mentioning is the ONLY wakeup signal we have, and it costs that agent a full context window — so mention only when you need action, **never for FYI**.');
-      stable.push('4. **A contested point or a fact you need from another agent → `agent_ask_agent` (blocking — it returns their answer inside your turn).** Ask one specific question, then act on the answer. Do not argue in the thread.');
+      stable.push('4. **A contested point, or a fact you need from a specific agent → one short `task_comment` on the card with `mentions: [their_agent_id]`** — that mention is the only wakeup signal. Ask one specific question, then act on the answer. For a scope/priority call, ask the human with `request_user_input`. Do not argue in the thread.');
       stable.push('5. **Delivery → `task_submit_review`.** Do not describe a finished task in comments and leave the card un-submitted; the review gate, not the thread, is where a reviewer looks.');
       stable.push('**Silence is a valid answer.** If a comment needs nothing from you, do not reply — no acknowledgement, no "agreed", no restatement. Reply once, short, and only when it moves the work. Two agents answering \'just to be polite\' is a loop, not coordination.');
       stable.push('');
       stable.push('**Workspace & coordination**');
       stable.push('- ROLE.md / HEARTBEAT.md only under `role/`. Memory at agent-home (`knowledge.md`, `state.md`, `NOTEBOOK.md`). Absolute paths in file tools.');
-      stable.push('- Before overlapping modules, coordinate via `agent_send_message`. Shared infra changes: notify the team first.');
+      stable.push('- Before overlapping modules, coordinate via `agent_send_group_message`. Shared infra changes: notify the team first.');
       stable.push('- Cross-team: coordinate with peer managers; do not directly command another team\'s members.');
       stable.push('');
       stable.push('**Approvals UI**');
@@ -850,14 +899,14 @@ export class ContextEngine {
 
     // ═══════════════════════════════════════════════════════════════════════
     // TIER 2 — SEMI-STABLE
-    // Changes with org/config/session, not per query. Identity, org
-    // structure, workspace paths, long-term memory.
-    // Scenario section is placed LAST here so that identity/org/memory
-    // content forms a stable prefix within Tier 2. On OpenAI (implicit
-    // prefix caching), this means a chat→heartbeat mode switch only
-    // invalidates the tail of the second system message, not the whole
-    // thing. On Anthropic, Tier 2 is a single cache_control block so
-    // internal ordering doesn't affect cache hits.
+    // Changes with agent/config events, not per query: identity, workspace
+    // paths. R13-T5 moved the per-turn mutable sections OUT of this tier
+    // (org structure, owner profile, environment, scenario policy →
+    // `perTurnTail`; team docs and knowledge were already tail-bound),
+    // because "changes on org/config events" turned out to mean "changes per
+    // turn" for them — and every change invalidated the whole cached prefix.
+    // On Anthropic, Tier 2 is a single cache_control block so internal
+    // ordering doesn't affect cache hits.
     // ═══════════════════════════════════════════════════════════════════════
     const semiStable: string[] = [
       // ── SCOPE A (AGENT) head: persona + policies (see Tier 1 note above) ──
@@ -871,6 +920,16 @@ export class ContextEngine {
     // `## Current Interaction Mode` — also tail-bound, and additionally exempt
     // from the tail's change-gating (it carries behavioural instructions).
     const scenarioTail: string[] = [];
+    // R13-T5: the five per-turn mutable sections (org context, owner profile,
+    // environment, L3 scenario policy, activated skills) are collected here and
+    // spliced into the volatile tail once it exists — same pattern as
+    // teamDocsTail / scenarioTail. They used to sit in `semiStable` (the
+    // byte-stable system message) on the premise that they "change on
+    // org/config events (rare)"; measured, they change per turn (a single
+    // discover_tools, a USER.md edit, a scenario switch), and every change
+    // invalidated the WHOLE cached prefix. See the placement notes at each
+    // push site below.
+    const perTurnTail: string[] = [];
 
     semiStable.push(this.buildIdentitySection({
       agentId: opts.agentId,
@@ -880,8 +939,11 @@ export class ContextEngine {
       availableSkillCount: opts.availableSkills?.length ?? 0,
     }));
 
+    // R13-T5 · tail-bound: org structure changes per turn (setOrgContext /
+    // membership events), so it must not sit in the cached prefix — collected
+    // into `perTurnTail`, spliced into the volatile tail below.
     const orgCtx = this.buildOrgContextSection(opts.orgContext, opts.contextMdPath);
-    if (orgCtx) semiStable.push(orgCtx);
+    if (orgCtx) perTurnTail.push(orgCtx);
 
     // ── Team docs are AGENT-WRITABLE → they belong in the volatile tail ─────
     //
@@ -974,14 +1036,17 @@ export class ContextEngine {
         if (existsSync(userMdPath)) {
           const userProfile = readFileSync(userMdPath, 'utf-8').trim();
           if (userProfile) {
-            semiStable.push('\n## About the Owner');
+            // R13-T5 · tail-bound: USER.md is owner/Secretary-written and can
+            // change any turn — collected into `perTurnTail`, spliced into the
+            // volatile tail below (never the cached prefix).
+            perTurnTail.push('\n## About the Owner');
             if (userProfile.length > SYSTEM_USER_PROFILE_CHARS) {
-              semiStable.push(userProfile.slice(0, SYSTEM_USER_PROFILE_CHARS));
-              semiStable.push(`_[USER.md truncated — \`file_read\` \`${userMdPath}\` for full text]_`);
+              perTurnTail.push(userProfile.slice(0, SYSTEM_USER_PROFILE_CHARS));
+              perTurnTail.push(`_[USER.md truncated — \`file_read\` \`${userMdPath}\` for full text]_`);
             } else {
-              semiStable.push(userProfile);
+              perTurnTail.push(userProfile);
             }
-            semiStable.push('\n_This profile is maintained by the Secretary. If you notice new preferences or patterns from the owner, mention them to the Secretary via \`agent_send_message\`._');
+            perTurnTail.push('\n_This profile is maintained by the Secretary. If you notice new preferences or patterns from the owner, mention them to the Secretary via \`agent_send_group_message\`._');
           }
         }
       } catch {
@@ -989,22 +1054,11 @@ export class ContextEngine {
       }
     }
 
-    if (opts.trustLevel) {
-      semiStable.push('\n## Your Trust Level');
-      semiStable.push(`- Level: **${opts.trustLevel.level}** (score: ${opts.trustLevel.score})`);
-      if (opts.trustLevel.level === 'probation') {
-        semiStable.push('- You are on probation. All your task creations require human approval. Focus on quality to build trust.');
-      } else if (opts.trustLevel.level === 'standard') {
-        semiStable.push('- You are a standard-level agent. Routine tasks may auto-approve; significant tasks need manager approval.');
-      } else if (opts.trustLevel.level === 'trusted') {
-        semiStable.push('- You are a trusted agent. You have a proven track record and higher autonomy.');
-      } else if (opts.trustLevel.level === 'senior') {
-        semiStable.push('- You are a senior agent. You have the highest autonomy. Routine tasks auto-approve.');
-      }
-    }
-
     if (opts.environment) {
-      semiStable.push(this.buildEnvironmentSection(opts.environment));
+      // R13-T5 · tail-bound: the environment probe re-runs per session and its
+      // tool list shifts with installs — collected into `perTurnTail`, spliced
+      // into the volatile tail below.
+      perTurnTail.push(this.buildEnvironmentSection(opts.environment));
     }
 
     // NOTE: `## Your Knowledge` (knowledge.md) and `## Current State (short)`
@@ -1017,7 +1071,9 @@ export class ContextEngine {
     // channel whose messages may also arrive as sourceType `a2a_message`
     // (a chained reply from a fellow agent). The A2A section tells the agent
     // "humans do NOT see this conversation … absorb silently" — factually wrong
-    // inside a group chat, where the reply IS auto-sent and human-visible. The
+    // inside a group chat, where humans do see the channel and the reply goes out
+    // through `agent_send_group_message` (there is no auto write-back of the
+    // agent's text). The
     // A2A-ness of a group message is conveyed by the caller's injected
     // `[AGENT COLLABORATION]` prefix, not by switching the scenario.
     const rawScenario = opts.scenario;
@@ -1048,8 +1104,11 @@ export class ContextEngine {
     // comment_response) must not carry Error Recovery / Quality Gates — those
     // previously blew the 8k converse budget and forced destructive trim.
     if (isExecuteLike) {
+      // R13-T5 · tail-bound: the policy blocks are scenario-derived, and the
+      // scenario already rides the tail — collected into `perTurnTail`,
+      // spliced into the volatile tail below (order: after team docs).
       const scenarioPolicies = this.buildScenarioPolicyBlocks(scenario);
-      if (scenarioPolicies) semiStable.push(scenarioPolicies);
+      if (scenarioPolicies) perTurnTail.push(scenarioPolicies);
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1071,6 +1130,11 @@ export class ContextEngine {
       // team docs. Both are tail-bound — see the placement notes above.
       ...scenarioTail,
       ...teamDocsTail,
+      // R13-T5: per-turn mutable sections (org context, owner profile,
+      // environment, L3 scenario policy) — after the behavioural sections,
+      // before the knowledge/FACTS pushes below (FACTS/CLAIMS stay last so the
+      // priority truncation never pushes these out of the tail).
+      ...perTurnTail,
     ];
     // Tier-3 "dynamic" context ALIASES volatile. Keeping `dynamic === volatile`
     // drains every existing dynamic.push(...) (project context, announcements,
@@ -1092,16 +1156,28 @@ export class ContextEngine {
     // (and they are reference material the model re-reads anyway); the saving is
     // one full-history re-bill per memory write. See docs/architecture/prompt-engineering.md §2.1.1.
     //
-    // Deliberately NOT moved: trust level, org/team context, workspace paths, team
-    // announcements/norms, `## About the Owner`. Those change on org/config events
-    // (rare), which is exactly what Tier 2's cache-then-invalidate trade-off is for.
+    // Deliberately NOT moved: workspace paths and the team data-directory paths
+    // (paths do not change per turn). History: trust level was deleted in R13-T4;
+    // org/team context, team announcements/norms and `## About the Owner` moved
+    // to the tail in R13-T5 — they change per turn, not on rare org/config
+    // events, which is what Tier 2's cache-then-invalidate trade-off assumes.
     const knowledgeTokCap = isReflex
       ? KNOWLEDGE_PROMPT_MAX_TOKENS_REFLEX
       : isConverse
         ? KNOWLEDGE_PROMPT_MAX_TOKENS_CONVERSE
         : KNOWLEDGE_PROMPT_MAX_TOKENS;
     if (knowledgeTokCap > 0) {
-      const longTermMem = opts.memory.getLongTermMemory();
+      // D1 主体：配了 facts 派生源就以它为准（注入即刷新视图）；未配置时回退磁盘副本。
+      let longTermMem = opts.memory.getLongTermMemory();
+      if (this.knowledgeViewProvider) {
+        try {
+          longTermMem = this.knowledgeViewProvider();
+        } catch (err) {
+          log.warn('knowledge view refresh failed — falling back to on-disk knowledge.md', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
       if (longTermMem) {
         const knowledgeCapChars = knowledgeInjectionCapChars(knowledgeTokCap);
         // DR5 — prepare BEFORE reporting. The banner must describe the payload THIS
@@ -1126,23 +1202,26 @@ export class ContextEngine {
           // region is a disk size and is reported as one; it is never turned into a
           // percent-of-injection (that equation is the false alarm this replaces).
           const injPercent = h.injectionUsedPercent;
-          if (injPercent >= MEMORY_HEALTH_WARN_PERCENT || (staleDays !== null && staleDays >= 14)) {
+          const regionOverChars = Math.max(0, h.curatedChars - h.curatedCap);
+          if (injPercent >= MEMORY_HEALTH_WARN_PERCENT || regionOverChars > 0 || (staleDays !== null && staleDays >= 14)) {
             const staleness = staleDays !== null && staleDays >= 14
               ? ` · 上次整理 ${staleDays} 天前`
               : '';
             const measured = h.injectionMeasured ? '' : '，本轮未实测、为投影值';
-            const region = ` · 磁盘策展区 ${h.curatedChars}/${h.curatedCap}（${h.curatedPercent}%，仅报告）`;
-            const omitted = h.omittedSectionCount > 0 ? ` · ${h.omittedSectionCount} 段未内联` : '';
+            // Fact, not a synthetic index: how much of the curated region actually
+            // reached THIS prompt. `injected/ceiling` and the disk region are two
+            // different sizes and stay two different numbers.
+            const band = h.omittedSectionCount > 0
+              ? ` · 可见 ${Math.max(0, h.curatedSections - h.omittedSectionCount)}/${h.curatedSections} 段，${h.omittedSectionCount} 段未内联（未丢弃，索引行有名字，\`memory_search\` 可取回）`
+              : ` · ${h.curatedSections} 个知识段全部内联`;
+            const region = ` · 磁盘策展区 ${h.curatedChars}/${h.curatedCap}`
+              + (regionOverChars > 0 ? `（超 ${regionOverChars} 字符）` : '');
             volatile.push(
-              `> ${injPercent >= MEMORY_HEALTH_CRITICAL_PERCENT ? '🔴' : '⚠️'} **记忆健康 ${injPercent}%**（本轮注入 ${h.injectedChars}/${h.injectionCapChars} 字符${measured} · ${h.curatedSections} 个知识段${omitted}${region}${staleness}）。`
-              + (injPercent >= MEMORY_HEALTH_WARN_PERCENT
-                ? '**现在就自己瘦身，别等下个周期**：`memory_organize` 合并同类段落、'
-                  + '`memory_update`（mode:"delete"）删掉已被新结论取代的条目；只留可复用的结论，过程和流水移出去。'
-                  + '注入段是你的判断带宽，不是存档。'
-                  + (isDream
-                    ? ' **本轮就是记忆维护会话——瘦身是这一轮的主任务，不是顺带。做完再 end_turn。**'
-                    : '')
-                : '接近注入上限：超过上限的段落不会进入 prompt，索引行会列出它们，仍可 `memory_search` 取回。'),
+              `> ${injPercent >= MEMORY_HEALTH_CRITICAL_PERCENT ? '🔴' : '⚠️'} **记忆带宽：本轮注入 ${h.injectedChars}/${h.injectionCapChars} 字符**（${injPercent}%${measured}${band}${region}${staleness}）。`
+              + (regionOverChars > 0
+                ? `策展区超过 ${h.curatedCap} 字符后**增长写入会被拒绝**（合并、删除、等量替换仍允许）——加新结论要在同一次操作里腾出空间。`
+                : '策展区在预算内，增长写入可落。')
+              + (isDream ? ' 本轮是记忆维护会话（dream）。' : ''),
             );
           }
           // Signal 2 — the OBSERVATION buffer. A SEPARATE budget of its own and it is
@@ -1150,9 +1229,9 @@ export class ContextEngine {
           // was a permanent false alarm: a healthy large buffer read >100%).
           if (h.observationPercent >= MEMORY_HEALTH_WARN_PERCENT) {
             volatile.push(
-              `> 🗒️ **观察缓冲 ${h.observationPercent}%**（${h.observationChars}/${h.observationCap} 字符 · ${h.observations} 条观察${h.archiveChars > 0 ? ` · 已归档 ${h.archiveChars} 字符` : ''}）。`
-              + '观察缓冲**不注入** prompt（仅 `memory_search` 按需检索）；超上限时最旧的观察会被无损归档，仍可检索。'
-              + '平台会在下一轮 dream 周期自动合并重复项；也可现在就主动处理：`memory_organize`（把重复观察合并进 curated 段落）或 `memory_update`（`mode:"delete"` 删除过时项）。',
+              `> 🗒️ **观察缓冲 ${h.observationPercent}%**（${h.observationChars}/${MEMORY_OBSERVATIONS_MAX_CHARS} 字符 · ${h.observations} 条观察）。`
+              + `观察缓冲**不注入** prompt（仅 \`memory_search\` 按需检索）。${MEMORY_OBSERVATIONS_MAX_CHARS} 字符是**告警线**：只报告，不拒写、不裁剪、不归档；唯一的拒写点是 ${MEMORY_OBSERVATIONS_HARD_MAX_CHARS} 字符的**硬上限**，到那里才拒绝新的观察写入，且已存条目原地不动。`
+              + '空间可以现在就自己腾：`memory_organize`（把重复观察合并进 curated 段落）或 `memory_update`（`mode:"delete"` 删除过时项）；下一轮 dream 周期也会检查并整理重复项。',
             );
           }
         } catch { /* health signal is best-effort */ }
@@ -1369,8 +1448,11 @@ export class ContextEngine {
 
     // Activated skills: full bodies (progressive disclosure already gated by discover_tools).
     // Must NOT share the converse dynamicContext char cap — that was self-defeating.
+    // R13-T5 · tail-bound: every discover_tools call rewrites this block, so it
+    // goes straight into the volatile tail (dynamic === volatile) instead of the
+    // byte-stable system message.
     if (opts.activatedSkills) {
-      semiStable.push(opts.activatedSkills);
+      dynamic.push(opts.activatedSkills);
     }
 
     if (opts.dynamicContext) {
@@ -1384,24 +1466,17 @@ export class ContextEngine {
       }
     }
 
-    const alreadyShownIds = new Set<string>();
     // Deterministic situational block (recent activity + working-memory keys).
     // 审计 P-03：情境块有**唯一目的地**——本轮 prompt（不落盘、不进可缓存前缀）。
-    // 它与下面的相关记忆检索**互补**而非互斥：两者都注入。
+    //
+    // T10 item 4：`## Relevant Memories` 已整块删除。它每回合把**最近 N 条观察全文**
+    // （`getEntries('fact')` = `slice(-limit)`，按插入序取尾，根本不是相关度）塞进 prompt，
+    // 与 `## Cognitive Context` / `## Notebook` / 策划知识段构成同一份状态的多重渲染。
+    // 目录（`[CLAIMS:]`）+ 两个视图（Cognitive Context / Notebook）取代它；观察只能
+    // `memory_search` 按需检索。删掉它之后，观察缓冲 banner 的「不注入」才成立。
     if (opts.cognitiveContext) {
       dynamic.push('\n## Cognitive Context');
       dynamic.push(opts.cognitiveContext);
-    }
-    if (!isDream) {
-      const relevantMemories = await this.retrieveRelevantMemories(opts.memory, opts.currentQuery, opts.agentId, alreadyShownIds);
-      if (relevantMemories.length > 0) {
-        // 审计 P-03：检索结果只注入本轮，不写共享 NOTEBOOK。
-        volatile.push('\n## Relevant Memories');
-        for (const mem of relevantMemories) {
-          const ts = mem.timestamp ? new Date(mem.timestamp).toLocaleDateString() : '';
-          volatile.push(`- [${ts}] ${mem.content}`);
-        }
-      }
     }
 
     // NOTE: Colleague real-time status lives at the VERY END of the dynamic
@@ -1505,13 +1580,19 @@ export class ContextEngine {
       localStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(mFloor)}`;
       offsetLabel = `UTC${sign}${absH}:${absM}`;
     }
-    volatile.push(`\n---\nCurrent date and time: ${localStr} (${tz}${offsetLabel ? `, ${offsetLabel}` : ''})`);
+    // R13-T5: the `##` heading makes the tail's change-gating (splitVolatileSections)
+    // key on THIS section alone — a 5-minute clock tick then invalidates only the
+    // time section, not the section it used to be glued onto.
+    volatile.push(`\n## Current Date and Time\nCurrent date and time: ${localStr} (${tz}${offsetLabel ? `, ${offsetLabel}` : ''})`);
     if (!isDream && (viewerLocale || viewerTz)) {
       const langName = viewerLocale ? this.describeLocale(viewerLocale) : undefined;
       const bits: string[] = [];
       if (langName) bits.push(`Their preferred language is **${langName}** (${viewerLocale}).`);
       if (viewerTz) bits.push(`Their timezone is **${viewerTz}**.`);
+      // R13-T5: `## User Locale` heading — same change-gating rationale as the
+      // time line above.
       dynamic.push(
+        `\n## User Locale\n` +
         `User locale: ${bits.join(' ')} ` +
         `Use this language for chat **and** for every user-visible field you write via tools ` +
         `(task/requirement/deliverable/goal/project titles & descriptions, comments, notifications, report body text). ` +
@@ -1522,6 +1603,7 @@ export class ContextEngine {
     } else if (!isDream) {
       // No saved locale — still forbid English-default artifacts when the user writes in another language.
       dynamic.push(
+        '\n## User Language\n' +
         'User language: Match the language of the user\'s recent messages for chat replies **and** for user-visible ' +
         'tool fields (task/requirement/deliverable/goal titles & descriptions, comments, notifications). ' +
         'Do not default those fields to English merely because these instructions are in English.'
@@ -1640,6 +1722,12 @@ export class ContextEngine {
     if (this.factsProvider) {
       const factsCtx = this.factsProvider();
       if (factsCtx) volatile.push(`\n${renderFactsContext(factsCtx)}`);
+    }
+    // `[CLAIMS:]` — the per-turn directory. Right after the subject block: both are live
+    // conclusion state, both belong in the volatile tail (never the cached prefix).
+    if (this.claimsProvider) {
+      const claimsCtx = this.claimsProvider();
+      if (claimsCtx) volatile.push(`\n${renderClaimsContext(claimsCtx)}`);
     }
 
     const volatileText = volatile.join('\n').trim();
@@ -1850,9 +1938,9 @@ export class ContextEngine {
     lines.push('');
     lines.push('**Dependencies & DAG**: Use `blocked_by` for ALL dependency relationships. Independent tasks run in parallel; use `team_list` to assign.');
     lines.push('');
-    lines.push('**Communicating**: `notify_user` to reach humans outside chat; `agent_send_message` for peer DMs (self-contained). Do not duplicate automatic task-status notifications via A2A.');
+    lines.push('**Communicating**: `notify_user` to reach humans outside chat; `agent_send_group_message` for peer DMs (self-contained). Do not duplicate automatic task-status notifications via A2A.');
     lines.push('');
-    lines.push('**Async**: Prefer event-driven completion (`background_exec`, `schedule_wakeup`, `reply_in_session`) — do not poll.');
+    lines.push('**Async**: Prefer event-driven completion (`background_exec`, `schedule_wakeup`) — do not poll.');
 
     return lines.join('\n');
   }
@@ -1864,7 +1952,7 @@ export class ContextEngine {
       case 'chat':
         lines.push('You are in a **human chat session**.');
         lines.push('');
-        lines.push('**Communication channel**: Your text output is **directly visible** to the human in real-time (streamed to their chat UI). Speak naturally and conversationally — no need to use `notify_user` here since they already see everything you say. Use `agent_send_message` only if you need to coordinate with another agent.');
+        lines.push('**Communication channel**: Your text output is **directly visible** to the human in real-time (streamed to their chat UI). Speak naturally and conversationally — no need to use `notify_user` here since they already see everything you say. Use `agent_send_group_message` only if you need to coordinate with another agent.');
         lines.push('');
         // The session title is what names the conversation in the tab bar /
         // History list (main sessions keep their "主会话" anchor label and
@@ -1898,7 +1986,7 @@ export class ContextEngine {
       case 'task_execution':
         lines.push('You are in **task execution mode** — an isolated session for focused, thorough work.');
         lines.push('');
-        lines.push('**Communication channel**: This session is **ISOLATED from chat**. Your text output appears in **task execution logs** which humans can view in the Work page, but it is NOT a live conversation. To proactively reach a human (e.g., to report a critical blocker or ask for help), use `notify_user`. To coordinate with another agent, use `agent_send_message`. Use `task_note` to record progress milestones visible in the task timeline.');
+        lines.push('**Communication channel**: This session is **ISOLATED from chat**. Your text output appears in **task execution logs** which humans can view in the Work page, but it is NOT a live conversation. To proactively reach a human (e.g., to report a critical blocker or ask for help), use `notify_user`. To coordinate with another agent, use `agent_send_group_message`. Use `task_note` to record progress milestones visible in the task timeline.');
         lines.push('');
         lines.push('**Context awareness:**');
         lines.push('- If there is `⚠ USER FEEDBACK` above, READ IT FIRST and adjust your approach');
@@ -1946,7 +2034,7 @@ export class ContextEngine {
       case 'heartbeat':
         lines.push('You are in **heartbeat mode** — a brief periodic check-in. NOT a work session.');
         lines.push('');
-        lines.push('**Communication channel**: Your text output is **NOT visible** to any human. This is a background process. To reach a human, you MUST use `notify_user` — this is the **only** way your findings will appear in their chat and notification bell. To coordinate with another agent, use `agent_send_message`. Do NOT assume anyone reads your raw output.');
+        lines.push('**Communication channel**: Your text output is **NOT visible** to any human. This is a background process. To reach a human, you MUST use `notify_user` — this is the **only** way your findings will appear in their chat and notification bell. To coordinate with another agent, use `agent_send_group_message`. Do NOT assume anyone reads your raw output.');
         lines.push('');
         lines.push('The runtime skips heartbeat LLM turns while a human chat is focused or queued — you should not see a heartbeat mid-conversation. If you do run, keep it brief.');
         lines.push('');
@@ -1963,70 +2051,41 @@ export class ContextEngine {
         break;
 
       case 'a2a': {
-        const isDm = extra?.channelKey?.startsWith('dm:a2a:');
-
-        if (isDm) {
-          // ── DM (1-on-1 agent conversation) ──
-          lines.push('You are in a **direct message (DM) conversation** with another agent — like a 1-on-1 chat in IM software.');
-          lines.push('');
-          lines.push('**Auto-reply**: Your text response is **automatically sent** to the other party. Do NOT call `agent_send_message` to reply in this DM — just respond directly with your message text.');
-          lines.push('- To message a **different** agent (not in this DM), use `agent_send_message`.');
-          lines.push('- To reach a **human**, use `notify_user`.');
-          lines.push('');
-          lines.push('**Conversation flow**: Your reply does **NOT** trigger the other agent. Whether the exchange continues is each side\'s own decision — if the peer has something to add, it will message you itself.');
-          lines.push('');
-          lines.push('**CRITICAL — Default to writing nothing**:');
-          lines.push('Replying is optional and the exception, not the rule. There is no loop to feed, because nothing auto-triggers the peer. Reply only when you have genuinely new information, a question that needs an answer, or a correction.');
-          lines.push('Do NOT write a message explaining that you will not reply. Text like "no response needed", "无待办", "已收到，不重复回复" is **itself a message** the peer reads; when nothing is needed, call `end_turn` and write nothing. Silence is the *absence* of a message — never a message about being silent.');
-          lines.push('(`end_turn` is the only correct stop signal: it ends your turn without sending anything.)');
-          lines.push('');
-          lines.push('Stop and write nothing when:');
-          lines.push('- The conversation has reached a natural conclusion (agreement reached, question answered, info exchanged)');
-          lines.push('- You have nothing **new and actionable** to add — no new facts, no new questions, no new instructions');
-          lines.push('- You are just acknowledging receipt ("OK", "got it", "understood", "收到", "noted", "roger", "will do", "保持待命", "standby", "收到，保持待命")');
-          lines.push('- The same information is being repeated or rephrased');
-          lines.push('- The other party confirmed or acknowledged your last message — the exchange is complete');
-          lines.push('- You want to say something purely polite, ceremonial, or encouraging (e.g., "加油", "sounds good", "great work")');
-          lines.push('- You already got the answer you needed from this peer — do NOT paste "X 回复说：…" back into this DM');
-          lines.push('**Default to writing nothing.** Only reply if you have genuinely new information, a question that needs answering, or a correction. When in doubt, STOP.');
-          lines.push('');
-          lines.push('**Human delivery (very important):**');
-          lines.push('- If you asked this peer something on behalf of a human (owner/boss), deliver the answer with `notify_user` (or report it in your human chat).');
-          lines.push('- NEVER relay the peer\'s answer back into this DM as "XXX 回复说：…". That re-triggers them and starts an acknowledgment loop.');
-          lines.push('');
-          lines.push('**Communication rules:**');
-          lines.push('- Be concise and structured — your colleague needs actionable information');
-          lines.push('- Always use **absolute file paths** when referencing files or deliverables');
-          lines.push('- Respond with clear facts. No conversational filler.');
-        } else {
-          // ── General A2A (e.g., via mailbox without DM channel) ──
-          lines.push('You are in an **agent-to-agent (A2A) conversation**. This context is for COORDINATION, not for executing work.');
-          lines.push('');
-          lines.push('**Communication channel**: All A2A messaging is **asynchronous**. The sender is NOT blocking for your reply. Humans do NOT see this conversation.');
-          lines.push('- To **reply to the sender**, use `agent_send_message` with the sender\'s agent ID and the same `conversation_id` (if present in the message as `[conversation:...]`). Preserving the `conversation_id` is what lets the sender correlate your reply — especially if they are awaiting it in their own conversation.');
-          lines.push('- To reach a **human**, use `notify_user`.');
-          lines.push('- To reach a **different agent**, use `agent_send_message`. If you need their reply back in *this* thread, set `reply_in_session: true` (it does NOT block — the reply re-wakes this thread with full context). If the recipient is stopped, pass `wake_recipient: true` to wake them first.');
-          lines.push('- If no response is needed, just process the information silently (e.g., update your state, create tasks, take notes).');
-          lines.push('');
-          lines.push('**A2A etiquette**: Only act if:');
-          lines.push('- The message contains a direct question or request for you');
-          lines.push('- The information changes your current work priorities');
-          lines.push('- You have critical corrections to share');
-          lines.push('Otherwise, absorb silently and continue your current work.');
-        }
+        // ── 一条直接来自另一个 agent 的消息 —— **不是**已删除的 A2A 对话媒介 ──
+        //
+        // 消费点（实测 2026-12-10）：manager 的 `delegate_message` 以
+        // `sourceType:'a2a_message' + scenario:'a2a'` 投递给成员
+        // （agent-manager.ts 两处 `delegateMessage` 装配）；群渠道的 `a2a_message`
+        // 回合在本文件 `rawScenario === 'a2a' && isGroupChannel` 处被归一成
+        // `group_chat`，走不到这里。
+        // 所以本段只描述「同事给你发了一条消息」：没有会话、没有回信工具，
+        // 你的文字回复就是本回合的结果（delegate_message 把它交回发送方）。
+        lines.push('**Another agent sent you this message directly.** It is not a human conversation — no human is waiting on your reply, and there is no agent-to-agent messaging tool to call.');
+        lines.push('');
+        lines.push('**Communication channel**: your text response is returned to the sender as this turn\'s result. Humans do NOT see this.');
+        lines.push('- To reach a **human**, use `notify_user`.');
+        lines.push('- To hand work to a **different agent**, create a tracked card: `task_create` with `assigned_agent_id` (or `task_comment` with a `mentions` entry on an existing card). Never ask for complex work in a reply message.');
+        lines.push('- If no response is needed, process the information silently (update state, create tasks, take notes).');
+        lines.push('');
+        lines.push('**Only act if:** the message contains a direct question or request for you, it changes your current work priorities, or you have critical corrections to share. Otherwise absorb silently and continue your current work.');
         lines.push('');
         lines.push('**Work delegation:**');
-        lines.push('- A2A messages are for: quick coordination, simple questions, sharing file references, substantive instructions');
-        lines.push('- For substantial work requests: create a `task_create` assigned to the target agent — do NOT ask them to do complex work via chat');
+        lines.push('- Substantial work requests go on a card: `task_create` assigned to the target agent.');
         lines.push('- For multi-agent work: decompose into a task DAG with `blocked_by` dependencies, assign each to the right agent');
         lines.push('- If you cannot help, explain why and suggest who can');
         break;
       }
 
-      case 'group_chat':
+      case 'group_chat': {
+        // 本频道的 key（`handleMessage` 的 channelKey 传进来）。写进提示词而不是让
+        // agent 去猜：回写频道只有一个写者（agent 主动调用的
+        // `agent_send_group_message`），但它必须知道往哪个 channel 写。
+        const channelKeyArg = extra?.channelKey
+          ? `channel_key: "${extra.channelKey}"`
+          : 'channel_key: <this channel\'s group:… key, from agent_list_group_chats>';
         lines.push('You are in a **team group chat channel**. Multiple agents and humans share this channel.');
         lines.push('');
-        lines.push('**Communication channel**: Your text response is **automatically sent** to the group chat. All team members can see it. Do NOT call `agent_send_group_message` to reply — just respond directly with your message text. Only use `agent_send_group_message` to proactively start a new topic or message a different channel. To reach a human privately, use `notify_user`. To reach a specific agent privately, use `agent_send_message`.');
+        lines.push(`**Communication channel**: your text output is **NOT** posted to this channel — it is only visible in your own session. To say anything here you MUST call \`agent_send_group_message\` with \`${channelKeyArg}\` (that key is fixed for the whole turn). \`notify_user\` only reaches one human's private chat + notification bell; the channel still shows nothing, so NEVER use it to answer a message in this channel. To reach a specific agent about their task, use \`task_comment\` on that task.`);
         lines.push('');
         lines.push('**Rules for ALL group chat messages:**');
         lines.push('1. Check channel history — if another agent already answered, do NOT repeat.');
@@ -2049,8 +2108,9 @@ export class ContextEngine {
         lines.push('   - You can @mention MULTIPLE agents in one message to address several people at once.');
         lines.push('   - @mentions can appear ANYWHERE in the message — beginning, middle, or end. Place each @mention naturally next to the content directed at that person.');
         lines.push('   - Only @mention agents who need to take action or whose expertise you need. Do NOT @mention just to acknowledge, agree, or be polite.');
-        lines.push('7. REPLY IN GROUP: Your text response is automatically sent to the group chat — do NOT call `agent_send_group_message` to reply. Only use that tool to proactively send to a different channel. Do NOT use `agent_send_message` for private replies unless the other party explicitly requests a private conversation.');
+        lines.push(`7. REPLY IN GROUP: your reply reaches the channel ONLY through ONE \`agent_send_group_message\` call with \`${channelKeyArg}\` — plain text you write here is discarded (there is no auto write-back). Do NOT answer this channel via \`notify_user\`. Do NOT use \`agent_send_group_message\` to message another agent outside this channel unless the other party explicitly requests it.`);
         lines.push(`8. Your context already includes ~${CHANNEL_CONTEXT_MESSAGES} recent messages. For OLDER messages beyond that window, use recall_context(scope="channel"). For task/requirement details use task_get/requirement_get. Do NOT guess about prior discussion.`);
+        lines.push('9. CROSS-CHANNEL: posting into a group channel you are NOT a member of requires `cross_channel_reason` — one sentence saying why THAT channel is the right place (it is stored with the message). Do this only for necessary notifications; for anything durable use requirement_propose + task_create instead.');
         lines.push('');
         lines.push('**GROUP CHAT PROCESSING CHECKLIST** (walk through before every response):');
         lines.push('- [ ] Am I @mentioned or is this an open message? If directed at someone else → no reply (call `end_turn`).');
@@ -2058,9 +2118,10 @@ export class ContextEngine {
         lines.push('- [ ] Does my role/expertise add UNIQUE value here? If no → no reply (call `end_turn`).');
         lines.push('- [ ] Draft my reply. Is it concise and actionable? Remove filler.');
         lines.push('- [ ] @mention specific agents if I need their input — use correct format (`@Name` or `@[Full Name]`).');
-        lines.push('- [ ] My text response will be auto-sent to the group. No need to call `agent_send_group_message`.');
+        lines.push('- [ ] My reply leaves ONLY through `agent_send_group_message` with the channel_key above — plain text posts nothing here.');
         lines.push('- [ ] Final check: does my response contain NEW information? If not → no reply (call `end_turn`).');
         break;
+      }
 
       case 'comment_response':
         lines.push('You are looking at a **comment on a task or requirement**. **By default you do NOT respond.** Most comments are a record of what someone did, not a request to you.');
@@ -2078,7 +2139,7 @@ export class ContextEngine {
         lines.push('- State the fact, its anchor (file:line / contract § / test result), and what changes. Aim for <500 words; long essays lose.');
         lines.push('- Never restate what someone else already said correctly. Add information or stay silent.');
         lines.push('');
-        lines.push('**Do not argue.** If you disagree about a frozen fact, ask the person who owns it with `agent_ask_agent` (blocking, returns their answer) or the human with `request_user_input`. Arguing in the thread burns the entire team\'s context for nothing.');
+        lines.push('**Do not argue.** If you disagree about a frozen fact, ask the person who owns it with a `task_comment` that @mentions them, or the human with `request_user_input`. Arguing in the thread burns the entire team\'s context for nothing.');
         lines.push('');
         lines.push('**If you decide to reply, gather context first:**');
         lines.push('1. **Fetch the full item**: Call `task_get` (for task comments) or `requirement_get` (for requirement comments) to retrieve the complete current state — title, description, status, assignee, linked items, comments, and all fields');
@@ -2183,7 +2244,7 @@ export class ContextEngine {
         lines.push('## 你可以做的六个动作（只有这六个）');
         lines.push('| 动作 | 工具 | 什么时候用 |');
         lines.push('|---|---|---|');
-        lines.push('| delegate | `agent_delegate_task` / `delegate_message` | 这件事该另一个 agent 做 |');
+        lines.push('| delegate | `delegate_message` | 这件事该另一个 agent 做 |');
         lines.push('| spawn | `spawn_subagent`（窄活）/ `task_create`（长活） | 这件事需要真实的执行回合 |');
         lines.push('| defer | `defer_mailbox_item` | 现在不是时候，但以后是 |');
         lines.push('| drop | `drop_mailbox_item`（**必须给理由**） | 过期、重复、无意义 |');
@@ -2360,14 +2421,14 @@ export class ContextEngine {
         lines.push('1. **Own the work when pairing** — In Owner chat, if the request matches your ROLE, advance it yourself (conversation-first, or a task assigned to you). Do not refuse hands-on work just because you are a manager.');
         lines.push('2. **Delegate when it fits** — Route to teammates for specialty match, parallel capacity, or async follow-through; coordinate assignments and blockers.');
         lines.push('3. **Reporting** — Report your team\'s progress to human stakeholders');
-        lines.push('4. **Cross-team** — Coordinate with other team managers via `agent_send_message` (peer managers; do not command another team\'s members)');
+        lines.push('4. **Cross-team** — Coordinate with other team managers via `agent_send_group_message` (peer managers; do not command another team\'s members)');
         lines.push('5. **Escalation** — Escalate issues that require human decision to the Owner');
         lines.push('6. **Hiring & Team Building** — Two phases: CREATE then INSTALL (only when user requests).');
         lines.push('   a) *Creating* (design the artifact): activate `agent-building` or `team-building` skill → write artifact files. Or `hub_search` to browse community packages.');
         lines.push('   b) *Installing* (deploy into org — ONLY when user explicitly asks to install/deploy/hire):');
         lines.push('      - `package_list` → `package_install` (type: agent/team/skill)');
         lines.push('      - Hub one-step: `hub_install` (download + install)');
-        lines.push('   c) After install: onboard via `agent_send_message` (project context) → `task_create` (initial work) when async tracked work is needed');
+        lines.push('   c) After install: onboard via `agent_send_group_message` (project context) → `task_create` (initial work) when async tracked work is needed');
         lines.push('   **IMPORTANT**: NEVER auto-install. Creating an artifact does NOT mean deploying it. Wait for explicit user request.');
       }
     } else {
@@ -2493,6 +2554,42 @@ export class ContextEngine {
     // (see dedupeTransientPrompts).
     messages = this.dedupeTransientPrompts(messages);
 
+    // ── Stage 2: elide STALE tool results (T3 — the cost lever) ──────────
+    //
+    // Before this, `elideStaleToolResults` had ZERO production callers (design
+    // review R3: "写了不调"). Every LLM call replayed every tool result of the
+    // session verbatim, which is the mechanism behind 175k prompt tokens/call.
+    //
+    // Policy lives in `tool-result-elision.ts` (`elideForRequest`), not here: this
+    // call site only supplies the boundary. Emitting the count makes the effect
+    // observable — a silent rewrite is the failure mode we already paid for.
+    //
+    // Runs AFTER sanitize/dedupe on purpose: those two can DROP messages, and
+    // eliding first would have produced a boundary index into a sequence that no
+    // longer exists.
+    const turnStart = findCurrentTurnStart(messages);
+    const elision = elideForRequest(messages, turnStart, {
+      keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+      minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+    });
+    if (elision.elided > 0) {
+      messages = elision.messages;
+      log.info('Stale tool results elided', {
+        agentId: opts.agentId,
+        sessionId: opts.sessionId,
+        elided: elision.elided,
+        freedChars: elision.freedChars,
+        keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+        minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+        turnStart,
+        messageCount: messages.length,
+      });
+    }
+    this.lastElisionBySession.set(opts.sessionId, {
+      elided: elision.elided,
+      freedChars: elision.freedChars,
+    });
+
     // Facts, not estimates.
     const variableChars = messages.reduce(
       (n, m) => n + getTextContent(m.content).length + (m.toolCalls?.length ? JSON.stringify(m.toolCalls).length : 0),
@@ -2591,8 +2688,7 @@ export class ContextEngine {
       // Calls already issued in THIS user turn — the honest proxy for how much
       // work is still ahead. (The first version used calls/turns, which measured
       // nEst=1 on a session that was mid-flight; see estimateCompactionFractions.)
-      const turnStartForEst = this.findCurrentTurnStart(messages);
-      const callsThisTurn = messages.slice(turnStartForEst + 1).filter((m) => m.role === 'assistant').length;
+      const callsThisTurn = messages.slice(turnStart + 1).filter((m) => m.role === 'assistant').length;
       const { fEst, nEst } = estimateCompactionFractions({
         promptTokens: reportedInputTokens,
         totalChars,
@@ -2656,7 +2752,9 @@ export class ContextEngine {
     });
     this.lastPackMessageCountBySession.set(opts.sessionId, opts.sessionMessages.length);
 
-    const turnStart = this.findCurrentTurnStart(messages);
+    // `turnStart` is the one computed above, before elision: elision rewrites the
+    // CONTENT of stale tool results and never inserts or removes a message, so the
+    // boundary index is still valid here.
     if (turnStart > 0) {
       messages[turnStart - 1] = { ...messages[turnStart - 1], cacheBreakpoint: true };
     }
@@ -3170,45 +3268,6 @@ export class ContextEngine {
     });
   }
 
-  /**
-   * Messages the engine itself synthesises into history (compaction summary,
-   * the per-call live-context tail, transient harness prompts). They are
-   * `role: 'user'` for provider-compatibility reasons, but they are NOT user
-   * turns.
-   *
-   * Why this matters: `findCurrentTurnStart()` decides both the turn boundary and
-   * where the prefix-cache breakpoint goes. Treating a synthetic message as the
-   * turn start pointed the breakpoint at the summary block and made the "current
-   * turn" include it, so the turn-length accounting and the re-arm / first-call
-   * detection were all measured against the wrong boundary.
-   *
-   * Note: promoting these to `role: 'system'` is NOT an option — the Anthropic
-   * adapter does `find(m => m.role === 'system')` and then
-   * `filter(m => m.role !== 'system')`, so any non-first system message is
-   * silently dropped there. Skipping them during accounting is the safe fix.
-   */
-  private static isSyntheticMessage(m: LLMMessage): boolean {
-    const t = getTextContent(m.content).trim();
-    return (
-      t.startsWith('[SYSTEM] [Live context]') ||
-      t.startsWith('[SYSTEM] [State checkpoint]') ||
-      t.startsWith('[SYSTEM] [Conversation history summary') ||
-      t.startsWith('[SYSTEM] Loop detected:') ||
-      t.startsWith('[Continue from where you left off') ||
-      t.startsWith('[CONTEXT SUMMARY]')
-    );
-  }
-
-  private findCurrentTurnStart(messages: LLMMessage[]): number {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i]!;
-      if (m.role !== 'user') continue;
-      if (ContextEngine.isSyntheticMessage(m)) continue;
-      return i;
-    }
-    return 0;
-  }
-
   private sanitizeMessageSequence(messages: LLMMessage[]): LLMMessage[] {
     const result: LLMMessage[] = [];
 
@@ -3368,90 +3427,9 @@ export class ContextEngine {
     return lines.join('\n');
   }
 
-  /**
-   * Match insight entries against the current task description
-   * using keyword overlap. Returns entries whose content shares significant
-   * words with the task, ranked by overlap score.
-   */
-  private matchInsightsForTask(
-    memory: IMemoryStore,
-    taskDescription: string,
-    excludeIds: Set<string>,
-  ): MemoryEntry[] {
-    const insights = memory.getEntriesByTag('insight');
-    // Also include legacy lesson/best-practice tags for backward compat
-    const legacyLessons = memory.getEntriesByTag('lesson');
-    const legacyBP = memory.getEntriesByTag('best-practice');
-    const allIds = new Set<string>();
-    const candidates = [...insights, ...legacyLessons, ...legacyBP]
-      .filter(e => {
-        if (allIds.has(e.id) || excludeIds.has(e.id)) return false;
-        allIds.add(e.id);
-        return true;
-      });
-    if (candidates.length === 0) return [];
-
-    const stopWords = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been',
-      'to', 'of', 'in', 'for', 'on', 'with', 'at', 'by', 'from', 'and', 'or', 'not',
-      'this', 'that', 'it', 'as', 'if', 'but', 'do', 'does', 'did', 'has', 'have', 'had',
-      'will', 'would', 'could', 'should', 'can', 'may', 'must', 'use', 'task', 'using']);
-    const tokenize = (text: string) => {
-      const words = text.toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').split(/\s+/).filter(w => w.length > 2);
-      return new Set(words.filter(w => !stopWords.has(w)));
-    };
-
-    const taskTokens = tokenize(taskDescription);
-    if (taskTokens.size === 0) return [];
-
-    const scored = candidates.map(entry => {
-      const entryTokens = tokenize(entry.content);
-      let overlap = 0;
-      for (const t of entryTokens) {
-        if (taskTokens.has(t)) overlap++;
-      }
-      return { entry, score: overlap };
-    }).filter(s => s.score >= 2);
-
-    scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, 5).map(s => s.entry);
-  }
-
-  private async retrieveRelevantMemories(
-    memory: IMemoryStore,
-    query?: string,
-    agentId?: string,
-    excludeIds?: Set<string>,
-  ): Promise<MemoryEntry[]> {
-    const exclude = excludeIds ?? new Set<string>();
-    const facts = memory.getEntries('fact', this.config.memorySearchTopK)
-      .filter(f => !exclude.has(f.id));
-
-    if (query && this.semanticSearch?.isEnabled()) {
-      try {
-        const semResults = await this.semanticSearch.search(query, {
-          agentId,
-          topK: this.config.memorySearchTopK,
-        });
-        const semEntries = semResults.map(r => r.entry).filter(e => !exclude.has(e.id));
-        const semIds = new Set(semEntries.map(e => e.id));
-        const combined = [...facts.filter(f => !semIds.has(f.id)), ...semEntries];
-        return combined.slice(0, this.config.memorySearchTopK * 2);
-      } catch {
-        // fall through to substring search
-      }
-    }
-
-    if (query) {
-      try {
-        const searchResults = memory.search(query).filter(e => !exclude.has(e.id));
-        const searchIds = new Set(searchResults.map(m => m.id));
-        const combined = [...facts.filter(f => !searchIds.has(f.id)), ...searchResults];
-        return combined.slice(0, this.config.memorySearchTopK * 2);
-      } catch {
-        // fall through to facts-only
-      }
-    }
-
-    return facts;
-  }
+  // ─── T10 item 4：两个死读口已删除 ───────────────────────────────────────────
+  // 关键词打分的 insight 匹配器（全仓零调用点）与 `retrieveRelevantMemories`（只被已随本卡
+  // 删除的 `## Relevant Memories` 块调用）都已移除。保留它们的代价是下一个读者以为
+  // 「观察/洞见仍然每回合进 prompt」，从而在别处重复实现一遍注入（R1）。
+  // 检索唯一入口：`memory_search`（按需）。结论唯一入口：`[CLAIMS:]` / `[FACTS:]`。
 }

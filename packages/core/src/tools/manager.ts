@@ -169,8 +169,8 @@ export function createPackageTools(ctx: PackageToolsContext): AgentToolHandler[]
                 team_id: teamId,
                 team_created: teamCreated ?? false,
                 next_steps: teamId
-                  ? `Installed successfully. Agent on team ${teamName ?? teamId}${teamCreated ? ' (newly created)' : ''}. Next: onboard via agent_send_message, then task_create.`
-                  : 'Installed successfully. Next: onboard via agent_send_message, then task_create.',
+                  ? `Installed successfully. Agent on team ${teamName ?? teamId}${teamCreated ? ' (newly created)' : ''}. Next: onboard via task_comment, then task_create.`
+                  : 'Installed successfully. Next: onboard via task_comment, then task_create.',
               });
             } catch {
               const hireFromTemplate = ctx.hireFromTemplate?.();
@@ -185,8 +185,8 @@ export function createPackageTools(ctx: PackageToolsContext): AgentToolHandler[]
                   team_id: teamId,
                   team_created: teamCreated ?? false,
                   next_steps: teamId
-                    ? `Agent hired onto team ${teamName ?? teamId}${teamCreated ? ' (newly created)' : ''}. Next: onboard via agent_send_message, then task_create.`
-                    : 'Agent hired and started. Next: onboard via agent_send_message, then task_create.',
+                    ? `Agent hired onto team ${teamName ?? teamId}${teamCreated ? ' (newly created)' : ''}. Next: onboard via task_comment, then task_create.`
+                    : 'Agent hired and started. Next: onboard via task_comment, then task_create.',
                 });
               }
               throw new Error(`Agent package not found: ${name}. Use package_list to see available packages.`);
@@ -198,7 +198,7 @@ export function createPackageTools(ctx: PackageToolsContext): AgentToolHandler[]
             status: 'success',
             ...result,
             ...(type === 'team' ? {
-              next_steps: 'Team package installed (team + members created together). Next: onboard via agent_send_message, then task_create. Do not call a separate team_create.',
+              next_steps: 'Team package installed (team + members created together). Next: onboard via task_comment, then task_create. Do not call a separate team_create.',
             } : {}),
           });
         } catch (error) {
@@ -271,7 +271,7 @@ export function createPackageTools(ctx: PackageToolsContext): AgentToolHandler[]
             status: 'success',
             ...result,
             ...(isAgentOrTeam ? {
-              next_steps: 'Downloaded and installed from Hub. Next: onboard new agent(s) with project context via agent_send_message, then assign initial tasks via task_create.',
+              next_steps: 'Downloaded and installed from Hub. Next: onboard new agent(s) with project context via task_comment, then assign initial tasks via task_create.',
             } : {}),
           });
         } catch (error) {

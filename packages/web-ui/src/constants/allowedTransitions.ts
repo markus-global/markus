@@ -22,8 +22,11 @@ export const TASK_ALLOWED_TRANSITIONS: Record<string, ReadonlySet<string>> = {
 
 export const REQ_ALLOWED_TRANSITIONS: Record<string, ReadonlySet<string>> = {
   pending:     new Set(['in_progress', 'blocked', 'rejected', 'cancelled']),
-  in_progress: new Set(['completed', 'blocked', 'rejected', 'cancelled']),
-  blocked:     new Set(['in_progress', 'rejected', 'cancelled']),
+  // D2（2026-12-10）：`in_progress → review` / `blocked → review` 是 propose_completion 的
+  // 唯一转移 —— 镜像表必须与 @markus/shared 的 REQ_TRANSITIONS 逐项相同（契约测试
+  // allowed-transitions-mirror.test.ts 会红）。
+  in_progress: new Set(['review', 'completed', 'blocked', 'rejected', 'cancelled']),
+  blocked:     new Set(['review', 'in_progress', 'rejected', 'cancelled']),
   review:      new Set(['completed', 'in_progress', 'cancelled']),
   completed:   new Set(['archived', 'in_progress']),
   failed:      new Set(['in_progress', 'archived', 'pending']),

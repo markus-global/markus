@@ -1,8 +1,7 @@
 # Mailbox & Attention System
 
-> Last updated: 2026-11-15 — the A2A chapter (§11) and the user-notification chapters
-> (§12/§13) were extracted to [a2a-communication.md](./a2a-communication.md) and
-> [notification-delivery.md](./notification-delivery.md). Only pointers remain here.
+> Scope: enqueue, priority, attention, delivery. User-notification delivery lives in
+> [notification-delivery.md](./notification-delivery.md); inter-agent delivery is §11 here.
 
 ---
 
@@ -16,9 +15,8 @@ deduplication (§14), restart/retry (§17/§18), the attention decision rules (�
 address/envelope/bounce layer (§28). Priorities and the delivery invariants stated here are
 binding for every producer.
 
-- **Agent-to-agent (A2A)** — DM/group channels, the one-message-one-delivery-fact invariant,
-  the reply sink, tools & transport, `PendingCallbackRegistry`, heartbeat integration: see
-  [a2a-communication.md](./a2a-communication.md) (was §11; §11 below is a pointer).
+- **Agent-to-agent** — group channels only (`agent_send_group_message`); one message becomes
+  exactly one mailbox item; a reply never wakes the peer. Contract in §11.
 - **User notification / IM delivery** — in-app notification store, `notify_user` vs
   `request_user_input`, destination resolution and approval cards: see
   [notification-delivery.md](./notification-delivery.md) (was §12/§13; §12/§13 below are pointers).
@@ -101,12 +99,8 @@ PendingCallbackRegistry ──enqueue('callback_result')──► AgentMailbox  
 All mailbox item types, their metadata, and their processing behaviour **should** be defined in one place: `MAILBOX_TYPE_REGISTRY` in `@markus/shared`. Core routing, attention heuristics and default priorities do read from it. Two things do not, and are tracked rather than assumed:
 
 - the **frontend** keeps its own icon map and type switch (§9), and
-- `activityType` and `createsActivity` were **deleted** from the descriptor on
-  2026-10-25. The activity type is a property of the turn (scenario), not of the
-  mailbox type — one mapping now lives in `SCENARIO_ACTIVITY_TYPE` (§6.3). A
-  per-type `createsActivity` boolean could not express the real rule (a comment
-  creates an activity only when it falls through to handleMessage), and nothing
-  read it.
+- the **activity type**, which is a property of the turn (scenario), not of the
+  mailbox type — its one mapping is `SCENARIO_ACTIVITY_TYPE` (§6.3).
 
 > **Target — not yet enforced: no string literals for type values outside the registry and the shared type union.** At present some consumers still hardcode type values as literals, e.g. the attention heuristics in `packages/core/src/attention.ts` (`heuristicDecision` and its R0/R1/R1.5 rules) and the `USER_INTERACTION_TYPES` / `PEER_INTERACTION_TYPES` static sets on `AttentionController`. The goal is to converge these onto registry-driven predicates; until then this constraint is aspirational, **not** a completed invariant.
 
@@ -151,45 +145,56 @@ idle WU, and the transition reuses the same row (ensure is insert-or-nothing).
 **Definition of record**: `packages/shared/src/types/mailbox.ts` — `MAILBOX_TYPE_REGISTRY`,
 typed `Record<MailboxItemType, MailboxTypeDescriptor>`, so a missing or misspelt
 type fails `tsc`. Shape invariants (per-type priority, category membership, and the
-`entityScopes` suffix rule) are asserted in `packages/shared/test/shared-types.test.ts`.
+`policy.affinity` "last element is `system`" rule) are asserted in
+`packages/shared/test/shared-types.test.ts`.
 
-> This document deliberately does **not** paste the literal. A pasted copy drifts
-> silently — the copy that used to live here had already lost the `entityScopes`
-> field added for concurrent entity locking, so a reader would conclude the
-> descriptor has 7 fields when it has 8.
-
-The part worth stating in prose is the data contract:
+The data contract:
 
 | Priority | Meaning | Types |
 |---|---|---|
 | 0 | critical | `human_chat` |
 | 1 | high | `system_event`, `mention`, `session_reply`, `task_status_update`, `review_request`, `requirement_update`, `callback_result` |
-| 2 | normal | `task_comment`, `requirement_comment`, `a2a_message`, `daily_report`, `workflow_update` |
+| 2 | normal | `task_comment`, `requirement_comment`, `a2a_message`, `daily_report`, `workflow_update`, `external_signal` |
 | 3 | low | `heartbeat` |
 | 4 | background | `memory_consolidation` |
 
-Only two types have `createsActivity: false` — `task_comment` and
-`requirement_comment`; every other type creates an activity row. `activityType` is
-`null` for exactly `task_comment`, `requirement_comment` and `task_status_update`
-(derived at runtime instead, see §6.3).
-
-<!-- verified-against-code: 2026-10-25, packages/shared/src/types/mailbox.ts (MAILBOX_TYPE_REGISTRY), packages/shared/test/shared-types.test.ts (entityScopes invariants) -->
+<!-- verified-against-code: 2026-10-25, packages/shared/src/types/mailbox.ts (MAILBOX_TYPE_REGISTRY), packages/shared/test/shared-types.test.ts (policy.affinity invariants) -->
 
 ### 3.2 Type Descriptor Schema
 
+Four faces, deliberately split: display (`MailboxTypePresentation`), routing
+(`MailboxTypePolicy`), identity (`signalClass` / `producedBy`), and the join
+(`MailboxTypeDescriptor`).
+
 ```typescript
-export interface MailboxTypeDescriptor {
-  label: string;                    // Human-readable display name
-  defaultPriority: MailboxPriority; // 0=critical, 1=high, 2=normal, 3=low, 4=background
-  category: MailboxCategory;        // Filter group for UI
-  icon: string;                     // Emoji/icon for UI display
-  invokesLLM: boolean;              // Whether processing invokes an LLM call
-  entityScopes: readonly MailboxEntityScope[]; // Concurrent entity-lock dimensions; MUST end with 'system'
+export interface MailboxTypePresentation {
+  label: string;                  // display name
+  icon: string;                   // icon key for the UI
+  category: MailboxCategory;      // UI filter group
 }
-// `activityType` and `createsActivity` were removed here — see §3.1 for why.
+
+export interface MailboxTypePolicy {
+  priority: MailboxPriority;      // 0=critical, 1=high, 2=normal, 3=low, 4=background
+  invokesLLM: boolean;            // processing this type owes an LLM turn
+  affinity: readonly MailboxEntityScope[]; // entity-lock dimensions, precedence order, MUST end with 'system'
+  dedupePerRound: boolean;        // at most one per (type, taskId, round)
+  triageStaleDrop: boolean;       // may be dropped by age at triage
+  backgroundWork: boolean;        // counts as background/system work for preemption
+  strictState: boolean;           // authoritative: never defer / drop / merge / batch
+  actionRequiredStrict: boolean;  // intent='action_required' is authoritative for THIS type
+}
+
+export interface MailboxTypeDescriptor extends MailboxTypePresentation {
+  signalClass: SignalClass;                 // source of the envelope's signalClass (closed set of 6)
+  producedBy?: readonly ChannelMode[];      // channel modes that can produce this type; omitted = all
+  policy: MailboxTypePolicy;
+}
 
 export type MailboxCategory = 'interaction' | 'task' | 'notification' | 'system';
 ```
+
+`policy` has exactly one reader: `routeMailboxItem(item)`. Nothing else may read
+`MAILBOX_TYPE_REGISTRY[t].policy.*`, so "how is this item routed" has one answer.
 
 ### 3.3 Filter Categories
 
@@ -199,20 +204,20 @@ The frontend uses `category` for filtering. Users can also filter by individual 
 |----------|-------|-------------|
 | `interaction` | `human_chat`, `a2a_message`, `mention` | Direct conversations with humans or agents |
 | `task` | `task_status_update`, `task_comment`, `requirement_comment`, `review_request`, `session_reply`, `workflow_update` | Task & requirement lifecycle events (including execution triggers) |
-| `notification` | `requirement_update` | Status change notifications |
+| `notification` | `requirement_update`, `external_signal` | Status change and external-event notifications |
 | `system` | `system_event`, `heartbeat`, `daily_report`, `memory_consolidation`, `callback_result` | Internal agent processes |
 
 <!-- verified-against-code: 2026-10-25, packages/shared/src/types/mailbox.ts (MAILBOX_CATEGORIES) -->
 
 ### 3.4 Special Processing Rules
 
-**`task_status_update` — Execution vs. Informational**
+**`task_status_update` — Execution vs. Record**
 
-`task_status_update` serves as the **unified trigger for all task lifecycle events**. It operates in two modes:
+`task_status_update` serves as the **unified trigger for task lifecycle events**. It operates in two modes:
 
 1. **Execution mode** (`extra.triggerExecution = true`): When a task transitions to `in_progress` and needs execution, `TaskService.runTask()` sends a `task_status_update` with execution context (onLog, cancelToken, workspace, executionRound) via `agent.sendTaskExecution()`. The agent processes this by calling `executeTask()` — the full task execution loop. Priority is set to 1 (high).
 
-2. **Informational mode** (default, `invokesLLM: false`): For non-execution status changes (e.g., cancelled, blocked, completed), the item is **auto-completed without LLM invocation**. The agent logs the status change for awareness but does not spend tokens processing it. These transitions are handled by the system (FSM side-effects) and need no agent action.
+2. **Record mode** (default; registry side `signalClass: 'record'`, `invokesLLM: false` — packages/shared/src/types/mailbox.ts:253): since R13-T4 (8eb3f50b) a plain record notification **does not enqueue at all**. `maybeNotifyAssignee` early-returns unless the target status is premise-invalidating: `if (!TaskService.PREMISE_INVALIDATING.has(to)) return;` (packages/org-manager/src/task-service.ts:4055). `PREMISE_INVALIDATING` (:4021-4023) = `cancelled` / `failed` / `completed` / `archived` — the four premise-terminal transitions that **still deliver**, because they carry `invalidatesPremise` + `workUnitRef` and are the only producers feeding turn-delta's contradiction branch (adjudication comment :4049-4055). So the old examples invert: `cancelled` / `completed` are **still enqueued**; `blocked` is **not** — its fact already lives on the card (statusHistory / timeline / notes), and the item would only have written three tables (mailbox_items / agent_decisions / agent_activities) without ever reaching an LLM.
 
 When `updateTaskStatus()` triggers auto-start execution, the separate notification is **skipped** to avoid redundant processing. The execution-mode `task_status_update` serves as both trigger and notification.
 
@@ -225,7 +230,7 @@ Similarly, when a task transitions from `in_progress` to `review` (via `task_sub
 | `blocked -> in_progress` | Auto-start fires a separate execution-mode item |
 | `in_progress -> blocked` | Cancel token stops execution; notification is redundant |
 
-These are defined in `TaskService.SILENT_TRANSITIONS` and checked early in `maybeNotifyAssignee()`.
+These are defined in `TaskService.SILENT_TRANSITIONS` (task-service.ts:4003) and still checked early in `maybeNotifyAssignee()` (:4045) — ahead of the R13-T4 premise-invalidating gate.
 
 **`requirement_update` — Conditional LLM Processing**
 
@@ -241,12 +246,13 @@ There are three exceptions where `extra.actionRequired = true` triggers an LLM c
 
 `requirement_comment` is dedicated to threaded comments on requirements (analogous to `task_comment` for tasks). Unlike `requirement_update` (which covers status/decision notifications), `requirement_comment` represents interactive dialogue — questions, feedback, coordination.
 
-Processing follows the same pattern as `task_comment`: `createsActivity: false`, `invokesLLM: false`. If the requirement has an active agent context, the comment is injected; otherwise it falls back to `handleMessage` with `scenario: 'comment_response'`, following the context-first protocol (§3.5).
+Processing follows the same pattern as `task_comment`: `invokesLLM: false`, and it creates no
+activity of its own. If the requirement has an active agent context, the comment is injected; otherwise it falls back to `handleMessage` with `scenario: 'comment_response'`, following the context-first protocol (§3.5).
 
 **`task_comment` — Live Session Injection**
 
 `task_comment` has a unique behaviour: when the referenced task is **actively being executed**, the comment is **injected into the running LLM session** (`injectUserMessage`) rather than creating a new activity. This means:
-- `createsActivity: false` — it does not always create an activity (but the merge decision IS recorded)
+- no activity of its own while it is injected — it does not always create an activity (but the merge decision IS recorded)
 - `invokesLLM: false` — it does not invoke a new LLM call; the injected text becomes part of the current task's next LLM turn
 - If the task is NOT active, it falls back to `handleMessage` and DOES create an activity
 
@@ -301,11 +307,10 @@ The review outcome is properly communicated through the status transition (`comp
 Typical sources:
 
 1. **`background_exec` completion** — When a background shell process finishes, the agent receives a `callback_result` with exit code, duration, and stdout/stderr tail.
-2. **In-session A2A reply** — When an agent sends `agent_send_message` with `reply_in_session: true` (deprecated alias: `await_in_session`), an `a2a_reply` callback is registered (correlated by `conversation_id`). The peer's reply is routed back into the **origin session** instead of a separate a2a session.
 
 **Two delivery forms.** A resolved callback is delivered one of two ways, selected by `deliveryMode`:
 
-- **`in_session`** → enqueues a `callback_result` bound to `originSessionId`, resuming the current conversation (used for `background_exec` completions and `reply_in_session` A2A replies).
+- **`in_session`** → enqueues a `callback_result` bound to `originSessionId`, resuming the current conversation (used for `background_exec` completions).
 - **`mailbox`** → enqueues a `system_event`, a fresh attention cycle (used for `schedule_wakeup` firings and autonomous follow-ups).
 
 Payload shape (`payload.extra`):
@@ -320,7 +325,7 @@ Payload shape (`payload.extra`):
 }
 ```
 
-Processing: `in_session` callbacks route to `handleMessage()` with the **originating session** (`originSessionId`) so the agent continues where it left off. Falls back to a fresh system session if origin is unknown. `invokesLLM: true`, `createsActivity: true`.
+Processing: `in_session` callbacks route to `handleMessage()` with the **originating session** (`originSessionId`) so the agent continues where it left off. Falls back to a fresh system session if origin is unknown. `invokesLLM: true`; it creates an activity row.
 
 Registration flow: when an agent starts an async operation the completion is registered as a `PendingCallback` in `PendingCallbackRegistry` and persisted to SQLite:
 
@@ -329,8 +334,6 @@ Registration flow: when an agent starts an async operation the completion is reg
 - `schedule_wakeup` — registers a `wakeup` callback with a `wakeAt` timestamp (and optional `recurringMs`).
 
 On completion/firing the registry entry is resolved and delivered via the shared `Agent.deliverCallback()` helper according to its `deliveryMode`.
-
-See [a2a-communication.md](./a2a-communication.md) §11.3 for the full `PendingCallbackRegistry` specification.
 
 ---
 
@@ -609,21 +612,36 @@ CREATE TABLE IF NOT EXISTS mailbox_items (
   deferred_until TEXT,
   merged_into TEXT,
   -- claim/lease + dedup columns: required by the crash-safe recovery in §17.
-  -- An earlier revision of this document omitted them, which made §17's
-  -- "staleness is judged by claim/lease state" unreadable: the columns it
-  -- describes did not appear anywhere in the schema listing.
   retry_count INTEGER NOT NULL DEFAULT 0,
   claimed_by TEXT,
   lease_until TEXT,
-  dedup_key TEXT
+  dedup_key TEXT,
+  -- Envelope + delivery state (all nullable; NULL = no envelope).
+  -- Read paths warn and fall back; history is never backfilled.
+  envelope TEXT,
+  work_unit_ref TEXT,
+  signal_class TEXT,
+  intent TEXT,
+  message_id TEXT,
+  -- Work-record: materialised entity key (the aggregation key of the left pane).
+  -- NULL = not backfilled; the read path falls back to on-the-fly resolution.
+  entity_kind TEXT,
+  entity_id TEXT,
+  drop_reason TEXT,
+  bounce_target TEXT
 );
--- Actual indexes. Note the names and columns: the recovery path queries
--- (agent_id, status, lease_until), and the queue drains by (priority, queued_at).
+-- Indexes, in creation order. The recovery path queries
+-- (agent_id, status, lease_until); the queue drains by (priority, queued_at);
+-- paging orders by queued_at DESC.
 CREATE INDEX IF NOT EXISTS idx_mailbox_agent_status ON mailbox_items(agent_id, status);
 CREATE INDEX IF NOT EXISTS idx_mailbox_agent_queued ON mailbox_items(agent_id, priority, queued_at);
+CREATE INDEX IF NOT EXISTS idx_mailbox_agent_history ON mailbox_items(agent_id, queued_at DESC);
 CREATE INDEX IF NOT EXISTS idx_mailbox_agent_source ON mailbox_items(agent_id, source_type);
-CREATE INDEX IF NOT EXISTS idx_mailbox_agent_lease  ON mailbox_items(agent_id, status, lease_until);
-```
+-- Both are created after migrations run (which ALTER the columns onto old files):
+-- naming them in SCHEMA_SQL would fail storage init on an old database with
+-- "no such column" → the agent boots without storage.
+CREATE INDEX IF NOT EXISTS idx_mailbox_agent_lease ON mailbox_items(agent_id, status, lease_until);
+CREATE INDEX IF NOT EXISTS idx_mailbox_entity ON mailbox_items(agent_id, entity_kind, entity_id);
 
 CREATE TABLE agent_decisions (
   id TEXT PRIMARY KEY,
@@ -672,15 +690,13 @@ CREATE INDEX idx_activity_logs_activity ON agent_activity_logs(activity_id, seq)
 The `agent_activities.type` field is **not an independent enum**, and it is not a
 property of the mailbox type either — it is a property of the **turn**, i.e. the
 scenario. The mailbox type is a lossy proxy: `review_request` arrives as scenario
-`review` (internal work), while the same type previously claimed `chat` in the
-registry.
+`review` (internal work), not as `chat`.
 
-There is now exactly one mapping: `SCENARIO_ACTIVITY_TYPE` in
+There is exactly one mapping: `SCENARIO_ACTIVITY_TYPE` in
 `packages/core/src/session-workspace.ts`, typed
 `Record<AgentScenario, AgentActivityType>` so that adding a scenario fails the
-build until someone decides what activity it produces. The registry's
-`activityType` field was **deleted** — no runtime path read it, and it disagreed
-with the switch on `review_request`.
+build until someone decides what activity it produces. The mailbox registry holds no
+activity type at all.
 
 | `mailbox_items.source_type` | `agent_activities.type` | Notes |
 |-----------------------------|------------------------|-------|
@@ -699,7 +715,9 @@ with the switch on `review_request`.
 | `daily_report` | `internal` | |
 | `memory_consolidation` | `internal` | |
 
-The `activityType` is set to `null` in the registry for `task_comment`, `requirement_comment`, and `task_status_update` because it depends on the processing mode. `Agent.startActivity()` sets the type explicitly: `executeTask()` creates a `task` activity, while `handleMessage()` creates the appropriate type based on scenario.
+The activity type depends on the processing mode, so nothing in the type registry
+declares it: `Agent.startActivity()` sets the type explicitly — `executeTask()` creates
+a `task` activity, while `handleMessage()` creates the appropriate type based on scenario.
 
 ### 6.4 Migration Plan
 
@@ -886,9 +904,9 @@ All paths that invoke the LLM are routed through the mailbox:
 - **Task execution** (runTask / runTaskFresh) → `sendTaskExecution`
 - **Post-task comment reply** → `sendSessionReply`
 - **Daily report** (API trigger) → `generateDailyReport` → `sendMessage(sourceType: 'daily_report')`
-- **Heartbeat** (periodic timer) → `heartbeat:trigger` event → `mailbox.enqueue('heartbeat')` — includes active goals review and timed-out callback checks ([a2a-communication.md](./a2a-communication.md) §11.4)
+- **Heartbeat** (periodic timer) → `heartbeat:trigger` event → `mailbox.enqueue('heartbeat')` — includes active goals review and timed-out callback checks
 - **Memory consolidation** (dream cycle) → `dreamConsolidateMemory` → `sendMessage(sourceType: 'memory_consolidation')`
-- **Cross-agent messages** (A2A / delegation) → DM channel → `enqueueToMailbox('a2a_message')` ([a2a-communication.md](./a2a-communication.md) §11)
+- **Cross-agent messages** → `agent_send_group_message` → `enqueueToMailbox('a2a_message')`
 - **Async operation completions** (`background_exec`, etc.) → `PendingCallbackRegistry` → `enqueueToMailbox('callback_result')`
 - **Notifications** (task status, requirement, comments) → `enqueueToMailbox`
 
@@ -896,18 +914,22 @@ No LLM call is made outside this architecture.
 
 ---
 
-## 11. Agent-to-Agent Communication (A2A) — moved
 
-A2A messages reach another agent as `a2a_message` **mailbox items** and nothing else;
-`channel_messages` is only a projection (UI history + the context slice the recipient reads),
-never a delivery channel, and "persisted but not awake" is a forbidden state. The mailbox is the
-single delivery mechanism, `AgentDelivery.deliver()` is its only inter-agent caller, and a reply
-never triggers the peer — there is no automatic reply chain.
+## 11. Agent-to-Agent Delivery
 
-The full contract lives in [a2a-communication.md](./a2a-communication.md) §11 — DM channels
-`dm:a2a:{sorted_ids}` (§11.1), the delivery invariant (§11.1.1), the reply sink (§11.1.2), the
-entry-point inventory (§11.1.4), tools & transport (§11.2), `PendingCallbackRegistry` (§11.3),
-heartbeat integration (§11.4) and async-only correlation (§11.5).
+An agent reaches another agent through a **group channel only** (`agent_send_group_message`), and
+the message becomes an `a2a_message` **mailbox item** — nothing else. `channel_messages` is a
+projection (UI history + the context slice the recipient reads), never a delivery channel, and
+"persisted but not awake" is a forbidden state.
+
+Three invariants:
+
+1. **One delivery fact** — `AgentDelivery.deliver()` is the only inter-agent caller; no handler
+   may hand a message to another agent for it.
+2. **One reply writer** — `postReply` writes "an agent said something in a channel"; a reply is a
+   decision, never a chain.
+3. **No automatic wake** — receiving a reply never starts a turn; the recipient acts when it has
+   an obligation.
 
 ---
 
@@ -936,6 +958,7 @@ approval the attention controller uses `APPROVAL_WAIT_TIMEOUT_MS` (24 h) instead
 ## 14. Enqueue-Time Deduplication
 
 When multiple messages for the same entity arrive before the agent can process them, the mailbox merges them at enqueue time to prevent redundant processing:
+
 
 ### Dedup Groups
 
@@ -978,35 +1001,24 @@ After dequeuing a non-user item, the attention loop pauses for `MAILBOX_COALESCE
 
 **Execution-trigger safety**: Items with `extra.triggerExecution` (task execution triggers) are **never merged** — neither as the incoming item nor as the merge target. Execution items carry critical callbacks (`onLog`, `cancelToken`, `taskProjectContext`) in their `extra` field that would be lost during a content merge. They must always remain standalone queue entries.
 
-### 14.5 Why time-window dropping was removed (2026-10-25)
+### 14.5 Thinning rule: coalescing only
 
-Before this change, one A2A message had **two independent storm guards with
-different judgements**, and two of them could discard the wake while the message
-stayed persisted:
+**Coalescing at enqueue is the only mechanism allowed to reduce the number of mailbox items for
+a channel.** There is no time-window drop, no per-(channel, peer) cooldown and no global wake
+budget: each of those discards the wake while keeping the row, which produces "persisted but
+not awake" — a forbidden state.
 
-| Guard | Where | Judgement | Outcome on match |
-|---|---|---|---|
-| ~~`DM_MAX_DEPTH`~~ | ~~reply chain~~ | **deleted** | bounded a chain that no longer exists ([a2a-communication.md](./a2a-communication.md) §11.1.3) |
-| `a2aCooldowns` | api-server, per (channel, peer) | 30 s wall clock | **drop the wake, keep the row** |
-| `wakeBudget` | api-server, per agent | global quota | **drop the wake, keep the row** |
-| mailbox coalescing | enqueue (§14) | same `channelKey` | merge into one item |
+The judgement must be on *repetition*, not on *time*: a 30-second window cannot tell "the same
+question twelve times" (must be coalesced) from "twelve different messages" (all must arrive).
 
-Measured consequence (2026-10-25): 12 DMs in three minutes produced 12
-`channel_messages` rows, **exactly one wake**, eleven silent drops — and the tool
-answered `{status: 'dispatched', message: '…will process it on their schedule'}`.
-The sender therefore believed the peer had been notified and repeated the ask.
+What `APIServer` still carries from the old storm-guard design is scaffolding, not enforcement:
+`A2A_MAX_DEPTH = 20` (`packages/org-manager/src/api-server.ts:3113`),
+`A2A_COOLDOWN_MS = 30_000` (:3115) and the `a2aCooldowns` map (:3124). None of the three sits on
+a delivery path — `a2aCooldowns` is only *drained* by `cleanStaleCooldowns()` and never written,
+so no cooldown and no depth ceiling is ever applied.
 
-The judgement was also wrong **in kind**: both guards measured *time*, while the
-storm they targeted is *repetition*. A 30-second window cannot tell "the same
-question twelve times" (must be coalesced) from "twelve different messages" (all
-must arrive), so it thinned real information while doing nothing about the
-duplicate asks themselves.
-
-Hence the rule in [a2a-communication.md](./a2a-communication.md) §11.1.1: **coalescing is the only thinning mechanism for a
-channel**, and the chain guard may only prevent a chain from growing — it must
-never discard an addressed message. Regression detector: a `suppressed by
-cooldown` log line or a `wakeBudget.tryConsume` call existing anywhere in the tree
-means the half-state is back.
+Regression detector: a `suppressed by cooldown` log line, a `wakeBudget.tryConsume` call, a write
+to `a2aCooldowns`, anywhere in the tree.
 
 ---
 
@@ -1548,15 +1560,12 @@ Agent calls notify_user(title, body, target_user_id?)
 | Triggers other agents in channel | **Yes** — enqueues `a2a_message` to peer agents |
 | Create new group chat | **Yes** — `agent_create_group_chat` tool |
 
-### 25.3 Agent-to-Agent (A2A)
 
-A2A messages route through persistent DM channels (`dm:a2a:{sorted_ids}`) — see [a2a-communication.md](./a2a-communication.md) §11.1.
+### 25.3 Agent-to-Agent
 
 | Tool | Capability |
 |------|-----------|
-| `agent_send_message` | Direct message to another agent via DM channel |
-| `agent_broadcast_status` | Status update to all colleagues (lightweight, no LLM) |
-| `agent_delegate_task` | Formal task delegation with protocol |
+| `agent_send_group_message` | Message a team/custom group channel; `@mention` decides which peers are woken |
 
 ### 25.4 Proactive Messaging During Focused Processing
 
@@ -1580,7 +1589,7 @@ what the queue is for, and there is no protocol by which the agent can declare o
 
 ## 26. Future Work
 
-- **Proactive messaging scheduler** *(implemented)*: Agents schedule time-based follow-ups via `schedule_wakeup` (one-shot or recurring); a coarse per-agent sweep fires due wakeups into the mailbox. See [a2a-communication.md](./a2a-communication.md) §11.3.
+- **Proactive messaging scheduler** *(implemented)*: Agents schedule time-based follow-ups via `schedule_wakeup` (one-shot or recurring). The per-agent due-sweep (`Agent.sweepDueWakeups`) claims each wakeup before delivering it — exactly one process fires it — and routes it through `Agent.deliverCallback`: `in_session` resumes the originating session directly; `mailbox` (the default) delivers a `system_event` that wakes the attention loop into a turn — the mailbox is the carrier, not a waiting queue. Subscription waits (`rest` with a wake condition / deadline) ride the R9 wait line instead: a matched wait pokes the idle loop without creating a mailbox row; an expired one is delivered by `wakeForTriggerExpiry` as a `REST EXPIRED` item that opens the turn with a stated reason.
 - **Cross-agent priority coordination**: Allow a manager agent to influence subordinate agents' mailbox priorities.
 - **Decision pattern learning**: Use long-term decision history to adaptively tune heuristic thresholds.
 - **Working memory persistence**: Persist keyed working memory across agent restarts (currently volatile).
@@ -1606,7 +1615,7 @@ what the queue is for, and there is no protocol by which the agent can declare o
 ### 27.2 Known gaps (no-timeout awaits)
 
 - **GAP-A — ~~triage deliberation is NOT inside the backstop~~ (stale, closed)**: the
-  Tier-2 decision-model await was deleted with LLM triage (§21). The decision path is a
+  There is no Tier-2 decision-model await (§21). The decision path is a
   pure rule table with no model call, so the only unbounded model work in a mailbox turn
   is the item's own processing turn — covered by the 45-min watchdog above.
 - **GAP-B — ~~task-queue has no per-task timeout~~ (stale, closed)**: `TaskService.checkTimeouts()`
@@ -2051,3 +2060,150 @@ render sources under a policy that has already changed. The URL is joined agains
 tunnel's `publicUrl`; with no tunnel it is shown as a local-only path with a warning, because
 a copyable `localhost` URL is indistinguishable from a working one until the first delivery
 fails.
+
+---
+
+## 6. "One turn" — the single definition, and why the other three numbers differ
+
+> Written 2026-12-10 (T2). Every claim below is a reading from the same closed window
+> `2026-12-03T07:00:00Z ≤ t < 2026-12-10T07:00:00Z` on a real 13 GB database, read
+> `sqlite3 -readonly` with `PRAGMA query_only = 1`. Numbers are dated on purpose: they are
+> the reference the next refactor is measured against.
+
+### 6.1 Why this section exists
+
+Before this definition, four sources answered "how many turns did this machine run last
+week" with four different numbers — and none of them was wrong, which is exactly the problem:
+
+| source | window | all-time | what it actually counts |
+|---|---|---|---|
+| `agent_decisions` where `decision_type='pick'` | 740 | 212,782 | attention-controller selections |
+| `mailbox_items` (`queued_at`) | 938 | 4,065 | delivered signals |
+| `agent_activities` (`started_at`) | **1017** | 254,153 | **units of work started** |
+| `agent_activity_logs` where `type='activity_end'` | 1000 | — | units of work closed |
+
+A panel that picks one of these and calls it "turns" cannot be checked against anything, and
+two panels picking different ones is how a report ends up disagreeing with itself.
+
+### 6.2 The definition
+
+**One turn = one `agent_activities` row** (start ⇒ optionally one `activity_end` event).
+
+Why this carrier and not the other three:
+
+- **Durable.** `agent_activities` and `agent_activity_logs` have no retention policy;
+  `mailbox_items` does — `db-maintenance.ts` deletes terminal rows (`completed` 3,251 /
+  `catch_all` 668 / `bounced` 93 / … in the same database). All-time `pick` (212,782) is
+  therefore ~53× all-time `mailbox_items` (4,065): **a retention asymmetry, not 53× missing
+  turns.** Any cross-window comparison of `mailbox_items` is meaningless by construction.
+- **It is what the agent was doing.** `type` on that row is the turn's scenario, produced by
+  the single exhaustive mapping `SCENARIO_ACTIVITY_TYPE` (@markus/core,
+  `session-workspace.ts`) — see §3.1 for why the mailbox type is *not* a valid proxy.
+- **Ended ≠ running.** `ended` (1,000) < `activities` (1,017). The 17-row gap is "not closed",
+  which is *not* evidence that a turn is alive — liveness is answered only by `work_units`
+  (`docs/architecture/derived-views.md`).
+
+### 6.3 Why the other numbers differ (each delta has a cause, none is "wrong")
+
+- **`pick` − turns.** A pick is a decision, not work. (a) One `mailbox_item` can be picked
+  several times after `requeue`/`preempt`; all-time picks reference 192,901 distinct items
+  for 212,782 picks ⇒ ~9% re-picks. (b) Contention-free clock/heartbeat patrols and the
+  permanent loop turn run without a pick at all. So `pick` is neither a turn count nor a
+  delivery count.
+- **`mailbox_items` − turns.** (a) Retention, above. (b) A turn may consume several
+  deliveries (`merged`), and a delivery may produce no turn at all (`dropped`, `bounced`).
+- **`activity_end` − turns.** Exactly the still-open activity rows.
+- **`drop` + `cancel`** (18 in the window) are deliveries that consumed a decision but never
+  became work.
+
+### 6.4 Tokens: the ledger column is a tombstone, the event is the truth
+
+`agent_activities.total_tokens` reads **0 for 1,017 of 1,017 rows** (Σ = 0) in that window,
+which was reported on 2026-12-10 as "the ledger is broken". It is not. Since C10-0E the
+column has **no writer at all** — the whole repo contains zero
+`UPDATE agent_activities SET … total_tokens`; the only writer is
+`SqliteActivityRepo.appendActivityEnd`, which appends an `activity_end` event carrying
+`totalTokens` in `metadata`. Summing that event yields **1,205,375,203** in the same window.
+
+Therefore:
+
+- **Never** `SUM(agent_activities.total_tokens)`. The current state of an activity is a
+  derived value (`ACTIVITY_DERIVED_COLS` in `sqlite-storage.ts`): latest `activity_end`
+  first, falling back to the base column only for pre-C10-0E rows.
+- The single place that computes window totals is `SqliteActivityRepo.windowTotals()`; the
+  single place that turns them into a report is `MetricsService.costReport()`
+  (`GET /api/metrics/cost?days=7`, which ships its own `definitions` block so callers do not
+  have to guess).
+- Regression lock: `packages/storage/test/activity-totals.test.ts` asserts that the raw
+  column is 0 **while** the derived view returns the event value, and that
+  `windowTotals()` equals the row-by-row sum over `queryActivities()`.
+
+### 6.5 The check that has to keep passing
+
+`MetricsService.costReport()` returns `checks.tokenReconciliation`: the ledger's derived
+Σ tokens vs the Σ prompt+output of the `llm_request` detail rows, and `within1Pct`. A
+deviation is **under-reporting, not over-spend**, and the two known causes are named in the
+response: an activity that never closed (its tokens are not in the derived sum) or activity
+logs trimmed by `MAX_ACTIVITY_LOG_ENTRIES` (end-of-activity sums only what is still in
+memory). Both are ledger defects; neither is a real cost regression.
+
+### 6.6 Turn-count read ports and the token rollup (R13-T1, 2026-12-12)
+
+§6.2 gave the definition; R13-T1 gave it **read ports, rollups and a falsification**:
+
+- **Three read ports, one number.** "How many turns in this window" is readable from all
+  three tables — `windowTotals().activities`, `mailbox.windowCounts().turnCount`,
+  `decision.windowCounts().turnCount` — and all three run the same SQL text
+  (`WINDOW_TURN_COUNT_SQL` in `sqlite-storage.ts`). Each table's own row count stays its
+  own field (deliveries / picks) and remains a proxy with delta and cause (§6.3).
+  `costReport.turns.threeTableReadings` publishes the three readings plus
+  `threeTableAgreement`; a repo that is not wired reads `null`, never `0`.
+- **Token rollup by turn / agent / type.** `SqliteActivityRepo.tokenRollup()` groups the
+  `llm_request` detail by activity (one query) and rolls up `byAgent` / `byType` from the
+  same rows — three groupings, one SQL. `byTurn` carries 0-call turns, so
+  `byTurn.length === turns` (the canonical count of §6.2). A turn's tokens follow the
+  turn: logs join on `activity_id`, never filtered again by log time.
+  `costReport.tokens.perTurn` (avg / median / p90 prompt, avg output per turn) covers
+  only turns with ≥ 1 call — denominator = `turnsWithLlm`.
+- **Falsification.** Delete the shared `turnCount` derivation (let each table count its
+  own rows) and the agreement test goes red. Reference reading, 7-day live window on
+  2026-12-12: 2111 activities / 2506 mailbox items / 2003 picks — three numbers that
+  were never one fact; all three read ports answer 2111.
+
+---
+
+## Channel members: the `member` / `guest` boundary (D3, `tsk_6a0b0c20`)
+
+A channel's "who can be @-mentioned / who can join a team channel" is decided by the **channel
+member structure** (`group_chat_members.role`), NOT by identity fields (`agent.type === ...`,
+`isHuman`, owner special-cases). One invariant, one execution point.
+
+`GroupChatMemberRole` is orthogonal to `memberType` (agent vs human, "what it is"); `role` answers
+"what it may do **in this channel**":
+
+| role | canBeMentioned | canFanOut | canJoinTeamChannel | canSpeak |
+|---|---|---|---|---|
+| `owner` | ✅ | ✅ | ✅ | ✅ |
+| `member` | ✅ | ✅ | ✅ | ✅ |
+| `guest` | ❌ | ❌ | ❌ | ✅ (single-point DM only) |
+
+- **Single judgment point**: `org-manager/src/channel-membership.ts::capabilitiesForRole(role)`.
+  Add a new role by editing this table only — not each call site.
+- **Single @ resolution point**: `resolveMentions(names, roster)`. A `@` that hits a `guest` is
+  **rejected with a reason** and surfaced to the sender (the human→group route returns
+  `rejectedMentions`), never silently dropped. A name not in the roster is not a mention (it
+  falls back to the channel owner, preserving the "unknown @ ≠ mention" contract).
+- **Delivery reads structure too**: `planGroupDelivery` takes a `roleOf` predicate; a `guest`
+  (or non-member) has `canFanOut=false` and is not delivered. `isAgent` remains an existence
+  guard (a member row may point at a deleted agent).
+- **Guest → member is an explicit invite**: `group_chat_members` repo exposes
+  `setMemberRole(groupChatId, memberId, 'guest' | 'member')`. Owner transitions stay in
+  `setOwner`/`clearOwner` — no second writer for the same column.
+- **Migration is idempotent**: `role` came from T7 `DEFAULT 'member'`; guests never entered this
+  table (§D3: no queue, no row), so there is no guest back-fill to guess. The migration only
+  normalizes any value outside `{owner,member,guest}` to `'member'`; reopening the DB updates 0 rows.
+
+Boundary that is intentionally untouched: `splitGroupChats.dmChannels` bucket (legacy `dm:a2a`
+isolation net), and `delivery.deliver` (still the single delivery entry — this change only alters
+the **judgment input**, not the entry).
+

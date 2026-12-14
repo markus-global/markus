@@ -802,48 +802,34 @@ events through **structural** interfaces (`{ onNotification }`, `{ on }`).
 ## 8. Capability model
 
 Each manifest declares what its platform can do; the core only ever reads this
-table. Proposed shape:
-
-```ts
-capabilities: {
-  inbound:  'socket' | 'webhook' | 'polling'
-  outbound: Array<'text'|'markdown'|'rich'|'buttons'|'cards'|'media'
-                  |'reaction'|'edit'|'delete'|'thread'|'replyRef'|'ephemeral'>
-  group: boolean
-  notify: boolean
-  interactiveCallback: boolean
-  ackDeadlineMs?: number          // e.g. 3000 on Discord / Feishu cards
-}
-```
-
-### 8.1 As implemented
-
-The proposal above **re-types** `inbound` / `outbound` (boolean → union / array).
-That is a wire-shape change: the Settings UI (`PlatformCard`) reads
-`caps.inbound` / `caps.outbound` as booleans and the Settings API already ships
-them that way, so a rename would silently blank those chips and break every
-existing consumer for zero functional gain. The implemented model is therefore
-**additive**: the v1 booleans stay exactly as they were, and the gateway-era
-facts (the *how*, not just the *whether*) are added as optional fields.
+table (`packages/comms/src/platforms/registry.ts:127-161`):
 
 ```ts
 type InboundMode = 'webhook' | 'socket' | 'polling' | 'gateway';
 
 interface PlatformCapabilities {
-  // v1 — unchanged; the UI and Settings API read these.
+  // v1 booleans — unchanged; PlatformCard and the Settings API read these.
   inbound: boolean;
   outbound: boolean;
   threads: boolean;
   cards?: boolean;
+  /** Can collect free text back from the user (card input / form / modal). */
+  approvalComment?: boolean;
 
   // The transport facts, read by core; no consumer branches on a platform id.
-  inboundModes?: InboundMode[];   // how inbound can arrive; undefined ⇒ unknown
-  defaultInboundMode?: InboundMode; // the mode used when config expresses no choice
-  requiresPublicUrl?: boolean;    // true iff every declared mode needs a public URL
-  ackDeadlineMs?: number;         // platform ack window for one inbound event (ms)
+  inboundModes?: InboundMode[];      // how inbound can arrive; undefined ⇒ unknown
+  defaultInboundMode?: InboundMode;  // the mode used when config expresses no choice
+  requiresPublicUrl?: boolean;       // true iff every declared mode needs a public URL
+  ackDeadlineMs?: number;            // platform ack window for one inbound event (ms)
+  outboundKinds?: OutboundKind[];    // outbound representations, richest last
   extra?: Record<string, string | number | boolean | string[]>;
 }
 ```
+
+The model is **additive**. `inbound` / `outbound` stay booleans because that is what the
+already-shipped Settings API and `PlatformCard` read; the gateway-era fields add the *how*
+behind the *whether* as optional declarations, so no existing consumer changes shape.
+
 
 Three rules keep this a *table* and not a branch:
 

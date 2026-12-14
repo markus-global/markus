@@ -1206,7 +1206,20 @@ async function startServerCore(
   await deliverableService.cleanupLegacyRows();
 
   const reportService = new ReportService(taskService, billingService, auditService, knowledgeService);
-  const _trustService = new TrustService();
+  // D5（2026-12-10）：信任层级从「写了不接」接上。唯一实例化 / 唯一装配点：
+  //   - 持久化端口 → storage.agentRepo.updateTrustLevel（agents.trust_level 的唯一写者）；
+  //   - 启动时从库里补水（只搬层级，不编造计数器）；
+  //   - TaskService 的建卡闸用它把 policy tier 调成实际审批档。
+  const trustService = new TrustService();
+  if (storage?.agentRepo) {
+    const agentRepo = storage.agentRepo;
+    trustService.setStore({
+      load: (agentId: string) => agentRepo.findById(agentId)?.trustLevel as never,
+      save: (agentId: string, level: never) => agentRepo.updateTrustLevel(agentId, level),
+    });
+    for (const a of agentManager.listAgents()) trustService.hydrate(a.id);
+  }
+  taskService.setTrustService(trustService);
   const requirementService = new RequirementService();
   if (storage?.requirementRepo) {
     requirementService.setRequirementRepo(storage.requirementRepo);

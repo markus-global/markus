@@ -184,6 +184,14 @@ export function UserInputModal({ approval, submitting, readOnly, onClose, onSubm
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+          {/* 上下文说明（Markdown）：agent 通过 request_user_input 的 description 传进来的正文。
+              此前这里只渲染 title + question.prompt，整段说明被静默丢弃；与 ToolApprovalModal
+              的口径对齐（那条弹窗一直渲染 description）。 */}
+          {approval.description && (
+            <div className="text-xs text-fg-secondary leading-relaxed rounded-xl bg-surface-overlay/60 px-3 py-2.5">
+              <MarkdownMessage content={approval.description} />
+            </div>
+          )}
           {multiQuestion && (
             <div className="flex items-center gap-2">
               {questions.map((q, i) => (

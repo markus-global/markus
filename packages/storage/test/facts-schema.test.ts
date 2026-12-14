@@ -35,14 +35,47 @@ interface FactRow {
   value?: string;
   predicate?: string;
   subjectId?: string;
+  /** 覆盖那六列；不传 = 默认值。 */
+  claimColumns?: Partial<ClaimColumns>;
+}
+
+interface ClaimColumns {
+  scope_kind: string | null;
+  scope_id: string | null;
+  visibility: string | null;
+  state: string | null;
+  ttl_ms: number | null;
+  injection: string | null;
+}
+
+const DEFAULT_CLAIM_COLUMNS: ClaimColumns = {
+  scope_kind: 'team',
+  scope_id: '',
+  visibility: 'team',
+  state: 'active',
+  ttl_ms: null,
+  injection: 'audit_only',
+};
+
+function claimValues(overrides?: Partial<ClaimColumns>): Array<string | number | null> {
+  const merged = { ...DEFAULT_CLAIM_COLUMNS, ...(overrides ?? {}) };
+  return [
+    merged.scope_kind,
+    merged.scope_id,
+    merged.visibility,
+    merged.state,
+    merged.ttl_ms,
+    merged.injection,
+  ];
 }
 
 function insert(row: FactRow): void {
   db.prepare(
     `INSERT INTO facts
        (id, subject_kind, subject_id, predicate, value_json,
-        work_unit_ref, asserted_by, source_refs_json, created_at)
-     VALUES (?, 'task', ?, ?, ?, ?, ?, ?, '2026-11-15T00:00:00.000Z')`,
+        work_unit_ref, asserted_by, source_refs_json, created_at,
+        scope_kind, scope_id, visibility, state, ttl_ms, injection)
+     VALUES (?, 'task', ?, ?, ?, ?, ?, ?, '2026-11-15T00:00:00.000Z', ?, ?, ?, ?, ?, ?)`,
   ).run(
     row.id,
     row.subjectId ?? 'tsk_1',
@@ -51,6 +84,7 @@ function insert(row: FactRow): void {
     row.workUnitRef === undefined ? 'task:tsk_1:r1' : row.workUnitRef,
     row.assertedBy === undefined ? 'agt_a' : row.assertedBy,
     row.sourceRefs === undefined ? '["dlv_1"]' : row.sourceRefs,
+    ...claimValues(row.claimColumns),
   );
 }
 
@@ -66,7 +100,15 @@ describe('facts table exists in the shipped schema', () => {
     const triggers = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'facts'")
       .all() as Array<{ name: string }>;
-    expect(triggers.map(t => t.name).sort()).toEqual(['facts_no_rewrite', 'facts_require_provenance']);
+    // R13-T2 后清单含 facts_delete_audit（行删除留痕，与 requirements/tasks 同模式）——
+    // 逐字清单断言只变严不弱化：少一个触发器同样红。
+    expect(triggers.map(t => t.name).sort()).toEqual([
+      'facts_delete_audit',
+      'facts_no_rewrite',
+      'facts_require_claim_columns',
+      'facts_require_provenance',
+      'facts_state_transition',
+    ]);
   });
 });
 
@@ -169,6 +211,24 @@ describe('invariant 2 — identity is mandatory (empty is an error, not a defaul
       );
     }).toThrow();
     expect(readBack('nullrow')).toBeUndefined();
+  });
+
+  it('accepts an evidence-optional family with an EMPTY array (shape is still enforced)', () => {
+    // T9 6a：证据条数由族策略（服务层）守，库只守形状（必须是 JSON 数组）。
+    // 这是有意的分层：把族名前缀写进触发器，库就变成策略的另一份副本。
+    insert({
+      id: 'noevidence',
+      predicate: 'agent.procedure.x',
+      subjectId: 'agt_a',
+      sourceRefs: '[]',
+      assertedBy: 'agt_a',
+    });
+    expect(readBack('noevidence')).toBeDefined();
+  });
+
+  it('rejects source_refs_json that is not a JSON array literal', () => {
+    expect(() => insert({ id: 'scalar', sourceRefs: '"dlv_1"' })).toThrow(/provenance/);
+    expect(() => insert({ id: 'obj', sourceRefs: '{}' })).toThrow(/provenance/);
   });
 
   it('accepts a fully identified row', () => {

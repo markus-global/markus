@@ -30,6 +30,7 @@ working-memory models.
 |---------|----------------|
 | **Baddeley — Working Memory Model** | `NOTEBOOK.md` = central executive + visuospatial sketchpad: limited-capacity, actively maintained situational state |
 | **Cowan — Embedded Processes** | Capped `knowledge.md` = activated long-term memory in prompt (profile-dependent) |
+| **Kahneman — Dual Process** | System 1 = fast retrieval (`memory_search`, prompt injection); System 2 = slow, deliberate recall the agent triggers explicitly (`memory_search` / `kb_search`) |
 
 ### 1.1 Spec: knowledge.md (single long-term store)
 
@@ -57,7 +58,6 @@ MUST: `memory_update_longterm` / curated updates write `knowledge.md`.
 MUST: `memory_save` → `## _observations`; `memory_update` → named curated section.
 
 Test IDs: `A-knowledge-cap`.
-| **Kahneman — Dual Process** | System 1 = fast retrieval (`memory_search`, prompt injection); System 2 = slow, deliberate recall the agent triggers explicitly (`memory_search` / `kb_search`) — the old pre-call CPP pipeline is gone |
 
 ## 2. Four-Layer Architecture
 
@@ -213,8 +213,8 @@ The agent organizes sections freely — common patterns: `conventions`, `procedu
 | Attribute | Value |
 |-----------|-------|
 | Format | `### {id}` subsections with HTML comment metadata + content |
-| Entry types | `fact`, `note`, `insight`, `task_result`, `conversation` |
-| Write triggers | `memory_save` tool (single object; not an array), task reflection |
+| Entry types | Six at the store level (`store.ts:175` `VALID_TYPES`, mirrored by `records.ts:15`): `fact`, `note`, `insight`, `conversation`, `task_result`, `conversation_fragment`. The **tool** is narrower — `memory_save` accepts only `fact` \| `note` \| `insight` and coerces anything else to `fact` (`tools/memory.ts:86` / `:99`, schema enum at `:113`). `conversation_fragment` is a platform pagination payload routed to its own pool, never into `## _observations` (`store.ts:1128`); `conversation` / `task_result` are accepted on read only — no writer emits them, and an unknown `type` coerces to `note` (`store.ts:271`). |
+| Write triggers | `memory_save` tool (single object; not an array); platform writers — session compaction (`conversation_fragment`), heartbeat daily-report note, `Agent.addMemory` (`fact` \| `note`) |
 | Prompt injection | **Not** injected — searched on demand via `memory_search` |
 | Search | Substring match + optional vector overlay (`SemanticMemorySearch`) |
 | Max entries | 500 (oldest trimmed on save); empty `content` refused |
@@ -282,7 +282,7 @@ Session ID prefixes identify type: `hb_` (heartbeat), `a2a_`, `comment_`, `sys_`
 | Prompt injection | NOT automatic — retrieved on demand via `recall_activity` tool |
 | Lifetime | Persistent; never deleted. Grows continuously. |
 
-**Activity types**: `task`, `chat`, `heartbeat`, `a2a`, `internal`, `respond_in_session`
+**Activity types**: `task`, `chat`, `heartbeat`, `a2a`, `internal`, `respond_in_session`, `inline_deliberation` (`AgentActivityType`, packages/shared/src/types/agent.ts:144)
 
 **Data model**:
 
@@ -290,7 +290,7 @@ Session ID prefixes identify type: `hb_` (heartbeat), `a2a_`, `comment_`, `sys_`
 agent_activities (one per action session)
 ├── id            — act-{agentId}-{timestamp}-{rand}
 ├── agent_id      — owner
-├── type          — task | chat | heartbeat | a2a | internal | respond_in_session
+├── type          — task | chat | heartbeat | a2a | internal | respond_in_session | inline_deliberation
 ├── label         — human-readable description
 ├── task_id       — for task-type activities
 ├── summary       — 1-3 sentence summary (computed at endActivity)
@@ -368,7 +368,7 @@ ROLE.md is loaded at startup and hot-reloaded when the agent modifies it via `fi
 └── tool-outputs/          # Tool result offloads (not memory)
 ```
 
-> **Note**: `memories.json` and `MEMORY.md` are deprecated. They auto-migrate into
+> **Note**: `memories.json` and `MEMORY.md` are legacy read-only sources. They auto-migrate into
 > `MEMORY.md` on first load; subsequent tool writes target `knowledge.md` only. `state.md` **retired 2026-09-16** (situational state → notebook `system` tier).
 
 ### SQLite (`~/.markus/data.db`)
@@ -531,3 +531,17 @@ Principles this produced:
 | [architecture.md](./architecture.md) | Overall system architecture |
 | [mailbox-system.md](./mailbox-system.md) | Mailbox stimulus/response feeds into episodic memory |
 | [streaming-and-reattach.md](./streaming-and-reattach.md) | Surfaces memory-write refusals as visible events |
+
+## 12. D1 契约：facts 是唯一事实源，knowledge.md / NOTEBOOK.md / `[CLAIMS:]` 是派生视图
+
+> 本节优先于 §1–§3 里「knowledge.md = long-term store」的表述：结论的事实源只有 `facts`，
+> `knowledge.md` 是它的投影。
+
+1. **一张表**：结论只有一个事实源 = `facts` 表（`state` ∈ draft/active/superseded/expired，`injection` ∈ index/pull/prereq/audit_only，`scope_*` / `visibility` / `ttl_ms` 为策略列）。**不新增** observations / notebook / knowledge 的第二张表 —— 那会造出第二个事实源。
+2. **三个派生视图（零独立写者）**：
+   - `knowledge.md` = `agent.procedure.*` + `agent.conclusion.*` 的投影。格式（parse ↔ render）唯一定义在 `packages/core/src/memory/knowledge-view.ts`（`packages/org-manager/src/claims/knowledge-view.ts` 只是同名再导出，不持有实现）；渲染 = `buildKnowledgeViewFromFacts`（`knowledge-view.ts:253`，只读 facts、不读文件，`states` **显式含 draft**）；落盘 = `refreshKnowledgeView`（唯一落盘点，总是由 facts 覆盖）。文件头带 `KNOWLEDGE_VIEW_BANNER`「由 facts 派生、勿手改」；**手改 md 不是事实源**，下次渲染即覆盖。
+   - `NOTEBOOK.md` = 未过期 `agent.focus.*` 的投影（ttl 96h）—— 写口 = `upsertFocusEntry`（`focus-facts.ts:250`，唯一写入口），渲染导出 = `renderFocusNotebook`（`:343`），cap / evict / TTL 唯一执行点 = `enforceFocusInvariants`（`:150`，在 `queryFocusEntries` 内运行）；`NOTEBOOK.md` 是只读派生导出（write-guard 拒直写 + PUT 端点 410）。
+   - `[CLAIMS:]` 目录 = 按 subject + recency 排的前 N 行（目录**过滤** draft，导出物**包含** draft）。
+3. **draft 律**：`queryActive` 缺省 fail-closed（只读 `active`）；要草稿/历史必须**显式**传 `states`。观察 = `agent.focus.*` 的 `state='draft'` 行，`assertDraft`（`fact-service.ts:320`）是唯一能写 draft 的方法；「提炼 = 写成 active fact」是唯一路径，不存在第二条提炼路径。
+4. **文件层单写者**：knowledge 文件的直接 `writeFile*` 只允许一处（`packages/core/src/memory/taxonomy.ts` 的 `writeRawKnowledge`），其余全部委托。判据 AC1：`git grep -n "writeFileSync.*knowledge.md\|writeFile.*knowledge" -- 'packages/**/src/**'` 返回 0。
+5. **knowledge.md 的文件形状**是 `# Knowledge` + `## <section>`；章节名 → 谓词族是一张声明的映射表 `SECTION_FAMILIES`（表外章节落成 `manual`：正文原样保留、按 draft 写、来源留 `manual:knowledge.md#<原名>`），同一行集合渲染出逐字节相同的 md。

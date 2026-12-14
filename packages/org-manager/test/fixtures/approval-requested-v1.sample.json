@@ -1,0 +1,40 @@
+{
+  "type": "approval:requested",
+  "payload": {
+    "approval": {
+      "id": "apr_lx7k2m1_9",
+      "agentId": "agt_b03f3ac2f6701fff51ed9542",
+      "agentName": "运行时工程师",
+      "type": "custom",
+      "title": "Deploy v2 to production?",
+      "description": "app v2 is ready; needs your go-ahead.",
+      "details": {
+        "subType": "task_review",
+        "taskId": "tsk_417600d61bc48b16c58266d1"
+      },
+      "status": "pending",
+      "requestedAt": "2026-12-13T10:00:00.000Z",
+      "expiresAt": "2026-12-13T12:00:00.000Z",
+      "options": [
+        { "id": "approve", "label": "Approve", "direction": "approve" },
+        { "id": "reject", "label": "Request changes", "direction": "request_changes", "requiresComment": true }
+      ],
+      "allowFreeform": true,
+      "questions": [
+        {
+          "id": "q1",
+          "prompt": "Which environment?",
+          "inputType": "choice",
+          "options": [
+            { "id": "prod", "label": "production" },
+            { "id": "staging", "label": "staging" }
+          ],
+          "allowMultiple": false
+        }
+      ],
+      "approverUserIds": ["user-1"],
+      "targetUserId": "user-1"
+    }
+  },
+  "timestamp": "2026-12-13T10:00:00.000Z"
+}

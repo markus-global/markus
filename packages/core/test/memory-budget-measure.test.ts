@@ -33,7 +33,8 @@ afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
 const file = () => path.join(dir, 'knowledge.md');
 const obsFile = () => path.join(dir, 'observations.json');
-const obsArchive = () => path.join(dir, 'observations-archive.json');
+// 归档概念已退役（§24）：任何 `observations-*` 溢出介质都不该出现（整族回归守卫）。
+const obsOverflowFiles = () => fs.readdirSync(dir).filter((f) => f.startsWith('observations-'));
 
 /** 旧形态 knowledge.md：curated 段 + 带内 `## _observations`。 */
 function legacyKnowledge(n: number, contentChars: number): { text: string; payload: number } {
@@ -93,8 +94,8 @@ describe('H25 — 观察预算口径与表示形式无关', () => {
 
     const live = readObs();
     const livePayload = live.reduce((s, e) => s + (e.content ?? '').length, 0);
-    const archived = fs.existsSync(obsArchive())
-      ? (JSON.parse(fs.readFileSync(obsArchive(), 'utf8')) as unknown[]).length : 0;
+    const archived = obsOverflowFiles()
+      .flatMap((f) => (JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as unknown[])).length;
 
     expect(archived).toBe(0);              // 修复前：archived = 6（静默驱逐）
     expect(live.length).toBe(N);           // 修复前：只剩 24 条
