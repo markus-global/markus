@@ -849,6 +849,8 @@
   },
   "retry": "重试",
   "copyPath": "复制路径",
+  "filePathLabel": "文件路径",
+  "filePathPlaceholder": "文件或文件夹路径（回车打开）",
   "exitFullscreen": "退出全屏",
   "fullscreen": "全屏",
   "collapsePanel": "收起面板",

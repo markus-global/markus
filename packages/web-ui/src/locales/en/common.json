@@ -849,6 +849,8 @@
   },
   "retry": "Retry",
   "copyPath": "Copy path",
+  "filePathLabel": "File path",
+  "filePathPlaceholder": "Path to a file or folder (Enter to open)",
   "exitFullscreen": "Exit fullscreen",
   "fullscreen": "Fullscreen",
   "collapsePanel": "Hide panel",

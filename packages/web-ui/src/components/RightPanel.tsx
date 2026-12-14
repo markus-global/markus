@@ -10,6 +10,7 @@ import { CodeFileEditor, confirmDiscardDirty, languageFromPath } from './CodeFil
 import { FilePreviewEditor } from './FilePreviewEditor.tsx';
 import { OfficePreviewer } from './OfficePreviewer.tsx';
 import { DirectoryPreview } from './DirectoryPreview.tsx';
+import { FilePathBar } from './FilePathBar.tsx';
 import type { DirectoryEntry } from '../api.ts';
 import { EmbeddedBrowser } from './EmbeddedBrowser.tsx';
 import { EmbeddedTerminal, type EmbeddedTerminalApi } from './EmbeddedTerminal.tsx';
@@ -908,6 +909,92 @@ export function RightPanel({
 
   const shareStatus = shareItem?.shareStatus ?? null;
 
+  // 文件级按钮（分享 / 外部打开 / 复制路径 / 在文件夹中打开）：Owner 2026-12-14 口径——
+  // 本地文件与网页一样有地址栏，这些按钮挂在地址栏右侧，渲染框保持干净。
+  const fileActionButtons = (canShare || canOpenExternally || canRevealInFileBrowser) ? (
+    <>
+      {canShare && (
+        <button
+          type="button"
+          onClick={() => setShareOpen(true)}
+          title={t('deliverables:share.title', { defaultValue: '分享到 Markus Hub' })}
+          aria-label={t('deliverables:share.title', { defaultValue: '分享到 Markus Hub' })}
+          className={`relative w-7 h-7 flex items-center justify-center rounded-md transition-colors ${
+            shareStatus === 'published'
+              ? 'text-green-500 hover:text-green-400'
+              : shareStatus === 'pending_review'
+                ? 'text-amber-500 hover:text-amber-400'
+                : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'
+          }`}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" />
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" /><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+          </svg>
+          {(shareStatus === 'published' || shareStatus === 'pending_review' || shareStatus === 'rejected') && (
+            <span
+              className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full border border-surface-primary ${
+                shareStatus === 'published'
+                  ? 'bg-green-500'
+                  : shareStatus === 'pending_review'
+                    ? 'bg-amber-500'
+                    : 'bg-red-500'
+              }`}
+              aria-hidden
+            />
+          )}
+        </button>
+      )}
+      {canOpenExternally && (
+        <button
+          type="button"
+          onClick={() => { void openExternally(); }}
+          title={openExternallyTitle}
+          aria-label={openExternallyTitle}
+          className="w-7 h-7 flex items-center justify-center rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
+          </svg>
+        </button>
+      )}
+      {canRevealInFileBrowser && (
+        <button
+          onClick={copyPath}
+          title={copied ? t('common:copied', { defaultValue: 'Copied' }) : t('common:copyPath', { defaultValue: '复制路径' })}
+          aria-label={t('common:copyPath', { defaultValue: '复制路径' })}
+          className={`w-7 h-7 flex items-center justify-center rounded-md transition-colors ${copied ? 'text-green-500' : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'}`}
+        >
+          {copied ? (
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+          )}
+        </button>
+      )}
+      {canRevealInFileBrowser && (
+        <button
+          onClick={reveal}
+          title={t('detail.openInFileBrowser', { defaultValue: 'Reveal in file browser' })}
+          aria-label={t('detail.openInFileBrowser', { defaultValue: 'Reveal in file browser' })}
+          className="w-7 h-7 flex items-center justify-center rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+          </svg>
+        </button>
+      )}
+    </>
+  ) : null;
+
+  // 本地文件 / 产出物（磁盘上的东西）也有地址栏：显示当前路径，可复制可编辑，回车切到该路径。
+  // 目录模式下显示当前浏览的目录；其余模式显示当前文件。非路径型内容（网页 / 终端 / 纯摘要）不出。
+  const fileAddressPath = preview.mode === 'directory' ? preview.path : activePath;
+  const showFileAddressBar = (payload.kind === 'file' || payload.kind === 'deliverable')
+    && !!reference && !isUrl(reference) && preview.mode !== 'artifact';
+
   return (
     <>
       {/* Resize handle (drag left edge) — hidden in fullscreen.
@@ -1200,79 +1287,6 @@ export function RightPanel({
                 )}
               </button>
             )}
-            {canShare && (
-              <button
-                type="button"
-                onClick={() => setShareOpen(true)}
-                title={t('deliverables:share.title', { defaultValue: '分享到 Markus Hub' })}
-                aria-label={t('deliverables:share.title', { defaultValue: '分享到 Markus Hub' })}
-                className={`relative w-7 h-7 flex items-center justify-center rounded-md transition-colors ${
-                  shareStatus === 'published'
-                    ? 'text-green-500 hover:text-green-400'
-                    : shareStatus === 'pending_review'
-                      ? 'text-amber-500 hover:text-amber-400'
-                      : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'
-                }`}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" />
-                  <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" /><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
-                </svg>
-                {(shareStatus === 'published' || shareStatus === 'pending_review' || shareStatus === 'rejected') && (
-                  <span
-                    className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full border border-surface-primary ${
-                      shareStatus === 'published'
-                        ? 'bg-green-500'
-                        : shareStatus === 'pending_review'
-                          ? 'bg-amber-500'
-                          : 'bg-red-500'
-                    }`}
-                    aria-hidden
-                  />
-                )}
-              </button>
-            )}
-            {canOpenExternally && (
-              <button
-                type="button"
-                onClick={() => { void openExternally(); }}
-                title={openExternallyTitle}
-                aria-label={openExternallyTitle}
-                className="w-7 h-7 flex items-center justify-center rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
-                </svg>
-              </button>
-            )}
-            {canRevealInFileBrowser && (
-              <button
-                onClick={copyPath}
-                title={copied ? t('common:copied', { defaultValue: 'Copied' }) : t('common:copyPath', { defaultValue: '复制路径' })}
-                aria-label={t('common:copyPath', { defaultValue: '复制路径' })}
-                className={`w-7 h-7 flex items-center justify-center rounded-md transition-colors ${copied ? 'text-green-500' : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'}`}
-              >
-                {copied ? (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-                ) : (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                  </svg>
-                )}
-              </button>
-            )}
-            {canRevealInFileBrowser && (
-              <button
-                onClick={reveal}
-                title={t('detail.openInFileBrowser', { defaultValue: 'Reveal in file browser' })}
-                aria-label={t('detail.openInFileBrowser', { defaultValue: 'Reveal in file browser' })}
-                className="w-7 h-7 flex items-center justify-center rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                </svg>
-              </button>
-            )}
             {onToggleFullscreen && (
               <button
                 onClick={onToggleFullscreen}
@@ -1304,6 +1318,14 @@ export function RightPanel({
             </button>
           </div>
         </header>
+
+        {showFileAddressBar && (
+          <FilePathBar
+            path={fileAddressPath}
+            onNavigate={(next) => setDirNavPath(next)}
+            actions={fileActionButtons}
+          />
+        )}
 
         <div
           key={contentKey}
@@ -1384,16 +1406,7 @@ export function RightPanel({
                   </div>
                 </div>
               </div>
-              {preview.reference && (
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => { void api.files.reveal(preview.reference); }}
-                    className="px-3 py-2 text-xs rounded-lg bg-brand-600/20 text-brand-500 hover:bg-brand-600/30 transition-colors"
-                  >
-                    {t('detail.openInFileBrowser', { defaultValue: 'Reveal in file browser' })}
-                  </button>
-                </div>
-              )}
+
             </div>
           )}
 
@@ -1507,8 +1520,6 @@ export function RightPanel({
               entries={preview.entries}
               onNavigate={(p) => setDirNavPath(p)}
               onOpenFile={(p) => setDirNavPath(p)}
-              onReveal={reveal}
-              onCopyPath={copyPath}
             />
           )}
 
@@ -1519,20 +1530,8 @@ export function RightPanel({
                   ? t('detail.cannotPreview', { type: 'directory', defaultValue: 'This item cannot be previewed here.' })
                   : t('detail.cannotPreview', { type: 'file', defaultValue: 'This file cannot be previewed here.' })}
               </p>
-              {preview.reference && (
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={reveal}
-                    className="text-xs bg-surface-elevated px-3 py-2 rounded text-brand-500 hover:underline flex-1 truncate text-left cursor-pointer font-mono"
-                    title={t('detail.openInFileBrowser', { defaultValue: 'Reveal in file browser' })}
-                  >{preview.reference}</button>
-                  <button onClick={reveal} className="px-3 py-2 text-xs rounded-lg bg-brand-600/20 text-brand-500 hover:bg-brand-600/30 transition-colors shrink-0">
-                    {t('common:open', { defaultValue: 'Open' })}
-                  </button>
-                  <button onClick={copyPath} className={`px-3 py-2 text-xs rounded-lg transition-colors shrink-0 ${copied ? 'bg-green-500/20 text-green-600' : 'bg-surface-overlay/50 text-fg-secondary hover:bg-surface-overlay'}`}>
-                    {copied ? t('common:copied', { defaultValue: 'Copied' }) : t('common:copy', { defaultValue: 'Copy' })}
-                  </button>
-                </div>
+              {preview.reference && !showFileAddressBar && (
+                <p className="text-[11px] font-mono text-fg-tertiary break-all">{preview.reference}</p>
               )}
             </div>
           )}

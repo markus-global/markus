@@ -849,6 +849,8 @@
   },
   "retry": "Reintentar",
   "copyPath": "Copiar ruta",
+  "filePathLabel": "Ruta del archivo",
+  "filePathPlaceholder": "Ruta de un archivo o carpeta (Intro para abrir)",
   "exitFullscreen": "Salir de pantalla completa",
   "fullscreen": "Pantalla completa",
   "collapsePanel": "Ocultar panel",
