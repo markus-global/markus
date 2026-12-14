@@ -13,6 +13,8 @@
  * so the list survives restarts and is shared by every tab / panel instance.
  */
 
+import { isBlankBrowserUrl } from './browserUrl.ts';
+
 /** What a history row reopens. */
 export type HistoryEntryKind = 'url' | 'file' | 'deliverable';
 
@@ -66,7 +68,8 @@ function isRememberable(kind: HistoryEntryKind, target: string): boolean {
   const t = (target || '').trim();
   if (!t) return false;
   if (kind !== 'url') return true;
-  return t !== 'about:blank' && t !== 'about:newtab';
+  // 空白标签页共用同一判定（`isBlankBrowserUrl`），不再就地维护第二份「哪些 URL 不算内容」的名单。
+  return !isBlankBrowserUrl(t);
 }
 
 /** Normalize for storage / dedupe: trim + expand protocol-relative input. */

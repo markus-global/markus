@@ -1,6 +1,7 @@
 import type { RightPanelPayload, RightPanelMode } from '../contexts/LayoutContext.tsx';
 import type { ChatChip, SentChip } from './chatChips.ts';
 import type { SerializedDraft } from './chatChipDraft.ts';
+import { isBlankBrowserUrl } from './browserUrl.ts';
 
 /**
  * 右侧栏 → 对话的「自动上下文」。
@@ -86,7 +87,8 @@ export function buildPanelChatContext(
 
   if (payload.kind === 'url') {
     const url = payload.url;
-    if (!url) return null;
+    // New Tab / about:blank：没有实质位置，不生成上下文（Owner 2026-12-14 口径）。
+    if (isBlankBrowserUrl(url)) return null;
     const name = shortName(payload.title || url);
     return {
       key: `url:${url}`,
@@ -105,6 +107,9 @@ export function buildPanelChatContext(
   }
 
   if (payload.kind === 'terminal') {
+    // 刚开的「New Tab」终端（无 cwd、标题还是默认值）也没内容可描述。
+    const hasContent = !!payload.cwd || (!!payload.title && payload.title !== 'Terminal');
+    if (!hasContent) return null;
     const name = shortName(payload.title || 'Terminal');
     return {
       key: `terminal:${payload.terminalId}`,

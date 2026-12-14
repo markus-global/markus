@@ -94,6 +94,27 @@ export function setSearchEngine(id: string): void {
 }
 
 /**
+ * 「空白标签页」位置：没有可引用的真实地址。
+ *
+ * 一处判定，两处消费：历史记录（`isRememberable`）不记这些导航；
+ * 右栏自动上下文（`lib/panelChatContext.ts`）不为它们生成 chip —— 否则新建一个
+ * New Tab 就在输入框上方挂一枚「🌐 about:blank」的空上下文。
+ */
+const BLANK_BROWSER_URLS = new Set([
+  'about:blank',
+  'about:newtab',
+  'about:home',
+  'chrome://newtab',
+  'chrome://new-tab-page',
+  'edge://newtab',
+]);
+
+export function isBlankBrowserUrl(url: string | null | undefined): boolean {
+  const t = (url ?? '').trim().toLowerCase();
+  return t === '' || BLANK_BROWSER_URLS.has(t);
+}
+
+/**
  * Decide whether address-bar input "is a URL" or should be searched.
  * - explicit scheme (http/https/file/data/mailto/…) → URL
  * - protocol-relative (//host) → URL

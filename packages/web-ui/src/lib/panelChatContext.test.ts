@@ -68,6 +68,22 @@ describe('buildPanelChatContext — 从右栏 payload 派生上下文', () => {
   it('无 payload → null（不发空洞上下文）', () => {
     expect(buildPanelChatContext(null, 'browser')).toBeNull();
   });
+
+  it('New Tab（about:blank / 空地址）→ null：空内容不附带', () => {
+    expect(buildPanelChatContext({ kind: 'url', url: 'about:blank', title: 'New Tab' }, 'browser')).toBeNull();
+    expect(buildPanelChatContext({ kind: 'url', url: '' }, 'browser')).toBeNull();
+    expect(buildPanelChatContext({ kind: 'url', url: '  ' }, 'browser')).toBeNull();
+    expect(buildPanelChatContext({ kind: 'url', url: 'about:newtab' }, 'browser')).toBeNull();
+    expect(buildPanelChatContext({ kind: 'url', url: 'chrome://newtab' }, 'browser')).toBeNull();
+    // 真地址仍有上下文
+    expect(buildPanelChatContext({ kind: 'url', url: 'https://example.com' }, 'browser')).not.toBeNull();
+  });
+
+  it('刚开的 New Tab 终端（无 cwd、默认标题）→ null；有 cwd 的终端照常带', () => {
+    expect(buildPanelChatContext({ kind: 'terminal', terminalId: 'term_new', title: 'Terminal' }, 'terminal')).toBeNull();
+    expect(buildPanelChatContext({ kind: 'terminal', terminalId: 'term_new' }, 'terminal')).toBeNull();
+    expect(buildPanelChatContext({ kind: 'terminal', terminalId: 'term_1', cwd: '/tmp', title: 'Terminal' }, 'terminal')).not.toBeNull();
+  });
 });
 
 describe('appendContextToOutgoing — 发送前追加，不碰已有 chip 与标题', () => {
