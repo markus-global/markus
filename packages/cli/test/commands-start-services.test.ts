@@ -177,6 +177,37 @@ describe('createServices', () => {
     expect(services.llmRouter.getSettings().providers.ollama.configured).toBe(true);
   }, 60000);
 
+  it('does not wire ollama on a fresh install — a registry default baseUrl is not evidence of configuration', async () => {
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.OLLAMA_BASE_URL;
+    delete process.env.OLLAMA_MODEL;
+
+    writeConfig({ llm: { defaultProvider: 'anthropic', providers: {} } });
+
+    const config = loadConfig(configPath);
+    const services = await createServices(config);
+
+    // Nothing in markus.json, no OLLAMA_* env, and (in CI) no ollama on
+    // localhost:11434. PROVIDERS[].baseUrl is a fallback address, not user
+    // intent — it must never be read as "ollama is configured".
+    expect(services.llmRouter.listProviders()).not.toContain('ollama');
+    expect(services.llmRouter.getEnhancedSettings().providers.ollama.configured).toBe(false);
+  }, 60000);
+
+  it('wires ollama when OLLAMA_BASE_URL is set in the environment', async () => {
+    process.env.OLLAMA_BASE_URL = 'http://127.0.0.1:11434';
+
+    writeConfig({ llm: { defaultProvider: 'anthropic', providers: {} } });
+
+    const config = loadConfig(configPath);
+    const services = await createServices(config);
+
+    expect(services.llmRouter.listProviders()).toContain('ollama');
+    expect(services.llmRouter.getEnhancedSettings().providers.ollama.configured).toBe(true);
+
+    delete process.env.OLLAMA_BASE_URL;
+  }, 60000);
+
   it('loads agent.concurrent from markus.json into AgentManager on boot (问题3：重启不丢)', async () => {
     delete process.env.ANTHROPIC_API_KEY;
     writeConfig({

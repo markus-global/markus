@@ -617,16 +617,22 @@ export async function createServices(config: ReturnType<typeof loadConfig>) {
     const prefix = envPrefix(name);
 
     if (name === 'ollama') {
-      const baseUrl =
-        cfg.baseUrl
-        ?? process.env['OLLAMA_BASE_URL']
-        ?? meta?.baseUrl;
+      // Ollama has no API key: the only evidence that the user set it up is an
+      // explicit baseUrl/model in markus.json or an OLLAMA_* env var. The
+      // registry default (http://localhost:11434) is a fallback *address*, not
+      // intent — using it as the wiring condition registers a phantom provider
+      // on every boot and makes Settings report ollama as configured on
+      // machines that never installed it. OllamaProvider itself falls back to
+      // that address, so it must not be needed here.
+      const envBaseUrl = process.env['OLLAMA_BASE_URL'];
+      const envModel = process.env['OLLAMA_MODEL'];
+      const baseUrl = cfg.baseUrl ?? envBaseUrl;
       const model =
         cfg.model
-        ?? process.env['OLLAMA_MODEL']
+        ?? envModel
         ?? meta?.defaultModel
         ?? 'llama3';
-      if (baseUrl || cfg.model || process.env['OLLAMA_BASE_URL']) {
+      if (baseUrl || cfg.model || envModel) {
         providerConfigs['ollama'] = {
           provider: 'ollama',
           model,
