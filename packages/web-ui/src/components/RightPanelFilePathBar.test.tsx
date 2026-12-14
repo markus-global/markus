@@ -43,7 +43,7 @@ vi.mock('../api.ts', () => ({
 import { RightPanel } from './RightPanel.tsx';
 
 /** 文件级按钮的特征标签（中 / 英 / 西任意语言都命中）。 */
-const FILE_ACTION_LABEL = /copy path|复制路径|Copiar ruta|file browser|explorador|打开|Open in/i;
+const FILE_ACTION_LABEL = /copy path|复制路径|Copiar ruta|open folder|打开目录|Abrir carpeta|file browser|explorador|add file path|add deliverable|加入对话|Add to chat|Añadir al chat/i;
 
 async function settle() {
   await act(async () => {
@@ -60,6 +60,7 @@ function renderPanel(path: string, title: string) {
       onClose={() => {}}
       width={480}
       onResizeStart={() => {}}
+      onAddToChat={() => {}}
     />,
   );
 }
@@ -102,9 +103,12 @@ describe('右栏文件地址栏', () => {
     expect(barActions).not.toBeNull();
     expect(bars[0].contains(barActions!)).toBe(true);
     const actionLabels = labelsIn(barActions);
+    // 文字按钮：复制路径 / 打开目录（图标 + 文字，比纯图标更易认）
     expect(actionLabels.some((l) => /copy path|复制路径|Copiar ruta/i.test(l))).toBe(true);
-    expect(actionLabels.some((l) => /file browser|explorador/i.test(l))).toBe(true);
-    expect(actionLabels.length).toBeGreaterThanOrEqual(2);
+    expect(actionLabels.some((l) => /open folder|打开目录|Abrir carpeta/i.test(l))).toBe(true);
+    // 「加入对话」也升为文字按钮，且在地址栏右侧（不在 header）
+    expect(actionLabels.some((l) => /add file path|add deliverable|加入对话|Add to chat|Añadir al chat/i.test(l))).toBe(true);
+    expect(headerFileButtons).toHaveLength(0);
 
     // 渲染框里不再另起一行放同一批按钮
     expect(container.querySelectorAll('[data-file-actions-row]')).toHaveLength(0);
@@ -134,9 +138,9 @@ describe('右栏文件地址栏', () => {
     expect(barInput(container).value).toBe(BIN);
     // 内容区只剩文件信息：整页只有地址栏那组文件级按钮，没有第二份 Reveal/Copy
     const bar = container.querySelector('[data-file-address-bar]')!;
-    const copyReveal = labelsIn(container).filter((l) => /copy path|复制路径|file browser|explorador/i.test(l));
-    expect(copyReveal).toHaveLength(2); // 复制路径 + 在文件夹中打开
-    expect(labelsIn(bar).some((l) => /file browser|explorador/i.test(l))).toBe(true);
+    const copyReveal = labelsIn(container).filter((l) => /copy path|复制路径|open folder|打开目录|Abrir carpeta|Copiar ruta/i.test(l));
+    expect(copyReveal).toHaveLength(2); // 复制路径 + 打开目录，整页只一份
+    expect(labelsIn(bar).some((l) => /open folder|打开目录|Abrir carpeta/i.test(l))).toBe(true);
   });
 
   it('目录：地址栏显示当前目录，目录视图不再自带一份路径行', async () => {
