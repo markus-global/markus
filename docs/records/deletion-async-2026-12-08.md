@@ -1,5 +1,9 @@
 # 删除异步化：把团队 / 成员 / 技能的文件清理移出事件循环
 
+> **Engineering record.** Moved here from `docs/design/` on 2026-12-14: this shipped in the same PR,
+> and `design/` only holds work that is not shipped yet. The behaviour it produced now lives in the
+> code and in the deletion-job contract in [`architecture/state-machines.md`](../architecture/state-machines.md).
+
 > 需求：团队/成员删除改为后台异步清理：不再阻塞事件循环，全站不再卡死
 > 卡片：`tsk_1201ea2c93b7db9d9c9a4391`（1/3 后端）
 > 日期：2026-12-08
