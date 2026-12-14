@@ -41,7 +41,8 @@ import {
 } from '../pages/ChatHelpers.ts';
 import { NEW_CHAT_PLACEHOLDER_ID } from './useConversationBuffers.ts';
 import { serializeDraftForSend, type DraftChip } from '../lib/chatChipDraft.ts';
-import type { SentChip } from '../lib/chatChips.ts';
+import { appendContextToOutgoing } from '../lib/panelChatContext.ts';
+import type { ChatChip, SentChip } from '../lib/chatChips.ts';
 import { resolveStopCancelDecision } from '../lib/stopCancelDecision.ts';
 import { parseMentionNames } from '../components/CommentInput.tsx';
 import { makeStreamHandlers } from '../lib/streamHandlers.ts';
@@ -70,6 +71,11 @@ export interface ChatStreamVolatileState {
   humans: HumanUserInfo[];
   sending: boolean;
   chatReplyTo: { id: string; sender: string; text: string } | null;
+  /**
+   * 右侧栏当前 tab 的自动上下文（派生值，见 lib/panelChatContext.ts）。
+   * 与 `chatContext` 分开：它不进 textarea、不进草稿记忆，只在发送时追加。
+   */
+  extraContext?: ChatChip[];
 }
 
 import type { ActiveSessionView, BufferWriteTarget, WindowBounds } from '../lib/ConversationBufferManager.ts';
@@ -1371,13 +1377,20 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
     // every offset by the amount of leading whitespace (in bounds → wrong pill title,
     // out of bounds → placement dropped and the bubble dumps the raw payload).
     const draft = serializeDraftForSend({ text: volatile.input, chips: volatile.chatContext ?? [] });
-    const text = retryText ? retryText.trim() : draft.text;
+    // 右栏「自动附带」的上下文：序列化之后再追加（offset 只描述用户自己写的文本），
+    // retry 复用已持久化的 turn，不再重复附加。
+    // 只有真有一条用户消息时附加：空输入 / 无图直接回车仍然是 no-op（不能变成「只发右栏上下文」）。
+    const hasUserTurn = volatile.input.trim().length > 0 || volatile.pendingImages.length > 0;
+    const outgoing = retryText || !hasUserTurn
+      ? draft
+      : appendContextToOutgoing(draft, volatile.extraContext ?? []);
+    const text = retryText ? retryText.trim() : outgoing.text;
     // The user's own words WITHOUT any chip payload — the server derives a clean
     // session title from this instead of slicing the raw payload (which produced
     // titles like `[terminal-selection] Terminal: …`).
-    const titleSource = retryText ? retryText.trim() : draft.titleSource;
+    const titleSource = retryText ? retryText.trim() : outgoing.titleSource;
     // Retries/resumes reuse an already-persisted turn: its sidecar is stored.
-    const chipSidecar = retryText ? undefined : (draft.chips.length > 0 ? draft.chips : undefined);
+    const chipSidecar = retryText ? undefined : (outgoing.chips.length > 0 ? outgoing.chips : undefined);
     if (!text && volatile.pendingImages.length === 0) return;
     if (volatile.chatMode === 'direct' && !volatile.selectedAgent) return;
     resumeChatScrollFollow();

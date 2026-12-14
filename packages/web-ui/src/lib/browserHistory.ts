@@ -13,6 +13,8 @@
  * so the list survives restarts and is shared by every tab / panel instance.
  */
 
+import { isBlankBrowserUrl } from './browserUrl.ts';
+
 /** What a history row reopens. */
 export type HistoryEntryKind = 'url' | 'file' | 'deliverable';
 
@@ -66,7 +68,8 @@ function isRememberable(kind: HistoryEntryKind, target: string): boolean {
   const t = (target || '').trim();
   if (!t) return false;
   if (kind !== 'url') return true;
-  return t !== 'about:blank' && t !== 'about:newtab';
+  // 空白标签页共用同一判定（`isBlankBrowserUrl`），不再就地维护第二份「哪些 URL 不算内容」的名单。
+  return !isBlankBrowserUrl(t);
 }
 
 /** Normalize for storage / dedupe: trim + expand protocol-relative input. */
@@ -306,13 +309,17 @@ export function clearBrowserHistory(): BrowserHistoryEntry[] {
  *
  * Token AND-match (every whitespace-separated token must appear somewhere in
  * `location + title`), then scored so that prefix hits on the location and
- * frequently / recently visited targets float to the top. An empty query
- * returns recency order.
+ * frequently / recently visited targets float to the top.
+ *
+ * An empty query returns the FULL list in recency order — the dropdown is
+ * scrollable (`max-h-72 overflow-y-auto`), so "no filter" must mean "all
+ * history", not an arbitrary first page. `limit` only caps ranked matches
+ * once the user actually types a filter.
  */
 export function searchBrowserHistory(query: string, limit = 8): BrowserHistoryEntry[] {
   const entries = loadBrowserHistory();
   const q = (query || '').trim().toLowerCase();
-  if (!q) return entries.slice(0, limit);
+  if (!q) return entries;
 
   const tokens = q.split(/\s+/).filter(Boolean);
   const scored: Array<{ entry: BrowserHistoryEntry; score: number }> = [];

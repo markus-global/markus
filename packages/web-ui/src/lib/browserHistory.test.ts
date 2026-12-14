@@ -251,6 +251,21 @@ describe('browserHistory · search / remove / subscribe', () => {
     ]);
   });
 
+  it('returns the FULL list for an empty query (no arbitrary first page)', () => {
+    // 12 entries > the default `limit` of 8: the dropdown must be able to scroll
+    // through every record when the user has not typed a filter yet.
+    for (let i = 0; i < 12; i += 1) {
+      recordBrowserVisit(`https://site${i}.example.com`, undefined, 1000 + i);
+    }
+    const all = searchBrowserHistory('');
+    expect(all).toHaveLength(12);
+    expect(all[0].target).toBe('https://site11.example.com');
+    // limit only trims ranked matches once a filter is typed.
+    expect(loadBrowserHistory()).toHaveLength(12);
+    expect(searchBrowserHistory('site')).toHaveLength(8); // default limit applies when filtering
+    expect(searchBrowserHistory('site', 50)).toHaveLength(12);
+  });
+
   it('removes a single row by key (kind-aware) and clears everything', () => {
     recordHistoryVisit({ kind: 'file', target: '/Users/me/a.md' }, 1000);
     recordBrowserVisit('https://b.example.com', undefined, 2000);

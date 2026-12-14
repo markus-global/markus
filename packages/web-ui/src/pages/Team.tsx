@@ -138,6 +138,7 @@ import { useUnreadCounts, useAgentUnread } from '../hooks/useUnreadCounts.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
 import { useConversationBuffers, makeConvKey, parseConvKey, isSessionScopedConvKey, NEW_CHAT_PLACEHOLDER_ID } from '../hooks/useConversationBuffers.ts';
 import { useChatStream, type ChatStreamVolatileState } from '../hooks/useChatStream.ts';
+import { buildPanelChatContext } from '../lib/panelChatContext.ts';
 // (chatStore 的客户端 agent-busy 近似已整体删除 —— 见 lib/sessionStreamState.ts)
 import { Avatar, AvatarUpload } from '../components/Avatar.tsx';
 import { Icon, type IconName } from '../components/Icon.tsx';
@@ -803,6 +804,24 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // position is a fact about the draft, not something derived from a separate
   // array or re-parsed out of the text on send.
   const [chatContext, setChatContext] = useState<DraftChip[]>([]);
+
+  // 右侧栏当前 tab 的「自动上下文」（Owner 2026-12-14 口径）：从 layout 派生，不往 chatContext
+  // 里存一份——切 tab / 关面板后消息自然跟着变，不残留旧路径。用户可对当前这份点「不附带」。
+  const panelCtxOpen = layout?.rightPanelOpen ?? false;
+  const panelCtxPayload = layout?.rightPanel ?? null;
+  const panelCtxMode = layout?.rightPanelMode ?? 'browser';
+  const panelChatContext = useMemo(
+    () => (panelCtxOpen ? buildPanelChatContext(panelCtxPayload, panelCtxMode) : null),
+    [panelCtxOpen, panelCtxPayload, panelCtxMode],
+  );
+  const [dismissedPanelContextKey, setDismissedPanelContextKey] = useState<string | null>(null);
+  // 面板关掉就清掉免打扰标记：下次再打开同一 tab 应该重新带上。
+  useEffect(() => {
+    if (!panelCtxOpen) setDismissedPanelContextKey(null);
+  }, [panelCtxOpen]);
+  const activePanelContext = panelChatContext && panelChatContext.key !== dismissedPanelContextKey
+    ? panelChatContext
+    : null;
   // Mirror of the composer draft for callbacks declared BEFORE the input state
   // (right-panel / navigation writers). Assigned during render, same pattern as
   // `activeScrollKeyRef` — a ref, not a second source of truth.
@@ -3034,6 +3053,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     activeDmUserId, authUser, activeChannel,
     groupChats, agents, humans, sending,
     chatReplyTo: null,
+    extraContext: [],
   });
   streamVolatileRef.current = {
     chatContext, input, pendingImages,
@@ -3041,6 +3061,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     activeDmUserId, authUser, activeChannel,
     groupChats, agents, humans, sending,
     chatReplyTo,
+    extraContext: activePanelContext ? [activePanelContext.chip] : [],
   };
   const chatStream = useChatStream({
     stateRef: streamVolatileRef,
@@ -6400,8 +6421,22 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               ))}
             </div>
           )}
-          {chatContext.length > 0 && (
+          {(chatContext.length > 0 || activePanelContext) && (
             <div className="flex items-center gap-1.5 mb-2 flex-wrap" data-chip-strip>
+              {activePanelContext && (
+                <>
+                  <ChatChipPill
+                    kind={activePanelContext.chip.kind}
+                    label={activePanelContext.chip.label}
+                    title={activePanelContext.chip.content}
+                    removeLabel={t('common:panelContextDismiss', { defaultValue: '本次不附带右栏内容' })}
+                    onRemove={() => setDismissedPanelContextKey(activePanelContext.key)}
+                  />
+                  <span className="text-[10px] text-fg-tertiary" data-panel-context-hint>
+                    {t('common:panelContextAuto', { defaultValue: '自动附带右栏' })}
+                  </span>
+                </>
+              )}
               {chatContext.map(chip => (
                 <ChatChipPill
                   key={chip.id}
