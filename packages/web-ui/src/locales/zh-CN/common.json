@@ -852,6 +852,7 @@
   "filePathLabel": "文件路径",
   "filePathPlaceholder": "文件或文件夹路径（回车打开）",
   "openFolder": "打开目录",
+  "openWithSystemApp": "用系统应用打开",
   "addToChatShort": "加入对话",
   "panelContextAuto": "自动附带右栏",
   "panelContextDismiss": "本次不附带右栏内容",

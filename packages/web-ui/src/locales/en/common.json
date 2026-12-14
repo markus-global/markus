@@ -852,6 +852,7 @@
   "filePathLabel": "File path",
   "filePathPlaceholder": "Path to a file or folder (Enter to open)",
   "openFolder": "Open folder",
+  "openWithSystemApp": "Open with system app",
   "addToChatShort": "Add to chat",
   "panelContextAuto": "Auto-attached panel",
   "panelContextDismiss": "Don't attach the panel this time",

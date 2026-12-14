@@ -852,6 +852,7 @@
   "filePathLabel": "Ruta del archivo",
   "filePathPlaceholder": "Ruta de un archivo o carpeta (Intro para abrir)",
   "openFolder": "Abrir carpeta",
+  "openWithSystemApp": "Abrir con la app del sistema",
   "addToChatShort": "Añadir al chat",
   "panelContextAuto": "Panel adjunto automáticamente",
   "panelContextDismiss": "No adjuntar el panel esta vez",

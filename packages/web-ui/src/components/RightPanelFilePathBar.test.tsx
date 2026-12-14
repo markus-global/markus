@@ -110,6 +110,9 @@ describe('右栏文件地址栏', () => {
     expect(actionLabels.some((l) => /add file path|add deliverable|加入对话|Add to chat|Añadir al chat/i.test(l))).toBe(true);
     expect(headerFileButtons).toHaveLength(0);
 
+    // 面板能渲染的格式不给「外部打开 / 产出物页面」：那是重复入口（Owner 2026-12-14 口径）
+    expect(actionLabels.some((l) => /open with system|open in output|openInPage|openInSystemBrowser|Open in system/i.test(l))).toBe(false);
+
     // 渲染框里不再另起一行放同一批按钮
     expect(container.querySelectorAll('[data-file-actions-row]')).toHaveLength(0);
   });
@@ -141,6 +144,8 @@ describe('右栏文件地址栏', () => {
     const copyReveal = labelsIn(container).filter((l) => /copy path|复制路径|open folder|打开目录|Abrir carpeta|Copiar ruta/i.test(l));
     expect(copyReveal).toHaveLength(2); // 复制路径 + 打开目录，整页只一份
     expect(labelsIn(bar).some((l) => /open folder|打开目录|Abrir carpeta/i.test(l))).toBe(true);
+    // 面板渲不出来（binary）才保留「用系统应用打开」——唯一能看到内容的出口
+    expect(labelsIn(bar).some((l) => /open with system app|用系统应用打开|Abrir con la app del sistema/i.test(l))).toBe(true);
   });
 
   it('目录：地址栏显示当前目录，目录视图不再自带一份路径行', async () => {

@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient, getHubToken, hubApi } from '../api.ts';
-import { navBus } from '../navBus.ts';
 import { useEscapeDismiss } from '../hooks/useEscapeStack.ts';
-import { PAGE } from '../routes.ts';
 import { openExternal } from '../hooks/useElectron.ts';
 import { ContentRenderer, resolveFormat, type HtmlSelectionData } from './ContentRenderer.tsx';
 import { CodeFileEditor, confirmDiscardDirty, languageFromPath } from './CodeFileEditor.tsx';
@@ -772,10 +770,25 @@ export function RightPanel({
     setTimeout(() => setChipAdded(false), 1200);
   }, [chatContextChip, onAddToChat]);
 
-  /** One chrome action: deliverable → Output page; url/file → system browser (or default app). */
+  /**
+   * 面板渲染不了的内容 → 用系统应用打开（二进制 / 不可预览）。
+   *
+   * Owner 2026-12-14 口径：「在产出物页面打开 / 在系统浏览器打开」这种按钮没必要存在——
+   * 面板本身就是那份内容。所以：
+   *   · 产出物外跳（navBus → 产出物页面）删掉；面板能看的（markdown / 代码 / 图片 / office / artifact）
+   *     也不再给外部打开；
+   *   · 只有面板确实渲染不了的格式（binary / unpreviewable，如 pdf、zip）保留「用系统应用打开」，
+   *     那是用户看到内容的唯一出口。
+   */
   const openExternally = useCallback(async () => {
     if (payload.kind === 'deliverable') {
-      navBus.navigate(PAGE.DELIVERABLES, { openDeliverable: payload.deliverable.id });
+      const target = payload.deliverable.reference;
+      if (!target) return;
+      if (/^https?:\/\//i.test(target) || /^file:\/\//i.test(target)) {
+        openExternal(target);
+        return;
+      }
+      await api.system.openPath(target).catch(() => openExternal(toFileUrl(target)));
       return;
     }
 
@@ -814,17 +827,12 @@ export function RightPanel({
     await api.system.openPath(path).catch(() => openExternal(toFileUrl(path)));
   }, [payload]);
 
-  const canOpenExternally = payload.kind === 'deliverable'
-    ? !!payload.deliverable.id
-    : payload.kind === 'url'
-      ? !!(payload.url && payload.url !== 'about:blank') || !!payload.browserId
-      : payload.kind === 'file'
-        ? !!payload.path
-        : false;
+  // 只有「面板自己渲不出来」的内容才需要系统应用兜底（唯一能看到内容的出口）。
+  const canOpenExternally = (preview.mode === 'binary' || preview.mode === 'unpreviewable')
+    && (payload.kind === 'file' || payload.kind === 'deliverable')
+    && !!reference;
 
-  const openExternallyTitle = payload.kind === 'deliverable'
-    ? t('agent:deliverables.openInPage', { defaultValue: 'Open in Output' })
-    : t('common:openInSystemBrowser');
+  const openExternallyTitle = t('common:openWithSystemApp', { defaultValue: '用系统应用打开' });
 
   // Local path that can be revealed in Finder / Explorer (not a remote URL / embedded browser).
   const canRevealInFileBrowser = !!reference && !isUrl(reference)
