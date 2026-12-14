@@ -68,19 +68,41 @@ describe('FilePathBar — 本地文件地址栏', () => {
     expect(inputOf(container).value).toBe('/tmp/sub/b.md');
   });
 
-  it('actions 渲染在地址栏内部右侧（同一容器，不另起一行）', () => {
+  it('inlineActions 在输入框内部（贴着路径，有分隔线）', () => {
     const { container } = render(
       <FilePathBar
         path="/tmp/a.md"
         onNavigate={vi.fn()}
-        actions={<button type="button" title="Copy path">copy</button>}
+        inlineActions={<button type="button" title="Copy path">copy</button>}
+      />,
+    );
+    const field = container.querySelector('[data-file-address-field]');
+    const inline = container.querySelector('[data-file-address-inline]');
+    expect(field).not.toBeNull();
+    expect(inline).not.toBeNull();
+    expect(field!.contains(inline!)).toBe(true);
+    expect(inline!.querySelector('button')).not.toBeNull();
+    // 没有外部动作时，不渲染栏外动作槽
+    expect(container.querySelector('[data-file-address-actions]')).toBeNull();
+  });
+
+  it('actions 在输入框外面（栏内右侧，但与路径分隔）', () => {
+    const { container } = render(
+      <FilePathBar
+        path="/tmp/a.md"
+        onNavigate={vi.fn()}
+        actions={<button type="button" title="Add to chat">chat</button>}
       />,
     );
     const bar = container.querySelector('[data-file-address-bar]');
+    const field = container.querySelector('[data-file-address-field]');
     const actions = container.querySelector('[data-file-address-actions]');
     expect(bar).not.toBeNull();
+    expect(field).not.toBeNull();
     expect(actions).not.toBeNull();
     expect(bar!.contains(actions!)).toBe(true);
+    // 关键：不在输入框里面
+    expect(field!.contains(actions!)).toBe(false);
     expect(actions!.querySelector('button')).not.toBeNull();
   });
 });

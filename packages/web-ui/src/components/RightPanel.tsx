@@ -917,47 +917,17 @@ export function RightPanel({
 
   const shareStatus = shareItem?.shareStatus ?? null;
 
-  // 文件级按钮（分享 / 外部打开 / 复制路径 / 在文件夹中打开）：Owner 2026-12-14 口径——
-  // 本地文件与网页一样有地址栏，这些按钮挂在地址栏右侧，渲染框保持干净。
-  const fileActionButtons = (canShare || canOpenExternally || canRevealInFileBrowser || !!chatContextChip) ? (
+  // 地址栏**里面**的按键（贴着路径、与「这份内容」相关）：分享 / 用系统应用打开 / 复制路径 / 打开目录。
+  // Owner 2026-12-14 口径：「复制路径、打开目录应该在地址栏里面，只有 add to chat 在地址栏右侧，这样好区分。」
+  const fileInlineActions = (canShare || canOpenExternally || canRevealInFileBrowser) ? (
     <>
-      {/* 加入对话：比原来 header 里的 14px 图标更显眼（文字 + 品牌色） */}
-      {chatContextChip && onAddToChat && (
-        <button
-          type="button"
-          onClick={addContextToChat}
-          title={chipAdded
-            ? t('common:addedToChat', { defaultValue: 'Added to chat' })
-            : payload.kind === 'deliverable'
-              ? t('common:addDeliverableToChat', { defaultValue: 'Add deliverable to chat' })
-              : t('common:addFilePathToChat', { defaultValue: 'Add file path to chat' })}
-          aria-label={payload.kind === 'deliverable'
-            ? t('common:addDeliverableToChat', { defaultValue: 'Add deliverable to chat' })
-            : t('common:addFilePathToChat', { defaultValue: 'Add file path to chat' })}
-          className={`inline-flex items-center gap-1 px-2 h-7 rounded-md text-[11px] font-medium transition-colors ${
-            chipAdded ? 'bg-green-500/10 text-green-500' : 'bg-brand-500/10 text-brand-500 hover:bg-brand-500/20'
-          }`}
-        >
-          {chipAdded ? (
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-          ) : (
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h6" />
-              <line x1="17" y1="3" x2="17" y2="9" /><line x1="14" y1="6" x2="20" y2="6" />
-            </svg>
-          )}
-          <span>{chipAdded
-            ? t('common:addedToChat', { defaultValue: '已加入' })
-            : t('common:addToChatShort', { defaultValue: '加入对话' })}</span>
-        </button>
-      )}
       {canShare && (
         <button
           type="button"
           onClick={() => setShareOpen(true)}
           title={t('deliverables:share.title', { defaultValue: '分享到 Markus Hub' })}
           aria-label={t('deliverables:share.title', { defaultValue: '分享到 Markus Hub' })}
-          className={`relative w-7 h-7 flex items-center justify-center rounded-md transition-colors ${
+          className={`relative w-6 h-6 flex items-center justify-center rounded transition-colors ${
             shareStatus === 'published'
               ? 'text-green-500 hover:text-green-400'
               : shareStatus === 'pending_review'
@@ -965,7 +935,7 @@ export function RightPanel({
                 : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'
           }`}
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" />
             <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" /><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
           </svg>
@@ -989,30 +959,30 @@ export function RightPanel({
           onClick={() => { void openExternally(); }}
           title={openExternallyTitle}
           aria-label={openExternallyTitle}
-          className="w-7 h-7 flex items-center justify-center rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
+          className="w-6 h-6 flex items-center justify-center rounded transition-colors text-fg-tertiary hover:text-fg-primary hover:bg-surface-elevated"
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" />
           </svg>
         </button>
       )}
-      {/* 复制路径 / 打开目录：文字按钮（图标 + 文字），比纯图标更易认——业界预览器同款 */}
+      {/* 路径类按钮：图标就够（在地址栏框内，位置本身就说明它作用于这条路径），
+          tooltip / aria-label 保留完整文案 */}
       {canRevealInFileBrowser && (
         <button
           type="button"
           onClick={copyPath}
           title={copied ? t('common:copied', { defaultValue: 'Copied' }) : t('common:copyPath', { defaultValue: '复制路径' })}
           aria-label={t('common:copyPath', { defaultValue: '复制路径' })}
-          className={`inline-flex items-center gap-1 px-2 h-7 rounded-md text-[11px] font-medium transition-colors ${copied ? 'text-green-500' : 'text-fg-secondary hover:text-fg-primary hover:bg-surface-elevated'}`}
+          className={`w-6 h-6 flex items-center justify-center rounded transition-colors ${copied ? 'text-green-500' : 'text-fg-tertiary hover:text-fg-primary hover:bg-surface-elevated'}`}
         >
           {copied ? (
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
           ) : (
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
             </svg>
           )}
-          <span>{copied ? t('common:copied', { defaultValue: 'Copied' }) : t('common:copyPath', { defaultValue: '复制路径' })}</span>
         </button>
       )}
       {canRevealInFileBrowser && (
@@ -1021,15 +991,45 @@ export function RightPanel({
           onClick={reveal}
           title={t('common:openFolder', { defaultValue: '打开目录' })}
           aria-label={t('common:openFolder', { defaultValue: '打开目录' })}
-          className="inline-flex items-center gap-1 px-2 h-7 rounded-md text-[11px] font-medium text-fg-secondary hover:text-fg-primary hover:bg-surface-elevated transition-colors"
+          className="w-6 h-6 flex items-center justify-center rounded transition-colors text-fg-tertiary hover:text-fg-primary hover:bg-surface-elevated"
         >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
           </svg>
-          <span>{t('common:openFolder', { defaultValue: '打开目录' })}</span>
         </button>
       )}
     </>
+  ) : null;
+
+  // 地址栏**外面**右侧：只放与路径无关的对话动作（加入对话）。
+  const fileChatAction = (chatContextChip && onAddToChat) ? (
+    <button
+      type="button"
+      onClick={addContextToChat}
+      title={chipAdded
+        ? t('common:addedToChat', { defaultValue: 'Added to chat' })
+        : payload.kind === 'deliverable'
+          ? t('common:addDeliverableToChat', { defaultValue: 'Add deliverable to chat' })
+          : t('common:addFilePathToChat', { defaultValue: 'Add file path to chat' })}
+      aria-label={payload.kind === 'deliverable'
+        ? t('common:addDeliverableToChat', { defaultValue: 'Add deliverable to chat' })
+        : t('common:addFilePathToChat', { defaultValue: 'Add file path to chat' })}
+      className={`inline-flex items-center gap-1 px-2 h-7 rounded-md text-[11px] font-medium transition-colors ${
+        chipAdded ? 'bg-green-500/10 text-green-500' : 'bg-brand-500/10 text-brand-500 hover:bg-brand-500/20'
+      }`}
+    >
+      {chipAdded ? (
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+      ) : (
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h6" />
+          <line x1="17" y1="3" x2="17" y2="9" /><line x1="14" y1="6" x2="20" y2="6" />
+        </svg>
+      )}
+      <span>{chipAdded
+        ? t('common:addedToChat', { defaultValue: '已加入' })
+        : t('common:addToChatShort', { defaultValue: '加入对话' })}</span>
+    </button>
   ) : null;
 
   // 本地文件 / 产出物（磁盘上的东西）也有地址栏：显示当前路径，可复制可编辑，回车切到该路径。
@@ -1334,7 +1334,8 @@ export function RightPanel({
           <FilePathBar
             path={fileAddressPath}
             onNavigate={(next) => setDirNavPath(next)}
-            actions={fileActionButtons}
+            inlineActions={fileInlineActions}
+            actions={fileChatAction}
           />
         )}
 
