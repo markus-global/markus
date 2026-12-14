@@ -42,8 +42,7 @@ import {
 import { NEW_CHAT_PLACEHOLDER_ID } from './useConversationBuffers.ts';
 import { serializeDraftForSend, type DraftChip } from '../lib/chatChipDraft.ts';
 import { appendContextToOutgoing } from '../lib/panelChatContext.ts';
-import type { ChatChip } from '../lib/chatChips.ts';
-import type { SentChip } from '../lib/chatChips.ts';
+import type { ChatChip, SentChip } from '../lib/chatChips.ts';
 import { resolveStopCancelDecision } from '../lib/stopCancelDecision.ts';
 import { parseMentionNames } from '../components/CommentInput.tsx';
 import { makeStreamHandlers } from '../lib/streamHandlers.ts';
