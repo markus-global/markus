@@ -9,6 +9,18 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.12.7
+
+**正式版** — 界面语言从 3 种扩到 7 种（新增 ja / ko / fr / de），探索页按当前语言向 Hub 搜索与取内容。
+
+### 相较上一个正式版的主要变化
+- **web-ui 支持 7 种界面语言**（#554）：新增 ja / ko / fr / de 四套 locale（14 个 namespace，与 en 的 key 结构及 `{{placeholder}}` 完全对齐）；`SUPPORTED_LANGUAGES` 现在是 en / zh-CN / ja / ko / es / fr / de；locale 守卫测试（keys / page keys / state vocabulary / status coverage / mailbox filters / locale parity）同步覆盖 7 种语言。
+- **探索页按当前语言搜索**（#554 + markus-hub #89）：`hubApi.search` / `hubApi.getItem` 带上 `lang=<当前 UI 语言>`；Hub 侧 `/api/items` 与 `/api/search` 的 `q` 同时匹配基础列与已解析语言的译文（`localisedSearchCondition`），列表上看到的标题现在能被搜到。
+- **零散**（#553）：删除 vitest coverage exclude 中两条指向不存在文件的死条目。
+
+### 升级说明
+- 稳定版用户走 `latest.yml` 自动更新即可。首次打开默认跟随浏览器语言（`navigator.languages`）；在设置页选过语言后以 `localStorage: markus-language` 为准。
+
 ## v0.12.6
 
 **正式版** — 0.12.6 这条线（rc.0 → rc.1）收口。这是自 v0.12.5 以来最大的一批变更：**agent 平台重构**、**R9 等待线**、**删除异步化**、**前端 UX 横切整改**，外加两处 LLM provider 的「假事实」纠正和一次品牌副标题改版。逐条机制与证伪记录见下方 rc 条目与各 PR。
