@@ -26,6 +26,7 @@ import {
   SESSION_REQUEST_HISTORY_BLOCK,
   CONTEXT_TOOL_RESULT_KEEP_RECENT,
   CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+  CONTEXT_PROACTIVE_COMPACT_RATIO,
   CONTEXT_VOLATILE_REARM_CALLS,
   CONTEXT_CRIT_RATIO,
   PROMPT_AFFORD_OUTPUT_RESERVE,
@@ -2618,6 +2619,40 @@ export class ContextEngine {
     // (see dedupeTransientPrompts).
     messages = this.dedupeTransientPrompts(messages);
 
+    // ── Water level (reading) BEFORE Stage 2: the elision gate needs it ──
+    // Measured water level only. A reading describes ONE pack, so it carries the
+    // message count it measured; history is append-only, so a DECREASE can only
+    // mean a rewrite (compaction) and invalidates it.
+    let remembered = this.reportedInputBySession.get(opts.sessionId);
+    if (!remembered && opts.sessionId) {
+      // Restart recovery: re-arm the gate from the durable cache instead of
+      // reporting `pending` on the most dangerous turn of the session. The same
+      // append-only rule applies — a cached reading measured against more
+      // messages than we have now describes a history that was rewritten.
+      const cached = this.readingStore?.load(opts.sessionId);
+      if (cached && opts.sessionMessages.length >= cached.messageCount) {
+        remembered = { tokens: cached.tokens, messageCount: cached.messageCount };
+        this.reportedInputBySession.set(opts.sessionId, remembered);
+      }
+    }
+    let rememberedTokens: number | undefined;
+    if (remembered) {
+      if (opts.sessionMessages.length < remembered.messageCount) {
+        this.reportedInputBySession.delete(opts.sessionId);
+      } else {
+        rememberedTokens = remembered.tokens;
+      }
+    }
+    const rememberedReported = opts.reportedInputTokens ?? rememberedTokens;
+    const reportedInputTokens = rememberedReported && rememberedReported > 0 ? rememberedReported : undefined;
+    const usableBudget = contextWindow - outputReserve;
+    const usedPct = reportedInputTokens !== undefined && usableBudget > 0
+      ? Math.round((reportedInputTokens / usableBudget) * 1000) / 10
+      : undefined;
+    if (usedPct !== undefined && remembered) {
+      this.reportedInputBySession.set(opts.sessionId, { ...remembered, pct: usedPct });
+    }
+
     // ── Stage 2: elide STALE tool results (T3 — the cost lever) ──────────
     //
     // Before this, `elideStaleToolResults` had ZERO production callers (design
@@ -2649,10 +2684,18 @@ export class ContextEngine {
     const block = SESSION_REQUEST_HISTORY_BLOCK;
     const blockStart = rewriteEpoch * block;
     const elideBoundary = blockStart > 0 ? Math.min(turnStart, blockStart) : turnStart;
-    const elision = elideForRequest(messages, elideBoundary, {
-      keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
-      minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
-    });
+    // dsh pruner shape: trim only when the water level warrants it. Elision
+    // rewrites OLD tool messages (a prefix break), so paying that when the
+    // budget is fine buys nothing — 2026-12-15 measured 74 tool-elide breaks a
+    // day fired regardless of load. Below the pressure line history stays
+    // byte-identical.
+    const elideAllowed = usedPct !== undefined && usedPct >= CONTEXT_PROACTIVE_COMPACT_RATIO * 100;
+    const elision = elideAllowed
+      ? elideForRequest(messages, elideBoundary, {
+          keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+          minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+        })
+      : { messages, elided: 0, freedChars: 0 };
     if (elision.elided > 0) {
       messages = elision.messages;
       log.info('Stale tool results elided', {
@@ -2707,35 +2750,6 @@ export class ContextEngine {
     // Measured water level only. A reading describes ONE pack, so it carries the
     // message count it measured; history is append-only, so a DECREASE can only
     // mean a rewrite (compaction) and invalidates it.
-    let remembered = this.reportedInputBySession.get(opts.sessionId);
-    if (!remembered && opts.sessionId) {
-      // Restart recovery: re-arm the gate from the durable cache instead of
-      // reporting `pending` on the most dangerous turn of the session. The same
-      // append-only rule applies — a cached reading measured against more
-      // messages than we have now describes a history that was rewritten.
-      const cached = this.readingStore?.load(opts.sessionId);
-      if (cached && opts.sessionMessages.length >= cached.messageCount) {
-        remembered = { tokens: cached.tokens, messageCount: cached.messageCount };
-        this.reportedInputBySession.set(opts.sessionId, remembered);
-      }
-    }
-    let rememberedTokens: number | undefined;
-    if (remembered) {
-      if (opts.sessionMessages.length < remembered.messageCount) {
-        this.reportedInputBySession.delete(opts.sessionId);
-      } else {
-        rememberedTokens = remembered.tokens;
-      }
-    }
-    const rememberedReported = opts.reportedInputTokens ?? rememberedTokens;
-    const reportedInputTokens = rememberedReported && rememberedReported > 0 ? rememberedReported : undefined;
-    const usableBudget = contextWindow - outputReserve;
-    const usedPct = reportedInputTokens !== undefined && usableBudget > 0
-      ? Math.round((reportedInputTokens / usableBudget) * 1000) / 10
-      : undefined;
-    if (usedPct !== undefined && remembered) {
-      this.reportedInputBySession.set(opts.sessionId, { ...remembered, pct: usedPct });
-    }
     const metrics = `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · chars ${variableChars} · output reserve ${outputReserve}`;
     let hintLines = usedPct === undefined
       ? `[CONTEXT pending — no provider measurement for this session yet · ${metrics}]`

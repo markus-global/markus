@@ -106,7 +106,7 @@ describe('elideForRequest — the live pack', () => {
   });
 
   it('honours minChars — a small result is never replaced by a stub', () => {
-    const messages = rounds(12, 500);
+    const messages = rounds(12, 300);
     const { elided } = elideForRequest(messages, findCurrentTurnStart(messages), {
       keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
       minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
@@ -146,7 +146,10 @@ describe('elideForStorage — the durable transcript', () => {
       minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
     });
     expect(elided).toBe(12);
-    expect(freedChars).toBe(12 * 4000);
+    // Head+tail are kept (dsh pruner shape) — the freed amount is the omitted middle,
+    // not the whole result.
+    expect(freedChars).toBeGreaterThan(12 * 1000);
+    expect(freedChars).toBeLessThan(12 * 4000);
     expect(elidedCount(out)).toBe(12);
     expect(out).toHaveLength(messages.length);
     const { called, answered } = orphans(out);
@@ -165,6 +168,8 @@ describe('ContextEngine.prepareMessages — wiring', () => {
       memory,
       sessionId: 'sess_elide',
       modelContextWindow: 1_000_000,
+      // Above the pressure line (75% of the usable budget): elision is gated on load.
+      reportedInputTokens: 800_000,
     });
   }
 

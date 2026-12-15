@@ -974,8 +974,29 @@ export const CONTEXT_TOOL_RESULT_KEEP_RECENT = 8;
  * A tool result shorter than this is not worth replacing with a stub: the stub
  * itself costs tokens, and small results are usually the interesting ones
  * (status lines, exit codes, short diffs).
+ *
+ * Lowered 2 000 → 500 (2026-12-15): the measured middle of the distribution is
+ * ~760 chars, so a 2 000 threshold left 202 of 312 results verbatim
+ * (153 691 chars = 68.5% of a 362k-token prompt). With the pass now gated on
+ * pressure (see `elideForRequest`) a lower threshold costs nothing when the
+ * context is not under pressure.
  */
-export const CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS = 2_000;
+export const CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS = 500;
+
+/**
+ * Head/tail kept when a stale tool result is elided (dsh pruner shape: keep a
+ * working prefix + a trailer, drop the middle).
+ *
+ * Keeping a head costs the agent one fewer re-read (the elided stub alone makes
+ * it re-run the tool, which costs more than the kept bytes). Both are capped as
+ * a fraction of the text so a 600-char result is still elided meaningfully; the
+ * caps below only bound the very large ones.
+ */
+export const CONTEXT_TOOL_RESULT_ELIDE_HEAD_CHARS = 4_096;
+export const CONTEXT_TOOL_RESULT_ELIDE_TAIL_CHARS = 1_024;
+/** Fractions of the original text used for the kept head/tail (bounded by the caps above). */
+export const CONTEXT_TOOL_RESULT_ELIDE_HEAD_RATIO = 0.35;
+export const CONTEXT_TOOL_RESULT_ELIDE_TAIL_RATIO = 0.1;
 
 /** When message history exceeds this fraction of the packing budget, run
  *  compact/summarize even if still under the hard window.

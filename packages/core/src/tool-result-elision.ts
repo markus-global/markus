@@ -1,4 +1,11 @@
-import { getTextContent, type LLMMessage } from '@markus/shared';
+import {
+  getTextContent,
+  type LLMMessage,
+  CONTEXT_TOOL_RESULT_ELIDE_HEAD_CHARS,
+  CONTEXT_TOOL_RESULT_ELIDE_TAIL_CHARS,
+  CONTEXT_TOOL_RESULT_ELIDE_HEAD_RATIO,
+  CONTEXT_TOOL_RESULT_ELIDE_TAIL_RATIO,
+} from '@markus/shared';
 
 /**
  * Elide STALE tool results when the request no longer fits.
@@ -106,15 +113,34 @@ export function elideStaleToolResults(messages: LLMMessage[], opts: ElideOptions
   for (const i of toElide) {
     const m = next[i]!;
     const text = getTextContent(m.content);
-    freedChars += text.length;
+    // Keep a working head + a trailer instead of the whole stub (dsh pruner shape).
+    // An all-stub elision made the agent re-run the tool to see what it had —
+    // which costs more than the kept bytes. Both are capped by a fraction of the
+    // text so a 600-char result still shrinks meaningfully.
+    const headLen = Math.min(
+      CONTEXT_TOOL_RESULT_ELIDE_HEAD_CHARS,
+      Math.floor(text.length * CONTEXT_TOOL_RESULT_ELIDE_HEAD_RATIO),
+    );
+    const tailLen = Math.min(
+      CONTEXT_TOOL_RESULT_ELIDE_TAIL_CHARS,
+      Math.floor(text.length * CONTEXT_TOOL_RESULT_ELIDE_TAIL_RATIO),
+    );
+    const head = text.slice(0, headLen);
+    const tail = tailLen > 0 ? text.slice(text.length - tailLen) : '';
+    const omitted = text.length - headLen - tailLen;
+    const stub =
+      `${ELIDED_MARKER} — ${text.length.toLocaleString()} chars; kept first ` +
+      `${headLen.toLocaleString()} + last ${tailLen.toLocaleString()}, middle ` +
+      `${omitted.toLocaleString()} chars omitted to free context; ` +
+      `nothing was decided from it that is not already in your later messages. ` +
+      `Re-run the tool (or re-read the file) if you need it again — that also gives you ` +
+      `the CURRENT state instead of this stale copy.]\n` +
+      `${head}\n[... ${omitted.toLocaleString()} chars omitted ...]\n${tail}`;
+    freedChars += text.length - stub.length;
     next[i] = {
       // Spread first: `toolCallId` and every other transport field must survive.
       ...m,
-      content:
-        `${ELIDED_MARKER} — ${text.length.toLocaleString()} chars, omitted to free context; ` +
-        `nothing was decided from it that is not already in your later messages. ` +
-        `Re-run the tool (or re-read the file) if you need it again — that also gives you ` +
-        `the CURRENT state instead of this stale copy.]`,
+      content: stub,
     };
   }
 

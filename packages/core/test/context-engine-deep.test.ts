@@ -378,6 +378,8 @@ describe('ContextEngine prepareMessages compaction paths', () => {
       sessionId: session.id,
       modelContextWindow: 3000,
       modelMaxOutput: 300,
+      // Above the 75% pressure line — the elision pass is gated on the water level.
+      reportedInputTokens: 2500,
     });
 
     const toolMsgs = prepared.messages.filter(m => m.role === 'tool');
