@@ -427,7 +427,9 @@ export function MessageActions({
           {t('page.messageActions.aiGeneratedDisclaimer')}
         </span>
       )}
-      {msg.sender === 'agent' && appendix ? <span className="ml-1">{appendix}</span> : null}
+      {msg.sender === 'agent' && appendix ? (
+        <span className="ml-1 inline-flex items-center text-[10px] leading-none text-fg-tertiary/70 select-none whitespace-nowrap">{appendix}</span>
+      ) : null}
     </div>
   );
 }
