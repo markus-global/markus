@@ -157,4 +157,36 @@ describe('prefix-cache stability (P0-1 / P0-2 / P2-1)', () => {
     }
     expect(breaks).toBeLessThanOrEqual(1);
   });
+
+  it('P0-2 fix: view transforms are deterministic — same history ⇒ byte-identical payload on consecutive calls', async () => {
+    const engine = new ContextEngine();
+    const store = newStore();
+    const session = store.createSession('agt-A');
+    store.appendMessage(session.id, { role: 'user', content: 'do the thing' } as never);
+    store.appendMessage(session.id, { role: 'assistant', content: 'ok' } as never);
+    store.appendMessage(session.id, { role: 'user', content: '[SYSTEM] [State checkpoint]\n## Team Status\nA=1' } as never);
+    store.appendMessage(session.id, { role: 'assistant', content: 'ok2' } as never);
+    store.appendMessage(session.id, { role: 'user', content: '[SYSTEM] [State checkpoint]\n## Team Status\nA=2' } as never);
+
+    const run = () => engine.prepareMessages({
+      systemPrompt: 'You are an agent.',
+      sessionMessages: store.getRecentMessages(session.id, 1000),
+      memory: store,
+      sessionId: session.id,
+      agentId: 'agt-A',
+      modelContextWindow: 100_000,
+      toolDefinitions: [],
+    });
+
+    const first = await run();
+    const second = await run();
+
+    // Same input history ⇒ identical payload. Before the fix the first call ran
+    // collapseStateCheckpoints (gate open) and the second skipped it (gate closed),
+    // so the canonical checkpoint form flipped and broke the prefix at its index.
+    expect(JSON.stringify(second.messages)).toBe(JSON.stringify(first.messages));
+    const cps = second.messages.filter((m) =>
+      String((m as { content?: unknown }).content ?? '').startsWith('[SYSTEM] [State checkpoint]'));
+    expect(cps.length).toBe(1);
+  });
 });

@@ -2577,8 +2577,19 @@ export class ContextEngine {
     // byte-stable prefix. `!==` rather than `>`: a transcript that SHRANK
     // (compaction) starts a fresh block window too.
     //
-    // ONE gate, no second copy: checkpoint collapse, tool-result elision and the
-    // durable state-checkpoint append below all read THIS boolean.
+    // ONE gate, no second copy: the durable state-checkpoint append below reads
+    // THIS boolean (a block may only APPEND a new checkpoint once).
+    //
+    // 2026-12-15 fix (22:24-restart llm-logs): the gate must NOT decide whether
+    // the request-local views (collapse / elide) run. They transform a COPY of
+    // the history on every call and are never persisted, so gating them made the
+    // payload FLIP: the boundary call sent the collapsed/elided form and the next
+    // call in the same epoch sent the raw form again. Measured: loop_agt_b56cd62
+    // call 0 = 1 checkpoint @95 → call 1 = 23 checkpoints @18..119; cs_01e3 =
+    // 1 @187 → 4 @2/175/189/211 → 1 @208. That was 10 of the 11 post-restart
+    // prefix breaks. A view that is NOT persisted must be applied identically on
+    // every call — determinism is what keeps the prefix stable; only the durable
+    // WRITE (checkpoint append) stays behind the block gate.
     const rewriteEpoch = historyRewriteEpoch(messages.length);
     const prevRewriteEpoch = opts.sessionId
       ? this.lastRewriteEpochBySession.get(opts.sessionId)
@@ -2591,10 +2602,10 @@ export class ContextEngine {
     // 247 across 26 sessions / 3.4M chars; one session carried 26 of them at
     // 474 695 chars, replayed in full on EVERY call). See the method for why
     // "keep only the newest" would be lossy and newest-per-section is not.
-    // P0-2: only on a block boundary — the fold rewrites old messages.
-    if (rewriteAllowed) {
-      messages = this.collapseStateCheckpoints(messages);
-    }
+    // Runs on EVERY call: pure + deterministic, and new checkpoints are only
+    // appended at block boundaries (gated below) — so the collapsed form is
+    // byte-identical across calls within an epoch and changes only there.
+    messages = this.collapseStateCheckpoints(messages);
     messages = this.sanitizeMessageSequence(messages);
     // ContextOS v2: transient harness prompts must never stack up in history
     // (see dedupeTransientPrompts).
@@ -2614,16 +2625,27 @@ export class ContextEngine {
     // eliding first would have produced a boundary index into a sequence that no
     // longer exists.
     const turnStart = findCurrentTurnStart(messages);
-    // P0-2: elision also rewrites OLD tool messages, so it rides the SAME gate
-    // — one full batch per block boundary, nothing mid-block. When the gate is
-    // closed this is a no-op and `elided: 0` is recorded, so the observability
-    // reading stays truthful instead of reporting a pass that did not run.
-    const elision = rewriteAllowed
-      ? elideForRequest(messages, turnStart, {
-          keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
-          minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
-        })
-      : { messages, elided: 0, freedChars: 0 };
+    // P0-2: elision rewrites OLD tool messages, so its boundary must move only
+    // on the block grid — otherwise a new tool result slides it by one and
+    // rewrites a message that was kept verbatim a moment ago (the 74 tool-elide
+    // breaks measured on 2026-12-15).
+    //
+    // The boundary is quantised on the SAME grid as `rewriteEpoch` (the start of
+    // the last block), and the pass runs on EVERY call: a deterministic view is
+    // byte-stable within the block, and it cannot flip between the cleaned and
+    // the raw form across calls (which gating a request-local view does — see
+    // the comment at the gate above).
+    //
+    // Below one block (`blockStart === 0`) there is no grid to quantise onto yet:
+    // fall back to the turn boundary, which is what a short session always did
+    // (and what the wiring / deep-budget tests lock).
+    const block = SESSION_REQUEST_HISTORY_BLOCK;
+    const blockStart = rewriteEpoch * block;
+    const elideBoundary = blockStart > 0 ? Math.min(turnStart, blockStart) : turnStart;
+    const elision = elideForRequest(messages, elideBoundary, {
+      keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+      minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+    });
     if (elision.elided > 0) {
       messages = elision.messages;
       log.info('Stale tool results elided', {
@@ -2634,6 +2656,7 @@ export class ContextEngine {
         keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
         minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
         turnStart,
+        elideBoundary,
         messageCount: messages.length,
       });
     }
