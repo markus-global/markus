@@ -2591,8 +2591,15 @@ export class ContextEngine {
     // every call — determinism is what keeps the prefix stable; only the durable
     // WRITE (checkpoint append) stays behind the block gate.
     const rewriteEpoch = historyRewriteEpoch(messages.length);
+    // The persisted snapshot is the restart-safe half of this state: after a
+    // restart the in-memory maps are empty, and without it the first call
+    // looked like "every section changed" and appended a checkpoint (prefix
+    // break per session per restart — measured 2026-12-15).
+    const persistedSnapshot = opts.sessionId
+      ? opts.memory.getContextSnapshot?.(opts.sessionId)
+      : undefined;
     const prevRewriteEpoch = opts.sessionId
-      ? this.lastRewriteEpochBySession.get(opts.sessionId)
+      ? this.lastRewriteEpochBySession.get(opts.sessionId) ?? persistedSnapshot?.lastRewriteEpoch
       : undefined;
     const rewriteAllowed =
       !opts.sessionId || prevRewriteEpoch === undefined || rewriteEpoch !== prevRewriteEpoch;
@@ -2888,7 +2895,15 @@ export class ContextEngine {
     // user statements that the model feels obliged to acknowledge.
     const sections = volatileState ? this.splitVolatileSections(volatileState) : [];
     const isFirstCallOfTurn = !messages.slice(turnStart + 1).some((m) => m.role === 'assistant');
-    const prevSnapshot = this.volatileSnapshot.get(opts.sessionId);
+    const prevSnapshot =
+      this.volatileSnapshot.get(opts.sessionId) ??
+      (persistedSnapshot
+        ? {
+            hashes: new Map(Object.entries(persistedSnapshot.hashes)),
+            checkpointedHashes: new Map(Object.entries(persistedSnapshot.checkpointedHashes)),
+            callsSinceFull: persistedSnapshot.callsSinceFull,
+          }
+        : undefined);
     const callsSinceFull = prevSnapshot ? prevSnapshot.callsSinceFull : Number.POSITIVE_INFINITY;
     const forceFull =
       isFirstCallOfTurn || !prevSnapshot || callsSinceFull >= CONTEXT_VOLATILE_REARM_CALLS;
@@ -2938,11 +2953,22 @@ export class ContextEngine {
       if (forceFull || changed || alwaysFresh || !checkpointed) freshBodies.push(sec.body);
       else omitted.push(sec.key);
     }
+    const nextCallsSinceFull = freshBodies.length > 0 ? 0 : callsSinceFull + 1;
     this.volatileSnapshot.set(opts.sessionId, {
       hashes: nextHashes,
       checkpointedHashes: nextCheckpointed,
-      callsSinceFull: freshBodies.length > 0 ? 0 : callsSinceFull + 1,
+      callsSinceFull: nextCallsSinceFull,
     });
+    // Persist on the session record: a process restart must not look like
+    // "every volatile section changed" (see the persistedSnapshot read above).
+    if (opts.sessionId) {
+      opts.memory.setContextSnapshot?.(opts.sessionId, {
+        hashes: Object.fromEntries(nextHashes),
+        checkpointedHashes: Object.fromEntries(nextCheckpointed),
+        callsSinceFull: nextCallsSinceFull,
+        lastRewriteEpoch: rewriteEpoch,
+      });
+    }
 
     // ── Completeness guarantee: checkpoint delivered state into history ──
     //

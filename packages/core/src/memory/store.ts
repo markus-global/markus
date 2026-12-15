@@ -55,7 +55,7 @@ import {
   CONTEXT_SLOT_MAX_CHARS,
   DEFAULT_KNOWLEDGE_INJECTION_CAP_CHARS,
 } from '@markus/shared';
-import type { IMemoryStore, MemoryEntry, ConversationSession, CompactResult, MemoryHealth, DreamRecord, OrganizedRecord } from './types.js';
+import type { IMemoryStore, MemoryEntry, ConversationSession, CompactResult, MemoryHealth, DreamRecord, OrganizedRecord, SessionContextSnapshot } from './types.js';
 // DR3 — the legacy-record migration must key the old instant with the SAME function the
 // dream writer uses, so the migrated record and a live record speak one window vocabulary.
 import { dayWindowKey } from './dream-trigger.js';
@@ -1501,6 +1501,24 @@ export class MemoryStore implements IMemoryStore {
     const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
     if (!session || !session.lastReportedInput) return;
     delete session.lastReportedInput;
+    this.debouncedSaveSession(session);
+  }
+
+  /**
+   * ContextOS v2 volatile snapshot — persisted on the session record for the same
+   * reason as `lastReportedInput`: it describes this session, and a process
+   * restart must not look like "every volatile section changed" (that re-appends
+   * a state checkpoint and breaks the cached prefix).
+   */
+  getContextSnapshot(sessionId: string): SessionContextSnapshot | undefined {
+    const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
+    return session?.contextSnapshot;
+  }
+
+  setContextSnapshot(sessionId: string, snapshot: SessionContextSnapshot): void {
+    const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
+    if (!session) return;
+    session.contextSnapshot = snapshot;
     this.debouncedSaveSession(session);
   }
 

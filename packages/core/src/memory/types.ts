@@ -144,6 +144,31 @@ export interface ConversationSession {
    * free to drift from the history it measures.
    */
   lastReportedInput?: { tokens: number; messageCount: number };
+
+  /**
+   * ContextOS v2 volatile snapshot, persisted on the session record.
+   *
+   * Same home rationale as `lastReportedInput`: this describes THIS session's
+   * own section hashes and last rewrite epoch. While it lived only in the
+   * engine's in-memory map, a process restart made `changed = !prevSnapshot ||
+   * ...` treat every volatile section as changed on the first call, append a
+   * fresh `[SYSTEM] [State checkpoint]` and move the collapsed checkpoint — one
+   * prefix break per session per restart (measured 2026-12-15: 7 of 28
+   * adjacent-call pairs right after a restart).
+   */
+  contextSnapshot?: SessionContextSnapshot;
+}
+
+/** Persisted shape of the ContextOS volatile snapshot (see `contextSnapshot`). */
+export interface SessionContextSnapshot {
+  /** section key → body hash of the last delivered snapshot. */
+  hashes: Record<string, string>;
+  /** section key → body hash already carried by a durable state checkpoint. */
+  checkpointedHashes: Record<string, string>;
+  /** consecutive calls served from the "unchanged" fast path. */
+  callsSinceFull: number;
+  /** block epoch (`historyRewriteEpoch`) of the last durable rewrite. */
+  lastRewriteEpoch?: number;
 }
 
 /**
@@ -309,6 +334,10 @@ export interface IMemoryStore {
   getReportedInputTokens?(sessionId: string): { tokens: number; messageCount: number } | undefined;
   /** Drop it — compaction shrank the history, so the old reading describes nothing. */
   clearReportedInputTokens?(sessionId: string): void;
+  /** ContextOS v2 snapshot persisted on the session record (survives a restart). */
+  getContextSnapshot?(sessionId: string): SessionContextSnapshot | undefined;
+  /** Write it back (saved with the session record, same debounce as messages). */
+  setContextSnapshot?(sessionId: string, snapshot: SessionContextSnapshot): void;
   getRecentMessages(sessionId: string, limit: number): LLMMessage[];
   compactSession(sessionId: string, keepLast?: number): CompactResult;
   summarizeAndTruncate(sessionId: string, keepLast: number): LLMMessage[];

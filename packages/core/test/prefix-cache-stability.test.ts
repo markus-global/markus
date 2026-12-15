@@ -189,4 +189,44 @@ describe('prefix-cache stability (P0-1 / P0-2 / P2-1)', () => {
       String((m as { content?: unknown }).content ?? '').startsWith('[SYSTEM] [State checkpoint]'));
     expect(cps.length).toBe(1);
   });
+
+  it('restart: the persisted snapshot keeps the payload byte-identical (no fresh checkpoint)', async () => {
+    const store = newStore();
+    const session = store.createSession('agt-A');
+    store.appendMessage(session.id, { role: 'user', content: 'hello' } as never);
+    store.appendMessage(session.id, { role: 'assistant', content: 'hi' } as never);
+    store.appendMessage(session.id, { role: 'user', content: 'again' } as never);
+
+    const opts = () => ({
+      systemPrompt: 'You are an agent.',
+      sessionMessages: store.getRecentMessages(session.id, 1000),
+      memory: store,
+      sessionId: session.id,
+      agentId: 'agt-A',
+      modelContextWindow: 100_000,
+      toolDefinitions: [],
+      volatileState: '## Team Status\nA | B',
+    });
+
+    const warm = new ContextEngine();
+    await warm.prepareMessages(opts());
+    const before = await warm.prepareMessages(opts());
+    const cpBefore = store
+      .getRecentMessages(session.id, 1000)
+      .filter((m) => String(m.content).startsWith('[SYSTEM] [State checkpoint]')).length;
+
+    // A fresh engine == a process restart: every in-memory map is empty. Before
+    // the snapshot was persisted, the first call after the restart treated every
+    // volatile section as changed and appended a fresh state checkpoint, which
+    // moved the collapsed blob and broke the cached prefix.
+    const restarted = new ContextEngine();
+    await restarted.prepareMessages(opts());
+    const cpAfter = store
+      .getRecentMessages(session.id, 1000)
+      .filter((m) => String(m.content).startsWith('[SYSTEM] [State checkpoint]')).length;
+    expect(cpAfter).toBe(cpBefore);
+
+    const after = await restarted.prepareMessages(opts());
+    expect(JSON.stringify(after.messages)).toBe(JSON.stringify(before.messages));
+  });
 });
