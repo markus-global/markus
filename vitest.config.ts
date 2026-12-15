@@ -97,8 +97,6 @@ export default defineConfig({
         'packages/web-ui/**',
         'packages/chrome-extension/**',
         'packages/remote/**',
-        'packages/cli/src/tray.ts',
-        'packages/cli/src/gui.ts',
         'packages/core/src/tools/gui.ts',
         'packages/core/src/tools/chrome-dialog-clicker.ts',
         '**/dist/**',
