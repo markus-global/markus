@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = path.resolve(here, '..');
 const LOCALES_ROOT = path.resolve(SRC_ROOT, 'locales');
-const LANGS = ['en', 'zh-CN', 'es'] as const;
+const LANGS = ['en', 'zh-CN', 'es', 'ja', 'ko', 'fr', 'de'] as const;
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

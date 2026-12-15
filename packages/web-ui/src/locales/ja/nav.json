@@ -1,0 +1,41 @@
+{
+  "home": "概要",
+  "team": "チーム",
+  "work": "タスク",
+  "store": "探索",
+  "builder": "アセット",
+  "deliverables": "成果物",
+  "reports": "レポート",
+  "settings": "設定",
+  "sections": {
+    "workspace": "ワークスペース",
+    "build": "ビルド",
+    "system": "システム"
+  },
+  "sidebar": {
+    "collapseSidebar": "サイドバーを折りたたむ",
+    "expandSidebar": "サイドバーを展開",
+    "signOut": "ログアウト",
+    "newProject": "新規プロジェクト",
+    "createFirstProject": "最初のプロジェクトを作成",
+    "showAllProjects": "{{count}} 件のプロジェクトをすべて表示...",
+    "hubConnected": "Hub に接続済み",
+    "hubConnectedAs": "Hub: @{{username}}",
+    "hubDisconnected": "Hub に未接続",
+    "hubAccountMismatch": "ローカルユーザーが Hub アカウントと異なります — クレジットは Hub（@{{username}}）に紐づきます",
+    "hubLogin": "サインイン",
+    "hubLoginShort": "サインイン",
+    "hubConnecting": "…",
+    "hubShort": "Hub",
+    "hubAccount": "アカウント"
+  },
+  "tabs": {
+    "create": "作成",
+    "discover": "見つける",
+    "agents": "エージェント",
+    "teams": "チーム",
+    "skills": "スキル",
+    "installed": "インストール済み"
+  },
+  "externalSignals": "外部シグナル"
+}

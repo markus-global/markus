@@ -1,0 +1,281 @@
+{
+  "title": "Übersicht",
+  "subtitle": "Das passiert heute in deiner KI-Belegschaft.",
+  "hireAgent": "Agent bereitstellen",
+  "metricCards": {
+    "working": "In Arbeit",
+    "tasksDone": "Erledigte Aufgaben",
+    "projects": "Projekte",
+    "health": "Zustand"
+  },
+  "statusBar": {
+    "agentsWorking": "in Arbeit",
+    "tasksDone": "Aufgaben erledigt",
+    "projects": "Projekte",
+    "health": "Zustand"
+  },
+  "systemHealth": {
+    "title": "Systemzustand",
+    "successRate": "Erfolgsquote",
+    "tasksTotal": "Abgeschlossen / Gesamt",
+    "tokenUsage": "Token-Nutzung",
+    "currentWorking": "Aktuell in Arbeit",
+    "storage": "Speicher",
+    "cuQuota": "CU-Kontingent",
+    "cuUsedToday": "Heute verbrauchte CU"
+  },
+  "gettingStarted": {
+    "title": "Deine KI-Belegschaft ist bereit",
+    "subtitle": "Starte in weniger als einer Minute — beschreibe, was du brauchst, und dein Team übernimmt.",
+    "describeGoal": "Ziel beschreiben",
+    "describeGoalDesc": "Chatte mit dem Sekretär — er stellt ein Team zusammen und zerlegt die Aufgaben",
+    "hireAgents": "Agenten einstellen",
+    "hireAgentsDesc": "Vorlagen durchsuchen: Entwickler, Researcher, Autoren, Analysten und mehr",
+    "createProject": "Projekt erstellen",
+    "createProjectDesc": "Lege Anforderungen fest und lass Agenten planen, ausführen und liefern"
+  },
+  "claim": {
+    "title": "Bonusguthaben beanspruchen",
+    "subtitle": "Starte mit Markus Cloud AI — keine Einrichtung von API-Schlüsseln nötig.",
+    "provider": "Standardanbieter",
+    "creditsUnit": "Guthaben",
+    "oneTimeNote": "Einmaliges Bonusguthaben für dein Konto.",
+    "loading": "Konto wird geprüft…",
+    "claimNow": "Jetzt beanspruchen",
+    "claiming": "Wird beansprucht…",
+    "tooSoon": "Fast so weit — bitte warte {{seconds}} s und versuche es erneut.",
+    "success": "{{amount}} Bonusguthaben sind deinem Konto gutgeschrieben. Du kannst loslegen!",
+    "startUsing": "Du kannst Markus Cloud jetzt nutzen.",
+    "openHub": "Hub öffnen und beanspruchen",
+    "openHubHint": "Fahre auf Markus Hub fort, um dein Bonusguthaben von {{amount}} zu beanspruchen.",
+    "notClaimable": "Dieses Guthaben ist für dieses Konto nicht verfügbar.",
+    "loadFailed": "Status konnte nicht geladen werden. Bitte versuche es erneut.",
+    "claimFailed": "Guthaben konnte nicht beansprucht werden. Bitte versuche es erneut.",
+    "retry": "Erneut versuchen"
+  },
+  "checklist": {
+    "title": "Erste Schritte mit Markus",
+    "subtitle": "Folge diesen Schritten, um deine KI-Belegschaft einzurichten und mit der Arbeit zu beginnen.",
+    "progress": "{{done}}/{{total}} abgeschlossen",
+    "setup": {
+      "title": "Systemeinrichtung",
+      "claim": "Markus-Bonusguthaben beanspruchen",
+      "claimDesc": "Beanspruche 1.000 Markus Cloud-Bonusguthaben und starte den Chat",
+      "claimAction": "Guthaben beanspruchen",
+      "markus": "Markus-Bonusguthaben beanspruchen",
+      "markusDesc": "Beanspruche 1.000 Markus Cloud-Bonusguthaben und starte den Chat",
+      "markusAction": "Guthaben beanspruchen",
+      "markusActionConfigured": "Modelle verwalten",
+      "llm": "KI-Modell konfigurieren",
+      "llmDesc": "Richte den API-Schlüssel deines LLM-Anbieters ein — erforderlich, damit Agenten arbeiten können",
+      "llmDescHub": "Nutze Markus Cloud AI oder füge den API-Schlüssel deines eigenen Anbieters hinzu — erforderlich, damit Agenten arbeiten können",
+      "llmDescConfigured": "Aktueller Standardanbieter: {{provider}}. Du kannst ihn jederzeit in den Einstellungen ändern.",
+      "llmAction": "Konfigurieren",
+      "search": "Suchmaschine konfigurieren",
+      "searchDesc": "Richte einen Such-API-Schlüssel ein, damit Agenten im Internet suchen können",
+      "searchAction": "Konfigurieren",
+      "browser": "Browser-Automatisierung einrichten",
+      "browserDesc": "Installiere die Chrome-Erweiterung, damit Agenten den Browser steuern können",
+      "browserAction": "Einrichten",
+      "optional": "Optional",
+      "update": "Aktualisieren"
+    },
+    "explore": {
+      "title": "Jetzt entdecken",
+      "greet": "Sag Hallo zum Sekretär",
+      "greetDesc": "Lerne deinen KI-Sekretär kennen und erfahre, was er für dich tun kann",
+      "greetAction": "Chat starten",
+      "project": "Erstes Projekt erstellen",
+      "projectDesc": "Lass den Sekretär ein Kennenlern-Projekt für dich erstellen",
+      "projectAction": "Sekretär fragen",
+      "requirements": "Anforderungen hinzufügen",
+      "requirementsDesc": "Füge Anforderungen zu deinem Projekt hinzu — Agenten zerlegen sie in Aufgaben",
+      "requirementsAction": "Sekretär fragen",
+      "team": "Tech-Frontier-Thinktank erstellen",
+      "teamDesc": "Baue einen KI-Thinktank mit 4 Tech-Visionären — Elon Musk, Steve Jobs, Sam Altman und Jensen Huang —, der technologische Trends aus verschiedenen Perspektiven analysiert",
+      "teamAction": "Jetzt erstellen",
+      "greetPrompt": "Hallo! Ich bin neu hier — könntest du kurz vorstellen, wobei du mir helfen kannst?",
+      "projectPrompt": "Erstelle ein Projekt namens „Explore Markus“, damit ich kennenlernen und ausprobieren kann, was Markus alles kann.",
+      "requirementsPrompt": "Erstelle im Projekt „Explore Markus“ zwei Anforderungen: 1. Verstehe die Architektur und Designphilosophie des Open-Source-Projekts Markus. 2. Finde heraus, was Markus-Agenten können und wie man sie nutzt.",
+      "teamPrompt": "Baue mir ein Team namens „Tech-Frontier-Thinktank“ mit vier Agenten, die Tech-Größen verkörpern: Elon Musk (Raumfahrt, E-Autos, KI-Sicherheit), Steve Jobs (Produktdesign und Nutzererfahrung), Sam Altman (AGI und das KI-Startup-Ökosystem) und Jensen Huang (GPUs, KI-Rechenleistung und Rechenzentren). Ziel des Teams ist es, Trends an der Technologiefront aus verschiedenen Perspektiven zu analysieren.",
+      "shortcuts": "Tastenkürzel lernen",
+      "shortcutsDesc": "Übe die wichtigsten Kürzel: Navigation, Seitenleisten umschalten, neue Unterhaltung und Tab-Wechsel",
+      "shortcutsAction": "Kürzelliste öffnen"
+    },
+    "shortcutLesson": {
+      "title": "Lektion: Tastenkürzel",
+      "subtitle": "Drücke jedes Kürzel unten, um es abzuhaken — schließe alle ab, um diesen Schritt zu beenden.",
+      "allDone": "Super! Du beherrschst alle Kürzel.",
+      "done": "Fertig",
+      "markAllLearned": "Ich kenne diese schon — als erledigt markieren"
+    }
+  },
+  "heroBanner": {
+    "title": "Bauen. Zusammenarbeiten. Skalieren.",
+    "subtitle": "Markus ist deine Plattform für KI-Belegschaften. Stelle spezialisierte Agenten bereit, automatisiere komplexe Aufgaben und erreiche gemeinsam mehr.",
+    "watchDemo": "Demo ansehen",
+    "learnMore": "Mehr erfahren"
+  },
+  "attention": {
+    "title": "Erfordert deine Aufmerksamkeit",
+    "newCount": "{{count}} neu",
+    "more": "{{count}} weitere",
+    "kind": {
+      "agent_question": "Wartet auf deine Antwort",
+      "approval_request": "Genehmigungsanfrage",
+      "requirement_approval": "Anforderungsprüfung",
+      "task_review": "Wartet auf deine Prüfung",
+      "blocked_hold": "Zurückgestellt",
+      "task_failed": "Fehlgeschlagen",
+      "unread_message": "Ungelesene Nachricht"
+    },
+    "act": {
+      "agent_question": "Antworten",
+      "approval_request": "Genehmigen",
+      "requirement_approval": "Prüfen",
+      "task_review": "Prüfen",
+      "blocked_hold": "Fortsetzen",
+      "task_failed": "Behandeln",
+      "unread_message": "Öffnen"
+    },
+    "history": "Verlauf",
+    "allClear": "Alles erledigt — aktuell erfordert nichts deine Aufmerksamkeit.",
+    "approvals": "Genehmigung(en) ausstehend",
+    "requirements": "Anforderung(en) zu prüfen",
+    "tasksReview": "Aufgabe(n) benötigen deine Prüfung",
+    "reportPlans": "Berichtsplan/-pläne ausstehend",
+    "blocked": "Aufgabe(n) hängen/festgefahren",
+    "blockedAbnormal": "Aufgabe(n) ungewöhnlich blockiert",
+    "blockedNormal": "Aufgabe(n) warten auf Abhängigkeiten",
+    "viewBlocked": "Blockierte Aufgaben anzeigen →",
+    "report": "Bericht",
+    "planItems": "Einträge",
+    "goReview": "Prüfen",
+    "goApprove": "Genehmigen",
+    "viewDetails": "Ansehen"
+  },
+  "globalOverview": {
+    "title": "Übersicht",
+    "projects": "Projekte",
+    "requirements": "Anforderungen",
+    "tasks": "Aufgaben",
+    "deliverables": "Ergebnisse",
+    "active": "aktiv"
+  },
+  "liveActivity": {
+    "whosWorking": "Jetzt aktiv",
+    "recentChanges": "Letzte Änderungen",
+    "dirtyRecovered": "Automatisch wiederhergestellt",
+    "dirtyNeedsHuman": "Erfordert Aufmerksamkeit"
+  },
+  "agentFocus": {
+    "title": "Agent im Fokus",
+    "totalQueued": "{{count}} insgesamt in der Warteschlange",
+    "working": "In Arbeit...",
+    "heartbeatCheckIn": "Heartbeat-Meldung",
+    "heartbeatSkip": "Heartbeat übersprungen (inaktiv)",
+    "phaseThinking": "Denkt nach…",
+    "phaseRunning": "Verarbeitet…",
+    "phaseWaitingDep": "Wartet auf Abhängigkeit…",
+    "phaseBlocked": "Blockiert",
+    "phaseDegraded": "Beeinträchtigt",
+    "phaseError": "Fehler",
+    "blockedBy": "Hängt an Abhängigkeit „{{title}}“",
+    "runningFor": "Läuft seit {{n}} Min.",
+    "lastActivity": "Letzte Aktivität {{time}}",
+    "stallStaleBadge": "kein Fortschritt",
+    "stallDeadBadge": "tote Abhängigkeit",
+    "stallStale": "Seit {{minutes}} Min. kein Fortschritt (kann eine lange Aufgabe sein, möglicherweise hängt sie)",
+    "stallDeadDep": "Blockiert: Abhängigkeit „{{title}}“ ist fehlgeschlagen, wird aber weiter abgewartet"
+  },
+  "teamOverview": {
+    "title": "Teams",
+    "subtitle": "{{teams}} Teams · {{members}} Mitglieder",
+    "activeCount": "{{count}} aktiv"
+  },
+  "teamStatus": {
+    "title": "Teamstatus",
+    "noTeams": "Noch keine Teams. Erstelle ein Team oder stelle Agenten ein, um zu starten.",
+    "unassignedAgents": "Nicht zugewiesene Agenten",
+    "workingCount": "{{count}} in Arbeit",
+    "activeCount": "{{count}} aktiv"
+  },
+  "topPerformers": {
+    "title": "Top-Leistungen",
+    "tasksCompleted": "{{count}} Aufgaben erledigt",
+    "done": "erledigt"
+  },
+  "ranking": {
+    "title": "Agenten & Ranking",
+    "workingNow": "Jetzt aktiv",
+    "subtitle": "{{count}} Agenten insgesamt",
+    "agent": "Agent",
+    "health": "Zustand",
+    "tasks": "Aufgaben",
+    "tokens": "Token",
+    "errorRate": "Fehler",
+    "noData": "Noch keine Agentendaten verfügbar.",
+    "sortBy": "Sortieren nach"
+  },
+  "recentDeliverables": {
+    "title": "Letzte Ergebnisse",
+    "empty": "Noch keine Ergebnisse.",
+    "file": "Datei",
+    "directory": "Verzeichnis"
+  },
+  "createMenu": {
+    "agent": "Agent erstellen",
+    "team": "Team erstellen",
+    "skill": "Skill erstellen",
+    "discover": "Mehr entdecken"
+  },
+  "usage": {
+    "sectionTitle": "Nutzung & Rankings",
+    "creditsTitle": "Guthabenverbrauch",
+    "kpi": {
+      "cuConsumed": "Verbrauchte CU",
+      "tokensConsumed": "Verwendete Token",
+      "todayAmount": "Heute: {{amount}}"
+    },
+    "quota": {
+      "title": "Markus Cloud AI",
+      "personalLimitLabel": "Persönliches Limit",
+      "personalLimit": "Dein Organisations-Admin hat ein persönliches Guthabenlimit für dich festgelegt.",
+      "notConnected": "Nicht mit Markus Hub verbunden",
+      "connect": "Verbinden",
+      "connectedAs": "Angemeldet als @{{username}}",
+      "resetsAt": "Zurücksetzung am {{date}}",
+      "topUp": "Aufladen"
+    },
+    "agents": {
+      "title": "Agenten-Ranking",
+      "noData": "Noch keine Agentendaten. Starte Agenten, um ihre Aktivität hier zu sehen.",
+      "name": "Agent",
+      "team": "Team",
+      "tasks": "Aufgaben",
+      "cuUsed": "Verbrauchte CU",
+      "tokens": "Token",
+      "efficiency": "Effizienz",
+      "total": "Gesamt ({{count}} Agenten)",
+      "mixedProviders": "Gemischte Anbieter — CU erfasst nur Cloud AI",
+      "showAll": "Alle {{count}} anzeigen",
+      "showLess": "Weniger anzeigen"
+    },
+    "trends": {
+      "title": "Nutzungstrends",
+      "expand": "Ausklappen",
+      "collapse": "Einklappen",
+      "byDay": "Pro Tag",
+      "byHour": "Pro Stunde",
+      "days": "Tage",
+      "totalCredits": "Verbrauchtes Guthaben",
+      "totalTokens": "Verwendete Token",
+      "totalRequests": "Anfragen",
+      "creditsChart": "Guthaben",
+      "tokensChart": "Token",
+      "max": "Max",
+      "noData": "Noch keine Nutzungsdaten. Verbinde dich mit Markus Hub, um Trends zu sehen.",
+      "models": "Modelle"
+    }
+  }
+}

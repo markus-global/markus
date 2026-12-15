@@ -1,0 +1,1648 @@
+{
+  "title": "設定",
+  "tabDesc": {
+    "appearance": "テーマ、言語、インターフェースの設定",
+    "storage": "ディスク使用量とデータの保存場所",
+    "providers": "モデルプロバイダーの接続と API キーの管理",
+    "execution": "エージェントの実行上限と並列処理の制御",
+    "browser": "ブラウザ自動化のバックエンドと拡張機能",
+    "search": "Web 検索プロバイダーと API キー",
+    "integrations": "外部メッセージングプラットフォームの接続",
+    "network": "アクセス範囲、プロキシ、出口ルーティング",
+    "account": "アカウント、組織、ライセンス",
+    "external-sources": "外部からエージェントに到達できるのは誰か、外部シグナルが何を行えるか",
+    "facts": "結論の監査証跡とその根拠"
+  },
+  "nav": {
+    "appearance": "一般",
+    "providers": "モデルプロバイダー",
+    "execution": "エージェント設定",
+    "browser": "ブラウザ自動化",
+    "search": "Web 検索",
+    "codingTools": "コーディングツール",
+    "storage": "データとストレージ",
+    "facts": "ファクト監査",
+    "users": "ユーザー管理",
+    "remote": "リモートアクセス",
+    "network": "ネットワークとアクセス",
+    "integrations": "連携",
+    "externalSignals": "外部シグナル",
+    "license": "ライセンス",
+    "organization": "組織",
+    "account": "アカウント",
+    "orgIdentity": "組織 ID",
+    "group": {
+      "general": "環境設定",
+      "aiConfig": "AI 設定",
+      "tools": "ツールとケイパビリティ",
+      "connections": "接続",
+      "account": "アカウント",
+      "data": "データと監査"
+    }
+  },
+  "orgIdentity": {
+    "label": "組織スラッグ",
+    "unset": "未設定",
+    "synced": "同期済み"
+  },
+  "appearance": {
+    "title": "一般",
+    "theme": "テーマ",
+    "themeDesc": "インターフェースの見た目を選択",
+    "language": "言語",
+    "languageDesc": "表示言語を選択",
+    "launchAtLogin": "起動時に自動で開く",
+    "launchAtLoginDesc": "パソコンにサインインしたとき Markus をバックグラウンドで自動起動します",
+    "modes": {
+      "system": "システム",
+      "light": "ライト",
+      "dark": "ダーク",
+      "cyberpunk": "サイバーパンク",
+      "mono": "モノクロ"
+    }
+  },
+  "setupGuide": {
+    "title": "ようこそ — LLM を設定しましょう",
+    "subtitle": "Markus が動作するには LLM プロバイダーが最低 1 つ必要です。開始方法を選んでください：",
+    "skip": "スキップ",
+    "fromEnv": {
+      "step": "1",
+      "title": "環境変数から",
+      "description": ".env やシステムの環境変数から API キーを自動検出します。",
+      "noKeysHint": "API キーが見つかりません。<code>ANTHROPIC_API_KEY</code> や <code>OPENAI_API_KEY</code> などの環境変数を設定し、サーバーを再起動してください。"
+    },
+    "fromOllama": {
+      "step": "2",
+      "title": "ローカル Ollama",
+      "description": "ローカルで動作している Ollama サービスを自動検出し、モデルを選択します。"
+    },
+    "fromOpenClaw": {
+      "step": "3",
+      "title": "OpenClaw の設定から",
+      "description": "既存の OpenClaw インストールからモデル設定をインポートします。"
+    },
+    "manual": {
+      "step": "4",
+      "title": "手動設定",
+      "description": "<code>~/.markus/markus.json</code> を直接編集し、サーバーを再起動します。"
+    },
+    "browserExtension": {
+      "step": "5",
+      "title": "ブラウザ自動化の拡張機能をインストール",
+      "description": "AI エージェントが Chrome を操作して閲覧、アプリのテスト、ページの検査を行えるようにします — 毎回の許可ダイアログは不要です。",
+      "notChrome": "現在お使いのブラウザは Chrome ではありません。拡張機能をインストールするには Chrome で Markus を開いてください。",
+      "alreadyConnected": "拡張機能はすでに接続されています。",
+      "downloadBtn": "拡張機能をダウンロード",
+      "openChromeBtn": "拡張機能ページを開く",
+      "loadHint": "解凍後、Chrome の拡張機能ページ →「デベロッパーモード」を有効化 →「パッケージ化されていない拡張機能を読み込む」→ 解凍したフォルダを選択"
+    },
+    "applyProviders": "{{count}} 件のプロバイダーを適用",
+    "foundPrefix": "検出結果："
+  },
+  "systemStatus": {
+    "title": "システム状態",
+    "status": "ステータス",
+    "healthy": "正常",
+    "version": "バージョン",
+    "activeAgents": "稼働中のエージェント"
+  },
+  "defaultProvider": {
+    "title": "デフォルトの LLM プロバイダー",
+    "primaryProvider": "プライマリプロバイダー",
+    "primaryProviderDesc": "上書きされない限り、すべてのエージェントのやり取りに使用されます",
+    "noProviders": "プロバイダーが設定されていません",
+    "updated": "デフォルトプロバイダーを {{name}} に更新しました",
+    "autoFallback": "モデルの自動切り替え",
+    "autoFallbackDesc": "既定ではオフです。オンの場合、プライマリが失敗したら他のプロバイダー / モデルを試します。オフの場合はエラーを表示するので、手動で切り替えてください。"
+  },
+  "modelRouting": {
+    "title": "モデルルーティング",
+    "defaultModelTitle": "デフォルトモデル",
+    "defaultModelDesc": "特定のケイパビリティにモデルが割り当てられていない場合のフォールバックとして使用されます。",
+    "defaultModelPlaceholder": "デフォルトモデルを選択...",
+    "capabilityAssignTitle": "ケイパビリティの割り当て",
+    "capabilityAssignDesc": "各ケイパビリティタイプは割り当てられたモデルを使います。未割り当てのケイパビリティは上のデフォルトモデルを使います。",
+    "capabilityGroups": {
+      "text": "テキスト",
+      "image": "画像",
+      "audio": "音声",
+      "video": "動画",
+      "other": "その他"
+    },
+    "capabilities": {
+      "text": "汎用",
+      "image_recognition": "画像認識",
+      "image_generation": "画像生成",
+      "audio_tts": "テキスト読み上げ",
+      "audio_stt": "音声認識",
+      "video_generation": "動画生成"
+    },
+    "auto": "デフォルトを使用",
+    "selectModel": "モデルを選択...",
+    "suggested": "おすすめ",
+    "noModelAvailable": "対応するモデルがありません",
+    "addProviderHint": "上でこのケイパビリティに対応するプロバイダーを追加してください",
+    "clear": "クリア",
+    "loadError": "ルーティング設定の読み込みに失敗しました: {{error}}",
+    "saving": "保存中...",
+    "saved": "保存しました",
+    "saveError": "保存に失敗しました",
+    "mismatchHint": "モデルがこのケイパビリティタイプに一致しません — 対応するモデルを選択してください",
+    "staleProvider": "プロバイダーが設定されていません — クリアするか再設定してください",
+    "noProvidersHint": "ケイパビリティにモデルを割り当てるには、上で少なくとも 1 つのプロバイダーを設定してください。",
+    "restoreRecommended": "Markus のおすすめ設定に戻す",
+    "restoreWorking": "復元中…",
+    "restoreConfirm": "モデルルーティングを Markus のおすすめ設定で置き換え、Markus をデフォルトプロバイダーに設定しますか？現在のケイパビリティ割り当ては上書きされます。",
+    "loadingModels": "モデル一覧を読み込み中…",
+    "tier": {
+      "base": "ベース",
+      "pro": "Pro",
+      "max": "Max"
+    }
+  },
+  "perAgentModel": {
+    "section": "エージェントごとのデフォルトモデル",
+    "title": "エージェントごとのデフォルトモデル",
+    "desc": "特定のプロバイダー + モデルをエージェントに紐付けるか、グローバルデフォルトに従わせます。コンポーザーの「現在のエージェントに適用」が書き込むのと同じ設定です。",
+    "noAgents": "利用できるエージェントがありません。",
+    "followGlobal": "グローバルに従う",
+    "reset": "リセット",
+    "ungrouped": "未分類"
+  },
+  "modelPicker": {
+    "loading": "モデルを読み込み中...",
+    "empty": "このプロバイダーで利用できるモデルがありません。",
+    "filterPlaceholder": "モデルを絞り込み...",
+    "searchPlaceholder": "モデルを検索...",
+    "showAll": "{{count}} 件のモデルをすべて表示...",
+    "showLess": "折りたたむ",
+    "allCount": "すべて ({{count}})",
+    "tierCount": "{{tier}} ({{count}})",
+    "active": "アクティブ",
+    "perMillion": "/100 万",
+    "ctx": "コンテキスト",
+    "costFree": "無料",
+    "useTyped": "入力した値を使用",
+    "capabilities": {
+      "tools": "ツール",
+      "vision": "画像認識",
+      "reasoning": "推論",
+      "caching": "キャッシュ",
+      "search": "検索"
+    }
+  },
+  "modelProviders": {
+    "title": "モデルプロバイダーと料金",
+    "disabled": "無効",
+    "notConfigured": "クリックして設定",
+    "addProvider": "+ プロバイダーを追加",
+    "addNewProvider": "新しいプロバイダーを追加",
+    "providerName": "プロバイダー",
+    "selectProvider": "プロバイダーを選択...",
+    "customProvider": "カスタム（OpenAI 互換）",
+    "customName": "カスタムプロバイダー名",
+    "validatingKey": "キーを検証しモデルを読み込み中...",
+    "selectModel": "モデルを選択",
+    "advancedSettings": "詳細設定（ベース URL、料金の上書き...）",
+    "providerNameHint": "自社サービスには anthropic、openai、google、ollama を使用します。それ以外の名前は OpenAI 互換 API を使用します",
+    "apiKey": "API キー",
+    "apiKeyPlaceholder": "現在の値を保持する場合は空欄のまま",
+    "baseUrl": "ベース URL（任意）",
+    "baseUrlLabel": "ベース URL",
+    "defaultModel": "デフォルトモデル",
+    "contextWindow": "コンテキストウィンドウ",
+    "maxOutputTokens": "最大出力トークン数",
+    "inputCost": "$/100 万 入力",
+    "outputCost": "$/100 万 出力",
+    "editProvider": "プロバイダーを編集",
+    "deleteConfirm": "プロバイダー「{{name}}」を削除しますか？",
+    "providerAdded": "プロバイダー {{name}} を追加しました",
+    "notConfiguredHint": "設定されていません。下の「プロバイダーを追加」ボタンを使うか、環境変数に API キーを設定してください。",
+    "quickSetupHint": "API キーを入力すると、このプロバイダーをすぐに使い始められます。",
+    "markusKeyHint": "Markus Cloud AI の API キーはこちらで取得できます",
+    "markusKeyLink": "Hub 設定",
+    "quickSetupPlaceholder": "ここに API キーを貼り付け...",
+    "quickSetupSubmit": "有効化",
+    "quickSetupSaving": "有効化中...",
+    "quickSetupSuccess": "{{name}} が使えるようになりました！",
+    "keyReadOnly": "キー（読み取り専用）",
+    "pricingTitle": "料金（100 万トークンあたり）",
+    "input": "入力",
+    "output": "出力",
+    "cacheRead": "キャッシュ読み込み",
+    "cacheWrite": "キャッシュ書き込み",
+    "availableModels": "利用可能なモデル",
+    "addModel": "+ モデルを追加",
+    "addModelTitle": "モデルを追加",
+    "browseFromCatalog": "カタログから探す",
+    "browse": "参照",
+    "selectFromCatalog": "カタログから選択",
+    "loadingCatalog": "カタログからモデルを読み込み中...",
+    "loadingHubCatalog": "Hub からモデルを読み込み中…",
+    "hubCatalogEmpty": "モデルが読み込まれませんでした。設定 → Hub のアドレスで Hub が動作していることを確認し、Markus を折りたたんで再度展開してください。",
+    "hubCatalogError": "Hub カタログの読み込みに失敗しました: {{error}}",
+    "moreCatalogModels": "カタログからさらに {{count}} 件のモデルが利用可能...",
+    "modelsAvailable": "{{count}} 件のモデルが利用可能",
+    "probeFailed": "前回のプローブ（{{time}}）は {{url}} に到達できませんでした — 下のモデル一覧は最後に成功したプローブの結果です",
+    "andMoreModels": "... さらに {{count}} 件のモデル",
+    "catalogModelsAvailable": "このプロバイダーが対応する追加のモデル {{count}} 件",
+    "showAllModels": "{{count}} 件のモデルをすべて表示",
+    "filterModels": "モデルを絞り込み…",
+    "noFilterMatches": "このフィルターに一致するモデルがありません",
+    "collapseModels": "折りたたむ",
+    "modelId": "モデル ID",
+    "displayName": "表示名",
+    "reasoning": "推論",
+    "vision": "画像認識",
+    "capImageGen": "画像",
+    "capTts": "tts",
+    "capStt": "stt",
+    "capVideo": "動画",
+    "custom": "カスタム",
+    "use": "使用",
+    "switching": "切り替え中...",
+    "model": "モデル",
+    "ctxTokens": "コンテキスト {{size}}K",
+    "costPerMillion": "${{input}}/{{output}} /100 万",
+    "badgeDefault": "デフォルト",
+    "badgeOAuth": "OAuth",
+    "clickToDisable": "クリックで無効化",
+    "clickToEnable": "クリックで有効化",
+    "maxOutput": "最大出力",
+    "kTokens": "{{k}}K トークン",
+    "notApplicable": "N/A",
+    "baseUrlDisplayDefault": "デフォルト",
+    "active": "アクティブ",
+    "deleteCustomModelTitle": "カスタムモデルを削除",
+    "costPair": "${{input}}/{{output}}",
+    "adding": "追加中...",
+    "costPerMillionIn": "$/100 万 入力:",
+    "costPerMillionOut": "出力:",
+    "placeholderContextTokens": "コンテキスト（トークン数）",
+    "placeholderProviderName": "例: deepseek、openrouter、my-provider",
+    "placeholderApiKeySk": "sk-...",
+    "placeholderBaseUrl": "https://api.example.com/v1",
+    "placeholderDefaultModel": "例: deepseek-chat、gpt-4o",
+    "placeholderContextExample": "例: 128000",
+    "placeholderMaxOutputExample": "例: 16384",
+    "placeholderCostInput": "例: 1",
+    "placeholderCostOutput": "例: 5",
+    "addProviderSubmit": "プロバイダーを追加",
+    "saveFailed": "保存に失敗しました",
+    "failedToAdd": "追加に失敗しました",
+    "test": "テスト",
+    "testing": "テスト中...",
+    "testOk": "OK（{{ms}}ms）",
+    "testModel": "テストモデル",
+    "testDefaultModel": "（デフォルトモデルを使用）",
+    "testFailed": "失敗",
+    "testFailedCode": "エラー {{code}}",
+    "testDisabled": "このプロバイダーは無効です。テストする前に設定で有効にしてください。",
+    "testNotFound": "プロバイダーが見つからないか設定されていません — テストできません。",
+    "testSuccess": "{{ms}}ms で接続しました — 応答: {{reply}}",
+    "testDetail": {
+      "requestUrl": "リクエスト URL",
+      "model": "モデル",
+      "requestBody": "リクエストボディ",
+      "response": "レスポンス",
+      "duration": "所要時間",
+      "tokens": "トークン",
+      "inputTokens": "入力",
+      "outputTokens": "出力"
+    },
+    "configuredCount": "設定済み",
+    "groupConfigured": "設定済み ({{count}})",
+    "groupUnconfigured": "その他のプロバイダー",
+    "addProviderCta": "プロバイダーを追加",
+    "manageProvidersHint": "展開してすべてのプロバイダーを表示し、新しく追加できます",
+    "markusHint": "Markus Cloud AI サービスに接続",
+    "markusSetup": "接続するには Markus API キーを入力してください。キーは Markus Hub アカウントで取得できます。",
+    "markusSetupLogin": "Markus Hub アカウントにログインすると、Markus Cloud AI に自動的に接続します。",
+    "markusConnected": "接続済み",
+    "markusConnectedHint": "Markus Cloud AI の接続は Hub アカウントで管理されています。サブスクリプションとクレジットの管理は設定から行ってください。",
+    "goToAccount": "アカウントへ移動",
+    "connect": "接続"
+  },
+  "accessScope": {
+    "bindHost": "リッスンアドレス",
+    "scopeLabel": "アクセスモード",
+    "remote": "リモートアクセス",
+    "remoteHint": "トンネル経由でインターネットから到達可能 — LAN を開く必要はありません",
+    "title": "アクセス範囲",
+    "description": "Markus API をこのマシンの外部から到達可能にするかを制御します。インターネットから使う場合は、LAN を開くのではなくリモートアクセスを使用してください。",
+    "localOnly": "このマシンのみ",
+    "lan": "LAN を許可",
+    "current": "{{host}}:8056 で待ち受け中",
+    "localOnlyHint": "このコンピューター上のブラウザと CLI のみ接続できます",
+    "lanHint": "同じネットワーク上の他のデバイスも接続できます（ログインは必要）",
+    "envControlled": "環境変数 MARKUS_HOST により制御されているため、ここでは変更できません",
+    "saveFailed": "切り替えに失敗しました — 設定を保存できませんでした",
+    "applying": "切り替え中…（数秒間接続が切れます）",
+    "applied": "新しいリッスンアドレスに切り替えました",
+    "applyFailed": "切り替えがタイムアウトしました — アドレスが変わっていない可能性があります。再読み込みして確認してください",
+    "remoteNote": "リモートアクセスのトンネルは 127.0.0.1 に接続するため、リモートアクセスを有効にするために LAN を開く必要はありません。"
+  },
+  "networkProxy": {
+    "active": "アクティブ",
+    "enabledLabel": "プロキシを有効化",
+    "addressLabel": "プロキシアドレス",
+    "title": "ネットワークプロキシ",
+    "description": "サーバーからのすべての外向き HTTP リクエストに適用されます：モデルプロバイダー、Hub、IM、検索、アップデート確認、子プロセス。空欄にすると環境変数とシステム設定から解決します。",
+    "noProxyTitle": "バイパスリスト",
+    "noProxyEmpty": "まだありません",
+    "noProxyPlaceholder": "例: 192.168.1.0/24",
+    "noProxyHint": "ループバック、プライベートレンジ、.local は既定で含まれます。完全なホスト名、.suffix、CIDR に対応します。",
+    "remove": "削除",
+    "test": "経路をテスト",
+    "testHint": "プローブエンドポイントで経路全体を検証：出口 IP とレイテンシ",
+    "testing": "テスト中…",
+    "testResult": "出口 IP {{ip}} · {{ms}}ms · {{route}}",
+    "failRefused": "プロキシが接続を拒否しました（{{detail}}）。プロキシが起動していないか、ポートが間違っている可能性があります。",
+    "failDns": "プロキシのホスト名を解決できませんでした（{{detail}}）。アドレスに誤りがないか確認してください。",
+    "failTimeout": "接続がタイムアウトしました（{{detail}}）。プロキシに到達できないか、ネットワークが制限されている可能性があります。",
+    "failUnreachable": "プローブエンドポイントに到達できませんでした（{{detail}}）。プロキシが動作しているか、アドレス / ポートが正しいか確認してください。",
+    "failProbeHttp": "経路自体は動作していますが、プローブエンドポイントが {{detail}} を返しました。通常はプロキシの問題ではありません。",
+    "failUnknown": "テストに失敗しました（{{detail}}）。",
+    "failClient": "テストエンドポイントを呼び出せませんでした（{{detail}}）。サインインしているか、バックエンドが動作しているか確認してください。",
+    "viaProxy": "プロキシ経由",
+    "direct": "直接",
+    "noProxy": "プロキシが検出されませんでした",
+    "sourceConfig": "markus.json",
+    "sourceEnv": "環境変数",
+    "sourceSystem": "macOS システム",
+    "placeholder": "http://127.0.0.1:7890（自動検出する場合は空欄）",
+    "saving": "保存中...",
+    "save": "保存",
+    "saved": "保存しました。適用するにはサーバーを再起動してください。",
+    "saveFailed": "保存に失敗しました",
+    "networkError": "ネットワークエラー",
+    "refresh": "再検出",
+    "disabled": "プロキシが無効です"
+  },
+  "oauthAuth": {
+    "title": "OAuth 認証",
+    "description": "ChatGPT アカウントでサインインすると、サブスクリプション経由で Codex モデルを利用できます（API キー不要）。",
+    "signInWith": "{{name}} でサインイン",
+    "connecting": "接続中...",
+    "device": "デバイス",
+    "deviceTitle": "デバイスコードログイン（リモート / ヘッドレス環境向け）",
+    "deviceCodeTitle": "デバイスコードログイン",
+    "deviceInstructions": "確認用 URL を開いてコードを入力してください：",
+    "deviceWaiting": "認証を待機中...（15 分で期限切れ）",
+    "manualCallbackHint": "ブラウザが開かなかった場合やリモートマシンの場合は、コールバック URL を下に貼り付けてください：",
+    "manualPlaceholder": "http://localhost:1455/auth/callback?code=...",
+    "submit": "送信",
+    "connectedAccounts": "接続済みアカウント",
+    "expired": "トークンの期限切れ / 無効",
+    "reconnect": "再認証",
+    "disconnect": "切断",
+    "noProviders": "利用できる OAuth プロバイダーがありません",
+    "deviceCodeFailed": "デバイスコードログインに失敗しました"
+  },
+  "oauth": {
+    "loginFailed": "ログインに失敗しました",
+    "networkErrorDuringLogin": "OAuth ログイン中のネットワークエラー",
+    "callbackFailed": "コールバックに失敗しました"
+  },
+  "autoDetect": {
+    "title": "自動検出とインポート",
+    "description": "環境変数、ローカルの Ollama サービス、既存の設定から LLM プロバイダーを検出します。"
+  },
+  "ollama": {
+    "title": "ローカル Ollama",
+    "description": "ローカルで動作している Ollama サービスを自動検出し、モデルプロバイダーとして設定します。API キーは不要です。",
+    "detect": "Ollama を検出",
+    "detecting": "検出中...",
+    "foundModels": "{{url}} で {{count}} 件のモデルを検出しました",
+    "notRunning": "ローカルで Ollama が動作していません。先に Ollama を起動してから検出をクリックしてください。",
+    "detectFailed": "Ollama サービスの検出に失敗しました",
+    "useModel": "{{model}} を使用",
+    "configured": "Ollama をモデル {{model}} で設定しました",
+    "applyFailed": "Ollama の設定に失敗しました",
+    "switchModel": "モデルを切り替え"
+  },
+  "envConfig": {
+    "title": "環境変数による設定",
+    "description": "環境変数からモデルの API キーを検出し、設定ファイルに書き込みます。",
+    "refreshEnv": "環境変数を再読み込み",
+    "detectedProviders": "検出されたプロバイダー — 適用するものを選択：",
+    "noKeysFound": "環境変数にモデルの API キーが見つかりませんでした",
+    "detectionFailed": "検出に失敗しました",
+    "failedToDetect": "環境変数の検出に失敗しました",
+    "applyToConfig": "{{count}} 件のプロバイダーを設定に適用",
+    "selectAtLeastOne": "適用するプロバイダーを少なくとも 1 つ選択してください",
+    "applyFailed": "適用に失敗しました（HTTP {{status}}）",
+    "failedToApply": "環境設定の適用に失敗しました",
+    "detectionFailedHttp": "検出に失敗しました（HTTP {{status}}）",
+    "keyLabel": "キー:",
+    "modelLabel": "モデル:",
+    "urlLabel": "URL:",
+    "llmTimeout": "LLM タイムアウト: {{ms}}ms（LLM_TIMEOUT_MS 由来）"
+  },
+  "agentExecution": {
+    "title": "エージェントの実行",
+    "maxToolIterations": "ツール反復回数の上限",
+    "maxToolIterationsDesc": "エージェントの 1 ターンあたりのツール呼び出しループに対する安全上限。0 は無制限を意味し、1 ターンでトークンを無制限に消費できるため、完全に信頼できるエージェントにのみ設定してください。",
+    "maxPendingTasksPerAgent": "エージェントごとのタスク上限",
+    "maxPendingTasksPerAgentDesc": "各エージェントが保持できる未完了タスクの最大数（既定 20）。上限に達すると新しいタスクは拒否されます。エージェントごとに独立してカウントされます。",
+    "maxPendingRequirementProposals": "エージェントごとの保留中の要件提案",
+    "maxPendingRequirementProposalsDesc": "1 つのエージェントがあなたのレビュー待ちにできる要件提案の数。上限を超えると新しい提案は拒否され、ここを指すヒントが表示されます。",
+    "saved": "保存しました",
+    "failedToSave": "保存に失敗しました"
+  },
+  "concurrent": {
+    "title": "並列処理",
+    "description": "分離されたワーカーを通じて、エージェントが複数の会話・タスク・メッセージを同時に処理できるようにします。**ワーカー**とは並列作業のために開かれた同じエージェントのコピーで、エージェントの ID・メモリ・権限を共有しますが、独自の会話コンテキストを持ちます。無効の場合は 1 件ずつ順番に処理します（直列）。",
+    "enabled": "並列処理を有効化",
+    "enabledDesc": "推奨。エージェントは複数の独立した項目を並行して処理でき、各ワーカーは分離されたセッション状態を持ちます。",
+    "maxWorkers": "最大ワーカー数",
+    "maxWorkersDesc": "1（直列）から 10。未設定の場合はこのマシンの CPU コア数から算出されます（最大 8）。各ワーカーは独自の処理ループを持ち、同じ数が並列タスク実行数の上限になります（タスク並列度 = min(ワーカー数, エージェントごとのタスク上限)）。値が大きいほど同時実行されるモデル呼び出しが増え、コストも上がります。",
+    "conflictPolicy": "競合ポリシー",
+    "conflictPolicyDesc": "2 つのワーカーが同じものを変更しようとした場合の動作（同じタスクまたは要件）：自動 = 負けた側はキューに戻って再試行、報告 = あなたまたは親にエスカレーション。",
+    "policyAuto": "自動（再キューイングして再試行）",
+    "policyReport": "親に報告（エスカレーション）",
+    "saved": "保存しました",
+    "failedToSave": "保存に失敗しました"
+  },
+  "searchApi": {
+    "title": "Web 検索",
+    "description": "優先順位：Hub が接続済みで残高がある場合は Markus ホスト版を優先、それ以外はあなたの API キーを優先します。",
+    "serper": "Serper (Google)",
+    "serperHint": "serper.dev",
+    "tavily": "Tavily",
+    "tavilyHint": "tavily.com",
+    "bing": "Bing Web Search",
+    "bingHint": "Azure Cognitive Services",
+    "google": "Google Custom Search",
+    "googleHint": "API キー + 検索エンジン ID",
+    "googleCxPlaceholder": "検索エンジン ID (cx)...",
+    "serpapi": "SerpAPI",
+    "serpapiHint": "serpapi.com",
+    "brave": "Brave Search",
+    "braveHint": "brave.com",
+    "exa": "Exa",
+    "exaHint": "exa.ai",
+    "bocha": "Bocha（博查）",
+    "bochaHint": "bochaai.com",
+    "configured": "設定済み",
+    "notConfigured": "未設定",
+    "apiKeyPlaceholder": "ここに API キーを貼り付け...",
+    "saved": "検索 API キーを保存しました",
+    "failedToSave": "検索 API キーの保存に失敗しました",
+    "envDetected": "環境変数から",
+    "markus": "Markus ホスト版検索",
+    "markusBadge": "おすすめ",
+    "markusHint": "サードパーティのキー不要 · Markus Cloud の残高を使用",
+    "markusProviderLabel": "検索エンジン",
+    "markusProviderBocha": "Bocha（中国語向け）",
+    "markusProviderTavily": "Tavily",
+    "markusUnavailable": "Markus にサインイン",
+    "markusUnavailableHint": "ホスト版検索を有効にするには、モデルプロバイダー で Markus に接続してください。",
+    "modelLabel": "検索モデル",
+    "modelHint": "ホスト版検索は呼び出しごとに課金されます。利用できる場合は上であなた自身の API キーを優先してください — そちらはこのモデルを使いません。Sonar は Sonar Pro より安価です。",
+    "modelSonar": "Perplexity Sonar（デフォルト、低コスト）",
+    "modelSonarPro": "Perplexity Sonar Pro（高品質）",
+    "ownKeysTitle": "あなた自身の API キー",
+    "ownKeysHint": "任意のフォールバック",
+    "test": "テスト",
+    "testing": "テスト中…",
+    "testOk": "成功 — {{count}} 件の結果",
+    "testFailed": "テストに失敗しました",
+    "enabled": "有効",
+    "disabled": "無効"
+  },
+  "browserAutomation": {
+    "title": "ブラウザ自動化",
+    "description": "Chrome DevTools ブラウザスキルの設定。エージェントは Chrome を使って閲覧、Web アプリのテスト、ページの検査を行います。",
+    "bringToFront": "最前面に表示",
+    "bringToFrontDesc": "有効にすると、エージェントがページを移動したときに Chrome のタブが最前面に表示されます。無効（デフォルト）の場合は、フォーカスを奪わずバックグラウンドで静かに動作します。",
+    "autoCloseTabs": "タブを自動で閉じる",
+    "autoCloseTabsDesc": "エージェントのタスクが完了したとき、またはエージェントが削除されたときに、エージェントが開いたブラウザタブを自動で閉じます。",
+    "remoteDebuggingPort": "リモートデバッグポート",
+    "remoteDebuggingPortDesc": "固定のデバッグポート（例: 9222）を設定すると、エージェントが接続するたびに Chrome の許可ダイアログが出なくなります。",
+    "remoteDebuggingPortDescLead": "固定のデバッグポート（例: 9222）を設定すると、エージェントが接続するたびに Chrome の許可ダイアログが出なくなります。Chrome を次の引数で起動します：",
+    "remoteDebuggingPortDescTail": "そのうえでここに同じポートを設定します。自動接続を使う場合は 0 に設定してください（手動での許可が必要です）。",
+    "tabsForeground": "タブは最前面に表示されます",
+    "tabsBackground": "タブはバックグラウンドに留まります",
+    "usingPort": "ポート {{port}} で固定接続を使用中（許可ダイアログは表示されません）",
+    "usingAutoConnect": "自動接続モードを使用中（接続のたびに許可ダイアログが必要）",
+    "autoClickAllowDialog": "Chrome のデバッグ許可ダイアログを自動承認",
+    "autoClickAllowDialogDesc": "Markus が接続するたびに Chrome は「リモートデバッグを許可しますか？」ダイアログを表示します。有効にすると Markus が OS のアクセシビリティ API 経由で「許可」を自動クリックします。",
+    "autoClickAllowDialogMacNote": "macOS：Markus を実行しているアプリ（Markus.app / ターミナル / iTerm）に、システム設定 > プライバシーとセキュリティ > アクセシビリティ でアクセシビリティ権限を付与してください。",
+    "autoClickAllowDialogWinNote": "Windows：追加の権限は不要です。組み込みの UI Automation を使用します。",
+    "autoClickAllowDialogLinuxNote": "Linux：未対応です。代わりに上記のリモートデバッグポートを使用してください。",
+    "autoClickAllowDialogSupported": "このプラットフォームで対応",
+    "autoClickAllowDialogUnsupported": "このプラットフォームでは未対応",
+    "autoClickTest": "テスト",
+    "autoClickTesting": "テスト中...",
+    "autoClickTestSuccess": "自動クリックを確認しました！Chrome に接続し、テストページ（{{title}}）を読み込みました。",
+    "autoClickTestNoPermission": "アクセシビリティ権限が付与されていません。システム設定ページを開きました — このアプリを一覧に追加してください。",
+    "autoClickTestChromeNotRunning": "Chrome が起動していません。先に Chrome を起動してください。",
+    "autoClickTestUnsupported": "このプラットフォームでは自動クリックは未対応です。代わりにリモートデバッグポートを使用してください。",
+    "autoClickTestError": "テストに失敗しました: {{error}}",
+    "modeExtension": "Chrome 拡張機能（アクティブ）",
+    "modeExtensionDesc": "ブラウザツールは拡張機能を経由します — デバッグダイアログなし、追加の権限も不要、画面ロック中でも動作します。",
+    "modeDebuggingPort": "リモートデバッグポート :{{port}}（アクティブ）",
+    "modeDebuggingPortDesc": "固定のデバッグポート経由で接続中 — 接続のたびに許可ダイアログは出ません。",
+    "modeAutoClick": "自動接続 + 自動クリック（アクティブ）",
+    "modeAutoClickDesc": "chrome-devtools-mcp と OS の自動クリックでデバッグダイアログを処理します。画面ロック中は動作しない可能性があります。",
+    "modeManual": "自動接続（手動での許可が必要）",
+    "modeManualDesc": "エージェントが接続するたびに Chrome が許可ダイアログを表示します。手動で「許可」をクリックする必要があります。",
+    "modeRecommended": "おすすめ",
+    "embeddedActiveTitle": "組み込みブラウザが有効",
+    "embeddedActiveDesc": "エージェントはデスクトップアプリに組み込まれたブラウザを使います — 拡張機能も追加設定も不要です。",
+    "advancedOptions": "詳細設定",
+    "generalSettings": "一般",
+    "fallbackModes": "接続モード（フォールバック）",
+    "backendTitle": "ブラウザバックエンド",
+    "backendDesc": "Web 自動化を操作するためにエージェントが使うブラウザバックエンドを選択します。すぐに反映されます。",
+    "elementSelectionTitle": "要素の選択",
+    "elementSelectionDesc": "エージェントがどの要素に対して操作するかを決める方式を選択します。上のブラウザバックエンドとは独立しており、自由に組み合わせられます。",
+    "elementSelectionDirect": "直接",
+    "elementSelectionDirectDesc": "モデルがアクセシビリティスナップショットを読んで要素を自分で選びます。デフォルトで、ほとんどのページに適しています。",
+    "elementSelectionJev": "Jev 支援",
+    "elementSelectionJevDesc": "コードが候補要素を列挙し、判定モデルが順位付けします。要素が密集したページでより正確かつ安価で、不確かな場合は推測せず確認します。",
+    "elementSelectionSwitchToDirect": "直接的な要素選択に切り替えました",
+    "elementSelectionSwitchToJev": "Jev 支援の要素選択に切り替えました",
+    "backendEmbedded": "組み込みブラウザ",
+    "backendEmbeddedDesc": "デスクトップアプリに組み込まれたブラウザを使用します。拡張機能は不要で、ほとんどのケースに最適です。",
+    "backendSystemChrome": "システムの Chrome（拡張機能）",
+    "backendSystemChromeDesc": "実際の Chrome を拡張機能経由で操作します。インストールは 1 回だけ、デバッグダイアログなし、ロック中でも動作します。",
+    "backendSwitchToEmbedded": "組み込みブラウザに切り替えました。エージェントは Web 自動化にこれを使用します。",
+    "backendSwitchToSystemChrome": "システムの Chrome に切り替えました。拡張機能がまだ接続されていない場合は、下でインストールして接続してください。",
+    "backendVerify": "接続を検証",
+    "backendVerifyDesc": "実際のブラウザ呼び出しを実行して、現在のバックエンド経路が動作するか確認します",
+    "backendVerifying": "検証中...",
+    "backendVerifyOk": "バックエンドの検証に成功しました。",
+    "backendVerifyFail": "バックエンドの検証に失敗しました: {{error}}",
+    "backendCurrentTag": "現在のバックエンド",
+    "backendOptionalTag": "任意の経路",
+    "backendInstallUnmet": "システムの Chrome がまだ接続されていません — 下で拡張機能をインストールして有効にしてください。そうしないとエージェントのブラウザ操作は失敗します。",
+    "extensionStatus": "Chrome 拡張機能",
+    "extensionStatusDesc": "デバッグダイアログなしでブラウザ自動化を実現します。アクセシビリティ権限は不要で、画面ロック中でも動作します。",
+    "extensionConnected": "接続済み",
+    "extensionDisconnected": "未接続",
+    "extensionActiveNote": "拡張機能が有効 — ブラウザツールは拡張機能を経由します（デバッグダイアログなし）",
+    "extensionSetupTitle": "Chrome 拡張機能をインストール",
+    "extensionStep1": "ダウンロードして解凍",
+    "extensionStep1Desc": "zip をダウンロードし、任意の場所（例: デスクトップ）に解凍します",
+    "extensionStep1Btn": "markus-browser-extension.zip をダウンロード",
+    "extensionStep1Downloading": "ダウンロードを準備中...",
+    "extensionStep2": "Chrome の拡張機能を開く",
+    "extensionStep2Desc": "Chrome で拡張機能の管理ページを開きます",
+    "extensionStep2Btn": "chrome://extensions を開く",
+    "extensionStep3": "拡張機能を読み込む",
+    "extensionStep3Desc": "「デベロッパーモード」（右上のトグル）を有効にし、「パッケージ化されていない拡張機能を読み込む」をクリックして、手順 1 で解凍したフォルダを選択します",
+    "extensionDownloadError": "拡張機能のダウンロードに失敗しました",
+    "extensionOpenError": "Chrome の拡張機能ページを開けませんでした"
+  },
+  "dataStorage": {
+    "title": "データとストレージ",
+    "scanning": "ストレージをスキャン中...",
+    "scanningHint": "組織のディスク使用量をスキャンしています。初回のスキャンには時間がかかることがありますが、その間も他のページは操作できます。",
+    "openInFinder": "Finder で開く",
+    "storageBreakdown": "ストレージの内訳",
+    "agentStorage": "エージェントのストレージ ({{count}})",
+    "openFolder": "フォルダを開く",
+    "orphanedDirectories": "孤立したディレクトリ",
+    "orphanedDesc": "これらのディレクトリには対応するデータベースのレコードがなく、エージェントやチームの削除時に残された可能性があります。",
+    "orphanedTotal": "合計: {{size}}（{{count}} 件のディレクトリ）。",
+    "cleanSelected": "選択項目を削除 ({{size}})",
+    "cleanAll": "すべて削除 ({{size}})",
+    "cleaning": "削除中...",
+    "cleaned": "{{count}} 件のディレクトリを削除し、{{size}} を解放しました",
+    "bytesZero": "0 B",
+    "unitB": "B",
+    "unitKB": "KB",
+    "unitMB": "MB",
+    "unitGB": "GB",
+    "teamKind": "チーム",
+    "selectedWithSize": "{{count}} 件を選択 ({{size}})",
+    "cleanupFailed": "クリーンアップに失敗しました",
+    "cleanedWithFailureNote": "{{base}}（{{count}} 件失敗）",
+    "sortedBySize": "サイズ順",
+    "clearableHint": "約 {{size}}（{{percent}}%）は削除可能なデバッグログで、日常的な利用には影響しません。",
+    "safetyLevel": {
+      "safe": "削除可能"
+    },
+    "items": {
+      "database": {
+        "label": "データベース",
+        "blurb": "タスク、エージェント、チャットの中心データ"
+      },
+      "agents": {
+        "label": "エージェント",
+        "blurb": "ワークスペース、メモリ、ロール、セッション"
+      },
+      "skills": {
+        "label": "スキル",
+        "blurb": "インストール済みのスキルパッケージ"
+      },
+      "llmLogs": {
+        "label": "LLM ログ",
+        "blurb": "リクエスト / レスポンスの監査ログ — 容量確保のため削除しても安全です"
+      },
+      "builderArtifacts": {
+        "label": "作成物",
+        "blurb": "アセット → マイ作成物 のローカルソースファイル"
+      },
+      "teams": {
+        "label": "チーム",
+        "blurb": "チームのアナウンスと規範"
+      },
+      "shared": {
+        "label": "共有ファイル",
+        "blurb": "エージェント間で共有されるファイルと成果物"
+      },
+      "knowledge": {
+        "label": "ナレッジ",
+        "blurb": "検索に使われるナレッジベースの項目"
+      }
+    }
+  },
+  "oauthConnected": "OAuth で {{provider}} に接続しました",
+  "authProfileDeleted": "認証プロファイルを削除しました",
+  "browserOpened": "認証用のブラウザを開きました。ブラウザウィンドウでログインを完了してください...",
+  "remoteAccess": {
+    "title": "リモートアクセス",
+    "description": "スマートフォンからあなた自身の Markus を開けます。トンネルはご自身で用意します（Cloudflare または Tailscale）。Markus Hub は入口のドメインとログインゲートのみを担い、通信が当社のサーバーを通過することはありません。",
+    "loginRequired": "リモートエンドポイントを登録するには Markus Hub にサインインしてください。",
+    "signIn": "サインイン",
+    "signedInAs": "サインイン中のアカウント",
+    "methodTitle": "接続方式",
+    "methodCloudflareQuick": "Cloudflare クイックトンネル",
+    "methodCloudflareQuickDesc": "ランダムな *.trycloudflare.com アドレスで、アカウント不要。お試しに最適です。",
+    "methodCloudflareNamed": "Cloudflare 名前付きトンネル",
+    "methodCloudflareNamedDesc": "独自ドメインで安定したアドレス。長期的な利用におすすめです。",
+    "methodTailscaleFunnel": "Tailscale Funnel",
+    "methodTailscaleFunnelDesc": "あなたの tailnet 上で安定したパブリック HTTPS。Tailscale アカウントが必要です。",
+    "methodTailscaleServe": "Tailscale Serve",
+    "methodTailscaleServeDesc": "あなたの tailnet 内からのみ到達可能 — 一般には公開されません。",
+    "methodCustom": "カスタムリレー / プロキシ",
+    "methodCustomDesc": "独自のリバースプロキシやリレー（例: frp、nginx、ngrok）を用意します。",
+    "badgeRecommended": "おすすめ",
+    "badgeNeedsAccount": "アカウントが必要",
+    "badgeNoAccount": "アカウント不要",
+    "badgeNeedsDomain": "ドメインが必要",
+    "badgeNoDomain": "ドメイン不要",
+    "badgeDetected": "検出済み",
+    "badgeNotDetected": "見つかりません",
+    "barrierLow": "簡単な設定",
+    "barrierMedium": "中程度の設定",
+    "barrierHigh": "高度な設定",
+    "stabilityHigh": "安定したアドレス",
+    "stabilityMedium": "比較的安定",
+    "stabilityLow": "アドレスが変わる可能性",
+    "platformMacos": "macOS",
+    "platformLinux": "Linux",
+    "platformWindows": "Windows",
+    "stepInstall": "インストール",
+    "stepStart": "開始",
+    "stepResolve": "アドレスを解決",
+    "addressPrompt": "トンネルが出力したアドレスを貼り付けてください（例: https://xxxx.trycloudflare.com）",
+    "stepRegister": "登録",
+    "stepVerify": "検証",
+    "stepReady": "準備完了",
+    "pathTitle": "どのように設定しますか？",
+    "pathSelfTitle": "自分で実行する",
+    "pathSelfDesc": "コマンドをコピーしてご自身のマシンで実行し、完了したらお知らせください。",
+    "pathAgentTitle": "エージェントに任せる",
+    "pathAgentDesc": "エージェントがトンネルのインストールと設定を行い、結果を報告します。",
+    "path": {
+      "agent": {
+        "pickFirst": "先に接続方式を選んでください。",
+        "unavailable": "エージェントによる設定はまだ利用できません。今のところご自身でコマンドを実行してください。",
+        "handed": "タスクをエージェントのチャットに入力済みにしました。内容を確認して、そこで送信を押してください。",
+        "desc": "エージェントがトンネルのインストールと設定を行います。コマンドを入力済みの状態でチャットを開くので、内容を確認して送信してください — 背後で勝手に実行されることはありません。",
+        "pickAgent": "どのエージェントに実行させますか？",
+        "recommended": "おすすめ",
+        "noTargets": "利用できるエージェントがありません。先に作成するか起動してください。",
+        "willRun": "エージェントが実行する内容（⚠ = 注意が必要）",
+        "sensitive": "⚠",
+        "handOff": "エージェントのチャットで開く"
+      }
+    },
+    "commandsMissingBinary": "{{binary}} がインストールされていないようです。先にインストールコマンドを実行してください。",
+    "commandsInstall": "インストール",
+    "commandsRun": "実行",
+    "commandsCopy": "コピー",
+    "commandsCopied": "コピーしました！",
+    "commandsDone": "実行しました",
+    "wizard": {
+      "reconnecting": "再接続中…",
+      "reconnectingHint": "トンネルが切れました。自動的に再接続しています — 復帰するとこのページが更新されます。"
+    },
+    "errorTitle": "設定に失敗しました",
+    "errorGeneric": "トンネルの設定中に問題が発生しました。",
+    "errorBlockedHint": "そのアドレスには到達できませんでした。ネットワークでブロックされている場合は、別の接続方式をお試しください。",
+    "errorManualToggle": "アドレスを手動で入力",
+    "errorManualPlaceholder": "https://your-tunnel-domain",
+    "errorManualSubmit": "このアドレスを使用",
+    "errorRetry": "再試行",
+    "errorStartOver": "最初からやり直す",
+    "verifyReasonUnreachable": "インターネットからそのアドレスに到達できませんでした。",
+    "verifyReasonNonHttps": "アドレスは HTTPS である必要があります。",
+    "verifyReasonBlockedTarget": "そのアドレスはブロックされた、または安全でない対象を指しています。",
+    "verifyReasonTooManyRedirects": "リダイレクトが多すぎます。",
+    "verifyReasonResponseTooLarge": "レスポンスが大きすぎて検証できませんでした。",
+    "verifyReasonTokenMismatch": "検証トークンが一致しませんでした — そのアドレスは他人のものかもしれません。",
+    "verifyReasonMalformedResponse": "検証レスポンスの形式が不正でした。",
+    "readyOnline": "オンライン",
+    "readyDegraded": "低下",
+    "readyLatency": "{{ms}} ms",
+    "readyEntry": "この入口を共有",
+    "readyEntryHint": "このリンクを共有してください。Hub へのログインが必要で、認証ゲートで保護されています。",
+    "readyScanQr": "スマートフォンでスキャンして Markus を開く",
+    "readyAuthGateNote": "先に Markus Hub にサインインしてください — アクセスは認証ゲートで保護されています。",
+    "readyPublicUrl": "実際のトンネルアドレス",
+    "readyAddressBarNote": "サインイン後、アドレスバーはご自身のドメインではなくトンネルのドメイン（例: *.trycloudflare.com）に変わります。",
+    "readyRestart": "再起動",
+    "readyRotate": "アドレスを更新",
+    "readyClose": "停止",
+    "copy": "コピー",
+    "copied": "コピーしました！",
+    "tipsTitle": "知っておくと便利",
+    "tipAddressBar": "ログイン後、アドレスバーにはご自身のドメインではなくトンネルのドメインが表示されます。",
+    "tipRateLimit": "無料のトンネルにはレート制限があり、大量の通信には向いていません。",
+    "tipRandomDomain": "クイックトンネルは再起動のたびに新しいランダムなアドレスになります — 自動で同期します。",
+    "tipChina": "中国本土では Cloudflare / Tailscale が不安定になることがあります。セルフホストの FRP リレーの利用もご検討ください。",
+    "tipSecurity": "トンネルはあなたのインスタンスをインターネットに直接公開します。必ずパスワードを設定してください。",
+    "tipSecuritySteps": "強くおすすめします：Cloudflare Access を手前に置くか、Tailscale ACL でアクセスを制限してください。手順は docs/guides/remote-access.md にあります。"
+  },
+  "userManagement": {
+    "title": "ローカル Markus",
+    "sharedInstanceDesc": "このマシン上のすべてのアカウントは、1 つのワークスペース、1 つの AI エージェント群、1 つのチームを共有します。",
+    "orgHint": "メンバーが各自の Markus を実行している場合は、組織の詳細について下の「Markus サブスクリプションアカウント」を参照してください。",
+    "orgLink": "",
+    "name": "名前",
+    "email": "メールアドレス",
+    "role": "ロール",
+    "actions": "操作",
+    "noUsers": "ユーザーが見つかりません",
+    "editUser": "編集",
+    "deleteUser": "削除",
+    "resetPassword": "パスワードをリセット",
+    "save": "保存",
+    "cancel": "キャンセル",
+    "confirmDelete": "このユーザーを削除してもよろしいですか？この操作は元に戻せません。",
+    "confirmDeleteTitle": "ユーザーを削除",
+    "newPassword": "新しいパスワード",
+    "confirmReset": "リセット",
+    "resetSuccess": "パスワードをリセットしました",
+    "addUser": "ユーザーを追加",
+    "addSuccess": "ユーザーを作成しました",
+    "password": "パスワード",
+    "updateSuccess": "ユーザーを更新しました",
+    "deleteSuccess": "ユーザーを削除しました",
+    "error": "操作に失敗しました",
+    "cannotDeleteSelf": "自分のアカウントは削除できません",
+    "cannotDeleteOwner": "プライマリオーナーは削除できません",
+    "inviteLink": "招待",
+    "inviteLinkGenerated": "招待リンクを生成しました — コピーしてユーザーに送ってください",
+    "copyInviteLink": "このリンクをユーザーに送り、アカウントを設定してもらってください：",
+    "linkCopied": "リンクをクリップボードにコピーしました",
+    "copy": "コピー",
+    "roles": {
+      "owner": "オーナー",
+      "admin": "管理者",
+      "member": "メンバー",
+      "guest": "ゲスト"
+    }
+  },
+  "account": {
+    "title": "アカウント",
+    "subtitle": "Cloud AI のサブスクリプション、組織、ローカルユーザーを管理します。",
+    "localTitle": "ローカルアカウント",
+    "localDesc": "このマシン内のローカルなものです。ここのすべてのアカウントは 1 つのワークスペースと 1 つのエージェント群を共有します。組織とサブスクリプションの詳細は下にあります。",
+    "subscriptionTitle": "Markus サブスクリプション",
+    "subscriptionDesc": "markus.global 上のあなたの組織、プラン、クレジット。",
+    "cloudAiTitle": "Cloud AI",
+    "currentPlan": "現在のプラン",
+    "credits": "クレジット",
+    "personalLimit": "個人上限",
+    "bonus": "ボーナス",
+    "manageBilling": "サブスクリプションを管理",
+    "manageOrg": "組織を管理",
+    "orgSection": "組織",
+    "memberCount": "メンバー",
+    "noOrg": "どの組織にも所属していません"
+  },
+  "orgSummary": {
+    "notConnectedTitle": "Markus Hub 未接続",
+    "notConnectedDesc": "組織、プラン、メンバー、クレジットを読み取るには接続してください。現時点ではいずれも取得できません — これは「0 件である」こととは異なります。",
+    "connectHub": "Markus Hub に接続",
+    "plan": "プラン",
+    "planUnknown": "プランなし",
+    "manageBilling": "プランと請求を管理",
+    "manageMembers": "メンバーを管理"
+  },
+  "org": {
+    "title": "所属組織",
+    "description": "Markus Hub 上で組織を管理します。組織のメンバーは各自のコンピューターに Markus をインストールし、1 つの法人ライセンスを共有します。例：5 人のチームが各自のラップトップで独立した Markus インスタンスを実行し、組織のライセンス枠を共有します。",
+    "usersHint": "チームが 1 台の共有サーバー（例：複数人で使う 1 台の Linux サーバー）で Markus を実行している場合は、「ローカル Markus」タブでローカルユーザーアカウントを追加してください。",
+    "nameLabel": "組織名",
+    "nameSaved": "名前を更新しました",
+    "orgId": "組織 ID",
+    "licenseStatus": "ライセンス",
+    "seats": "シート数",
+    "members": "メンバー",
+    "inviteLabel": "メンバーを招待",
+    "invitePlaceholder": "メールアドレスを入力",
+    "invite": "招待",
+    "invited": "招待を送信しました",
+    "seatsFullHint": "メンバー数の上限に達しました。プランをアップグレードするか、営業にご連絡ください。",
+    "invalidEmail": "有効なメールアドレスを入力してください",
+    "errorUserNotFound": "このメールアドレスのユーザーは見つかりませんでした。招待メールを送信しました",
+    "errorAlreadyMember": "このユーザーはすでにメンバーか、招待が保留中です",
+    "errorAlreadySent": "このメールアドレスにはすでに招待を送信しています",
+    "errorInviteFailed": "招待に失敗しました",
+    "invitedBy": "招待者",
+    "accept": "承認",
+    "remove": "削除",
+    "leave": "組織を離れる",
+    "leaveConfirmTitle": "組織を離れる",
+    "leaveConfirmMsg": "「{{name}}」を離れてもよろしいですか？この組織のリソースへのアクセスは失われ、再参加するには再度招待が必要になります。",
+    "leaveConfirmBtn": "離脱を確認",
+    "leaveCancel": "キャンセル",
+    "pending": "保留中",
+    "noMembers": "メンバーがいません",
+    "noOrg": "組織が見つかりません。開始するには Markus Hub に接続してください。",
+    "roleOwner": "オーナー",
+    "roleAdmin": "管理者",
+    "roleMember": "メンバー",
+    "connectHub": "Markus Hub に接続",
+    "reconnectHub": "Markus Hub に再接続",
+    "staleSessionHint": "ローカルに Hub のログインが見つかりましたが、組織を読み込めませんでした。セッションを更新するには再接続してください。",
+    "popupBlocked": "ブラウザがポップアップをブロックしました。このサイトのポップアップを許可して再試行してください。",
+    "loginCancelled": "ログインをキャンセルしました。",
+    "connecting": "接続中…",
+    "loadFailed": "組織の読み込みに失敗しました。ネットワークを確認してください。",
+    "connectFailed": "Markus Hub への接続に失敗しました。もう一度お試しください。",
+    "noOrgAfterConnect": "接続には成功しましたが、組織が見つかりません。Markus Hub で作成する必要があるかもしれません。",
+    "switchOrg": "組織を切り替え:",
+    "roleUpdated": "ロールを更新しました",
+    "yourRole": "あなたのロール",
+    "changeRole": "ロールを変更"
+  },
+  "integrations": {
+    "agentSelect": {
+      "none": "未紐付け",
+      "search": "エージェントを検索…",
+      "empty": "一致するエージェントがありません"
+    },
+    "subtitle": "外部のメッセージングプラットフォームを接続します。各プラットフォームはマニフェストで記述されているため、フォームが自動的に表示されます。",
+    "loadFailed": "連携の読み込みに失敗しました",
+    "save": "保存",
+    "test": "接続をテスト",
+    "disconnect": "切断",
+    "enable": "連携を有効化",
+    "enableHint": "オフの場合、プラットフォームは設定されたままですが送受信を行いません。",
+    "docs": "設定ドキュメント",
+    "saved": "保存しました",
+    "saveAndTest": "保存してテスト",
+    "status": {
+      "connected": "接続済み",
+      "disconnected": "未接続",
+      "verified": "接続済み",
+      "unverified": "未検証",
+      "off": "オフ",
+      "unconfigured": "未設定"
+    },
+    "connectionTest": {
+      "title": "接続の検証",
+      "subtitle": "実際にメッセージを送り、あなたの返信を待ちます — 双方向の動作を確認します。",
+      "outbound": "送信（ボット → IM）",
+      "outboundPending": "未送信",
+      "inbound": "受信（IM → ボット）",
+      "inboundPending": "あなたの返信を待機中",
+      "legOk": "検証済み",
+      "legFailed": "失敗",
+      "idle": "まだ検証していません。検証すると実際にボットへメッセージを送り、往復を確認します。",
+      "lastVerified": "{{when}} に検証済み。",
+      "start": "接続を検証",
+      "retry": "もう一度検証",
+      "awaitingReply": "テストメッセージを {{target}} に送信しました。完了するには {{platform}} で返信してください — 可能なら {{code}} を含めてください。",
+      "awaitingInbound": "{{platform}} でこのボットに何かメッセージを送ってください — 双方向を確認するために返答します。",
+      "verified": "双方向とも動作しています — Markus はこのボットと送受信できます。",
+      "expired": "時間内に返信がありませんでした。ボットが会話に参加しているか確認し、もう一度お試しください。"
+    },
+    "savingAndTesting": "保存中…",
+    "savedNotVerified": "保存しましたが、接続テストに失敗しました: {{reason}}",
+    "savedNotVerifiedNetwork": "保存しましたが、プラットフォームのサーバーに到達できませんでした（ネットワーク経路なし）。ファイアウォールの内側にいる、またはこのプラットフォームがブロックされている地域の場合は、設定 → ネットワークプロキシ でプロキシを設定してから再試行してください。",
+    "disconnectConfirmTitle": "このボットを切断しますか？",
+    "disconnectConfirmMessage": "保存された認証情報が削除され、メッセージの送受信が停止します。この操作は元に戻せません。",
+    "disconnected": "切断しました",
+    "missingRequired": "必須: {{fields}}",
+    "secretStored": "値はすでに保存されています。保持する場合は空欄のままにしてください。",
+    "secretStoredPlaceholder": "••••••••（保存済み — 保持する場合は空欄）",
+    "loadGroups": "グループを読み込む",
+    "configuredTip": "Feishu が設定されています。通知を受け取るには上でデフォルトのチャットを設定してください。",
+    "capability": {
+      "inbound": "受信",
+      "outbound": "送信"
+    },
+    "credentials": "認証情報",
+    "options": "オプション",
+    "hide": "隠す",
+    "show": "表示",
+    "guide": {
+      "heading": "設定ガイド",
+      "openConsole": "開発者コンソールを開く",
+      "destinationStep": {
+        "title": "通知先を設定する",
+        "desc": "承認と通知を受け取るチャットまたはユーザーを選んでください — これがないと通知の送り先がありません。"
+      },
+      "selectChatStep": {
+        "title": "通知先のグループを選ぶ",
+        "desc": "IM でボットをグループに追加 →「グループを読み込む」をクリック → 一覧から選択します。"
+      },
+      "fallback": "下にプラットフォームの開発者コンソールから認証情報を入力してください。"
+    },
+    "platforms": {
+      "agentSelect": {
+        "none": "未紐付け",
+        "search": "エージェントを検索…",
+        "empty": "一致するエージェントがありません"
+      },
+      "webui": {
+        "label": "Web UI",
+        "description": "組み込みのチャットチャネル。設定は不要で、そのまま利用できます。",
+        "fields": {
+          "port": {
+            "label": "ポート",
+            "help": "組み込みの Web UI チャネルが待ち受けるローカル HTTP ポート。"
+          }
+        }
+      },
+      "feishu": {
+        "label": "Feishu / Lark",
+        "description": "Feishu を接続してメッセージを受信し、通知と承認を転送します。",
+        "guide": {
+          "step1": {
+            "title": "Feishu のエージェントアプリを作成",
+            "desc": "新しいボットの場合：「QR コードをスキャンしてアプリを作成」をクリックしてコードを生成します — スキャンするだけで（ボット、権限、イベント購読を含めて）一度に設定が完了します。または Feishu オープンプラットフォームで「エージェントアプリ」を作成し、認証情報を手動で入力します。"
+          },
+          "step2": {
+            "title": "ボットを有効化",
+            "desc": "アプリ → 機能 → ボット：ボット機能をオンにします。"
+          },
+          "step3": {
+            "title": "権限を追加",
+            "desc": "アプリ → 権限：im:message と im:message.receive_v1 を有効にします。"
+          },
+          "step4": {
+            "title": "イベントを購読",
+            "desc": "アプリ → イベントとコールバック：長接続モードを使用し、im.message.receive_v1 を購読します。"
+          },
+          "step5": {
+            "title": "認証情報をコピー",
+            "desc": "アプリ → 認証情報：App ID と App Secret をコピーし、下に貼り付けて接続をテストします。"
+          }
+        },
+        "fields": {
+          "appId": {
+            "label": "App ID",
+            "placeholder": "cli_xxxxxxxxxxxxxxxx"
+          },
+          "appSecret": {
+            "label": "App Secret"
+          },
+          "domain": {
+            "label": "API ドメイン",
+            "help": "Lark（国際版）用の上書き — 例: https://open.larksuite.com。"
+          },
+          "wsMode": {
+            "label": "WebSocket モード",
+            "help": "Webhook サーバーの代わりに WebSocket 購読でイベントを受信します。"
+          },
+          "webhookPort": {
+            "label": "Webhook ポート",
+            "help": "WebSocket モードがオフの場合に Webhook サーバーが使うポート。"
+          },
+          "encryptKey": {
+            "label": "Encrypt Key",
+            "help": "暗号化された Webhook ペイロードを復号するための AES キー。"
+          },
+          "verificationToken": {
+            "label": "Verification Token",
+            "help": "イベント購読の検証トークン。"
+          },
+          "notifyEnabled": {
+            "label": "通知",
+            "help": "このボットの承認と通知を下の通知先に届けます。"
+          },
+          "notifyChatId": {
+            "label": "デフォルトチャット",
+            "help": "通知を受け取るグループチャット。空欄にするとダイレクトメッセージを使います。"
+          },
+          "notifyOpenId": {
+            "label": "デフォルトユーザー",
+            "help": "ダイレクトメッセージ（「自分の Feishu に送信」）用のユーザー open_id。"
+          },
+          "notifyOnApproval": {
+            "label": "承認時に通知",
+            "help": "承認リクエストを上記のチャット / ユーザーに転送します。"
+          },
+          "notifyOnNotification": {
+            "label": "イベント時に通知",
+            "help": "エージェントとタスクのイベントを上記のチャット / ユーザーに転送します。"
+          },
+          "notifyPriority": {
+            "label": "通知の優先度",
+            "help": "これらの優先度のイベントのみ転送します。",
+            "options": {
+              "normal": "通常",
+              "low": "低",
+              "medium": "中",
+              "high": "高",
+              "urgent": "緊急"
+            }
+          },
+          "agentId": {
+            "label": "紐付けるエージェント",
+            "help": "このプラットフォームからの受信メッセージに応答するエージェント。空欄にするとチャネルごとの明示的な紐付けが必要になります。",
+            "placeholder": "agt_…"
+          }
+        }
+      },
+      "telegram": {
+        "label": "Telegram",
+        "description": "Telegram ボットを接続してメッセージを送受信します。",
+        "guide": {
+          "step1": {
+            "title": "@BotFather を開く",
+            "desc": "Telegram で @BotFather とのチャットを開始し、/newbot を送信します。"
+          },
+          "step2": {
+            "title": "ボットを作成",
+            "desc": "案内に従って進めると、BotFather がボットトークンを返します。"
+          },
+          "step3": {
+            "title": "トークンを貼り付け",
+            "desc": "トークンを下に貼り付け、接続をテストします。"
+          },
+          "step4": {
+            "title": "メッセージを受信",
+            "desc": "ロングポーリングをオンにします — 公開 URL は不要です。"
+          }
+        },
+        "fields": {
+          "botToken": {
+            "label": "Bot Token",
+            "placeholder": "123456:ABC-DEF…",
+            "help": "@BotFather から取得したトークン。アダプターの接続時に getMe で検証します。"
+          },
+          "agentId": {
+            "label": "紐付けるエージェント",
+            "help": "受信メッセージに応答するエージェント。空欄にするとチャネルごとの明示的な紐付けが必要になります。",
+            "placeholder": "agt_…"
+          },
+          "apiUrl": {
+            "label": "API URL",
+            "help": "セルフホストの Bot API サーバー用の上書き。",
+            "placeholder": "https://api.telegram.org"
+          },
+          "notifyEnabled": {
+            "label": "通知",
+            "help": "このボットの承認と通知を下の通知先に届けます。"
+          },
+          "notifyChatId": {
+            "label": "通知チャット ID",
+            "help": "承認と通知の送信先となる Telegram のチャット ID（グループまたはチャネル）。"
+          },
+          "pollingEnabled": {
+            "label": "ロングポーリング",
+            "help": "Webhook ではなくポーリングで更新を受信します（公開 URL 不要）。"
+          },
+          "webhookPort": {
+            "label": "Webhook ポート",
+            "help": "Webhook サーバーのローカルポート。空欄にすると受信 Webhook を無効にします。"
+          },
+          "webhookSecret": {
+            "label": "Webhook シークレット",
+            "help": "Telegram に Webhook のシークレットトークンとして送信され、更新のたびに照合されます。"
+          },
+          "webhookPath": {
+            "label": "Webhook パス"
+          },
+          "webhookUrl": {
+            "label": "公開 Webhook URL",
+            "help": "Telegram は公開到達可能な HTTPS URL を要求します。ロングポーリングがオフの場合のみ必要です。",
+            "placeholder": "https://example.com/webhook/telegram"
+          }
+        }
+      },
+      "slack": {
+        "label": "Slack",
+        "description": "Slack アプリを接続してメッセージを送受信します。",
+        "guide": {
+          "step1": {
+            "title": "Slack アプリを作成",
+            "desc": "api.slack.com/apps を開く → Create New App →「From scratch」。"
+          },
+          "step2": {
+            "title": "ボットスコープを追加",
+            "desc": "OAuth & Permissions → Bot Token Scopes：chat:write を追加（読み取りには im:history と channels:history も）、その後 Install to Workspace を実行します。"
+          },
+          "step3": {
+            "title": "Socket Mode を有効化",
+            "desc": "Settings → Socket Mode：オンにしてから、connections:write スコープを持つアプリレベルのトークン（xapp-…）を生成します。"
+          },
+          "step4": {
+            "title": "イベントを購読",
+            "desc": "Event Subscriptions → Subscribe to bot events：message.im と message.channels を追加します。Socket Mode では公開 URL は不要です。"
+          },
+          "step5": {
+            "title": "認証情報を入力",
+            "desc": "Bot Token（xoxb-…）と App Token（xapp-…）を貼り付け、Socket Mode をオンにしてから、保存してテストします。"
+          }
+        },
+        "fields": {
+          "botToken": {
+            "label": "Bot Token",
+            "placeholder": "xoxb-…",
+            "help": "アダプターの接続時に auth.test で検証します。"
+          },
+          "agentId": {
+            "label": "紐付けるエージェント",
+            "help": "受信メッセージに応答するエージェント。空欄にするとチャネルごとの明示的な紐付けが必要になります。",
+            "placeholder": "agt_…"
+          },
+          "signingSecret": {
+            "label": "Signing Secret",
+            "help": "受信 Webhook リクエストを検証します。Webhook の受信経路では必須です。"
+          },
+          "appToken": {
+            "label": "App Token",
+            "placeholder": "xapp-…",
+            "help": "Socket Mode 用のアプリレベルのトークン（xapp-…）。connections:write スコープが必要で、公開 URL は不要です。"
+          },
+          "socketMode": {
+            "label": "Socket Mode"
+          },
+          "webhookPort": {
+            "label": "Webhook ポート",
+            "help": "Webhook サーバーのローカルポート。空欄にすると受信 Webhook を無効にします。"
+          },
+          "webhookPath": {
+            "label": "Webhook パス"
+          },
+          "apiUrl": {
+            "label": "API URL",
+            "placeholder": "https://slack.com/api"
+          },
+          "notifyEnabled": {
+            "label": "通知",
+            "help": "このボットの承認と通知を下の通知先に届けます。"
+          },
+          "notifyChannelId": {
+            "label": "通知チャネル",
+            "help": "承認と通知の送信先となる Slack のチャネル ID（例: C0123456789）。"
+          }
+        }
+      },
+      "whatsapp": {
+        "label": "WhatsApp",
+        "description": "Meta Cloud API 経由で WhatsApp を接続します。",
+        "guide": {
+          "step1": {
+            "title": "Meta アプリを作成",
+            "desc": "developers.facebook.com/apps を開く → Create App → Business、続けて WhatsApp プロダクトを追加します。Get Started を完了すると無料のテスト番号が自動で作成されます。"
+          },
+          "step2": {
+            "title": "電話番号 ID をコピー",
+            "desc": "WhatsApp → API Setup：Phone number ID をコピーします（電話番号そのものではありません）。"
+          },
+          "step3": {
+            "title": "アクセストークンを作成",
+            "desc": "API Setup のトークンは約 24 時間で期限切れになります — テストには十分です。本番では Business Settings で永続的な System User トークンを作成してください。"
+          },
+          "step4": {
+            "title": "Webhook を設定（必須）",
+            "desc": "WhatsApp にはポーリングがありません。Meta のコールバック URL を公開到達可能な HTTPS エンドポイントに向け、verify token を設定し、messages フィールドを購読します。実際のユーザーに送るには Meta のビジネス認証が必要です。"
+          }
+        },
+        "fields": {
+          "phoneNumberId": {
+            "label": "電話番号 ID",
+            "help": "送信元として使う Meta Cloud API の電話番号 ID。",
+            "placeholder": "123456789012345"
+          },
+          "notifyEnabled": {
+            "label": "通知",
+            "help": "このボットの承認と通知を下の通知先に届けます。"
+          },
+          "notifyWaId": {
+            "label": "通知先 WhatsApp ID",
+            "help": "承認と通知の受信先 wa_id（国際形式の電話番号）。"
+          },
+          "accessToken": {
+            "label": "Access Token",
+            "help": "Cloud API のアクセストークン。API Setup の一時トークン（約 24 時間）はテスト向けです。本番では永続的な system-user トークンを使用してください。"
+          },
+          "agentId": {
+            "label": "紐付けるエージェント",
+            "help": "受信メッセージに応答するエージェント。空欄にするとチャネルごとの明示的な紐付けが必要になります。",
+            "placeholder": "agt_…"
+          },
+          "businessAccountId": {
+            "label": "ビジネスアカウント ID"
+          },
+          "apiVersion": {
+            "label": "API バージョン",
+            "help": "ベース URL に付加される Graph API のバージョン部分。"
+          },
+          "baseUrl": {
+            "label": "ベース URL",
+            "placeholder": "https://graph.facebook.com"
+          },
+          "webhookPort": {
+            "label": "Webhook ポート",
+            "help": "Webhook サーバーのローカルポート。空欄にすると受信 Webhook を無効にします。"
+          },
+          "webhookPath": {
+            "label": "Webhook パス"
+          },
+          "webhookVerifyToken": {
+            "label": "Webhook 検証トークン",
+            "help": "Meta の GET Webhook 検証ハンドシェイクでそのまま返されます。"
+          },
+          "appSecret": {
+            "label": "App Secret",
+            "help": "受信 Webhook の X-Hub-Signature-256 ヘッダーを検証します。"
+          }
+        }
+      },
+      "discord": {
+        "label": "Discord",
+        "description": "Discord ボットを接続してメッセージを送受信します。",
+        "guide": {
+          "step1": {
+            "title": "アプリケーションを作成",
+            "desc": "discord.com/developers/applications を開き、新しいアプリケーションを作成します。"
+          },
+          "step2": {
+            "title": "ボットを追加",
+            "desc": "Bot → Add Bot、その後ボットトークンをコピーします。"
+          },
+          "step3": {
+            "title": "インテントを有効化",
+            "desc": "Bot → Privileged Gateway Intents：ボットがメッセージを読めるよう MESSAGE CONTENT を有効にします。"
+          },
+          "step4": {
+            "title": "ボットを招待",
+            "desc": "OAuth2 → URL Generator：bot スコープを選び、サーバーに招待します。"
+          },
+          "step5": {
+            "title": "トークンを貼り付け",
+            "desc": "ボットトークンを下に貼り付け、接続をテストします。"
+          }
+        },
+        "fields": {
+          "botToken": {
+            "label": "Bot Token",
+            "help": "Discord デベロッパーポータルのボットトークン。"
+          },
+          "agentId": {
+            "label": "紐付けるエージェント",
+            "help": "受信メッセージに応答するエージェント。空欄にするとチャネルごとの明示的な紐付けが必要になります。",
+            "placeholder": "agt_…"
+          },
+          "apiUrl": {
+            "label": "API URL",
+            "placeholder": "https://discord.com/api/v10"
+          },
+          "gatewayUrl": {
+            "label": "Gateway URL",
+            "placeholder": "wss://gateway.discord.gg"
+          },
+          "notifyEnabled": {
+            "label": "通知",
+            "help": "このボットの承認と通知を下の通知先に届けます。"
+          },
+          "notifyChannelId": {
+            "label": "通知チャネル",
+            "help": "承認と通知の送信先となる Discord のチャネル ID。"
+          }
+        }
+      }
+    }
+  },
+  "feishu": {
+    "description": "通知と承認のための Feishu 連携を設定します",
+    "connectionSettings": "接続設定",
+    "longConnectionMode": "長接続モード（WebSocket）を使用中 — 公開 IP は不要です",
+    "actions": "操作",
+    "testConnection": "接続をテスト",
+    "integrationState": "連携の状態",
+    "enableIntegration": "Feishu 連携を有効化",
+    "enableHint": "有効にすると、Markus は Feishu への長接続を確立し、イベントの処理を開始します",
+    "notificationForwarding": "通知の転送",
+    "notifyChatId": "通知の送信先",
+    "notifyChatIdHint": "グループチャットを選択するか、プライベートメッセージ（デフォルト）を使用します。",
+    "forwardApprovals": "承認リクエストを転送",
+    "forwardApprovalsHint": "承認リクエストをインタラクティブカードとして Feishu に送信します",
+    "forwardNotifications": "一般通知を転送",
+    "forwardNotificationsHint": "システム通知を Feishu のチャットに送信します",
+    "notifyPriority": "通知の最小優先度",
+    "priorityHint": "選択した優先度の通知のみが転送されます",
+    "setupGuide": "設定ガイド",
+    "setupGuideDesc": "次の手順で Feishu 連携を設定します：",
+    "guideStep1": "Feishu オープンプラットフォーム（open.feishu.cn）にアクセスし、企業向けの自社開発アプリを作成します",
+    "guideStep2": "アプリ → 機能 → ボット に進み、ボット機能を有効にします",
+    "guideStep3": "アプリ → 権限 に進み、im:message と im:message.receive_v1 を有効にします",
+    "guideStep4": "アプリ → イベントとコールバック → 購読方式 に進み、「長接続を使用」を選択します",
+    "guideStep5": "イベントとコールバック ページで「メッセージの受信 v2.0」（im.message.receive_v1）を購読します",
+    "guideStep6": "アプリ → 認証情報 に進み、App ID と App Secret を上の欄にコピーします",
+    "guideStep7": "「接続をテスト」をクリックして認証情報を検証し、その後で連携を有効にします",
+    "guideStep8": "ボットをグループチャットに追加します（またはボットにダイレクトメッセージを送ります）",
+    "longConnectionNote": "長接続モードには企業向けの自社開発アプリが必要です。ストアアプリには対応していません。公開 IP やドメインは不要です。",
+    "quickSetup": "クイック設定",
+    "oneClickTitle": "ワンクリック Feishu 連携",
+    "oneClickDesc": "「QR コードをスキャンしてアプリを作成」をクリックし、Feishu でスキャンします — アプリが作成され設定まで自動で完了し、手動設定は不要です。",
+    "scanToCreate": "QR コードをスキャンしてアプリを作成",
+    "bindAgent": "このボットに応答するエージェント",
+    "bindAgentHint": "このボットに送られたメッセージはこのエージェントが応答します。誤ったエージェントに紐付かないよう、ここで選んでください。",
+    "bindAgentLocked": "このエージェントは QR に組み込まれています — 変更するにはスキャンをキャンセルしてください。",
+    "oneClickPermissions": "アプリは次の権限で作成されます：ボットのメッセージ送信、メッセージ受信、ユーザー情報の読み取り、グループチャットの管理。",
+    "generatingQR": "QR コードを生成中...",
+    "scanWithFeishu": "Feishu アプリでスキャン",
+    "scanHint": "Feishu のモバイルアプリでスキャンして認可します。アプリはあなたの組織内に作成されます。",
+    "qrExpire": "QR コードの有効期限は {{minutes}} 分です",
+    "registerSuccess": "アプリを作成しました！ボットの準備ができました — 次に応答するエージェントを選んでください。",
+    "registerFailed": "登録に失敗しました",
+    "manualConfig": "手動設定（上級者向け）",
+    "appInfo": "アプリ情報",
+    "removeApp": "削除",
+    "sendTestMessage": "テストメッセージを送信",
+    "chatIdPlaceholder": "チャット ID を入力 (oc_xxxxxxxx)",
+    "send": "送信",
+    "chatIdHint": "チャット ID は Feishu のグループチャット URL か API から確認できます",
+    "chatIdRequired": "グループチャットを選択してください",
+    "selectChat": "— プライベートメッセージ（デフォルト） —",
+    "loadingChats": "グループを読み込み中...",
+    "refreshChats": "更新",
+    "noChatHint": "グループが見つかりません。グループ通知を有効にするには、ボットをグループチャットに追加してください。",
+    "noChatFallbackHint": "グループが未選択です — 通知はあなたへのプライベートメッセージとして送信されます。",
+    "selectTestChat": "— グループチャットを選択 —",
+    "testMsgSent": "テストメッセージを送信しました",
+    "testMsgFailed": "テストメッセージの送信に失敗しました",
+    "saved": "Feishu の設定を保存しました",
+    "fillRequired": "先に App ID と App Secret を入力してください",
+    "testSuccess": "接続に成功しました",
+    "testFailed": "接続に失敗しました",
+    "disconnected": "Feishu から切断しました",
+    "disconnect": "切断",
+    "qrAlt": "Feishu の QR コード"
+  },
+  "codingTools": {
+    "title": "コーディングツール",
+    "description": "エージェントが実装タスクのために呼び出せる外部の AI コーディングツール（Claude Code、Codex、Cursor）を設定します。",
+    "globalEnable": "コーディングツールを有効化",
+    "globalEnableDesc": "coding-tools スキルを持つエージェントが外部の CLI コーディングアシスタントを呼び出せるようにします。",
+    "ready": "準備完了",
+    "needsAuth": "認証が必要",
+    "available": "インストール済み",
+    "notInstalled": "未インストール",
+    "installHint": "インストール：",
+    "enabled": "有効",
+    "stepInstall": "CLI ツールをインストール",
+    "stepAuth": "認証する",
+    "stepEnable": "Markus で有効化",
+    "authHint": "ブラウザでログインするか、API キーを入力して認証します",
+    "sectionModelExec": "モデルと実行",
+    "sectionAdvanced": "詳細設定",
+    "loginBtn": "ブラウザでログイン",
+    "apiKeyBtn": "API キーを使用",
+    "loginWaiting": "ブラウザでのログインを待機中…",
+    "authSuccess": "認証に成功しました！",
+    "authFailed": "認証に失敗しました。もう一度お試しください。",
+    "authBrowserHint": "ブラウザを開きました。そこでログインを完了してください — 状態は自動で更新されます。",
+    "authPolling": "ログインの完了を待機中… 15 秒ごとに自動確認しています",
+    "authPollTimeout": "自動検出がタイムアウトしました。ログインを完了して「再検出」をクリックしてください。",
+    "apiKeySaved": "API キーを {{envVar}} に保存しました",
+    "useApiKeyInstead": "代わりに API キーを使用",
+    "binaryPath": "バイナリのパスを指定",
+    "binaryPathPlaceholder": "空欄にすると PATH を使用",
+    "defaultArgs": "デフォルトの CLI 引数",
+    "defaultArgsPlaceholder": "例: --verbose",
+    "testConfig": "設定をテスト",
+    "testing": "テスト中…",
+    "testConfigHint": "最小限のリクエストを送り、認証情報・API キー・接続性を検証します",
+    "timeout": "タイムアウト",
+    "timeoutUnit": "分",
+    "defaultModel": "デフォルトモデル",
+    "defaultModelHint": "空欄にするとツール自身のデフォルトを使用します。エージェントは呼び出しごとに上書きできます。",
+    "modelPlaceholder": "モデル名を選択または入力…",
+    "noModelsFound": "モデル名を手動で入力してください",
+    "modelsEmpty": "モデルが返されませんでした — CLI の応答が遅いか、再起動が必要かもしれません。手動で入力できます。",
+    "modelsFetchError": "モデルの取得に失敗しました — 更新後にサーバーの再起動が必要かもしれません",
+    "modelsLoading": "利用可能なモデルを取得中（数秒かかることがあります）…",
+    "modelsRetry": "モデルの取得を再試行",
+    "useToolDefault": "ツールのデフォルトを使用（上書きなし）",
+    "budgetCap": "セッションの予算上限",
+    "budgetCapHint": "Claude Code が --max-budget-usd で強制するハード上限",
+    "approvalRequired": "使用前に承認を必須にする",
+    "approvalRequiredHint": "このツールを呼び出すたびに、エージェントはユーザーの承認を得る必要があります",
+    "redetect": "再検出",
+    "detecting": "検出中…",
+    "detectingTool": "検出中…",
+    "saved": "コーディングツールの設定を保存しました",
+    "failedToSave": "コーディングツールの設定の保存に失敗しました",
+    "failedToLoad": "コーディングツールの設定の読み込みに失敗しました",
+    "detectionRefreshed": "ツールの検出結果を更新しました",
+    "detectionFailed": "ツールの検出に失敗しました",
+    "modelSourceApi": "API 経由",
+    "modelSourceCli": "CLI 経由",
+    "modelSourceStatic": "組み込み",
+    "cursorApiKeyHint": "モデルの全一覧を表示するには、<0>ダッシュボード</0> で Cursor API キーを追加してください",
+    "cursorApiKeyNote": "Cursor API キー（Pro プラン） — モデルの全一覧を表示できるようになります",
+    "cursorDashboardUrl": "https://cursor.com/dashboard/cloud-agents",
+    "recheckAuth": "今すぐ確認",
+    "testSuccess": "設定を検証しました",
+    "testFailed": "設定のテストに失敗しました",
+    "testModel": "モデル: {{model}}",
+    "testAuthVia": "認証: {{source}}",
+    "testFailedHint": "上の API キー、エンドポイント URL、CLI のインストール状況を確認してください",
+    "modelGuidanceCursor": "Cursor CLI で利用可能なモデルです。「auto」を選択すると Cursor が最適なモデルを自動で選びます。",
+    "modelGuidanceClaude": "標準的なモデルを表示しています。カスタムモデルは手動で入力できます。",
+    "modelGuidanceCodex": "標準的なモデルを表示しています。カスタムモデルは手動で入力できます。"
+  },
+  "instances": {
+    "setup": {
+      "title": "接続",
+      "configuredTitle": "ボットの設定",
+      "guided": "スキャンして作成（おすすめ）",
+      "manual": "認証情報を手動で入力"
+    },
+    "subtitle": "各ボットは 1 つのインスタンスです：独自の認証情報、独自のエージェント、独自のチャット。1 つのプラットフォームで複数を持てます。",
+    "botCount": "{{count}} 個のボット",
+    "botCount_one": "{{count}} 個のボット",
+    "botCount_other": "{{count}} 個のボット",
+    "noBots": "ボットはまだありません。",
+    "boundAgent": "紐付けるエージェント",
+    "newBot": "新しいボット",
+    "toggleLabel": "このボットを有効 / 無効にする",
+    "credentials": "認証情報",
+    "credentialsSet": "認証情報を設定済み",
+    "credentialsEdit": "変更",
+    "credentialsHide": "隠す",
+    "moreSettings": "詳細設定",
+    "moreSettingsHint": "チャットのルーティングとプラットフォームのオプション",
+    "advancedTitle": "プラットフォームのオプション",
+    "advancedHint": "ほとんどの環境では既定値のままで正しく動作します — 必要だと分かっている場合以外は変更しないでください。",
+    "notify": {
+      "title": "通知",
+      "masterLabel": "通知を有効化",
+      "destination": "通知先",
+      "content": "送る内容",
+      "configured": "通知先を設定済み — 承認と通知はここに届きます。",
+      "notConfigured": "通知先が未設定です — 承認と通知の送り先がなく破棄されます。",
+      "unsupported": "このプラットフォームは通知先を宣言していません。",
+      "reachConfigured": "設定済み",
+      "reachNotConfigured": "未設定",
+      "reachUnsupported": "未対応",
+      "conversations": "会話",
+      "pickEmpty": "IM でボットをグループに追加 →「グループを読み込む」をクリック → 一覧から選択します。",
+      "manualInput": "ID を手動で入力",
+      "currentDestination": "現在の通知先",
+      "guidanceFallback": "このプラットフォームは会話一覧を取得できないため、通知先 ID を手動で入力してください。"
+    },
+    "channels": {
+      "refresh": "更新",
+      "refreshing": "更新中…"
+    },
+    "autosave": {
+      "saving": "保存中…",
+      "saved": "保存しました"
+    },
+    "addBot": {
+      "label": "ボットを追加",
+      "create": "作成",
+      "name": "ボット名",
+      "namePlaceholder": "例: 営業",
+      "labelRequired": "ボットに名前を付けてください。"
+    },
+    "routing": {
+      "title": "ルーティング",
+      "hint": "どのチャットでどのエージェントが応答するか、このボットが通知をどこへ送るかを選びます。",
+      "notifyTarget": "通知先",
+      "notifyTargetHint": "通知先は上の通知パネルで設定します — 承認と通知はそこに届きます。",
+      "notifyFallback": "フォールバック：このエージェントに通知",
+      "notifyFallbackHint": "任意。通知は上で設定した通知先に届きます。通知先が未設定の場合のみ、このエージェントの会話に届きます。",
+      "chats": "チャットのルーティング",
+      "chatsHint": "既定では、上で紐付けたエージェントがすべてのチャットに応答します。特定のチャットだけ別のエージェントに振り分けるにはここで設定します。",
+      "unsupported": "このプラットフォームはチャット一覧を取得できません。",
+      "chatAgent": "このチャットのエージェント",
+      "searchChats": "チャットを検索…",
+      "autoSaved": "変更は自動的に保存されます。",
+      "save": "ルーティングを保存",
+      "agentRequired": "選択したすべてのチャットにエージェントを選んでください（{{count}} 件が未割り当てです）。",
+      "guidance": {
+        "telegram": "Telegram のボットはチャット一覧を取得できません — ボットをグループに追加し、そのグループのチャット ID をここに貼り付けてください。",
+        "whatsapp": "WhatsApp はチャット一覧を取得できません — 通知先の番号またはグループ ID をここに入力してください。"
+      }
+    }
+  },
+  "modelCatalog": {
+    "subject": "モデルカタログ",
+    "noModels": "このプロバイダーにはモデルがありません",
+    "retryHint": "後でもう一度プロバイダーを選択して再試行してください"
+  },
+  "externalSignals": {
+    "title": "外部シグナル",
+    "intro": "この組織が外部からの入力（Webhook、RSS フィード、その他のシステム）を受け入れるか、受け入れたシグナルが何を行えるかを決めます。スイッチとソース一覧が同じ画面にあるのは意図的です：誰も見えない扉は管理された扉ではないからです。",
+    "policy": {
+      "off": {
+        "label": "オフ — すべて拒否",
+        "detail": "受信リクエストは入口で拒否されます。何も保存されず、エージェントも起動しません。"
+      },
+      "observe": {
+        "label": "観測 — 記録のみ",
+        "detail": "シグナルは受け入れ記録されますが、ターンは発生しません。エージェントは次に実行するときにそれを目にします。自発的に反応することはありません。"
+      },
+      "accept": {
+        "label": "受け入れ — シグナルがターンを発生させる",
+        "detail": "受け入れたシグナルは受信側エージェントにターンを発生させるため、すぐに反応できます。最も寛容な状態です。"
+      },
+      "current": "現在"
+    },
+    "saving": "保存中…",
+    "agentCaveat": "エージェントは自分のためのソースを登録できます（それが彼らのツールなので）が、このスイッチを変更できるのはオーナーまたは管理者だけです — エージェントが組織の扉を開くことはできません。",
+    "sourcesTitle": "エージェントごとのソース",
+    "sourcesIntro": "エージェントが登録したすべての受信経路と、その配信先アドレス。スイッチに触れずに個々のソースを一時停止できます。",
+    "agentFilter": "エージェント",
+    "agentFilterHint": "エージェントを選ぶと、そのエージェントに登録された受信経路が表示されます。",
+    "noTunnel": "トンネルが設定されていないため、下の URL はローカル専用のパスです。外部システムから配信させる前に、リモートアクセス（設定 → アカウント → リモートアクセス）を開始してください。",
+    "tunnelUnknown": "トンネルの状態を読み取れなかったため、下の URL はローカル専用かもしれません。外部システムに渡す前に、設定 → アカウント → リモートアクセス で確認してください。",
+    "empty": "このエージェントにはまだ外部ソースがありません。エージェント自身がチャットで作成（Webhook または RSS）すると、ここに表示されます。",
+    "state": {
+      "delivering": "配信中",
+      "paused": "一時停止中",
+      "blocked_by_policy": "スイッチによりブロック"
+    },
+    "toggleSource": "このソースを一時停止 / 再開",
+    "copy": "コピー",
+    "copied": "コピーしました",
+    "copyFailed": "コピーできませんでした — テキストを手動で選択してください。",
+    "secretSet": "共有シークレット {{preview}}",
+    "secretMissing": "共有シークレットがありません — 設定されるまでこのソースは入力を拒否します。",
+    "rotate": "シークレットを更新",
+    "secretOnce": "新しいシークレットです — 今すぐコピーしてください。二度と表示されません。",
+    "lastEvent": "最後のイベント: {{at}}",
+    "noEventYet": "まだイベントを受信していません。"
+  },
+  "sounds": {
+    "title": "通知音",
+    "description": "これらのイベントが発生したときに短い音を鳴らします。マスタースイッチで全音を消音できます。",
+    "enabled": "通知音を有効化",
+    "enabledDesc": "エージェントの応答完了、承認やレビューの待機、タスクの失敗、通知の到着時に音を鳴らします",
+    "volume": "音量",
+    "volumeDesc": "プレビューは選択した音量で即座に再生されます",
+    "volumes": {
+      "quiet": "小",
+      "normal": "中",
+      "loud": "大"
+    },
+    "preview": "プレビュー",
+    "deviceNote": "音の設定はこのデバイスに保存され、デバイス間で同期されません。",
+    "cues": {
+      "chime": "上昇する 2 音",
+      "attention": "3 回のピング",
+      "ding": "単発のディン",
+      "pop": "やわらかいポップ",
+      "alert": "下降する 2 音",
+      "ask": "やわらかい呼びかけ"
+    },
+    "events": {
+      "agentReplyComplete": {
+        "label": "エージェントの応答が完了",
+        "desc": "チームチャットのストリーミング出力が終了しました（サーバーがターンの完了を確認）"
+      },
+      "inputRequested": {
+        "label": "エージェントがあなたに質問",
+        "desc": "エージェントが request_user_input であなたに質問しました（承認ではなく回答が必要です）"
+      },
+      "approvalRequested": {
+        "label": "承認待ち",
+        "desc": "エージェントがあなたの判断を求める承認リクエストを提出しました"
+      },
+      "reviewRequested": {
+        "label": "レビュー待ちのタスク",
+        "desc": "タスクがレビュー状態に移りました"
+      },
+      "notification": {
+        "label": "通知を受信",
+        "desc": "エージェントから通常の通知が届きました"
+      },
+      "agentReplyError": {
+        "label": "エージェントの応答が失敗",
+        "desc": "ストリーミングのターンがエラーで終了しました（モデルエラー、クレジット不足 など）"
+      },
+      "taskFailed": {
+        "label": "タスクが失敗",
+        "desc": "タスクが失敗状態に移りました"
+      }
+    }
+  }
+}

@@ -18,6 +18,10 @@ import { REQ_ALLOWED_TRANSITIONS, TASK_ALLOWED_TRANSITIONS } from '../constants/
 import zhWork from '../locales/zh-CN/work.json';
 import enWork from '../locales/en/work.json';
 import esWork from '../locales/es/work.json';
+import jaWork from '../locales/ja/work.json';
+import koWork from '../locales/ko/work.json';
+import frWork from '../locales/fr/work.json';
+import deWork from '../locales/de/work.json';
 
 /** 流转矩阵里所有**可作为目标**的状态（= 切换菜单可能展示的全部值）。 */
 const reachableTargets = (m: Record<string, ReadonlySet<string>>): string[] =>
@@ -28,6 +32,10 @@ const LOCALES: ReadonlyArray<readonly [string, WorkBundle]> = [
   ['zh-CN', zhWork],
   ['en', enWork],
   ['es', esWork],
+  ['ja', jaWork],
+  ['ko', koWork],
+  ['fr', frWork],
+  ['de', deWork],
 ];
 
 describe('status label locale coverage — every switcher-reachable status is translated', () => {

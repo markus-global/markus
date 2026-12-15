@@ -1,0 +1,1648 @@
+{
+  "title": "설정",
+  "tabDesc": {
+    "appearance": "테마, 언어 및 인터페이스 환경설정",
+    "storage": "디스크 사용량과 데이터 저장 위치",
+    "providers": "모델 제공자 연결 및 API 키 관리",
+    "execution": "에이전트 실행 제한과 동시성 제어",
+    "browser": "브라우저 자동화 백엔드와 확장 프로그램",
+    "search": "웹 검색 제공자와 API 키",
+    "integrations": "외부 메시징 플랫폼 연결",
+    "network": "접근 범위, 프록시 및 송신 라우팅",
+    "account": "계정, 조직 및 라이선스",
+    "external-sources": "외부에서 내 에이전트에 접근할 수 있는 주체와 외부 신호가 할 수 있는 일",
+    "facts": "결론과 그 근거가 되는 증거의 감사 추적"
+  },
+  "nav": {
+    "appearance": "일반",
+    "providers": "모델 제공자",
+    "execution": "에이전트 구성",
+    "browser": "브라우저 자동화",
+    "search": "웹 검색",
+    "codingTools": "코딩 도구",
+    "storage": "데이터 및 저장소",
+    "facts": "팩트 감사",
+    "users": "사용자 관리",
+    "remote": "원격 접근",
+    "network": "네트워크 및 접근",
+    "integrations": "연동",
+    "externalSignals": "외부 신호",
+    "license": "라이선스",
+    "organization": "조직",
+    "account": "계정",
+    "orgIdentity": "조직 식별 정보",
+    "group": {
+      "general": "환경설정",
+      "aiConfig": "AI 구성",
+      "tools": "도구 및 기능",
+      "connections": "연결",
+      "account": "계정",
+      "data": "데이터 및 감사"
+    }
+  },
+  "orgIdentity": {
+    "label": "조직 슬러그",
+    "unset": "설정되지 않음",
+    "synced": "동기화됨"
+  },
+  "appearance": {
+    "title": "일반",
+    "theme": "테마",
+    "themeDesc": "인터페이스의 시각적 스타일 선택",
+    "language": "언어",
+    "languageDesc": "표시 언어 선택",
+    "launchAtLogin": "시작 시 실행",
+    "launchAtLoginDesc": "컴퓨터에 로그인하면 백그라운드에서 Markus를 자동으로 실행합니다",
+    "modes": {
+      "system": "시스템",
+      "light": "라이트",
+      "dark": "다크",
+      "cyberpunk": "사이버펑크",
+      "mono": "모노"
+    }
+  },
+  "setupGuide": {
+    "title": "환영합니다 — LLM을 구성하세요",
+    "subtitle": "Markus가 동작하려면 LLM 제공자가 최소 하나 필요합니다. 시작 방법을 선택하세요:",
+    "skip": "건너뛰기",
+    "fromEnv": {
+      "step": "1",
+      "title": "환경 변수에서 가져오기",
+      "description": ".env 또는 시스템 환경 변수에서 API 키를 자동으로 감지합니다.",
+      "noKeysHint": "API 키를 찾을 수 없습니다. <code>ANTHROPIC_API_KEY</code> 또는 <code>OPENAI_API_KEY</code> 같은 환경 변수를 설정하고 서버를 재시작하세요."
+    },
+    "fromOllama": {
+      "step": "2",
+      "title": "로컬 Ollama",
+      "description": "로컬에서 실행 중인 Ollama 서비스를 자동으로 감지하고 모델을 선택합니다."
+    },
+    "fromOpenClaw": {
+      "step": "3",
+      "title": "OpenClaw 구성에서 가져오기",
+      "description": "기존 OpenClaw 설치의 모델 구성을 가져옵니다."
+    },
+    "manual": {
+      "step": "4",
+      "title": "수동 구성",
+      "description": "<code>~/.markus/markus.json</code>을 직접 편집한 뒤 서버를 재시작하세요."
+    },
+    "browserExtension": {
+      "step": "5",
+      "title": "브라우저 자동화 확장 프로그램 설치",
+      "description": "AI 에이전트가 Chrome을 제어하여 탐색, 앱 테스트, 페이지 검사를 할 수 있게 합니다 — 매번 권한 대화상자가 뜨지 않습니다.",
+      "notChrome": "현재 브라우저는 Chrome이 아닙니다. 확장 프로그램을 설치하려면 Chrome에서 Markus를 여세요.",
+      "alreadyConnected": "확장 프로그램이 이미 연결되어 있습니다.",
+      "downloadBtn": "확장 프로그램 다운로드",
+      "openChromeBtn": "확장 프로그램 페이지 열기",
+      "loadHint": "압축을 푼 뒤 Chrome 확장 프로그램 페이지로 이동 → \"개발자 모드\" 활성화 → \"압축해제된 확장 프로그램 로드\" → 압축을 푼 폴더 선택"
+    },
+    "applyProviders": "제공자 {{count}}개 적용",
+    "foundPrefix": "발견:"
+  },
+  "systemStatus": {
+    "title": "시스템 상태",
+    "status": "상태",
+    "healthy": "정상",
+    "version": "버전",
+    "activeAgents": "활성 에이전트"
+  },
+  "defaultProvider": {
+    "title": "기본 LLM 제공자",
+    "primaryProvider": "기본 제공자",
+    "primaryProviderDesc": "별도로 재정의하지 않는 한 모든 에이전트 상호작용에 사용됩니다",
+    "noProviders": "구성된 제공자가 없습니다",
+    "updated": "기본 제공자가 {{name}}(으)로 업데이트되었습니다",
+    "autoFallback": "모델 자동 전환",
+    "autoFallbackDesc": "기본적으로 꺼져 있습니다. 켜면 기본 제공자가 실패할 때 다른 제공자/모델을 시도하고, 끄면 오류를 표시하여 직접 전환할 수 있게 합니다."
+  },
+  "modelRouting": {
+    "title": "모델 라우팅",
+    "defaultModelTitle": "기본 모델",
+    "defaultModelDesc": "기능에 지정된 모델이 없을 때 대체로 사용됩니다.",
+    "defaultModelPlaceholder": "기본 모델 선택...",
+    "capabilityAssignTitle": "기능별 모델 지정",
+    "capabilityAssignDesc": "각 기능 유형은 지정된 모델을 사용합니다. 지정되지 않은 기능은 위의 기본 모델을 사용합니다.",
+    "capabilityGroups": {
+      "text": "텍스트",
+      "image": "이미지",
+      "audio": "오디오",
+      "video": "비디오",
+      "other": "기타"
+    },
+    "capabilities": {
+      "text": "범용",
+      "image_recognition": "이미지 인식",
+      "image_generation": "이미지 생성",
+      "audio_tts": "텍스트 음성 변환",
+      "audio_stt": "음성 텍스트 변환",
+      "video_generation": "비디오 생성"
+    },
+    "auto": "기본값 사용",
+    "selectModel": "모델 선택...",
+    "suggested": "권장",
+    "noModelAvailable": "사용 가능한 모델이 없습니다",
+    "addProviderHint": "위에서 이 기능을 지원하는 제공자를 추가하세요",
+    "clear": "지우기",
+    "loadError": "라우팅 설정을 불러오지 못했습니다: {{error}}",
+    "saving": "저장 중...",
+    "saved": "저장됨",
+    "saveError": "저장 실패",
+    "mismatchHint": "이 기능 유형과 맞지 않는 모델입니다 — 호환되는 모델을 선택해 주세요",
+    "staleProvider": "제공자가 구성되지 않았습니다 — 지우거나 다시 구성하세요",
+    "noProvidersHint": "기능에 모델을 지정하려면 위에서 제공자를 하나 이상 구성하세요.",
+    "restoreRecommended": "Markus 권장 구성 복원",
+    "restoreWorking": "복원 중…",
+    "restoreConfirm": "모델 라우팅을 Markus 권장 구성으로 교체하고 Markus를 기본 제공자로 설정할까요? 현재 기능별 지정 내용은 덮어써집니다.",
+    "loadingModels": "모델 목록을 불러오는 중…",
+    "tier": {
+      "base": "기본",
+      "pro": "Pro",
+      "max": "Max"
+    }
+  },
+  "perAgentModel": {
+    "section": "에이전트별 기본 모델",
+    "title": "에이전트별 기본 모델",
+    "desc": "특정 제공자+모델을 에이전트에 연결하거나, 전역 기본값을 따르도록 두세요. 작성기의 \"현재 에이전트에 적용\"이 기록하는 것과 동일한 설정입니다.",
+    "noAgents": "사용 가능한 에이전트가 없습니다.",
+    "followGlobal": "전역 설정 따르기",
+    "reset": "초기화",
+    "ungrouped": "그룹 없음"
+  },
+  "modelPicker": {
+    "loading": "모델을 불러오는 중...",
+    "empty": "이 제공자에 사용 가능한 모델이 없습니다.",
+    "filterPlaceholder": "모델 필터링...",
+    "searchPlaceholder": "모델 검색...",
+    "showAll": "모든 모델 {{count}}개 보기...",
+    "showLess": "접기",
+    "allCount": "전체 ({{count}})",
+    "tierCount": "{{tier}} ({{count}})",
+    "active": "활성",
+    "perMillion": "100만 토큰당",
+    "ctx": "컨텍스트",
+    "costFree": "무료",
+    "useTyped": "입력한 값 사용",
+    "capabilities": {
+      "tools": "도구",
+      "vision": "비전",
+      "reasoning": "추론",
+      "caching": "캐싱",
+      "search": "검색"
+    }
+  },
+  "modelProviders": {
+    "title": "모델 제공자 및 가격",
+    "disabled": "비활성화됨",
+    "notConfigured": "클릭하여 설정",
+    "addProvider": "+ 제공자 추가",
+    "addNewProvider": "새 제공자 추가",
+    "providerName": "제공자",
+    "selectProvider": "제공자 선택...",
+    "customProvider": "사용자 지정 (OpenAI 호환)",
+    "customName": "사용자 지정 제공자 이름",
+    "validatingKey": "키를 검증하고 모델을 불러오는 중...",
+    "selectModel": "모델 선택",
+    "advancedSettings": "고급 설정 (기본 URL, 가격 재정의...)",
+    "providerNameHint": "자체 제공자는 anthropic, openai, google, ollama를 사용하고, 그 외 이름은 OpenAI 호환 API를 사용합니다",
+    "apiKey": "API 키",
+    "apiKeyPlaceholder": "비워 두면 현재 값 유지",
+    "baseUrl": "기본 URL (선택)",
+    "baseUrlLabel": "기본 URL",
+    "defaultModel": "기본 모델",
+    "contextWindow": "컨텍스트 창",
+    "maxOutputTokens": "최대 출력 토큰",
+    "inputCost": "입력 $/1M",
+    "outputCost": "출력 $/1M",
+    "editProvider": "제공자 편집",
+    "deleteConfirm": "제공자 \"{{name}}\"을(를) 삭제할까요?",
+    "providerAdded": "제공자 {{name}}이(가) 추가되었습니다",
+    "notConfiguredHint": "구성되지 않았습니다. 아래 \"제공자 추가\" 버튼을 사용하거나 환경 변수에 API 키를 설정하세요.",
+    "quickSetupHint": "이 제공자를 바로 사용하려면 API 키를 입력하세요.",
+    "markusKeyHint": "Markus Cloud AI API 키는 여기서 발급받으세요",
+    "markusKeyLink": "Hub 설정",
+    "quickSetupPlaceholder": "여기에 API 키를 붙여넣으세요...",
+    "quickSetupSubmit": "활성화",
+    "quickSetupSaving": "활성화 중...",
+    "quickSetupSuccess": "{{name}}을(를) 이제 사용할 수 있습니다!",
+    "keyReadOnly": "키 (읽기 전용)",
+    "pricingTitle": "가격 (100만 토큰당)",
+    "input": "입력",
+    "output": "출력",
+    "cacheRead": "캐시 읽기",
+    "cacheWrite": "캐시 쓰기",
+    "availableModels": "사용 가능한 모델",
+    "addModel": "+ 모델 추가",
+    "addModelTitle": "모델 추가",
+    "browseFromCatalog": "카탈로그 찾아보기",
+    "browse": "찾아보기",
+    "selectFromCatalog": "카탈로그에서 선택",
+    "loadingCatalog": "카탈로그에서 모델을 불러오는 중...",
+    "loadingHubCatalog": "Hub에서 모델을 불러오는 중…",
+    "hubCatalogEmpty": "불러온 모델이 없습니다. 설정 → Hub에 있는 주소에서 Hub가 실행 중인지 확인한 뒤 Markus를 접었다가 다시 펼쳐 보세요.",
+    "hubCatalogError": "Hub 카탈로그를 불러오지 못했습니다: {{error}}",
+    "moreCatalogModels": "카탈로그에서 모델 {{count}}개 더 사용 가능...",
+    "modelsAvailable": "모델 {{count}}개 사용 가능",
+    "probeFailed": "마지막 프로브({{time}})에서 {{url}}에 연결하지 못했습니다 — 아래 모델 목록은 마지막으로 성공한 프로브 기준입니다",
+    "andMoreModels": "... 외 모델 {{count}}개",
+    "catalogModelsAvailable": "이 제공자가 지원하는 모델 {{count}}개 더",
+    "showAllModels": "모든 모델 {{count}}개 보기",
+    "filterModels": "모델 필터링…",
+    "noFilterMatches": "이 필터와 일치하는 모델이 없습니다",
+    "collapseModels": "접기",
+    "modelId": "모델 ID",
+    "displayName": "표시 이름",
+    "reasoning": "추론",
+    "vision": "비전",
+    "capImageGen": "이미지",
+    "capTts": "tts",
+    "capStt": "stt",
+    "capVideo": "비디오",
+    "custom": "사용자 지정",
+    "use": "사용",
+    "switching": "전환 중...",
+    "model": "모델",
+    "ctxTokens": "컨텍스트 {{size}}K",
+    "costPerMillion": "100만 토큰당 ${{input}}/{{output}}",
+    "badgeDefault": "기본",
+    "badgeOAuth": "OAuth",
+    "clickToDisable": "클릭하여 비활성화",
+    "clickToEnable": "클릭하여 활성화",
+    "maxOutput": "최대 출력",
+    "kTokens": "{{k}}K 토큰",
+    "notApplicable": "해당 없음",
+    "baseUrlDisplayDefault": "기본값",
+    "active": "활성",
+    "deleteCustomModelTitle": "사용자 지정 모델 삭제",
+    "costPair": "${{input}}/{{output}}",
+    "adding": "추가 중...",
+    "costPerMillionIn": "입력 $/1M:",
+    "costPerMillionOut": "출력:",
+    "placeholderContextTokens": "컨텍스트 (토큰)",
+    "placeholderProviderName": "예: deepseek, openrouter, my-provider",
+    "placeholderApiKeySk": "sk-...",
+    "placeholderBaseUrl": "https://api.example.com/v1",
+    "placeholderDefaultModel": "예: deepseek-chat, gpt-4o",
+    "placeholderContextExample": "예: 128000",
+    "placeholderMaxOutputExample": "예: 16384",
+    "placeholderCostInput": "예: 1",
+    "placeholderCostOutput": "예: 5",
+    "addProviderSubmit": "제공자 추가",
+    "saveFailed": "저장 실패",
+    "failedToAdd": "추가 실패",
+    "test": "테스트",
+    "testing": "테스트 중...",
+    "testOk": "정상 ({{ms}}ms)",
+    "testModel": "테스트 모델",
+    "testDefaultModel": "(기본 모델 사용)",
+    "testFailed": "실패",
+    "testFailedCode": "오류 {{code}}",
+    "testDisabled": "이 제공자는 비활성화되어 있습니다. 테스트하기 전에 설정에서 활성화하세요.",
+    "testNotFound": "제공자를 찾을 수 없거나 구성되지 않았습니다 — 테스트할 수 없습니다.",
+    "testSuccess": "{{ms}}ms 만에 연결됨 — 응답: {{reply}}",
+    "testDetail": {
+      "requestUrl": "요청 URL",
+      "model": "모델",
+      "requestBody": "요청 본문",
+      "response": "응답",
+      "duration": "소요 시간",
+      "tokens": "토큰",
+      "inputTokens": "입력",
+      "outputTokens": "출력"
+    },
+    "configuredCount": "구성됨",
+    "groupConfigured": "구성됨 ({{count}})",
+    "groupUnconfigured": "기타 제공자",
+    "addProviderCta": "제공자 추가",
+    "manageProvidersHint": "펼쳐서 모든 제공자를 확인하고 새 제공자를 추가하세요",
+    "markusHint": "Markus Cloud AI 서비스에 연결",
+    "markusSetup": "연결하려면 Markus API 키를 입력하세요. 키는 Markus Hub 계정에서 발급받을 수 있습니다.",
+    "markusSetupLogin": "Markus Hub 계정에 로그인하면 Markus Cloud AI에 자동으로 연결됩니다.",
+    "markusConnected": "연결됨",
+    "markusConnectedHint": "Markus Cloud AI 연결은 Hub 계정을 통해 관리됩니다. 구독과 크레딧을 관리하려면 설정을 방문하세요.",
+    "goToAccount": "계정으로 이동",
+    "connect": "연결"
+  },
+  "accessScope": {
+    "bindHost": "수신 주소",
+    "scopeLabel": "접근 모드",
+    "remote": "원격 접근",
+    "remoteHint": "터널을 통해 인터넷에서 접근 가능 — LAN을 열 필요 없습니다",
+    "title": "접근 범위",
+    "description": "Markus API를 이 컴퓨터 외부에서 접근할 수 있는지 제어합니다. 인터넷에서 접근하려면 LAN을 여는 대신 원격 접근을 사용하세요.",
+    "localOnly": "이 컴퓨터만",
+    "lan": "LAN 허용",
+    "current": "{{host}}:8056에서 수신 중",
+    "localOnlyHint": "이 컴퓨터의 브라우저와 CLI만 연결할 수 있습니다",
+    "lanHint": "같은 네트워크의 다른 기기도 연결할 수 있습니다 (로그인은 필요)",
+    "envControlled": "MARKUS_HOST 환경 변수로 제어되며 여기서는 읽기 전용입니다",
+    "saveFailed": "전환 실패 — 설정을 저장하지 못했습니다",
+    "applying": "전환 중… (연결이 몇 초간 끊어집니다)",
+    "applied": "새 수신 주소로 전환되었습니다",
+    "applyFailed": "전환 시간이 초과되었습니다 — 주소가 바뀌지 않았을 수 있으니 새로고침하여 확인하세요",
+    "remoteNote": "원격 접근 터널은 127.0.0.1에 연결하므로 원격 접근을 켜도 LAN을 열 필요가 없습니다."
+  },
+  "networkProxy": {
+    "active": "활성",
+    "enabledLabel": "프록시 사용",
+    "addressLabel": "프록시 주소",
+    "title": "네트워크 프록시",
+    "description": "서버의 모든 아웃바운드 HTTP 요청에 적용됩니다: 모델 제공자, Hub, IM, 검색, 업데이트 확인, 하위 프로세스. 비워 두면 환경 및 시스템 설정에서 확인합니다.",
+    "noProxyTitle": "우회 목록",
+    "noProxyEmpty": "아직 없음",
+    "noProxyPlaceholder": "예: 192.168.1.0/24",
+    "noProxyHint": "루프백, 사설 대역, .local은 기본적으로 포함됩니다. 정확한 호스트, .suffix, CIDR을 지원합니다.",
+    "remove": "제거",
+    "test": "경로 테스트",
+    "testHint": "프로브 엔드포인트로 전체 경로 확인: 출구 IP와 지연 시간",
+    "testing": "테스트 중…",
+    "testResult": "출구 IP {{ip}} · {{ms}}ms · {{route}}",
+    "failRefused": "프록시가 연결을 거부했습니다 ({{detail}}). 프록시가 실행 중이 아니거나 포트가 잘못되었을 수 있습니다.",
+    "failDns": "프록시 호스트를 확인할 수 없습니다 ({{detail}}). 주소 오타를 확인하세요.",
+    "failTimeout": "연결 시간이 초과되었습니다 ({{detail}}). 프록시에 접근할 수 없거나 네트워크가 제한되어 있을 수 있습니다.",
+    "failUnreachable": "프로브 엔드포인트에 연결할 수 없습니다 ({{detail}}). 프록시가 실행 중이고 주소/포트가 올바른지 확인하세요.",
+    "failProbeHttp": "체인은 동작하지만 프로브 엔드포인트가 {{detail}}을(를) 반환했습니다. 보통 프록시 문제가 아닙니다.",
+    "failUnknown": "테스트 실패 ({{detail}}).",
+    "failClient": "테스트 엔드포인트를 호출할 수 없습니다 ({{detail}}). 로그인 상태와 백엔드 실행 여부를 확인하세요.",
+    "viaProxy": "프록시 경유",
+    "direct": "직접 연결",
+    "noProxy": "프록시가 감지되지 않음",
+    "sourceConfig": "markus.json",
+    "sourceEnv": "환경 변수",
+    "sourceSystem": "macOS 시스템",
+    "placeholder": "http://127.0.0.1:7890 (자동 감지하려면 비워 두세요)",
+    "saving": "저장 중...",
+    "save": "저장",
+    "saved": "저장되었습니다. 적용하려면 서버를 재시작하세요.",
+    "saveFailed": "저장 실패",
+    "networkError": "네트워크 오류",
+    "refresh": "다시 감지",
+    "disabled": "프록시 비활성화됨"
+  },
+  "oauthAuth": {
+    "title": "OAuth 인증",
+    "description": "ChatGPT 계정으로 로그인하여 구독을 통해 Codex 모델을 사용하세요 (API 키 불필요).",
+    "signInWith": "{{name}}(으)로 로그인",
+    "connecting": "연결 중...",
+    "device": "기기",
+    "deviceTitle": "기기 코드 로그인 (원격/헤드리스 환경용)",
+    "deviceCodeTitle": "기기 코드 로그인",
+    "deviceInstructions": "인증 URL을 열고 코드를 입력하세요:",
+    "deviceWaiting": "인증을 기다리는 중... (15분 후 만료)",
+    "manualCallbackHint": "브라우저가 열리지 않았거나 원격 머신을 사용 중이라면 아래에 콜백 URL을 붙여넣으세요:",
+    "manualPlaceholder": "http://localhost:1455/auth/callback?code=...",
+    "submit": "제출",
+    "connectedAccounts": "연결된 계정",
+    "expired": "토큰이 만료되었거나 잘못되었습니다",
+    "reconnect": "다시 인증",
+    "disconnect": "연결 해제",
+    "noProviders": "사용 가능한 OAuth 제공자가 없습니다",
+    "deviceCodeFailed": "기기 코드 로그인 실패"
+  },
+  "oauth": {
+    "loginFailed": "로그인 실패",
+    "networkErrorDuringLogin": "OAuth 로그인 중 네트워크 오류",
+    "callbackFailed": "콜백 실패"
+  },
+  "autoDetect": {
+    "title": "자동 감지 및 가져오기",
+    "description": "환경 변수, 로컬 Ollama 서비스 또는 기존 구성에서 LLM 제공자를 찾습니다."
+  },
+  "ollama": {
+    "title": "로컬 Ollama",
+    "description": "로컬에서 실행 중인 Ollama 서비스를 자동으로 감지하여 모델 제공자로 구성합니다. API 키가 필요 없습니다.",
+    "detect": "Ollama 감지",
+    "detecting": "감지 중...",
+    "foundModels": "{{url}}에서 모델 {{count}}개 발견",
+    "notRunning": "Ollama가 로컬에서 실행 중이 아닙니다. 먼저 Ollama를 시작한 뒤 감지를 클릭하세요.",
+    "detectFailed": "Ollama 서비스를 감지하지 못했습니다",
+    "useModel": "{{model}} 사용",
+    "configured": "Ollama가 모델 {{model}}(으)로 구성되었습니다",
+    "applyFailed": "Ollama 구성에 실패했습니다",
+    "switchModel": "모델 전환"
+  },
+  "envConfig": {
+    "title": "환경 변수 구성",
+    "description": "환경 변수에서 모델 API 키를 감지하여 구성 파일에 기록합니다.",
+    "refreshEnv": "환경 변수 새로고침",
+    "detectedProviders": "감지된 제공자 — 적용할 항목을 선택하세요:",
+    "noKeysFound": "환경 변수에서 모델 API 키를 찾을 수 없습니다",
+    "detectionFailed": "감지 실패",
+    "failedToDetect": "환경 변수를 감지하지 못했습니다",
+    "applyToConfig": "제공자 {{count}}개를 구성에 적용",
+    "selectAtLeastOne": "적용할 제공자를 하나 이상 선택하세요",
+    "applyFailed": "적용 실패 (HTTP {{status}})",
+    "failedToApply": "환경 구성을 적용하지 못했습니다",
+    "detectionFailedHttp": "감지 실패 (HTTP {{status}})",
+    "keyLabel": "키:",
+    "modelLabel": "모델:",
+    "urlLabel": "URL:",
+    "llmTimeout": "LLM 시간 초과: {{ms}}ms (LLM_TIMEOUT_MS 기준)"
+  },
+  "agentExecution": {
+    "title": "에이전트 실행",
+    "maxToolIterations": "최대 도구 반복 횟수",
+    "maxToolIterationsDesc": "에이전트 턴당 도구 호출 루프의 안전 한도입니다. 0은 제한 없음 — 한 번의 턴에서 토큰이 끝없이 소모될 수 있으므로, 완전히 신뢰하는 에이전트에만 설정하세요.",
+    "maxPendingTasksPerAgent": "에이전트당 작업 한도",
+    "maxPendingTasksPerAgentDesc": "각 에이전트가 보유할 수 있는 비종료 작업의 최대 개수 (기본 20). 한도에 도달하면 새 작업은 거부됩니다. 에이전트별로 독립적으로 계산됩니다.",
+    "maxPendingRequirementProposals": "에이전트당 대기 중인 요구사항 제안",
+    "maxPendingRequirementProposalsDesc": "에이전트가 검토를 기다리는 상태로 둘 수 있는 요구사항 제안의 개수입니다. 한도를 넘으면 새 제안은 이 설정을 안내하는 힌트와 함께 거부됩니다.",
+    "saved": "저장됨",
+    "failedToSave": "저장 실패"
+  },
+  "concurrent": {
+    "title": "동시 처리",
+    "description": "격리된 워커를 통해 에이전트가 여러 대화, 작업, 메시지를 동시에 처리하도록 허용합니다. **워커**는 병렬 작업을 위해 열린 같은 에이전트의 복사본으로, 에이전트의 정체성·메모리·권한을 공유하지만 자체 대화 컨텍스트를 가집니다. 비활성화하면 에이전트는 한 번에 하나씩만 처리합니다(직렬).",
+    "enabled": "동시 처리 사용",
+    "enabledDesc": "권장합니다. 에이전트가 여러 독립 항목을 병렬로 처리할 수 있으며, 각 워커는 격리된 세션 상태를 가집니다.",
+    "maxWorkers": "최대 워커 수",
+    "maxWorkersDesc": "1(직렬)부터 10까지. 설정하지 않으면 이 머신의 CPU 코어 수에서 파생됩니다 (최대 8). 각 워커는 자체 처리 루프를 실행하며, 같은 수가 병렬 작업 실행을 제한합니다 (작업 동시성 = min(워커 수, 에이전트당 작업 한도)). 값이 클수록 동시 모델 호출이 많아지고 비용도 높아집니다.",
+    "conflictPolicy": "충돌 정책",
+    "conflictPolicyDesc": "두 워커가 같은 대상(같은 작업 또는 요구사항)을 변경하려 할 때의 동작입니다. 자동 = 진 쪽이 큐로 돌아가 재시도, 보고 = 사용자나 상위로 에스컬레이션.",
+    "policyAuto": "자동 (큐로 돌아가 재시도)",
+    "policyReport": "상위로 보고 (에스컬레이션)",
+    "saved": "저장됨",
+    "failedToSave": "저장 실패"
+  },
+  "searchApi": {
+    "title": "웹 검색",
+    "description": "우선순위: Hub가 연결되고 잔액이 있으면 Markus 호스팅 검색이 먼저, 그렇지 않으면 내 API 키가 먼저입니다.",
+    "serper": "Serper (Google)",
+    "serperHint": "serper.dev",
+    "tavily": "Tavily",
+    "tavilyHint": "tavily.com",
+    "bing": "Bing 웹 검색",
+    "bingHint": "Azure Cognitive Services",
+    "google": "Google 맞춤 검색",
+    "googleHint": "API 키 + 검색 엔진 ID",
+    "googleCxPlaceholder": "검색 엔진 ID (cx)...",
+    "serpapi": "SerpAPI",
+    "serpapiHint": "serpapi.com",
+    "brave": "Brave Search",
+    "braveHint": "brave.com",
+    "exa": "Exa",
+    "exaHint": "exa.ai",
+    "bocha": "Bocha (博查)",
+    "bochaHint": "bochaai.com",
+    "configured": "구성됨",
+    "notConfigured": "구성되지 않음",
+    "apiKeyPlaceholder": "여기에 API 키를 붙여넣으세요...",
+    "saved": "검색 API 키가 저장되었습니다",
+    "failedToSave": "검색 API 키 저장에 실패했습니다",
+    "envDetected": "환경 변수에서 감지",
+    "markus": "Markus 호스팅 검색",
+    "markusBadge": "권장",
+    "markusHint": "외부 키 불필요 · Markus Cloud 잔액 사용",
+    "markusProviderLabel": "검색 엔진",
+    "markusProviderBocha": "Bocha (중국어)",
+    "markusProviderTavily": "Tavily",
+    "markusUnavailable": "Markus에 로그인",
+    "markusUnavailableHint": "호스팅 검색을 사용하려면 모델 제공자에서 Markus를 연결하세요.",
+    "modelLabel": "검색 모델",
+    "modelHint": "호스팅 검색은 호출마다 과금됩니다. 가능하면 위의 내 API 키를 사용하는 것이 좋습니다 — 그 경우 이 모델은 사용되지 않습니다. Sonar가 Sonar Pro보다 저렴합니다.",
+    "modelSonar": "Perplexity Sonar (기본, 저렴)",
+    "modelSonarPro": "Perplexity Sonar Pro (고품질)",
+    "ownKeysTitle": "내 API 키",
+    "ownKeysHint": "선택적 대체 수단",
+    "test": "테스트",
+    "testing": "테스트 중…",
+    "testOk": "성공 — 결과 {{count}}건",
+    "testFailed": "테스트 실패",
+    "enabled": "활성화됨",
+    "disabled": "비활성화됨"
+  },
+  "browserAutomation": {
+    "title": "브라우저 자동화",
+    "description": "Chrome DevTools 브라우저 스킬 설정입니다. 에이전트는 Chrome을 사용하여 탐색하고, 웹 앱을 테스트하고, 페이지를 검사합니다.",
+    "bringToFront": "포그라운드로 가져오기",
+    "bringToFrontDesc": "활성화하면 에이전트가 탐색할 때 Chrome 탭이 포그라운드로 올라옵니다. 비활성화(기본값)하면 에이전트는 포커스를 뺏지 않고 백그라운드에서 조용히 작업합니다.",
+    "autoCloseTabs": "탭 자동 닫기",
+    "autoCloseTabsDesc": "에이전트 작업이 완료되거나 에이전트가 제거되면 에이전트가 소유한 브라우저 탭을 자동으로 닫습니다.",
+    "remoteDebuggingPort": "원격 디버깅 포트",
+    "remoteDebuggingPortDesc": "고정 디버깅 포트(예: 9222)를 설정하면 에이전트가 연결할 때마다 뜨는 Chrome 권한 대화상자를 피할 수 있습니다.",
+    "remoteDebuggingPortDescLead": "고정 디버깅 포트(예: 9222)를 설정하면 에이전트가 연결할 때마다 뜨는 Chrome 권한 대화상자를 피할 수 있습니다. Chrome을 다음 옵션으로 시작한 뒤",
+    "remoteDebuggingPortDescTail": "여기에도 같은 포트를 설정하세요. 0으로 설정하면 자동 연결을 사용합니다 (수동 권한 승인 필요).",
+    "tabsForeground": "탭이 포그라운드로 올라옵니다",
+    "tabsBackground": "탭이 백그라운드에 유지됩니다",
+    "usingPort": "포트 {{port}}의 고정 연결 사용 중 (권한 대화상자 없음)",
+    "usingAutoConnect": "자동 연결 모드 사용 중 (연결할 때마다 권한 대화상자 필요)",
+    "autoClickAllowDialog": "Chrome 디버깅 대화상자 자동 허용",
+    "autoClickAllowDialogDesc": "Markus가 연결할 때마다 Chrome에 \"원격 디버깅을 허용할까요?\" 대화상자가 표시됩니다. 활성화하면 Markus가 OS 접근성 API로 \"허용\"을 자동으로 클릭합니다.",
+    "autoClickAllowDialogMacNote": "macOS: 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 Markus를 실행하는 앱(Markus.app / Terminal / iTerm)에 접근성 권한을 부여하세요.",
+    "autoClickAllowDialogWinNote": "Windows: 추가 권한이 필요하지 않습니다. 내장 UI 자동화를 사용합니다.",
+    "autoClickAllowDialogLinuxNote": "Linux: 아직 지원되지 않습니다. 대신 위의 원격 디버깅 포트를 사용하세요.",
+    "autoClickAllowDialogSupported": "이 플랫폼에서 지원됨",
+    "autoClickAllowDialogUnsupported": "이 플랫폼에서는 지원되지 않음",
+    "autoClickTest": "테스트",
+    "autoClickTesting": "테스트 중...",
+    "autoClickTestSuccess": "자동 클릭 확인됨! Chrome에 연결하여 테스트 페이지({{title}})를 불러왔습니다.",
+    "autoClickTestNoPermission": "접근성 권한이 부여되지 않았습니다. 시스템 설정 페이지를 열었으니 이 앱을 목록에 추가해 주세요.",
+    "autoClickTestChromeNotRunning": "Chrome이 실행 중이 아닙니다. 먼저 Chrome을 시작해 주세요.",
+    "autoClickTestUnsupported": "이 플랫폼에서는 자동 클릭이 지원되지 않습니다. 대신 원격 디버깅 포트를 사용하세요.",
+    "autoClickTestError": "테스트 실패: {{error}}",
+    "modeExtension": "Chrome 확장 프로그램 (활성)",
+    "modeExtensionDesc": "브라우저 도구가 확장 프로그램을 통해 라우팅됩니다 — 디버깅 대화상자도, 추가 권한도 필요 없으며 화면이 잠겨 있어도 동작합니다.",
+    "modeDebuggingPort": "원격 디버깅 포트 :{{port}} (활성)",
+    "modeDebuggingPortDesc": "고정 디버깅 포트로 연결됨 — 연결할 때마다 권한 대화상자가 뜨지 않습니다.",
+    "modeAutoClick": "자동 연결 + 자동 클릭 (활성)",
+    "modeAutoClickDesc": "OS 자동 클릭으로 디버깅 대화상자를 처리하는 chrome-devtools-mcp를 사용 중입니다. 화면이 잠겨 있으면 동작하지 않을 수 있습니다.",
+    "modeManual": "자동 연결 (수동 승인 필요)",
+    "modeManualDesc": "에이전트가 연결할 때마다 Chrome에 권한 대화상자가 표시됩니다. 직접 허용을 클릭해야 합니다.",
+    "modeRecommended": "권장",
+    "embeddedActiveTitle": "내장 브라우저 활성",
+    "embeddedActiveDesc": "에이전트가 데스크톱 앱에 내장된 브라우저를 사용합니다 — 확장 프로그램도, 추가 설정도 필요 없습니다.",
+    "advancedOptions": "고급",
+    "generalSettings": "일반",
+    "fallbackModes": "연결 모드 (대체)",
+    "backendTitle": "브라우저 백엔드",
+    "backendDesc": "에이전트가 웹 자동화를 구동할 브라우저 백엔드를 선택합니다. 즉시 적용됩니다.",
+    "elementSelectionTitle": "요소 선택",
+    "elementSelectionDesc": "에이전트가 어떤 요소에 동작할지 결정하는 방식을 선택합니다. 위의 브라우저 백엔드와 독립적이며 자유롭게 조합할 수 있습니다.",
+    "elementSelectionDirect": "직접 선택",
+    "elementSelectionDirectDesc": "모델이 접근성 스냅샷을 읽고 요소를 직접 고릅니다. 기본값이며 대부분의 페이지에 적합합니다.",
+    "elementSelectionJev": "Jev 지원",
+    "elementSelectionJevDesc": "코드가 후보 요소를 열거하고 판정 모델이 순위를 매깁니다. 요소가 많은 페이지에서 더 정확하고 저렴하며, 확신이 없으면 추측 대신 확인을 위해 멈춥니다.",
+    "elementSelectionSwitchToDirect": "직접 요소 선택으로 전환했습니다",
+    "elementSelectionSwitchToJev": "Jev 지원 요소 선택으로 전환했습니다",
+    "backendEmbedded": "내장 브라우저",
+    "backendEmbeddedDesc": "데스크톱 앱에 내장된 브라우저를 사용합니다. 확장 프로그램이 필요 없으며 대부분의 경우에 가장 적합합니다.",
+    "backendSystemChrome": "시스템 Chrome (확장 프로그램)",
+    "backendSystemChromeDesc": "확장 프로그램을 통해 실제 Chrome을 구동합니다. 한 번만 설치하면 되고 디버깅 대화상자가 없으며 화면이 잠겨 있어도 동작합니다.",
+    "backendSwitchToEmbedded": "내장 브라우저로 전환했습니다. 에이전트가 웹 자동화에 이를 사용합니다.",
+    "backendSwitchToSystemChrome": "시스템 Chrome으로 전환했습니다. 확장 프로그램이 아직 연결되지 않았다면 아래에서 설치하고 연결하세요.",
+    "backendVerify": "연결 확인",
+    "backendVerifyDesc": "실제 브라우저 호출을 실행하여 현재 백엔드 채널이 동작하는지 확인합니다",
+    "backendVerifying": "확인 중...",
+    "backendVerifyOk": "백엔드 확인을 통과했습니다.",
+    "backendVerifyFail": "백엔드 확인 실패: {{error}}",
+    "backendCurrentTag": "현재 백엔드",
+    "backendOptionalTag": "선택 채널",
+    "backendInstallUnmet": "시스템 Chrome이 아직 연결되지 않았습니다 — 아래에서 확장 프로그램을 설치하고 활성화하세요. 그렇지 않으면 에이전트의 브라우저 동작이 실패합니다.",
+    "extensionStatus": "Chrome 확장 프로그램",
+    "extensionStatusDesc": "디버깅 대화상자 없이 브라우저 자동화를 사용할 수 있습니다. 접근성 권한이 필요 없고 화면이 잠겨 있어도 동작합니다.",
+    "extensionConnected": "연결됨",
+    "extensionDisconnected": "연결되지 않음",
+    "extensionActiveNote": "확장 프로그램 활성 — 브라우저 도구가 확장 프로그램을 통해 라우팅됩니다 (디버깅 대화상자 없음)",
+    "extensionSetupTitle": "Chrome 확장 프로그램 설치",
+    "extensionStep1": "다운로드 및 압축 해제",
+    "extensionStep1Desc": "zip 파일을 다운로드하여 원하는 위치(예: 바탕 화면)에 압축을 푸세요",
+    "extensionStep1Btn": "markus-browser-extension.zip 다운로드",
+    "extensionStep1Downloading": "다운로드 준비 중...",
+    "extensionStep2": "Chrome 확장 프로그램 열기",
+    "extensionStep2Desc": "Chrome에서 확장 프로그램 관리 페이지를 엽니다",
+    "extensionStep2Btn": "chrome://extensions 열기",
+    "extensionStep3": "확장 프로그램 로드",
+    "extensionStep3Desc": "\"개발자 모드\"를 켜고(오른쪽 위 토글) \"압축해제된 확장 프로그램 로드\"를 클릭한 뒤, 1단계에서 압축을 푼 폴더를 선택하세요",
+    "extensionDownloadError": "확장 프로그램을 다운로드하지 못했습니다",
+    "extensionOpenError": "Chrome 확장 프로그램 페이지를 열지 못했습니다"
+  },
+  "dataStorage": {
+    "title": "데이터 및 저장소",
+    "scanning": "저장소를 검사하는 중...",
+    "scanningHint": "조직의 디스크 사용량을 검사하는 중입니다. 첫 검사는 시간이 걸릴 수 있으며 그동안에도 다른 페이지는 정상적으로 동작합니다.",
+    "openInFinder": "Finder에서 열기",
+    "storageBreakdown": "저장소 사용 내역",
+    "agentStorage": "에이전트 저장소 ({{count}})",
+    "openFolder": "폴더 열기",
+    "orphanedDirectories": "고아 디렉터리",
+    "orphanedDesc": "데이터베이스 레코드와 일치하지 않는 디렉터리로, 에이전트나 팀이 삭제될 때 남겨졌을 가능성이 높습니다.",
+    "orphanedTotal": "총 {{size}}, 디렉터리 {{count}}개.",
+    "cleanSelected": "선택 항목 정리 ({{size}})",
+    "cleanAll": "모두 정리 ({{size}})",
+    "cleaning": "정리 중...",
+    "cleaned": "디렉터리 {{count}}개 정리, {{size}} 확보",
+    "bytesZero": "0 B",
+    "unitB": "B",
+    "unitKB": "KB",
+    "unitMB": "MB",
+    "unitGB": "GB",
+    "teamKind": "팀",
+    "selectedWithSize": "{{count}}개 선택됨 ({{size}})",
+    "cleanupFailed": "정리 실패",
+    "cleanedWithFailureNote": "{{base}} ({{count}}개 실패)",
+    "sortedBySize": "크기순 정렬",
+    "clearableHint": "약 {{size}} ({{percent}}%)는 삭제 가능한 디버그 로그이며 일상적인 사용에는 영향을 주지 않습니다.",
+    "safetyLevel": {
+      "safe": "삭제 가능"
+    },
+    "items": {
+      "database": {
+        "label": "데이터베이스",
+        "blurb": "작업, 에이전트, 채팅의 핵심 데이터"
+      },
+      "agents": {
+        "label": "에이전트",
+        "blurb": "워크스페이스, 메모리, 역할, 세션"
+      },
+      "skills": {
+        "label": "스킬",
+        "blurb": "설치된 스킬 패키지"
+      },
+      "llmLogs": {
+        "label": "LLM 로그",
+        "blurb": "요청/응답 감사 로그 — 공간 확보를 위해 삭제해도 안전합니다"
+      },
+      "builderArtifacts": {
+        "label": "생성물",
+        "blurb": "에셋 → 내 생성물의 로컬 소스 파일"
+      },
+      "teams": {
+        "label": "팀",
+        "blurb": "팀 공지와 규범"
+      },
+      "shared": {
+        "label": "공유 파일",
+        "blurb": "에이전트 간 공유 파일과 산출물"
+      },
+      "knowledge": {
+        "label": "지식",
+        "blurb": "검색에 사용되는 지식 베이스 항목"
+      }
+    }
+  },
+  "oauthConnected": "OAuth로 {{provider}}에 연결되었습니다",
+  "authProfileDeleted": "인증 프로필이 삭제되었습니다",
+  "browserOpened": "인증을 위해 브라우저가 열렸습니다. 브라우저 창에서 로그인을 완료하세요...",
+  "remoteAccess": {
+    "title": "원격 접근",
+    "description": "휴대폰에서 내 Markus를 엽니다. 터널은 직접 준비하시면 되고(Cloudflare 또는 Tailscale), Markus Hub는 진입 도메인과 로그인 게이트 역할만 합니다 — 트래픽은 우리 서버를 거치지 않습니다.",
+    "loginRequired": "원격 엔드포인트를 등록하려면 Markus Hub에 로그인하세요.",
+    "signIn": "로그인",
+    "signedInAs": "로그인한 계정",
+    "methodTitle": "연결 방식",
+    "methodCloudflareQuick": "Cloudflare 퀵 터널",
+    "methodCloudflareQuickDesc": "무작위 *.trycloudflare.com 주소, 계정 불필요. 한번 써 보기에 좋습니다.",
+    "methodCloudflareNamed": "Cloudflare 네임드 터널",
+    "methodCloudflareNamedDesc": "내 도메인을 쓰는 안정적인 주소. 장기 사용에 권장합니다.",
+    "methodTailscaleFunnel": "Tailscale Funnel",
+    "methodTailscaleFunnelDesc": "테일넷에서 안정적인 공개 HTTPS. Tailscale 계정이 필요합니다.",
+    "methodTailscaleServe": "Tailscale Serve",
+    "methodTailscaleServeDesc": "테일넷 내부에서만 접근 가능 — 공개 노출 없음.",
+    "methodCustom": "사용자 지정 릴레이 / 프록시",
+    "methodCustomDesc": "자체 리버스 프록시나 릴레이를 사용합니다 (예: frp, nginx, ngrok).",
+    "badgeRecommended": "권장",
+    "badgeNeedsAccount": "계정 필요",
+    "badgeNoAccount": "계정 불필요",
+    "badgeNeedsDomain": "도메인 필요",
+    "badgeNoDomain": "도메인 불필요",
+    "badgeDetected": "감지됨",
+    "badgeNotDetected": "찾을 수 없음",
+    "barrierLow": "간단한 설정",
+    "barrierMedium": "중간 난이도 설정",
+    "barrierHigh": "고급 설정",
+    "stabilityHigh": "안정적인 주소",
+    "stabilityMedium": "비교적 안정적",
+    "stabilityLow": "주소가 바뀔 수 있음",
+    "platformMacos": "macOS",
+    "platformLinux": "Linux",
+    "platformWindows": "Windows",
+    "stepInstall": "설치",
+    "stepStart": "시작",
+    "stepResolve": "주소 확인",
+    "addressPrompt": "터널이 출력한 주소를 붙여넣으세요. 예: https://xxxx.trycloudflare.com",
+    "stepRegister": "등록",
+    "stepVerify": "확인",
+    "stepReady": "준비 완료",
+    "pathTitle": "어떻게 설정할까요?",
+    "pathSelfTitle": "직접 실행하겠습니다",
+    "pathSelfDesc": "명령을 복사해 내 컴퓨터에서 실행한 뒤 완료했다고 알려 주세요.",
+    "pathAgentTitle": "에이전트에게 맡기기",
+    "pathAgentDesc": "에이전트가 터널을 설치하고 구성한 뒤 결과를 알려 줍니다.",
+    "path": {
+      "agent": {
+        "pickFirst": "먼저 연결 방식을 선택하세요.",
+        "unavailable": "에이전트 지원 설정은 아직 사용할 수 없습니다. 지금은 명령을 직접 실행해 주세요.",
+        "handed": "에이전트 채팅에 작업을 미리 채워 두었습니다. 확인하고 전송을 누르세요.",
+        "desc": "에이전트가 터널을 설치하고 구성합니다. 명령이 미리 채워진 채팅을 열어 주므로 직접 확인하고 전송하면 됩니다 — 몰래 실행되는 것은 없습니다.",
+        "pickAgent": "어느 에이전트가 실행할까요?",
+        "recommended": "권장",
+        "noTargets": "사용 가능한 에이전트가 없습니다. 먼저 생성하거나 시작하세요.",
+        "willRun": "에이전트가 실행할 명령 (⚠ = 민감)",
+        "sensitive": "⚠",
+        "handOff": "에이전트 채팅에서 열기"
+      }
+    },
+    "commandsMissingBinary": "{{binary}}이(가) 설치되지 않은 것 같습니다. 먼저 설치 명령을 실행하세요.",
+    "commandsInstall": "설치",
+    "commandsRun": "실행",
+    "commandsCopy": "복사",
+    "commandsCopied": "복사됨!",
+    "commandsDone": "실행했습니다",
+    "wizard": {
+      "reconnecting": "다시 연결 중…",
+      "reconnectingHint": "터널이 끊어졌습니다. 자동으로 다시 연결 중이며, 복구되면 이 페이지가 갱신됩니다."
+    },
+    "errorTitle": "설정 실패",
+    "errorGeneric": "터널을 설정하는 중 문제가 발생했습니다.",
+    "errorBlockedHint": "주소에 접근할 수 없습니다. 네트워크에서 차단된 경우 다른 연결 방식을 시도해 보세요.",
+    "errorManualToggle": "주소 직접 입력",
+    "errorManualPlaceholder": "https://your-tunnel-domain",
+    "errorManualSubmit": "이 주소 사용",
+    "errorRetry": "다시 시도",
+    "errorStartOver": "처음부터",
+    "verifyReasonUnreachable": "인터넷에서 해당 주소에 접근할 수 없습니다.",
+    "verifyReasonNonHttps": "주소는 HTTPS여야 합니다.",
+    "verifyReasonBlockedTarget": "해당 주소는 차단되었거나 안전하지 않은 대상을 가리킵니다.",
+    "verifyReasonTooManyRedirects": "리디렉션이 너무 많습니다.",
+    "verifyReasonResponseTooLarge": "응답이 너무 커서 확인할 수 없습니다.",
+    "verifyReasonTokenMismatch": "확인 토큰이 일치하지 않습니다 — 다른 사람의 주소일 수 있습니다.",
+    "verifyReasonMalformedResponse": "확인 응답 형식이 올바르지 않습니다.",
+    "readyOnline": "온라인",
+    "readyDegraded": "성능 저하",
+    "readyLatency": "{{ms}} ms",
+    "readyEntry": "이 진입 주소 공유",
+    "readyEntryHint": "이 링크를 공유하세요. Hub 로그인이 필요하며 인증 게이트로 보호됩니다.",
+    "readyScanQr": "휴대폰으로 스캔하여 Markus 열기",
+    "readyAuthGateNote": "먼저 Markus Hub에 로그인하세요 — 접근은 인증 게이트로 보호됩니다.",
+    "readyPublicUrl": "실제 터널 주소",
+    "readyAddressBarNote": "로그인하면 주소 표시줄이 터널 도메인(예: *.trycloudflare.com)으로 이동합니다.",
+    "readyRestart": "재시작",
+    "readyRotate": "주소 교체",
+    "readyClose": "끄기",
+    "copy": "복사",
+    "copied": "복사됨!",
+    "tipsTitle": "알아 두면 좋은 점",
+    "tipAddressBar": "로그인 후에는 주소 표시줄에 내 도메인이 아니라 터널 도메인이 표시됩니다.",
+    "tipRateLimit": "무료 터널은 속도 제한이 있어 대량 트래픽에는 적합하지 않습니다.",
+    "tipRandomDomain": "퀵 터널은 재시작할 때마다 새 무작위 주소를 받습니다 — 저희가 자동으로 동기화합니다.",
+    "tipChina": "중국 본토에서는 Cloudflare/Tailscale이 불안정할 수 있습니다. 자체 호스팅 FRP 릴레이를 고려해 보세요.",
+    "tipSecurity": "터널은 인스턴스를 인터넷에 직접 노출합니다. 반드시 비밀번호를 설정하세요.",
+    "tipSecuritySteps": "강력히 권장: 앞단에 Cloudflare Access를 두거나 Tailscale ACL로 접근을 제한하세요. 단계별 안내: docs/guides/remote-access.md."
+  },
+  "userManagement": {
+    "title": "로컬 Markus",
+    "sharedInstanceDesc": "이 컴퓨터의 모든 계정이 하나의 워크스페이스, 하나의 AI 에이전트 세트, 하나의 팀을 공유합니다.",
+    "orgHint": "멤버가 각자 Markus를 실행하는 경우, 조직 정보는 아래 \"Markus 구독 계정\"을 참고하세요.",
+    "orgLink": "",
+    "name": "이름",
+    "email": "이메일",
+    "role": "역할",
+    "actions": "작업",
+    "noUsers": "사용자를 찾을 수 없습니다",
+    "editUser": "편집",
+    "deleteUser": "삭제",
+    "resetPassword": "비밀번호 재설정",
+    "save": "저장",
+    "cancel": "취소",
+    "confirmDelete": "이 사용자를 제거할까요? 이 작업은 되돌릴 수 없습니다.",
+    "confirmDeleteTitle": "사용자 제거",
+    "newPassword": "새 비밀번호",
+    "confirmReset": "재설정",
+    "resetSuccess": "비밀번호가 재설정되었습니다",
+    "addUser": "사용자 추가",
+    "addSuccess": "사용자가 생성되었습니다",
+    "password": "비밀번호",
+    "updateSuccess": "사용자가 업데이트되었습니다",
+    "deleteSuccess": "사용자가 제거되었습니다",
+    "error": "작업 실패",
+    "cannotDeleteSelf": "자신의 계정은 삭제할 수 없습니다",
+    "cannotDeleteOwner": "기본 소유자는 제거할 수 없습니다",
+    "inviteLink": "초대",
+    "inviteLinkGenerated": "초대 링크가 생성되었습니다 — 복사하여 사용자에게 보내세요",
+    "copyInviteLink": "사용자가 계정을 설정할 수 있도록 이 링크를 보내세요:",
+    "linkCopied": "링크가 클립보드에 복사되었습니다",
+    "copy": "복사",
+    "roles": {
+      "owner": "소유자",
+      "admin": "관리자",
+      "member": "멤버",
+      "guest": "게스트"
+    }
+  },
+  "account": {
+    "title": "계정",
+    "subtitle": "Cloud AI 구독, 조직, 로컬 사용자를 관리합니다.",
+    "localTitle": "로컬 계정",
+    "localDesc": "이 컴퓨터에만 해당합니다. 여기의 모든 계정은 하나의 워크스페이스와 하나의 에이전트 세트를 공유하며, 조직 및 구독 정보는 아래에 있습니다.",
+    "subscriptionTitle": "Markus 구독",
+    "subscriptionDesc": "markus.global에서의 조직, 플랜, 크레딧.",
+    "cloudAiTitle": "Cloud AI",
+    "currentPlan": "현재 플랜",
+    "credits": "크레딧",
+    "personalLimit": "개인 한도",
+    "bonus": "보너스",
+    "manageBilling": "구독 관리",
+    "manageOrg": "조직 관리",
+    "orgSection": "조직",
+    "memberCount": "멤버",
+    "noOrg": "어느 조직에도 소속되어 있지 않습니다"
+  },
+  "orgSummary": {
+    "notConnectedTitle": "Markus Hub가 연결되지 않았습니다",
+    "notConnectedDesc": "조직, 플랜, 멤버, 크레딧을 읽으려면 연결하세요. 현재는 아무것도 확인할 수 없으며, 이는 없는 것과 다릅니다.",
+    "connectHub": "Markus Hub 연결",
+    "plan": "플랜",
+    "planUnknown": "플랜 없음",
+    "manageBilling": "플랜 및 결제 관리",
+    "manageMembers": "멤버 관리"
+  },
+  "org": {
+    "title": "내 조직",
+    "description": "Markus Hub에서 조직을 관리합니다. 조직 멤버는 각자 컴퓨터에 Markus를 설치하고 하나의 엔터프라이즈 라이선스를 공유합니다. 예: 5명으로 구성된 팀이 각자 노트북에서 독립적인 Markus 인스턴스를 실행하며 조직의 라이선스 할당량을 공유합니다.",
+    "usersHint": "팀이 하나의 공유 서버에서 Markus를 실행하는 경우(예: 여러 사람이 쓰는 단일 Linux 서버), \"로컬 Markus\" 탭에서 로컬 사용자 계정을 추가하세요.",
+    "nameLabel": "조직 이름",
+    "nameSaved": "이름이 업데이트되었습니다",
+    "orgId": "조직 ID",
+    "licenseStatus": "라이선스",
+    "seats": "좌석",
+    "members": "멤버",
+    "inviteLabel": "멤버 초대",
+    "invitePlaceholder": "이메일 주소 입력",
+    "invite": "초대",
+    "invited": "초대를 보냈습니다",
+    "seatsFullHint": "멤버 한도에 도달했습니다. 플랜을 업그레이드하거나 영업팀에 문의하여 더 많은 용량을 확보하세요.",
+    "invalidEmail": "올바른 이메일 주소를 입력해 주세요",
+    "errorUserNotFound": "이 이메일에 해당하는 사용자가 없어 초대 메일을 보냈습니다",
+    "errorAlreadyMember": "이 사용자는 이미 멤버이거나 초대가 대기 중입니다",
+    "errorAlreadySent": "이 이메일로 이미 초대를 보냈습니다",
+    "errorInviteFailed": "초대 실패",
+    "invitedBy": "초대한 사람",
+    "accept": "수락",
+    "remove": "제거",
+    "leave": "조직 나가기",
+    "leaveConfirmTitle": "조직 나가기",
+    "leaveConfirmMsg": "\"{{name}}\"에서 나갈까요? 이 조직의 리소스에 접근할 수 없게 되며, 다시 가입하려면 새로 초대받아야 합니다.",
+    "leaveConfirmBtn": "나가기 확인",
+    "leaveCancel": "취소",
+    "pending": "대기 중",
+    "noMembers": "멤버가 없습니다",
+    "noOrg": "조직을 찾을 수 없습니다. 시작하려면 Markus Hub에 연결하세요.",
+    "roleOwner": "소유자",
+    "roleAdmin": "관리자",
+    "roleMember": "멤버",
+    "connectHub": "Markus Hub에 연결",
+    "reconnectHub": "Markus Hub 다시 연결",
+    "staleSessionHint": "로컬에서 Hub 로그인을 찾았지만 조직을 불러오지 못했습니다. 다시 연결하여 세션을 갱신하세요.",
+    "popupBlocked": "브라우저에서 팝업이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 시도해 주세요.",
+    "loginCancelled": "로그인이 취소되었습니다.",
+    "connecting": "연결 중…",
+    "loadFailed": "조직을 불러오지 못했습니다. 네트워크를 확인해 주세요.",
+    "connectFailed": "Markus Hub에 연결하지 못했습니다. 다시 시도해 주세요.",
+    "noOrgAfterConnect": "연결되었지만 조직을 찾을 수 없습니다. Markus Hub에서 조직을 만들어야 할 수 있습니다.",
+    "switchOrg": "조직 전환:",
+    "roleUpdated": "역할이 업데이트되었습니다",
+    "yourRole": "내 역할",
+    "changeRole": "역할 변경"
+  },
+  "integrations": {
+    "agentSelect": {
+      "none": "바인딩 없음",
+      "search": "에이전트 검색…",
+      "empty": "일치하는 에이전트가 없습니다"
+    },
+    "subtitle": "외부 메시징 플랫폼을 연결합니다. 각 플랫폼은 매니페스트로 정의되므로 해당 폼이 자동으로 나타납니다.",
+    "loadFailed": "연동을 불러오지 못했습니다",
+    "save": "저장",
+    "test": "연결 테스트",
+    "disconnect": "연결 해제",
+    "enable": "연동 활성화",
+    "enableHint": "끄면 플랫폼은 구성된 상태로 남지만 메시지를 주고받지 않습니다.",
+    "docs": "설정 문서",
+    "saved": "저장됨",
+    "saveAndTest": "저장 및 테스트",
+    "status": {
+      "connected": "연결됨",
+      "disconnected": "연결되지 않음",
+      "verified": "연결됨",
+      "unverified": "확인되지 않음",
+      "off": "꺼짐",
+      "unconfigured": "구성되지 않음"
+    },
+    "connectionTest": {
+      "title": "연결 확인",
+      "subtitle": "실제 메시지를 보내고 회신을 기다립니다 — 양방향 모두 확인됩니다.",
+      "outbound": "발신 (봇 → IM)",
+      "outboundPending": "아직 보내지 않음",
+      "inbound": "수신 (IM → 봇)",
+      "inboundPending": "회신을 기다리는 중",
+      "legOk": "확인됨",
+      "legFailed": "실패",
+      "idle": "아직 확인되지 않았습니다. 확인을 실행하면 봇에 실제 메시지를 보내고 왕복을 검증합니다.",
+      "lastVerified": "{{when}}에 확인됨.",
+      "start": "연결 확인",
+      "retry": "다시 확인",
+      "awaitingReply": "{{target}}에 테스트 메시지를 보냈습니다. 완료하려면 {{platform}}에서 회신해 주세요 — 가능하면 {{code}}을(를) 포함하세요.",
+      "awaitingInbound": "{{platform}}에서 이 봇에 아무 메시지나 보내 주세요 — 양방향을 확인할 수 있도록 응답합니다.",
+      "verified": "양방향 모두 동작합니다 — Markus가 이 봇에 보내고 받을 수 있습니다.",
+      "expired": "시간 내에 회신이 오지 않았습니다. 봇이 대화에 있는지 확인한 뒤 다시 시도하세요."
+    },
+    "savingAndTesting": "저장 중…",
+    "savedNotVerified": "저장되었지만 연결 테스트에 실패했습니다: {{reason}}",
+    "savedNotVerifiedNetwork": "저장되었지만 플랫폼 서버에 접근할 수 없습니다 (네트워크 경로 없음). 방화벽 뒤에 있거나 해당 플랫폼이 차단된 지역이라면 설정 → 네트워크 프록시에서 프록시를 구성한 뒤 다시 시도하세요.",
+    "disconnectConfirmTitle": "이 봇의 연결을 해제할까요?",
+    "disconnectConfirmMessage": "저장된 자격 증명이 삭제되고 메시지 송수신이 중단됩니다. 되돌릴 수 없습니다.",
+    "disconnected": "연결이 해제되었습니다",
+    "missingRequired": "필수 항목: {{fields}}",
+    "secretStored": "값이 이미 저장되어 있습니다. 유지하려면 비워 두세요.",
+    "secretStoredPlaceholder": "•••••••• (저장됨 — 유지하려면 비워 두세요)",
+    "loadGroups": "그룹 불러오기",
+    "configuredTip": "Feishu가 구성되었습니다. 알림을 받으려면 위에서 기본 채팅을 설정하세요.",
+    "capability": {
+      "inbound": "수신",
+      "outbound": "발신"
+    },
+    "credentials": "자격 증명",
+    "options": "옵션",
+    "hide": "숨기기",
+    "show": "표시",
+    "guide": {
+      "heading": "설정 안내",
+      "openConsole": "개발자 콘솔 열기",
+      "destinationStep": {
+        "title": "알림 대상을 설정하세요",
+        "desc": "승인과 알림을 받을 채팅 또는 사용자를 선택하세요 — 대상이 없으면 알림이 전달될 곳이 없습니다."
+      },
+      "selectChatStep": {
+        "title": "알림 그룹을 선택하세요",
+        "desc": "IM에서 봇을 그룹에 추가 → \"그룹 불러오기\" 클릭 → 목록에서 선택하세요."
+      },
+      "fallback": "아래에 플랫폼 개발자 콘솔의 자격 증명을 입력하세요."
+    },
+    "platforms": {
+      "agentSelect": {
+        "none": "바인딩 없음",
+        "search": "에이전트 검색…",
+        "empty": "일치하는 에이전트가 없습니다"
+      },
+      "webui": {
+        "label": "웹 UI",
+        "description": "내장 채팅 채널입니다. 설정이 필요 없으며 바로 사용할 수 있습니다.",
+        "fields": {
+          "port": {
+            "label": "포트",
+            "help": "내장 웹 UI 채널이 수신 대기하는 로컬 HTTP 포트입니다."
+          }
+        }
+      },
+      "feishu": {
+        "label": "Feishu / Lark",
+        "description": "Feishu를 연결하여 메시지를 받고 알림과 승인을 전달합니다.",
+        "guide": {
+          "step1": {
+            "title": "Feishu 에이전트 앱 생성",
+            "desc": "새 봇을 만드는 경우 \"QR 코드를 스캔하여 앱 만들기\"를 클릭해 코드를 생성하세요 — 스캔 한 번으로 봇, 권한, 이벤트 구독까지 모두 설정됩니다. 또는 Feishu 오픈 플랫폼에서 \"에이전트 앱\"을 만들어 자격 증명을 직접 입력하세요."
+          },
+          "step2": {
+            "title": "봇 활성화",
+            "desc": "앱 → 기능 → 봇: 봇 기능을 켜세요."
+          },
+          "step3": {
+            "title": "권한 추가",
+            "desc": "앱 → 권한: im:message와 im:message.receive_v1을 활성화하세요."
+          },
+          "step4": {
+            "title": "이벤트 구독",
+            "desc": "앱 → 이벤트 및 콜백: 롱 커넥션 모드를 사용하고 im.message.receive_v1을 구독하세요."
+          },
+          "step5": {
+            "title": "자격 증명 복사",
+            "desc": "앱 → 자격 증명: App ID와 App Secret을 복사하여 아래에 붙여넣고 연결을 테스트하세요."
+          }
+        },
+        "fields": {
+          "appId": {
+            "label": "App ID",
+            "placeholder": "cli_xxxxxxxxxxxxxxxx"
+          },
+          "appSecret": {
+            "label": "App Secret"
+          },
+          "domain": {
+            "label": "API 도메인",
+            "help": "Lark(국제판)용 재정의 — 예: https://open.larksuite.com."
+          },
+          "wsMode": {
+            "label": "WebSocket 모드",
+            "help": "웹훅 서버 대신 WebSocket 구독으로 이벤트를 수신합니다."
+          },
+          "webhookPort": {
+            "label": "웹훅 포트",
+            "help": "WebSocket 모드가 꺼져 있을 때 웹훅 서버가 사용할 포트입니다."
+          },
+          "encryptKey": {
+            "label": "Encrypt Key",
+            "help": "암호화된 웹훅 페이로드를 복호화하는 AES 키입니다."
+          },
+          "verificationToken": {
+            "label": "Verification Token",
+            "help": "이벤트 구독 검증 토큰입니다."
+          },
+          "notifyEnabled": {
+            "label": "알림",
+            "help": "이 봇의 승인과 알림을 아래 대상으로 전달합니다."
+          },
+          "notifyChatId": {
+            "label": "기본 채팅",
+            "help": "알림을 받을 그룹 채팅입니다. 비워 두면 개인 메시지를 사용합니다."
+          },
+          "notifyOpenId": {
+            "label": "기본 사용자",
+            "help": "직접 메시지(\"내 Feishu로 보내기\")에 사용할 사용자 open_id입니다."
+          },
+          "notifyOnApproval": {
+            "label": "승인 시 알림",
+            "help": "승인 요청을 위의 채팅 / 사용자에게 전달합니다."
+          },
+          "notifyOnNotification": {
+            "label": "이벤트 시 알림",
+            "help": "에이전트 및 작업 이벤트를 위의 채팅 / 사용자에게 전달합니다."
+          },
+          "notifyPriority": {
+            "label": "알림 우선순위",
+            "help": "선택한 우선순위의 이벤트만 전달합니다.",
+            "options": {
+              "normal": "보통",
+              "low": "낮음",
+              "medium": "중간",
+              "high": "높음",
+              "urgent": "긴급"
+            }
+          },
+          "agentId": {
+            "label": "바인딩된 에이전트",
+            "help": "이 플랫폼의 수신 메시지에 응답할 에이전트입니다. 비워 두면 채널별 명시적 바인딩이 필요합니다.",
+            "placeholder": "agt_…"
+          }
+        }
+      },
+      "telegram": {
+        "label": "Telegram",
+        "description": "Telegram 봇을 연결하여 메시지를 주고받습니다.",
+        "guide": {
+          "step1": {
+            "title": "@BotFather 열기",
+            "desc": "Telegram에서 @BotFather와 대화를 시작하고 /newbot을 보내세요."
+          },
+          "step2": {
+            "title": "봇 생성",
+            "desc": "안내에 따라 진행하면 BotFather가 봇 토큰을 돌려줍니다."
+          },
+          "step3": {
+            "title": "토큰 붙여넣기",
+            "desc": "아래에 토큰을 붙여넣고 연결을 테스트하세요."
+          },
+          "step4": {
+            "title": "메시지 받기",
+            "desc": "롱 폴링을 켜세요 — 공개 URL이 필요 없습니다."
+          }
+        },
+        "fields": {
+          "botToken": {
+            "label": "Bot Token",
+            "placeholder": "123456:ABC-DEF…",
+            "help": "@BotFather가 발급한 토큰입니다. 어댑터가 연결할 때 getMe로 검증합니다."
+          },
+          "agentId": {
+            "label": "바인딩된 에이전트",
+            "help": "수신 메시지에 응답할 에이전트입니다. 비워 두면 채널별 명시적 바인딩이 필요합니다.",
+            "placeholder": "agt_…"
+          },
+          "apiUrl": {
+            "label": "API URL",
+            "help": "자체 호스팅 Bot API 서버를 위한 재정의입니다.",
+            "placeholder": "https://api.telegram.org"
+          },
+          "notifyEnabled": {
+            "label": "알림",
+            "help": "이 봇의 승인과 알림을 아래 대상으로 전달합니다."
+          },
+          "notifyChatId": {
+            "label": "알림 채팅 ID",
+            "help": "승인과 알림을 전달할 Telegram 채팅 id(그룹 또는 채널)입니다."
+          },
+          "pollingEnabled": {
+            "label": "롱 폴링",
+            "help": "웹훅 대신 폴링으로 업데이트를 수신합니다 (공개 URL 불필요)."
+          },
+          "webhookPort": {
+            "label": "웹훅 포트",
+            "help": "웹훅 서버용 로컬 포트입니다. 비워 두면 인바운드 웹훅을 비활성화합니다."
+          },
+          "webhookSecret": {
+            "label": "웹훅 시크릿",
+            "help": "Telegram에 웹훅 시크릿 토큰으로 전달되며 업데이트마다 검증됩니다."
+          },
+          "webhookPath": {
+            "label": "웹훅 경로"
+          },
+          "webhookUrl": {
+            "label": "공개 웹훅 URL",
+            "help": "Telegram은 공개적으로 접근 가능한 HTTPS URL을 요구합니다. 롱 폴링이 꺼져 있을 때만 필요합니다.",
+            "placeholder": "https://example.com/webhook/telegram"
+          }
+        }
+      },
+      "slack": {
+        "label": "Slack",
+        "description": "Slack 앱을 연결하여 메시지를 주고받습니다.",
+        "guide": {
+          "step1": {
+            "title": "Slack 앱 생성",
+            "desc": "api.slack.com/apps 열기 → Create New App → \"From scratch\"."
+          },
+          "step2": {
+            "title": "봇 스코프 추가",
+            "desc": "OAuth & Permissions → Bot Token Scopes: chat:write를 추가하고(읽기에는 im:history, channels:history도) 워크스페이스에 설치하세요."
+          },
+          "step3": {
+            "title": "Socket Mode 활성화",
+            "desc": "Settings → Socket Mode: 켠 다음 connections:write 스코프로 앱 레벨 토큰(xapp-…)을 생성하세요."
+          },
+          "step4": {
+            "title": "이벤트 구독",
+            "desc": "Event Subscriptions → Subscribe to bot events: message.im과 message.channels를 추가하세요. Socket Mode에서는 공개 URL이 필요 없습니다."
+          },
+          "step5": {
+            "title": "자격 증명 입력",
+            "desc": "Bot Token(xoxb-…)과 App Token(xapp-…)을 붙여넣고 Socket Mode를 켠 뒤 저장 및 테스트하세요."
+          }
+        },
+        "fields": {
+          "botToken": {
+            "label": "Bot Token",
+            "placeholder": "xoxb-…",
+            "help": "어댑터가 연결할 때 auth.test로 검증합니다."
+          },
+          "agentId": {
+            "label": "바인딩된 에이전트",
+            "help": "수신 메시지에 응답할 에이전트입니다. 비워 두면 채널별 명시적 바인딩이 필요합니다.",
+            "placeholder": "agt_…"
+          },
+          "signingSecret": {
+            "label": "Signing Secret",
+            "help": "인바운드 웹훅 요청을 검증합니다. 웹훅 인바운드 경로에 필요합니다."
+          },
+          "appToken": {
+            "label": "App Token",
+            "placeholder": "xapp-…",
+            "help": "Socket Mode용 앱 레벨 토큰(xapp-…)입니다. connections:write 스코프가 필요하며 공개 URL은 필요 없습니다."
+          },
+          "socketMode": {
+            "label": "Socket Mode"
+          },
+          "webhookPort": {
+            "label": "웹훅 포트",
+            "help": "웹훅 서버용 로컬 포트입니다. 비워 두면 인바운드 웹훅을 비활성화합니다."
+          },
+          "webhookPath": {
+            "label": "웹훅 경로"
+          },
+          "apiUrl": {
+            "label": "API URL",
+            "placeholder": "https://slack.com/api"
+          },
+          "notifyEnabled": {
+            "label": "알림",
+            "help": "이 봇의 승인과 알림을 아래 대상으로 전달합니다."
+          },
+          "notifyChannelId": {
+            "label": "알림 채널",
+            "help": "승인과 알림을 전달할 Slack 채널 id(예: C0123456789)입니다."
+          }
+        }
+      },
+      "whatsapp": {
+        "label": "WhatsApp",
+        "description": "Meta Cloud API를 통해 WhatsApp을 연결합니다.",
+        "guide": {
+          "step1": {
+            "title": "Meta 앱 생성",
+            "desc": "developers.facebook.com/apps 열기 → Create App → Business, 그다음 WhatsApp 제품을 추가하세요. Get Started를 완료하면 무료 테스트 번호가 자동으로 생성됩니다."
+          },
+          "step2": {
+            "title": "전화번호 ID 복사",
+            "desc": "WhatsApp → API Setup: 전화번호 자체가 아니라 Phone number ID를 복사하세요."
+          },
+          "step3": {
+            "title": "액세스 토큰 생성",
+            "desc": "API Setup 토큰은 약 24시간 후 만료됩니다 — 테스트에는 충분합니다. 운영 환경에서는 비즈니스 설정에서 영구 시스템 사용자 토큰을 만드세요."
+          },
+          "step4": {
+            "title": "웹훅 구성 (필수)",
+            "desc": "WhatsApp은 폴링을 지원하지 않습니다: Meta의 콜백 URL을 공개적으로 접근 가능한 HTTPS 엔드포인트로 지정하고, 검증 토큰을 설정하고, messages 필드를 구독하세요. 실제 사용자에게 메시지를 보내려면 Meta 비즈니스 인증이 필요합니다."
+          }
+        },
+        "fields": {
+          "phoneNumberId": {
+            "label": "Phone Number ID",
+            "help": "발신자로 사용할 Meta Cloud API 전화번호 id입니다.",
+            "placeholder": "123456789012345"
+          },
+          "notifyEnabled": {
+            "label": "알림",
+            "help": "이 봇의 승인과 알림을 아래 대상으로 전달합니다."
+          },
+          "notifyWaId": {
+            "label": "알림 WhatsApp ID",
+            "help": "승인과 알림을 받을 수신자 wa_id(국제 형식 전화번호)입니다."
+          },
+          "accessToken": {
+            "label": "Access Token",
+            "help": "Cloud API 액세스 토큰입니다. API Setup의 임시 토큰(약 24시간)은 테스트용으로 충분하며, 운영 환경에서는 영구 시스템 사용자 토큰을 사용하세요."
+          },
+          "agentId": {
+            "label": "바인딩된 에이전트",
+            "help": "수신 메시지에 응답할 에이전트입니다. 비워 두면 채널별 명시적 바인딩이 필요합니다.",
+            "placeholder": "agt_…"
+          },
+          "businessAccountId": {
+            "label": "비즈니스 계정 ID"
+          },
+          "apiVersion": {
+            "label": "API 버전",
+            "help": "기본 URL 뒤에 붙는 Graph API 버전 세그먼트입니다."
+          },
+          "baseUrl": {
+            "label": "기본 URL",
+            "placeholder": "https://graph.facebook.com"
+          },
+          "webhookPort": {
+            "label": "웹훅 포트",
+            "help": "웹훅 서버용 로컬 포트입니다. 비워 두면 인바운드 웹훅을 비활성화합니다."
+          },
+          "webhookPath": {
+            "label": "웹훅 경로"
+          },
+          "webhookVerifyToken": {
+            "label": "웹훅 검증 토큰",
+            "help": "Meta의 GET 웹훅 검증 핸드셰이크 중에 그대로 되돌려 주는 값입니다."
+          },
+          "appSecret": {
+            "label": "App Secret",
+            "help": "인바운드 웹훅의 X-Hub-Signature-256 헤더를 검증합니다."
+          }
+        }
+      },
+      "discord": {
+        "label": "Discord",
+        "description": "Discord 봇을 연결하여 메시지를 주고받습니다.",
+        "guide": {
+          "step1": {
+            "title": "애플리케이션 생성",
+            "desc": "discord.com/developers/applications를 열고 새 애플리케이션을 만드세요."
+          },
+          "step2": {
+            "title": "봇 추가",
+            "desc": "Bot → Add Bot, 그다음 봇 토큰을 복사하세요."
+          },
+          "step3": {
+            "title": "인텐트 활성화",
+            "desc": "Bot → Privileged Gateway Intents: 봇이 메시지를 읽을 수 있도록 MESSAGE CONTENT를 활성화하세요."
+          },
+          "step4": {
+            "title": "봇 초대",
+            "desc": "OAuth2 → URL Generator: bot 스코프를 선택하여 내 서버에 초대하세요."
+          },
+          "step5": {
+            "title": "토큰 붙여넣기",
+            "desc": "아래에 봇 토큰을 붙여넣고 연결을 테스트하세요."
+          }
+        },
+        "fields": {
+          "botToken": {
+            "label": "Bot Token",
+            "help": "Discord 개발자 포털에서 발급받은 봇 토큰입니다."
+          },
+          "agentId": {
+            "label": "바인딩된 에이전트",
+            "help": "수신 메시지에 응답할 에이전트입니다. 비워 두면 채널별 명시적 바인딩이 필요합니다.",
+            "placeholder": "agt_…"
+          },
+          "apiUrl": {
+            "label": "API URL",
+            "placeholder": "https://discord.com/api/v10"
+          },
+          "gatewayUrl": {
+            "label": "Gateway URL",
+            "placeholder": "wss://gateway.discord.gg"
+          },
+          "notifyEnabled": {
+            "label": "알림",
+            "help": "이 봇의 승인과 알림을 아래 대상으로 전달합니다."
+          },
+          "notifyChannelId": {
+            "label": "알림 채널",
+            "help": "승인과 알림을 전달할 Discord 채널 id입니다."
+          }
+        }
+      }
+    }
+  },
+  "feishu": {
+    "description": "알림과 승인을 위한 Feishu 연동을 구성합니다",
+    "connectionSettings": "연결 설정",
+    "longConnectionMode": "롱 커넥션 모드(WebSocket) 사용 중 — 공인 IP가 필요 없습니다",
+    "actions": "작업",
+    "testConnection": "연결 테스트",
+    "integrationState": "연동 상태",
+    "enableIntegration": "Feishu 연동 활성화",
+    "enableHint": "활성화하면 Markus가 Feishu에 롱 커넥션을 맺고 이벤트 처리를 시작합니다",
+    "notificationForwarding": "알림 전달",
+    "notifyChatId": "알림 받을 대상",
+    "notifyChatIdHint": "그룹 채팅을 선택하거나, 개인 메시지(기본값)를 사용하세요.",
+    "forwardApprovals": "승인 요청 전달",
+    "forwardApprovalsHint": "승인 요청을 대화형 카드로 Feishu에 전송합니다",
+    "forwardNotifications": "일반 알림 전달",
+    "forwardNotificationsHint": "시스템 알림을 Feishu 채팅으로 전송합니다",
+    "notifyPriority": "최소 알림 우선순위",
+    "priorityHint": "선택한 우선순위 이상의 알림만 전달됩니다",
+    "setupGuide": "설정 안내",
+    "setupGuideDesc": "다음 단계에 따라 Feishu 연동을 설정하세요:",
+    "guideStep1": "Feishu 오픈 플랫폼(open.feishu.cn)에서 기업 자체 제작 앱을 생성하세요",
+    "guideStep2": "앱 → 기능 → 봇으로 이동하여 봇 기능을 활성화하세요",
+    "guideStep3": "앱 → 권한으로 이동하여 im:message와 im:message.receive_v1을 활성화하세요",
+    "guideStep4": "앱 → 이벤트 및 콜백 → 구독 방식에서 \"롱 커넥션 사용\"을 선택하세요",
+    "guideStep5": "이벤트 및 콜백 페이지에서 \"메시지 수신 v2.0\"(im.message.receive_v1)을 구독하세요",
+    "guideStep6": "앱 → 자격 증명으로 이동하여 App ID와 App Secret을 위의 입력란에 복사하세요",
+    "guideStep7": "\"연결 테스트\"를 클릭해 자격 증명을 확인한 뒤 연동을 활성화하세요",
+    "guideStep8": "봇을 그룹 채팅에 추가하거나 봇에게 직접 메시지를 보내세요",
+    "longConnectionNote": "롱 커넥션 모드에는 기업 자체 제작 앱이 필요합니다. 스토어 앱은 지원되지 않습니다. 공인 IP나 도메인이 필요 없습니다.",
+    "quickSetup": "빠른 설정",
+    "oneClickTitle": "원클릭 Feishu 연동",
+    "oneClickDesc": "\"QR 코드를 스캔하여 앱 만들기\"를 클릭하고 Feishu로 스캔하세요 — 앱이 생성되고 구성까지 자동으로 처리되며 수동 설정이 필요 없습니다.",
+    "scanToCreate": "QR 코드를 스캔하여 앱 만들기",
+    "bindAgent": "이 봇의 응답을 담당할 에이전트",
+    "bindAgentHint": "이 봇에게 온 메시지에 이 에이전트가 응답합니다. 봇이 엉뚱한 에이전트에 연결되지 않도록 지금 선택하세요.",
+    "bindAgentLocked": "이 에이전트는 QR에 포함되어 있습니다 — 변경하려면 스캔을 취소하세요.",
+    "oneClickPermissions": "앱은 다음 권한으로 생성됩니다: 봇 메시지 발송, 메시지 수신, 사용자 정보 읽기, 그룹 채팅 관리.",
+    "generatingQR": "QR 코드 생성 중...",
+    "scanWithFeishu": "Feishu 앱으로 스캔",
+    "scanHint": "Feishu 모바일 앱으로 스캔하여 승인하세요. 앱이 내 조직에 생성됩니다.",
+    "qrExpire": "QR 코드는 {{minutes}}분 후 만료됩니다",
+    "registerSuccess": "앱이 생성되었습니다! 봇을 사용할 준비가 되었습니다 — 다음으로 응답을 담당할 에이전트를 선택하세요.",
+    "registerFailed": "등록 실패",
+    "manualConfig": "수동 구성 (고급)",
+    "appInfo": "앱 정보",
+    "removeApp": "제거",
+    "sendTestMessage": "테스트 메시지 보내기",
+    "chatIdPlaceholder": "Chat ID 입력 (oc_xxxxxxxx)",
+    "send": "보내기",
+    "chatIdHint": "Chat ID는 Feishu 그룹 채팅 URL 또는 API에서 확인할 수 있습니다",
+    "chatIdRequired": "그룹 채팅을 선택해 주세요",
+    "selectChat": "— 개인 메시지 (기본값) —",
+    "loadingChats": "그룹을 불러오는 중...",
+    "refreshChats": "새로고침",
+    "noChatHint": "그룹을 찾을 수 없습니다. 그룹 알림을 받으려면 봇을 그룹 채팅에 추가하세요.",
+    "noChatFallbackHint": "선택한 그룹이 없어 알림이 개인 메시지로 전송됩니다.",
+    "selectTestChat": "— 그룹 채팅 선택 —",
+    "testMsgSent": "테스트 메시지를 보냈습니다",
+    "testMsgFailed": "테스트 메시지 전송 실패",
+    "saved": "Feishu 구성이 저장되었습니다",
+    "fillRequired": "먼저 App ID와 App Secret을 입력해 주세요",
+    "testSuccess": "연결에 성공했습니다",
+    "testFailed": "연결에 실패했습니다",
+    "disconnected": "Feishu 연결이 해제되었습니다",
+    "disconnect": "연결 해제",
+    "qrAlt": "Feishu QR 코드"
+  },
+  "codingTools": {
+    "title": "코딩 도구",
+    "description": "에이전트가 구현 작업에 호출할 수 있는 외부 AI 코딩 도구(Claude Code, Codex, Cursor)를 구성합니다.",
+    "globalEnable": "코딩 도구 활성화",
+    "globalEnableDesc": "coding-tools 스킬을 가진 에이전트가 외부 CLI 코딩 어시스턴트를 호출할 수 있게 합니다.",
+    "ready": "준비됨",
+    "needsAuth": "인증 필요",
+    "available": "설치됨",
+    "notInstalled": "설치되지 않음",
+    "installHint": "설치:",
+    "enabled": "활성화됨",
+    "stepInstall": "CLI 도구 설치",
+    "stepAuth": "인증",
+    "stepEnable": "Markus에서 활성화",
+    "authHint": "브라우저로 로그인하거나 API 키를 입력하여 인증하세요",
+    "sectionModelExec": "모델 및 실행",
+    "sectionAdvanced": "고급",
+    "loginBtn": "브라우저로 로그인",
+    "apiKeyBtn": "API 키 사용",
+    "loginWaiting": "브라우저 로그인을 기다리는 중…",
+    "authSuccess": "인증에 성공했습니다!",
+    "authFailed": "인증에 실패했습니다. 다시 시도해 주세요.",
+    "authBrowserHint": "브라우저가 열렸습니다. 브라우저에서 로그인을 완료하세요 — 상태가 자동으로 갱신됩니다.",
+    "authPolling": "로그인 완료를 기다리는 중… 15초마다 자동으로 확인합니다",
+    "authPollTimeout": "자동 감지 시간이 초과되었습니다. 로그인을 완료하고 다시 감지를 클릭해 주세요.",
+    "apiKeySaved": "API 키가 {{envVar}}에 저장되었습니다",
+    "useApiKeyInstead": "대신 API 키 사용",
+    "binaryPath": "사용자 지정 바이너리 경로",
+    "binaryPathPlaceholder": "비워 두면 PATH를 사용합니다",
+    "defaultArgs": "기본 CLI 인수",
+    "defaultArgsPlaceholder": "예: --verbose",
+    "testConfig": "구성 테스트",
+    "testing": "테스트 중…",
+    "testConfigHint": "최소 요청을 보내 자격 증명, API 키, 연결성을 검증합니다",
+    "timeout": "시간 초과",
+    "timeoutUnit": "분",
+    "defaultModel": "기본 모델",
+    "defaultModelHint": "비워 두면 도구 자체 기본값을 사용합니다. 에이전트가 호출 시마다 재정의할 수 있습니다.",
+    "modelPlaceholder": "모델 이름을 선택하거나 입력…",
+    "noModelsFound": "모델 이름을 직접 입력하세요",
+    "modelsEmpty": "가져온 모델이 없습니다 — CLI가 느리거나 재시작이 필요할 수 있습니다. 직접 입력할 수 있습니다.",
+    "modelsFetchError": "모델을 가져오지 못했습니다 — 업데이트 후 서버 재시작이 필요할 수 있습니다",
+    "modelsLoading": "사용 가능한 모델을 가져오는 중 (몇 초 걸릴 수 있습니다)…",
+    "modelsRetry": "모델 다시 가져오기",
+    "useToolDefault": "도구 기본값 사용 (재정의 없음)",
+    "budgetCap": "세션 예산 상한",
+    "budgetCapHint": "Claude Code가 --max-budget-usd로 강제하는 하드 한도입니다",
+    "approvalRequired": "사용 전 승인 필요",
+    "approvalRequiredHint": "이 도구를 호출할 때마다 에이전트가 사용자 승인을 받아야 합니다",
+    "redetect": "다시 감지",
+    "detecting": "감지 중…",
+    "detectingTool": "감지 중…",
+    "saved": "코딩 도구 설정이 저장되었습니다",
+    "failedToSave": "코딩 도구 설정 저장에 실패했습니다",
+    "failedToLoad": "코딩 도구 설정을 불러오지 못했습니다",
+    "detectionRefreshed": "도구 감지가 갱신되었습니다",
+    "detectionFailed": "도구 감지에 실패했습니다",
+    "modelSourceApi": "API 경유",
+    "modelSourceCli": "CLI 경유",
+    "modelSourceStatic": "내장",
+    "cursorApiKeyHint": "전체 모델 목록을 보려면 <0>대시보드</0>에서 Cursor API 키를 추가하세요",
+    "cursorApiKeyNote": "Cursor API 키 (Pro 플랜) — 전체 모델 목록을 사용할 수 있습니다",
+    "cursorDashboardUrl": "https://cursor.com/dashboard/cloud-agents",
+    "recheckAuth": "지금 확인",
+    "testSuccess": "구성이 확인되었습니다",
+    "testFailed": "구성 테스트에 실패했습니다",
+    "testModel": "모델: {{model}}",
+    "testAuthVia": "인증: {{source}}",
+    "testFailedHint": "위의 API 키, 엔드포인트 URL, 또는 CLI 설치를 확인하세요",
+    "modelGuidanceCursor": "Cursor CLI에서 사용 가능한 모델입니다. 'auto'를 선택하면 Cursor가 가장 적합한 모델을 자동으로 고릅니다.",
+    "modelGuidanceClaude": "표준 모델이 표시됩니다. 사용자 지정 모델은 직접 입력할 수 있습니다.",
+    "modelGuidanceCodex": "표준 모델이 표시됩니다. 사용자 지정 모델은 직접 입력할 수 있습니다."
+  },
+  "instances": {
+    "setup": {
+      "title": "연결",
+      "configuredTitle": "봇 설정",
+      "guided": "스캔하여 생성 (권장)",
+      "manual": "자격 증명 직접 입력"
+    },
+    "subtitle": "각 봇은 하나의 인스턴스입니다: 자체 자격 증명, 자체 에이전트, 자체 채팅을 가집니다. 하나의 플랫폼에 여러 개를 둘 수 있습니다.",
+    "botCount": "봇 {{count}}개",
+    "botCount_one": "봇 {{count}}개",
+    "botCount_other": "봇 {{count}}개",
+    "noBots": "아직 봇이 없습니다.",
+    "boundAgent": "바인딩된 에이전트",
+    "newBot": "새 봇",
+    "toggleLabel": "이 봇 켜기 또는 끄기",
+    "credentials": "자격 증명",
+    "credentialsSet": "자격 증명 설정됨",
+    "credentialsEdit": "변경",
+    "credentialsHide": "숨기기",
+    "moreSettings": "고급",
+    "moreSettingsHint": "채팅 라우팅과 플랫폼 옵션",
+    "advancedTitle": "플랫폼 옵션",
+    "advancedHint": "거의 모든 환경에 맞는 기본값이 설정되어 있습니다 — 필요하다는 것을 확실히 아는 경우가 아니면 그대로 두세요.",
+    "notify": {
+      "title": "알림",
+      "masterLabel": "알림 활성화",
+      "destination": "대상",
+      "content": "보낼 내용",
+      "configured": "대상이 설정되었습니다 — 승인과 알림이 여기로 전달됩니다.",
+      "notConfigured": "대상이 아직 없습니다 — 승인과 알림이 전달될 곳이 없어 버려집니다.",
+      "unsupported": "이 플랫폼은 알림 대상을 선언하지 않습니다.",
+      "reachConfigured": "구성됨",
+      "reachNotConfigured": "설정되지 않음",
+      "reachUnsupported": "지원되지 않음",
+      "conversations": "대화",
+      "pickEmpty": "IM에서 봇을 그룹에 추가 → \"그룹 불러오기\" 클릭 → 목록에서 선택하세요.",
+      "manualInput": "ID 직접 입력",
+      "currentDestination": "현재 대상",
+      "guidanceFallback": "이 플랫폼은 대화 목록을 제공하지 않습니다 — 대상 ID를 직접 입력하세요."
+    },
+    "channels": {
+      "refresh": "새로고침",
+      "refreshing": "새로고침 중…"
+    },
+    "autosave": {
+      "saving": "저장 중…",
+      "saved": "저장됨"
+    },
+    "addBot": {
+      "label": "봇 추가",
+      "create": "생성",
+      "name": "봇 이름",
+      "namePlaceholder": "예: 영업",
+      "labelRequired": "봇에 이름을 지정해 주세요."
+    },
+    "routing": {
+      "title": "라우팅",
+      "hint": "각 채팅에 어떤 에이전트가 응답할지, 이 봇이 알림을 어디로 보낼지 선택합니다.",
+      "notifyTarget": "알림 대상",
+      "notifyTargetHint": "위의 알림 패널에서 대상을 설정하세요 — 승인과 알림이 그곳으로 전달됩니다.",
+      "notifyFallback": "대체: 이 에이전트에게 알림",
+      "notifyFallbackHint": "선택 사항입니다. 알림은 위에서 구성한 대상으로 가며, 대상이 없을 때만 이 에이전트의 대화로 전달됩니다.",
+      "chats": "채팅 라우팅",
+      "chatsHint": "기본적으로 위에 바인딩된 에이전트가 모든 채팅에 응답합니다. 특정 채팅을 다른 에이전트에게 라우팅하세요.",
+      "unsupported": "이 플랫폼은 채팅 목록을 제공하지 않습니다.",
+      "chatAgent": "이 채팅의 에이전트",
+      "searchChats": "채팅 검색…",
+      "autoSaved": "변경 사항은 자동으로 저장됩니다.",
+      "save": "라우팅 저장",
+      "agentRequired": "선택한 모든 채팅에 에이전트를 지정하세요 ({{count}}개가 아직 미지정).",
+      "guidance": {
+        "telegram": "Telegram 봇은 채팅 목록을 제공하지 않습니다 — 봇을 그룹에 추가한 뒤 그룹의 chat ID를 여기에 붙여넣으세요.",
+        "whatsapp": "WhatsApp은 채팅 목록을 제공하지 않습니다 — 대상 번호 또는 그룹 ID를 여기에 입력하세요."
+      }
+    }
+  },
+  "modelCatalog": {
+    "subject": "모델 카탈로그",
+    "noModels": "이 제공자에는 모델이 없습니다",
+    "retryHint": "나중에 제공자를 다시 선택하여 재시도하세요"
+  },
+  "externalSignals": {
+    "title": "외부 신호",
+    "intro": "이 조직이 외부(웹훅, RSS 피드, 다른 시스템)의 입력을 받을지, 그리고 수락된 신호가 무엇을 할 수 있는지 결정합니다. 스위치와 소스 목록이 한 화면에 있는 것은 의도된 설계입니다: 아무도 볼 수 없는 문은 관리되는 문이 아닙니다.",
+    "policy": {
+      "off": {
+        "label": "끄기 — 모두 거부",
+        "detail": "인바운드 요청은 입구에서 거부됩니다. 아무것도 저장되지 않고 어떤 에이전트도 깨워지지 않습니다."
+      },
+      "observe": {
+        "label": "관찰 — 기록만",
+        "detail": "신호는 수락되고 기록되지만 턴을 요구하지 않습니다: 에이전트는 다음에 실행될 때 이를 봅니다. 스스로 반응하는 것은 없습니다."
+      },
+      "accept": {
+        "label": "수락 — 신호가 턴을 요구",
+        "detail": "수락된 신호는 수신 에이전트에게 턴을 요구하므로 즉시 반응할 수 있습니다. 가장 허용적인 상태입니다."
+      },
+      "current": "현재"
+    },
+    "saving": "저장 중…",
+    "agentCaveat": "에이전트는 스스로 소스를 등록할 수 있지만(자기 도구이므로) 이 스위치는 소유자나 관리자만 변경할 수 있습니다 — 에이전트는 조직의 문을 열 수 없습니다.",
+    "sourcesTitle": "에이전트별 소스",
+    "sourcesIntro": "에이전트가 등록한 모든 인바운드 경로와 그 경로가 전달하는 주소입니다. 스위치를 건드리지 않고 소스 하나를 일시중지할 수 있습니다.",
+    "agentFilter": "에이전트",
+    "agentFilterHint": "에이전트를 선택하면 그 에이전트에 등록된 인바운드 경로를 볼 수 있습니다.",
+    "noTunnel": "구성된 터널이 없어 아래 URL은 로컬 전용 경로입니다. 외부 시스템이 전달을 시도하기 전에 원격 접근(설정 → 계정 → 원격 접근)을 시작하세요.",
+    "tunnelUnknown": "터널 상태를 읽을 수 없어 아래 URL이 로컬 전용일 수 있습니다. 외부 시스템에 전달하기 전에 설정 → 계정 → 원격 접근에서 확인하세요.",
+    "empty": "이 에이전트에는 아직 외부 소스가 없습니다. 채팅에서 직접 만들 수 있으며(웹훅 또는 RSS) 만들면 여기에 표시됩니다.",
+    "state": {
+      "delivering": "전달 중",
+      "paused": "일시중지됨",
+      "blocked_by_policy": "스위치로 차단됨"
+    },
+    "toggleSource": "이 소스 일시중지 또는 재개",
+    "copy": "복사",
+    "copied": "복사됨",
+    "copyFailed": "복사하지 못했습니다 — 텍스트를 직접 선택하세요.",
+    "secretSet": "공유 시크릿 {{preview}}",
+    "secretMissing": "공유 시크릿이 없습니다 — 시크릿이 생길 때까지 이 소스는 입력을 거부합니다.",
+    "rotate": "시크릿 교체",
+    "secretOnce": "새 시크릿 — 지금 복사하세요. 다시 표시되지 않습니다.",
+    "lastEvent": "마지막 이벤트: {{at}}",
+    "noEventYet": "아직 수신된 이벤트가 없습니다."
+  },
+  "sounds": {
+    "title": "알림음",
+    "description": "다음 이벤트가 발생하면 짧은 소리를 재생합니다. 마스터 스위치는 모든 소리를 끕니다.",
+    "enabled": "소리 사용",
+    "enabledDesc": "에이전트의 응답이 끝나거나, 승인·검토가 대기 중이거나, 작업이 실패하거나, 알림이 도착하면 소리를 재생합니다",
+    "volume": "음량",
+    "volumeDesc": "미리 듣기를 누르면 선택한 음량으로 즉시 재생됩니다",
+    "volumes": {
+      "quiet": "작게",
+      "normal": "보통",
+      "loud": "크게"
+    },
+    "preview": "미리 듣기",
+    "deviceNote": "소리 설정은 이 기기에 저장되며 다른 기기와 동기화되지 않습니다.",
+    "cues": {
+      "chime": "상승 2음",
+      "attention": "3연속 핑",
+      "ding": "단일 딩",
+      "pop": "부드러운 팝",
+      "alert": "하강 2음",
+      "ask": "부드러운 질문음"
+    },
+    "events": {
+      "agentReplyComplete": {
+        "label": "에이전트 응답 완료",
+        "desc": "팀 채팅의 스트리밍 출력이 끝났습니다 (서버가 턴 완료를 확인)"
+      },
+      "inputRequested": {
+        "label": "에이전트가 질문함",
+        "desc": "에이전트가 request_user_input으로 질문했습니다 (승인이 아니라 답변이 필요함)"
+      },
+      "approvalRequested": {
+        "label": "승인 대기 중",
+        "desc": "에이전트가 결정을 요청하는 승인 요청을 제출했습니다"
+      },
+      "reviewRequested": {
+        "label": "검토 대기 중인 작업",
+        "desc": "작업이 검토 상태로 이동했습니다"
+      },
+      "notification": {
+        "label": "알림 수신",
+        "desc": "에이전트가 일반 알림을 보냈습니다"
+      },
+      "agentReplyError": {
+        "label": "에이전트 응답 실패",
+        "desc": "스트리밍 턴이 오류로 종료되었습니다 (모델 오류, 크레딧 소진, …)"
+      },
+      "taskFailed": {
+        "label": "작업 실패",
+        "desc": "작업이 실패 상태로 이동했습니다"
+      }
+    }
+  }
+}

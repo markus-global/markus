@@ -1,0 +1,110 @@
+{
+  "title": "리포트",
+  "tabs": {
+    "dashboard": "대시보드",
+    "history": "히스토리"
+  },
+  "kpi": {
+    "tasksCompleted": "완료된 작업",
+    "ofTotal": "전체 {{total}}개 중",
+    "activeContributors": "활성 기여자",
+    "agentsAndHumans": "에이전트 {{agents}}명 · 사람 {{humans}}명",
+    "cuConsumed": "CU 사용량",
+    "tokensConsumed": "토큰 사용량",
+    "todayAmount": "오늘: {{amount}}",
+    "successRate": "성공률",
+    "healthScore": "상태 점수: {{score}}/100"
+  },
+  "quota": {
+    "title": "Cloud AI",
+    "personalLimitLabel": "개인 한도",
+    "personalLimit": "조직 관리자가 회원님의 개인 크레딧 한도를 설정했습니다.",
+    "notConnected": "Markus Hub에 연결되지 않음",
+    "connect": "연결",
+    "bonus": "보너스: {{amount}}",
+    "resetsAt": "{{date}}에 초기화",
+    "topUp": "충전",
+    "windowQuota": "5시간 구간: {{amount}} CU (상향 가능)",
+    "windowUsageLabel": "5시간 구간 사용량",
+    "windowQuotaNone": "5시간 구간: 적용 안 됨",
+    "rateLimit": "Markus 요청 빈도 상한은 없지만, 상위 모델 제공자가 속도를 제한할 수 있습니다"
+  },
+  "agents": {
+    "title": "에이전트 순위",
+    "noData": "아직 에이전트 데이터가 없습니다. 에이전트를 시작하면 이곳에서 활동을 확인할 수 있습니다.",
+    "name": "에이전트",
+    "team": "팀",
+    "tasks": "작업",
+    "cuUsed": "CU 사용",
+    "tokens": "토큰",
+    "efficiency": "효율",
+    "total": "합계 (에이전트 {{count}}명)",
+    "mixedProviders": "제공자가 혼합되어 있습니다 — CU는 Cloud AI만 집계합니다",
+    "showAll": "전체 {{count}}개 보기",
+    "showLess": "간단히 보기"
+  },
+  "humans": {
+    "title": "팀 구성원",
+    "name": "이름",
+    "role": "역할",
+    "team": "팀"
+  },
+  "teamPerf": {
+    "title": "팀 성과",
+    "members": "에이전트 {{agents}} · 사람 {{humans}}",
+    "tasks": "작업",
+    "cuUsed": "CU",
+    "tokens": "토큰",
+    "managedBy": "{{name}} 관리"
+  },
+  "trends": {
+    "title": "사용 추이",
+    "byDay": "일별",
+    "byHour": "시간별",
+    "days": "일",
+    "totalCredits": "사용 크레딧",
+    "totalTokens": "사용 토큰",
+    "totalRequests": "요청 수",
+    "creditsChart": "크레딧",
+    "tokensChart": "토큰",
+    "max": "최대",
+    "noData": "아직 사용 데이터가 없습니다. Markus Hub에 연결하면 추이를 확인할 수 있습니다.",
+    "models": "모델"
+  },
+  "history": {
+    "planPending": "계획 대기 중",
+    "planStatus": "계획 {{status}}",
+    "taskMetrics": "작업 지표",
+    "metric": {
+      "completed": "완료",
+      "inProgress": "진행 중",
+      "created": "생성됨",
+      "blocked": "차단됨",
+      "failed": "실패"
+    },
+    "costOverview": "비용 개요",
+    "totalTokens": "총 토큰",
+    "cuUsed": "CU 사용",
+    "trend": "추이",
+    "taskSummary": "작업 요약",
+    "completedCount": "완료 ({{count}})",
+    "inProgressCount": "진행 중 ({{count}})",
+    "blockedCount": "차단됨 ({{count}})",
+    "noTasks": "이 기간에는 작업이 없습니다.",
+    "highlights": "주요 성과",
+    "blockers": "차단 요인",
+    "upcomingPlan": "예정된 계획",
+    "approvePlan": "계획 승인",
+    "rejectPlan": "계획 반려",
+    "rejectionReason": "반려 사유:",
+    "planApproved": "계획이 승인되었습니다",
+    "planRejected": "계획이 반려되었습니다",
+    "noDetailedMetrics": "이 리포트에는 상세 지표 데이터가 없습니다.",
+    "feedbackTitle": "피드백 ({{count}})",
+    "feedbackPlaceholder": "피드백이나 지시 사항 추가…",
+    "feedbackAdded": "피드백이 추가되었습니다"
+  },
+  "noReportsYet": "아직 생성된 리포트가 없습니다.",
+  "reportType": "{{type}} 리포트",
+  "backToList": "← 목록으로 돌아가기"
+}

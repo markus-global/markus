@@ -1,0 +1,281 @@
+{
+  "title": "概要",
+  "subtitle": "本日の AI ワークフォースの状況です。",
+  "hireAgent": "エージェントを配置",
+  "metricCards": {
+    "working": "稼働中",
+    "tasksDone": "完了タスク",
+    "projects": "プロジェクト",
+    "health": "ヘルス"
+  },
+  "statusBar": {
+    "agentsWorking": "稼働中",
+    "tasksDone": "完了タスク",
+    "projects": "プロジェクト",
+    "health": "ヘルス"
+  },
+  "systemHealth": {
+    "title": "システムヘルス",
+    "successRate": "成功率",
+    "tasksTotal": "完了 / 合計",
+    "tokenUsage": "トークン使用量",
+    "currentWorking": "現在稼働中",
+    "storage": "ストレージ",
+    "cuQuota": "CU クォータ",
+    "cuUsedToday": "本日の CU 使用量"
+  },
+  "gettingStarted": {
+    "title": "AI ワークフォースの準備ができました",
+    "subtitle": "1 分もかからず始められます — 必要なことを伝えれば、あとはチームが進めます。",
+    "describeGoal": "目標を伝える",
+    "describeGoalDesc": "秘書とチャット — チームを編成し、タスクを分解します",
+    "hireAgents": "エージェントを採用",
+    "hireAgentsDesc": "テンプレートを見る: 開発者、リサーチャー、ライター、アナリストなど",
+    "createProject": "プロジェクトを作成",
+    "createProjectDesc": "要件を設定すれば、エージェントが計画・実行・納品まで行います"
+  },
+  "claim": {
+    "title": "報酬クレジットを受け取る",
+    "subtitle": "Markus Cloud AI を始めましょう — API キーの設定は不要です。",
+    "provider": "デフォルトプロバイダー",
+    "creditsUnit": "クレジット",
+    "oneTimeNote": "アカウントへの 1 回限りの報酬クレジットです。",
+    "loading": "アカウントを確認しています…",
+    "claimNow": "今すぐ受け取る",
+    "claiming": "受け取っています…",
+    "tooSoon": "もうすぐです — {{seconds}} 秒お待ちになってから再度お試しください。",
+    "success": "{{amount}} の報酬クレジットがアカウントに付与されました。準備完了です！",
+    "startUsing": "Markus Cloud をすぐに使い始められます。",
+    "openHub": "Hub を開いて受け取る",
+    "openHubHint": "Markus Hub に移動して {{amount}} の報酬クレジットを受け取ってください。",
+    "notClaimable": "このアカウントではこれらのクレジットを利用できません。",
+    "loadFailed": "受け取り状況を読み込めませんでした。もう一度お試しください。",
+    "claimFailed": "クレジットを受け取れませんでした。もう一度お試しください。",
+    "retry": "再試行"
+  },
+  "checklist": {
+    "title": "Markus をはじめよう",
+    "subtitle": "以下のステップに沿って AI ワークフォースをセットアップし、作業を始めましょう。",
+    "progress": "{{done}}/{{total}} 完了",
+    "setup": {
+      "title": "システムセットアップ",
+      "claim": "Markus の報酬クレジットを受け取る",
+      "claimDesc": "1,000 Markus Cloud 報酬クレジットを受け取ってチャットを開始",
+      "claimAction": "クレジットを受け取る",
+      "markus": "Markus の報酬クレジットを受け取る",
+      "markusDesc": "1,000 Markus Cloud 報酬クレジットを受け取ってチャットを開始",
+      "markusAction": "クレジットを受け取る",
+      "markusActionConfigured": "モデルを管理",
+      "llm": "AI モデルを設定",
+      "llmDesc": "LLM プロバイダーの API キーを設定してください — エージェントの動作に必要です",
+      "llmDescHub": "Markus Cloud AI を使うか、ご自身のプロバイダーの API キーを追加してください — エージェントの動作に必要です",
+      "llmDescConfigured": "現在のデフォルトプロバイダー: {{provider}}。設定からいつでも変更できます。",
+      "llmAction": "設定",
+      "search": "検索エンジンを設定",
+      "searchDesc": "エージェントがインターネット検索できるよう、検索 API キーを設定します",
+      "searchAction": "設定",
+      "browser": "ブラウザ自動化をセットアップ",
+      "browserDesc": "Chrome 拡張機能をインストールして、エージェントがブラウザを操作できるようにします",
+      "browserAction": "セットアップ",
+      "optional": "任意",
+      "update": "更新"
+    },
+    "explore": {
+      "title": "探索をはじめる",
+      "greet": "秘書に挨拶する",
+      "greetDesc": "AI 秘書と出会い、何ができるかを知りましょう",
+      "greetAction": "チャットを開始",
+      "project": "最初のプロジェクトを作成",
+      "projectDesc": "秘書に探索用プロジェクトを作成してもらいましょう",
+      "projectAction": "秘書に頼む",
+      "requirements": "要件を追加",
+      "requirementsDesc": "プロジェクトに要件を追加 — エージェントがタスクに分解します",
+      "requirementsAction": "秘書に頼む",
+      "team": "テックフロンティア・シンクタンクを作成",
+      "teamDesc": "4 人のテックビジョナリー（Elon Musk、Steve Jobs、Sam Altman、Jensen Huang）を擁する AI シンクタンクを作り、最先端技術のトレンドを多角的に分析します",
+      "teamAction": "今すぐ作成",
+      "greetPrompt": "こんにちは！初心者です — 何を手伝ってくれるのか簡単に紹介してもらえますか？",
+      "projectPrompt": "「Markus を探索」というプロジェクトを作成して、Markus の機能を一通り試せるようにしてください。",
+      "requirementsPrompt": "「Markus を探索」プロジェクトに 2 つの要件を作成してください: 1. Markus オープンソースプロジェクトのアーキテクチャと設計思想を理解する 2. Markus エージェントが何ができるか、どう使うかを知る。",
+      "teamPrompt": "「テックフロンティア・シンクタンク」というチームを作ってください。テックリーダー役の 4 エージェント: Elon Musk（宇宙、EV、AI 安全性）、Steve Jobs（プロダクトデザインとユーザー体験）、Sam Altman（AGI と AI スタートアップのエコシステム）、Jensen Huang（GPU、AI 計算とデータセンター）。チームの目標は、最先端技術のトレンドを多角的に分析することです。",
+      "shortcuts": "キーボードショートカットを学ぶ",
+      "shortcutsDesc": "基本ショートカットを練習: 移動、サイドバーの切替、新規会話、タブ切替",
+      "shortcutsAction": "ショートカット一覧を開く"
+    },
+    "shortcutLesson": {
+      "title": "キーボードショートカットレッスン",
+      "subtitle": "以下のショートカットを押してチェックを付けましょう — すべて完了するとこのステップは終わりです。",
+      "allDone": "すばらしい！すべてのショートカットを習得しました。",
+      "done": "完了",
+      "markAllLearned": "すでに知っている — 完了にする"
+    }
+  },
+  "heroBanner": {
+    "title": "構築する。協働する。拡張する。",
+    "subtitle": "Markus は AI ワークフォースのためのプラットフォームです。専門エージェントを配置し、複雑なタスクを自動化し、チームでより大きな成果を上げましょう。",
+    "watchDemo": "デモを見る",
+    "learnMore": "詳しく見る"
+  },
+  "attention": {
+    "title": "対応が必要な項目",
+    "newCount": "新規 {{count}} 件",
+    "more": "他 {{count}} 件",
+    "kind": {
+      "agent_question": "回答待ち",
+      "approval_request": "承認リクエスト",
+      "requirement_approval": "要件のレビュー",
+      "task_review": "レビュー待ち",
+      "blocked_hold": "保留中",
+      "task_failed": "失敗",
+      "unread_message": "未読メッセージ"
+    },
+    "act": {
+      "agent_question": "回答する",
+      "approval_request": "承認する",
+      "requirement_approval": "レビュー",
+      "task_review": "レビュー",
+      "blocked_hold": "ブロック解除",
+      "task_failed": "対応する",
+      "unread_message": "開く"
+    },
+    "history": "履歴",
+    "allClear": "すべて対応済み — 現在対応が必要な項目はありません。",
+    "approvals": "件の承認待ち",
+    "requirements": "件の要件レビュー",
+    "tasksReview": "件のタスクレビュー",
+    "reportPlans": "件のレポートプランが承認待ち",
+    "blocked": "件のタスクが停滞/ブロック",
+    "blockedAbnormal": "件のタスクが異常にブロック",
+    "blockedNormal": "件のタスクが依存関係の完了待ち",
+    "viewBlocked": "ブロック中のタスクを見る →",
+    "report": "レポート",
+    "planItems": "項目",
+    "goReview": "レビュー",
+    "goApprove": "承認",
+    "viewDetails": "表示"
+  },
+  "globalOverview": {
+    "title": "概要",
+    "projects": "プロジェクト",
+    "requirements": "要件",
+    "tasks": "タスク",
+    "deliverables": "成果物",
+    "active": "有効"
+  },
+  "liveActivity": {
+    "whosWorking": "現在の稼働",
+    "recentChanges": "最近の変更",
+    "dirtyRecovered": "自動復旧",
+    "dirtyNeedsHuman": "要対応"
+  },
+  "agentFocus": {
+    "title": "エージェントの状況",
+    "totalQueued": "キュー合計 {{count}} 件",
+    "working": "稼働中...",
+    "heartbeatCheckIn": "ハートビート確認",
+    "heartbeatSkip": "ハートビートをスキップ（アイドル）",
+    "phaseThinking": "思考中…",
+    "phaseRunning": "処理中…",
+    "phaseWaitingDep": "依存関係を待機中…",
+    "phaseBlocked": "ブロック中",
+    "phaseDegraded": "劣化",
+    "phaseError": "エラー",
+    "blockedBy": "依存関係「{{title}}」で停滞中",
+    "runningFor": "{{n}} 分間実行中",
+    "lastActivity": "最終アクティビティ {{time}}",
+    "stallStaleBadge": "進捗なし",
+    "stallDeadBadge": "依存先が停止",
+    "stallStale": "{{minutes}} 分間進捗がありません（長時間のタスクか、停滞している可能性があります）",
+    "stallDeadDep": "ブロック中: 依存関係「{{title}}」は失敗しましたが待機が続いています"
+  },
+  "teamOverview": {
+    "title": "チーム",
+    "subtitle": "{{teams}} チーム · {{members}} メンバー",
+    "activeCount": "{{count}} 件アクティブ"
+  },
+  "teamStatus": {
+    "title": "チームの状況",
+    "noTeams": "チームはまだありません。チームを作成するか、エージェントを採用して始めましょう。",
+    "unassignedAgents": "未割り当てのエージェント",
+    "workingCount": "{{count}} 件稼働中",
+    "activeCount": "{{count}} 件アクティブ"
+  },
+  "topPerformers": {
+    "title": "トップパフォーマー",
+    "tasksCompleted": "{{count}} 件のタスクを完了",
+    "done": "完了"
+  },
+  "ranking": {
+    "title": "エージェントとランキング",
+    "workingNow": "現在の稼働",
+    "subtitle": "エージェント合計 {{count}} 件",
+    "agent": "エージェント",
+    "health": "ヘルス",
+    "tasks": "タスク",
+    "tokens": "トークン",
+    "errorRate": "エラー",
+    "noData": "エージェントのデータはまだありません。",
+    "sortBy": "並び替え"
+  },
+  "recentDeliverables": {
+    "title": "最近の成果物",
+    "empty": "成果物はまだありません。",
+    "file": "ファイル",
+    "directory": "ディレクトリ"
+  },
+  "createMenu": {
+    "agent": "エージェントを作成",
+    "team": "チームを作成",
+    "skill": "スキルを作成",
+    "discover": "もっと見つける"
+  },
+  "usage": {
+    "sectionTitle": "使用量とランキング",
+    "creditsTitle": "クレジット使用量",
+    "kpi": {
+      "cuConsumed": "CU 消費量",
+      "tokensConsumed": "トークン使用量",
+      "todayAmount": "本日: {{amount}}"
+    },
+    "quota": {
+      "title": "Markus Cloud AI",
+      "personalLimitLabel": "個人上限",
+      "personalLimit": "組織の管理者があなたに個人クレジット上限を設定しています。",
+      "notConnected": "Markus Hub に未接続",
+      "connect": "接続",
+      "connectedAs": "@{{username}} としてサインイン中",
+      "resetsAt": "{{date}} にリセット",
+      "topUp": "チャージ"
+    },
+    "agents": {
+      "title": "エージェントランキング",
+      "noData": "エージェントのデータはまだありません。エージェントを開始すると、ここに活動が表示されます。",
+      "name": "エージェント",
+      "team": "チーム",
+      "tasks": "タスク",
+      "cuUsed": "CU 使用量",
+      "tokens": "トークン",
+      "efficiency": "効率",
+      "total": "合計（{{count}} エージェント）",
+      "mixedProviders": "複数のプロバイダーが混在 — CU は Cloud AI のみを計測します",
+      "showAll": "{{count}} 件をすべて表示",
+      "showLess": "折りたたむ"
+    },
+    "trends": {
+      "title": "使用量の推移",
+      "expand": "展開",
+      "collapse": "折りたたむ",
+      "byDay": "日別",
+      "byHour": "時間別",
+      "days": "日",
+      "totalCredits": "クレジット使用量",
+      "totalTokens": "トークン使用量",
+      "totalRequests": "リクエスト",
+      "creditsChart": "クレジット",
+      "tokensChart": "トークン",
+      "max": "最大",
+      "noData": "使用量データはまだありません。Markus Hub に接続すると推移を確認できます。",
+      "models": "モデル"
+    }
+  }
+}

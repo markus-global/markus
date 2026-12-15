@@ -15,11 +15,19 @@ import { MAILBOX_STATUS_FILTERS, statusFilterParam } from './mailboxStatusFilter
 import zhAgent from '../locales/zh-CN/agent.json';
 import enAgent from '../locales/en/agent.json';
 import esAgent from '../locales/es/agent.json';
+import jaAgent from '../locales/ja/agent.json';
+import koAgent from '../locales/ko/agent.json';
+import frAgent from '../locales/fr/agent.json';
+import deAgent from '../locales/de/agent.json';
 
 const LOCALIZED = [
   ['zh-CN', zhAgent],
   ['en', enAgent],
   ['es', esAgent],
+  ['ja', jaAgent],
+  ['ko', koAgent],
+  ['fr', frAgent],
+  ['de', deAgent],
 ] as const;
 
 function statusFilterLabels(json: unknown): Record<string, string> {

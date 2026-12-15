@@ -1,0 +1,41 @@
+{
+  "home": "Übersicht",
+  "team": "Team",
+  "work": "Aufgaben",
+  "store": "Entdecken",
+  "builder": "Assets",
+  "deliverables": "Ergebnisse",
+  "reports": "Berichte",
+  "settings": "Einstellungen",
+  "sections": {
+    "workspace": "ARBEITSBEREICH",
+    "build": "ERSTELLEN",
+    "system": "SYSTEM"
+  },
+  "sidebar": {
+    "collapseSidebar": "Seitenleiste einklappen",
+    "expandSidebar": "Seitenleiste ausklappen",
+    "signOut": "Abmelden",
+    "newProject": "Neues Projekt",
+    "createFirstProject": "Erstes Projekt erstellen",
+    "showAllProjects": "Alle {{count}} Projekte anzeigen...",
+    "hubConnected": "Hub verbunden",
+    "hubConnectedAs": "Hub: @{{username}}",
+    "hubDisconnected": "Hub nicht verbunden",
+    "hubAccountMismatch": "Lokaler Benutzer weicht vom Hub-Konto ab — Guthaben folgt Hub (@{{username}})",
+    "hubLogin": "Anmelden",
+    "hubLoginShort": "Anmelden",
+    "hubConnecting": "…",
+    "hubShort": "Hub",
+    "hubAccount": "Konto"
+  },
+  "tabs": {
+    "create": "Erstellen",
+    "discover": "Entdecken",
+    "agents": "Agenten",
+    "teams": "Teams",
+    "skills": "Skills",
+    "installed": "Installiert"
+  },
+  "externalSignals": "Externe Signale"
+}

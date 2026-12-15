@@ -1,0 +1,41 @@
+{
+  "home": "개요",
+  "team": "팀",
+  "work": "작업",
+  "store": "둘러보기",
+  "builder": "에셋",
+  "deliverables": "결과물",
+  "reports": "리포트",
+  "settings": "설정",
+  "sections": {
+    "workspace": "워크스페이스",
+    "build": "빌드",
+    "system": "시스템"
+  },
+  "sidebar": {
+    "collapseSidebar": "사이드바 접기",
+    "expandSidebar": "사이드바 펼치기",
+    "signOut": "로그아웃",
+    "newProject": "새 프로젝트",
+    "createFirstProject": "첫 프로젝트 만들기",
+    "showAllProjects": "프로젝트 {{count}}개 모두 보기...",
+    "hubConnected": "Hub 연결됨",
+    "hubConnectedAs": "Hub: @{{username}}",
+    "hubDisconnected": "Hub 연결 안 됨",
+    "hubAccountMismatch": "로컬 사용자가 Hub 계정과 다릅니다 — 크레딧은 Hub(@{{username}}) 계정을 따릅니다",
+    "hubLogin": "로그인",
+    "hubLoginShort": "로그인",
+    "hubConnecting": "…",
+    "hubShort": "Hub",
+    "hubAccount": "계정"
+  },
+  "tabs": {
+    "create": "만들기",
+    "discover": "탐색",
+    "agents": "에이전트",
+    "teams": "팀",
+    "skills": "스킬",
+    "installed": "설치됨"
+  },
+  "externalSignals": "외부 신호"
+}

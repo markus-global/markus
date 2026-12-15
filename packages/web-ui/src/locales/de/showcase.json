@@ -1,0 +1,393 @@
+{
+  "humans": {
+    "alex": {
+      "name": "Alex Chen"
+    },
+    "sarah": {
+      "name": "Sarah Liu"
+    },
+    "james": {
+      "name": "James Wang"
+    },
+    "emily": {
+      "name": "Emily Zhang"
+    },
+    "michael": {
+      "name": "Michael Li"
+    }
+  },
+  "agents": {
+    "secretary": {
+      "name": "Sekretariat",
+      "role": "Leitende Koordination",
+      "activity": "Tägliche Abläufe koordinieren"
+    },
+    "chiefOfStaff": {
+      "name": "Stabschef",
+      "role": "Teamübergreifende Koordination",
+      "activity": "Teamübergreifende Abstimmung"
+    },
+    "strategyAnalyst": {
+      "name": "Strategieanalyst",
+      "role": "Wettbewerbsanalyse",
+      "activity": "Wettbewerbsbeobachtung"
+    },
+    "engLead": {
+      "name": "Engineering-Leitung",
+      "role": "Engineering-Manager",
+      "activity": "Sprint-Planung & Code-Review"
+    },
+    "srBackend": {
+      "name": "Senior-Backend-Entwickler",
+      "role": "Backend-Entwickler",
+      "activity": "Payment-API entwickeln"
+    },
+    "backend": {
+      "name": "Backend-Entwickler",
+      "role": "Backend-Entwickler",
+      "activity": "Datenbankmigration"
+    },
+    "srFrontend": {
+      "name": "Senior-Frontend-Entwickler",
+      "role": "Frontend-Entwickler",
+      "activity": "Dashboard-Neugestaltung"
+    },
+    "frontend": {
+      "name": "Frontend-Entwickler",
+      "role": "Frontend-Entwickler",
+      "activity": "Komponentenbibliothek"
+    },
+    "mobile": {
+      "name": "Mobile-Entwickler",
+      "role": "Mobile-Entwickler",
+      "activity": "Wartet auf API"
+    },
+    "devops": {
+      "name": "DevOps-Engineer",
+      "role": "Infrastruktur-Engineer",
+      "activity": "CI/CD-Pipeline"
+    },
+    "qaLead": {
+      "name": "QA-Leitung",
+      "role": "Qualitätssicherungs-Manager",
+      "activity": "Testautomatisierung"
+    },
+    "qaEng": {
+      "name": "QA-Engineer",
+      "role": "Qualitätssicherung",
+      "activity": "Regressionstests"
+    },
+    "security": {
+      "name": "Security-Auditor",
+      "role": "Security-Engineer",
+      "activity": "Wöchentlicher Scan geplant"
+    },
+    "pm": {
+      "name": "Produktmanager",
+      "role": "Produktmanagement",
+      "activity": "Sprint-Planung"
+    },
+    "uxResearcher": {
+      "name": "UX-Researcher",
+      "role": "Nutzererfahrung",
+      "activity": "Interview-Synthese"
+    },
+    "uiDesigner": {
+      "name": "UI-Designer",
+      "role": "Visuelles Design",
+      "activity": "Design-System aktualisieren"
+    },
+    "dataAnalyst": {
+      "name": "Datenanalyst",
+      "role": "Business Intelligence",
+      "activity": "Funnel-Analyse"
+    },
+    "researchLead": {
+      "name": "Forschungsleitung",
+      "role": "Forschungsdirektion",
+      "activity": "Wettbewerbslandschaft"
+    },
+    "mlEngineer": {
+      "name": "ML-Engineer",
+      "role": "Maschinelles Lernen",
+      "activity": "Modell-Feinabstimmung"
+    },
+    "researchAnalyst": {
+      "name": "Forschungsanalyst",
+      "role": "Forschung & Analyse",
+      "activity": "Patentanalyse"
+    },
+    "techWriter": {
+      "name": "Technischer Redakteur",
+      "role": "Dokumentation",
+      "activity": "API-Dokumentation"
+    },
+    "contentLead": {
+      "name": "Content-Leitung",
+      "role": "Content-Strategie",
+      "activity": "Redaktionskalender"
+    },
+    "seo": {
+      "name": "SEO-Spezialist",
+      "role": "Suchmaschinenoptimierung",
+      "activity": "Keyword-Recherche abgeschlossen"
+    },
+    "socialMedia": {
+      "name": "Social-Media-Manager",
+      "role": "Social & Wachstum",
+      "activity": "Kampagnenplanung"
+    },
+    "copywriter": {
+      "name": "Werbetexter",
+      "role": "Content-Erstellung",
+      "activity": "Landingpage-Texte"
+    },
+    "hr": {
+      "name": "HR-Koordination",
+      "role": "Personalwesen",
+      "activity": "Onboarding-Unterlagen bereit"
+    },
+    "legal": {
+      "name": "Recht & Compliance",
+      "role": "Rechtsangelegenheiten",
+      "activity": "Datenschutzprüfung abgeschlossen"
+    },
+    "finance": {
+      "name": "Finanzanalyst",
+      "role": "Finanzanalyse",
+      "activity": "Monatsbericht"
+    }
+  },
+  "teams": {
+    "engineering": {
+      "name": "Kern-Engineering",
+      "desc": "Backend, Frontend, Mobile, DevOps, QA und Security"
+    },
+    "productDesign": {
+      "name": "Produkt & Design",
+      "desc": "Produktmanagement, UX-Forschung, UI-Design und Datenanalyse"
+    },
+    "research": {
+      "name": "Forschung & KI",
+      "desc": "Forschung, ML-Engineering und technische Dokumentation"
+    },
+    "content": {
+      "name": "Content & Wachstum",
+      "desc": "Content-Strategie, SEO, Social Media und Werbetexte"
+    },
+    "operations": {
+      "name": "Operations",
+      "desc": "HR, Recht, Compliance und Finanzen"
+    },
+    "projectAlpha": {
+      "name": "Projekt Alpha",
+      "desc": "Abteilungsübergreifendes Sprint-Team für den Launch der Payment-Plattform"
+    }
+  },
+  "projects": {
+    "payment": {
+      "name": "Payment-Plattform v2",
+      "desc": "Komplette Payment-Infrastruktur mit Stripe-, PayPal- und Krypto-Unterstützung"
+    },
+    "dashboard": {
+      "name": "Dashboard-Neugestaltung",
+      "desc": "Modernes Analyse-Dashboard mit Echtzeit-Datenvisualisierung"
+    },
+    "research": {
+      "name": "Marktforschung Q2",
+      "desc": "Analyse der Wettbewerbslandschaft und Marktpositionierung"
+    },
+    "mobile": {
+      "name": "Mobile-App-MVP",
+      "desc": "Plattformübergreifende Mobile-App mit den Kernfunktionen"
+    },
+    "securityAudit": {
+      "name": "Security-Audit Q1",
+      "desc": "Umfassendes Security-Audit und Schwachstellenbewertung"
+    }
+  },
+  "tasks": {
+    "paymentWebhook": "Stripe- & PayPal-Webhook-Endpunkte implementieren",
+    "dbSchema": "Datenbankschema für Payment-Transaktionen entwerfen",
+    "userResearch": "24 Nutzerinterviews zu einem Insight-Bericht verdichten",
+    "competitorReport": "Wettbewerbsanalyse Q2 über 12 Anbieter",
+    "cicdSetup": "6-stufige CI/CD-Pipeline mit Canary-Deployments einrichten",
+    "designTokens": "Design-System-Tokens exportieren: 42 Farben, 8 Abstandsstufen",
+    "authFlow": "OAuth 2.0 + API-Key-Authentifizierungsablauf implementieren",
+    "loadTesting": "Lasttest-Harness für 10.000 gleichzeitige Nutzer bauen",
+    "seoMatrix": "Über 1.200 Keywords in 8 Produktsegmenten recherchieren",
+    "privacyDraft": "DSGVO-konforme Datenschutzerklärung für den EU-Launch entwerfen",
+    "q1Finance": "Q1-Finanzübersicht mit Abteilungs-GuV zusammenstellen",
+    "testFramework": "End-to-End-Testframework mit Playwright bauen",
+    "paymentReconciliation": "Payment-Abstimmungs-API mit Idempotenz bauen",
+    "dashboardCharts": "Interaktive Diagramm-Komponenten mit D3.js implementieren",
+    "mobileOnboarding": "5-stufiges Mobile-Onboarding entwerfen & bauen",
+    "mlPipeline": "Trainingspipeline für Betrugserkennungsmodell einrichten",
+    "rateLimiting": "API-Rate-Limiting auf 1.000 Anfragen/Min. implementieren",
+    "editorialCalendar": "Q3-Redaktionskalender über 4 Content-Kanäle planen",
+    "funnelAnalysis": "Nutzer-Funnel analysieren: Registrierung → Aktivierung → Bindung",
+    "componentDocs": "Dokumentation für 47 React-UI-Komponenten schreiben",
+    "regressionSuite": "Regressionssuite auf 312 Testfälle erweitern",
+    "socialCampaign": "Über 60 Assets für die Produkt-Launch-Kampagne erstellen",
+    "idempotency": "Idempotenzschlüssel-Validierung für alle Schreib-Endpunkte ergänzen",
+    "landingMockup": "Landingpage mit 8 hochauflösenden Screens neu gestalten",
+    "patentReport": "847 Patente im Bereich KI-Workflow-Automatisierung analysieren",
+    "apiDocsV2": "Entwicklerportal-Doku für 86 API-Endpunkte schreiben",
+    "monthlyFinance": "Monatlicher Finanzabschlussbericht für Mai erstellen",
+    "securityScan": "Wöchentliche OWASP-Top-10-Sicherheitsscans automatisieren",
+    "disputeHandling": "Payment-Streitfall-Workflow mit der Stripe-API bauen",
+    "darkMode": "Dashboard-Dark-Mode mit Theme-Wechsel implementieren",
+    "pushNotifications": "Push-Benachrichtigungsdienst mit FCM/APNs bauen",
+    "abTesting": "A/B-Testing-Framework mit Feature-Flags einrichten",
+    "blogAiWorkforce": "Blogbeitrag schreiben: „Die KI-native Arbeitswelt-Revolution“",
+    "offlineMode": "Offline-First-Datensynchronisation für die Mobile-App implementieren",
+    "perfBenchmarks": "Performance-Benchmarks ausführen: API-p99, FCP, TTI",
+    "emailOnboarding": "5-teilige E-Mail-Onboarding-Sequenz mit Analytics entwerfen",
+    "mobilePayment": "Stripe-SDK in den React-Native-Payment-Flow integrieren",
+    "deepLinking": "Universal Links & Deep Linking für iOS/Android implementieren",
+    "legacyMigration": "Migrationsskript für Altdaten",
+    "legacyMigrationError": "Schema-Konflikt — alte Feldtypen sind nicht kompatibel"
+  },
+  "taskDesc": {
+    "paymentWebhook": "Eingehende Stripe-/PayPal-Webhook-Events verarbeiten. Signaturen prüfen, Event-Payloads parsen, Transaktionsstatus in der DB aktualisieren und nachgelagerte Abstimmungs-Workflows auslösen.",
+    "dbSchema": "Normalisiertes Schema für Transaktionen, Abrechnungen und Streitfälle entwerfen. Mehrwährungsfähigkeit, Teilrückerstattungen und Audit-Trail mit created_at/updated_at-Zeitstempeln unterstützen.",
+    "userResearch": "Erkenntnisse aus 24 Nutzerinterviews über 4 Personas verdichten. Affinitätsdiagramme, zentrale Insight-Karten und priorisierte Empfehlungsmatrix erstellen.",
+    "competitorReport": "Tiefenanalyse von 12 Wettbewerbern in 5 Marktsegmenten. Funktionsvergleichsmatrix, Preisanalyse und strategische Empfehlungen.",
+    "cicdSetup": "GitHub-Actions-Pipeline konfigurieren: Lint → Test → Build → Canary (5 %) → Produktion. Inklusive Cosign-Image-Signierung und SBOM-Erstellung.",
+    "designTokens": "Figma-Design-Tokens zu CSS-Custom-Properties und Tailwind-Konfiguration exportieren. Farben, Abstände, Typografie, Schatten und Border-Radius-Skalen abdecken.",
+    "authFlow": "OAuth-2.0-Authorization-Code-Flow mit PKCE, API-Key-Authentifizierung und JWT-Token-Rotation mit konfigurierbarer TTL implementieren.",
+    "loadTesting": "k6-Lasttest-Harness bauen, das 10.000 gleichzeitige Nutzer über Payment-, Dashboard- und Auth-Endpunkte simuliert. Grafana-kompatible Metriken ausgeben.",
+    "seoMatrix": "Über 1.200 Keywords in 8 Segmenten recherchieren. Nach Suchvolumen, Schwierigkeit und Intention bewerten. Auf den Redaktionskalender mit prognostizierter Traffic-Wirkung abbilden.",
+    "privacyDraft": "Datenschutzerklärung entwerfen, die Datenerhebung, -verarbeitung, -speicherung und -löschung abdeckt. Mit DSGVO-Artikeln 13–14 und CCPA-Anforderungen abstimmen.",
+    "q1Finance": "Q1-Finanzübersicht zusammenstellen: Umsatz 6,8 Mio. $, Bruttomarge 76 %, Aufschlüsselung der Abteilungs-GuV und Cashflow-Prognose bis Q3.",
+    "testFramework": "End-to-End-Testframework mit Playwright bauen. API, UI und visuelle Regression abdecken. Parallele Ausführung über 4 Worker mit Slack-Reporting.",
+    "paymentReconciliation": "Abstimmungs-Engine bauen, die eingehende Transaktionen erwarteten Zahlungen zuordnet. Teilübereinstimmungen, zeitliche Abweichungen und Währungsumrechnung behandeln.",
+    "dashboardCharts": "6 Diagrammtypen (Linie, Balken, Kreis, Fläche, Streuung, Heatmap) mit D3.js implementieren. Responsive Größenanpassung, Tooltips, Drill-down und Datenexport unterstützen.",
+    "mobileOnboarding": "5-stufiges Onboarding entwerfen und umsetzen: Willkommen → Profil → Berechtigungen → Tutorial → Dashboard. Abschlussrate pro Schritt messen.",
+    "mlPipeline": "MLflow-Pipeline für Betrugserkennung einrichten: Datenaufnahme → Feature-Engineering → Modelltraining → Evaluation → A/B-Deployment-Manifest.",
+    "rateLimiting": "Sliding-Window-Rate-Limiting mit Redis implementieren. 1.000 Anfragen/Min. pro API-Key, Burst-Toleranz 2.000, mit sauberen 429-Antworten.",
+    "editorialCalendar": "Q3-Inhalte für Blog, Social, Newsletter und Docs planen. Auf Produkt-Launches, saisonale Trends und SEO-Chancen abstimmen.",
+    "funnelAnalysis": "Conversion-Funnel von der Registrierung bis zur Zahlung analysieren: die 3 größten Abbruchpunkte identifizieren, nach Quelle/Gerät segmentieren, Optimierungen empfehlen.",
+    "componentDocs": "Interaktive Dokumentation für 47 React-Komponenten mit Storybook generieren. Inklusive Prop-Tabellen, Barrierefreiheits-Audit und Bundle-Size-Auswirkung.",
+    "regressionSuite": "Regressionssuite auf 312 Testfälle in 8 Modulen erweitern. 5 instabile Tests beheben, Retry-Logik ergänzen, 98,4 % Erfolgsrate erreichen.",
+    "socialCampaign": "Über 60 Assets für den Produkt-Launch erstellen: Karussells, Video-Storyboards, A/B-Headlines. Größen für LinkedIn, Twitter/X und Instagram.",
+    "idempotency": "Idempotenzschlüssel-Validierung für alle Schreib-Endpunkte ergänzen. Schlüssel mit 24 h TTL in Redis speichern und bei doppelten Anfragen die gecachte Antwort zurückgeben.",
+    "landingMockup": "Landingpage neu gestalten: Hero-Bereich, Feature-Showcase, Social Proof, Preise. 8 hochauflösende Screens mit mobil-responsiven Varianten.",
+    "patentReport": "847 Patente im Bereich KI-Workflow-Automatisierung analysieren. Ansprüche auf unsere Features abbilden, FTO-Risiken und Whitespace für IP-Anmeldungen identifizieren.",
+    "apiDocsV2": "Entwicklerdokumentation für 86 Endpunkte mit Codebeispielen in Python, Node, Go, Ruby und cURL schreiben. Inklusive Auth-Guide und Webhook-Einrichtung.",
+    "monthlyFinance": "Mai-Abschluss vorbereiten: Umsatz 2,4 Mio. $ (+18 % ggü. Vormonat), SaaS-ARR-Meilenstein 24 Mio. $, CAC-Payback 11 Monate, Bruttomarge 78 %.",
+    "securityScan": "OWASP-Top-10-Scans per ZAP + Semgrep in der CI automatisieren. Wöchentliches Security-Dashboard mit Priorisierungswarteschlange für Maßnahmen erstellen.",
+    "disputeHandling": "Streitfall-Lebenszyklus bauen: offen → Belege → Schlichtung → gelöst. Stripe-Disputes-API integrieren und Antwortvorlagen automatisch erzeugen.",
+    "darkMode": "Systemabhängigen Dark-Mode mit CSS-Custom-Properties implementieren. Manuelles Umschalten mit Persistenz in localStorage unterstützen.",
+    "pushNotifications": "Push-Dienst mit FCM (Android) und APNs (iOS) bauen. Themenbasierte Abonnements, Rich Notifications und Zustellungsanalysen.",
+    "abTesting": "A/B-Testing mit LaunchDarkly-Feature-Flags einrichten. Server-seitiges Bucketing, Conversion-Tracking und Signifikanzrechner.",
+    "blogAiWorkforce": "2.500 Wörter umfassenden Blogbeitrag über das KI-native Arbeitswelt-Paradigma schreiben. Autonome Agenten, selbstorganisierende Teams und realen ROI behandeln.",
+    "offlineMode": "Offline-First-Architektur mit IndexedDB + Background Sync implementieren. Änderungen lokal in eine Warteschlange stellen und bei Wiederverbindung Konflikte auflösen.",
+    "perfBenchmarks": "API-p99-Latenz (Ziel: <200 ms), FCP (<1,5 s), TTI (<3 s) benchmarken. Mit der Baseline vergleichen und Regressionsalarme erzeugen.",
+    "emailOnboarding": "5-teilige E-Mail-Drip-Sequenz entwerfen: Willkommen → Kernfunktionen → Tipps → Fallstudie → Upsell. Öffnungsrate, CTR und Conversion messen.",
+    "mobilePayment": "Stripe React Native SDK integrieren. Apple Pay, Google Pay, Karteneingabe und 3D Secure unterstützen. Sonderfälle bei schlechter Verbindung behandeln.",
+    "deepLinking": "Universal Links (iOS) und App Links (Android) konfigurieren. Deep Links auf bestimmte Screens routen, mit Fallback auf Web."
+  },
+  "requirements": {
+    "stripePaypal": "Payment-Plattform v2 muss Stripe, PayPal und Krypto unterstützen",
+    "dashboardPerf": "Dashboard muss in unter 2 s bei 3G laden",
+    "openApiDocs": "Alle API-Endpunkte müssen OpenAPI-Dokumentation haben",
+    "offlineCore": "Mobile-App muss Kernfunktionen offline bereitstellen",
+    "gdpr": "DSGVO-Konformität für alle Nutzerdaten",
+    "monthlyReport": "Monatlicher Management-Bericht bis zum 5.",
+    "competitiveQuarterly": "Wettbewerbsanalyse wird vierteljährlich aktualisiert",
+    "paymentSla": "99,9 % Verfügbarkeits-SLA für Zahlungen"
+  },
+  "reqDesc": {
+    "stripePaypal": "Stripe- und PayPal-Zahlungsgateways mit vollständiger Lebenszyklus-Unterstützung integrieren: Autorisierung, Capture, Rückerstattungen, Streitfälle und webhook-gesteuerte Statusaktualisierungen. Krypto über Coinbase Commerce in Phase 2.",
+    "dashboardPerf": "Alle Dashboard-Ansichten müssen First Contentful Paint <1,5 s und Time to Interactive <2 s bei simuliertem 3G erreichen. Code-Splitting, Lazy Loading und Edge-Caching implementieren.",
+    "openApiDocs": "Jeder öffentliche und interne API-Endpunkt muss eine vollständige OpenAPI-3.1-Spezifikation mit Request-/Response-Schemas, Auth-Anforderungen, Rate-Limits und Codebeispielen in 5 Sprachen haben.",
+    "offlineCore": "Kernfunktionen (Aufgaben ansehen, Nachrichten entwerfen, Deliverables durchsuchen) müssen offline über IndexedDB funktionieren. Schreibvorgänge lokal in eine Warteschlange stellen und bei Wiederverbindung mit Konfliktlösung synchronisieren.",
+    "gdpr": "Jede Verarbeitung von Nutzerdaten muss den DSGVO-Artikeln 5–9 entsprechen. Betroffenenauskunft, Recht auf Löschung, Datenübertragbarkeit und Einwilligungsverwaltung implementieren.",
+    "monthlyReport": "Automatisierter monatlicher Management-Bericht zu Umsatz, Agenteneffizienz, Aufgabenmetriken und Systemzustand. Wird bis zum 5. jedes Monats an alle Gründer geliefert.",
+    "competitiveQuarterly": "Umfassende Wettbewerbsanalyse zu Marktpositionierung, Funktionsparität, Preisstrategie und neuen Bedrohungen. Wird jedes Quartal mit umsetzbaren Empfehlungen aktualisiert.",
+    "paymentSla": "Payment-Endpunkte müssen ein 99,9 %-Verfügbarkeits-SLA einhalten. Multi-Region-Failover, Circuit Breaker und automatisierte Incident-Reaktion implementieren."
+  },
+  "deliverables": {
+    "paymentApiSpec": "Payment-API v2 — OpenAPI-Spezifikation",
+    "dashboardMockups": "Mockups für die Dashboard-Neugestaltung",
+    "q2Report": "Bericht zur Wettbewerbslandschaft Q2",
+    "cicdConfig": "CI/CD-Pipeline-Konfiguration",
+    "componentDocs": "Dokumentation der Komponentenbibliothek",
+    "securityReport": "Security-Audit-Bericht Q1",
+    "mlResults": "Trainingsergebnisse des ML-Modells",
+    "seoMatrix": "SEO-Keyword-Recherche-Matrix",
+    "financeReport": "Monatlicher Finanzbericht — Mai",
+    "apiDocsV2": "API-Dokumentation v2",
+    "interviewNotes": "Interviewnotizen aus der Nutzerforschung",
+    "wireframes": "Wireframes der Mobile-App",
+    "patentAnalysis": "Analyse der Patentlandschaft",
+    "testFramework": "Testautomatisierungs-Framework",
+    "socialAssets": "Assets für die Social-Media-Kampagne"
+  },
+  "delSummary": {
+    "paymentApiSpec": "### Payment-Abstimmungs-API v2\n\nOpenAPI-3.1-Spezifikation für den gesamten Payment-Lebenszyklus.\n\n**Endpunkte:** insgesamt 14\n| Kategorie | Anzahl | Auth |\n|----------|-------|------|\n| Transaktionsabgleich | 4 | OAuth 2.0 |\n| Abrechnungs-Workflows | 3 | API-Key |\n| Streitfall-Bearbeitung | 4 | OAuth 2.0 |\n| Webhook-Benachrichtigungen | 3 | HMAC |\n\n**Kernfunktionen:**\n- Idempotenzschlüssel bei allen Schreibvorgängen\n- Rate-Limiting: 1.000 Anfragen/Min. (Burst: 2.000)\n- Paginierung über cursor-basierte Tokens\n- Webhook-Retry mit exponentiellem Backoff (max. 5 Versuche)\n\n```yaml\npaths:\n  /v2/transactions/match:\n    post:\n      summary: Match incoming transaction\n      security: [{ oauth2: [\"payments:write\"] }]\n```",
+    "dashboardMockups": "### Neugestaltung des Analyse-Dashboards\n\n8 hochauflösende Screens mit interaktiven Prototypen.\n\n**Gelieferte Screens:**\n1. Übersicht — KPI-Karten, Trend-Sparklines, Hinweisbanner\n2. Metrik-Details — Drill-down-Diagramme mit Datumsbereichsauswahl\n3. Nutzerfluss — Sankey-Diagramm-Visualisierung\n4. Kohortenanalyse — Retention-Heatmap\n5. Echtzeit-Monitor — Live-WebSocket-Datenstrom\n6. Export-Bereich — CSV-/PDF-/API-Exportoptionen\n7. Einstellungen — Theme, Benachrichtigungen, Datenpräferenzen\n8. Mobile — responsive Varianten für alle Screens\n\n**Design-Tokens:** 48 Variablen (Farbe, Abstand, Typografie)\n**Barrierefreiheit:** WCAG 2.1 AA zertifiziert\n**Figma:** 124 Komponenten, 16 Auto-Layout-Frames",
+    "q2Report": "### Analyse der Wettbewerbslandschaft Q2\n\n12 Wettbewerber in 5 Marktsegmenten analysiert.\n\n**Management-Zusammenfassung:**\n- 3 neue Bedrohungen im Bereich API-Automatisierung\n- 2 Partnerschaftschancen identifiziert\n- Markt wächst mit **34 % CAGR** (2024–2027)\n\n**Funktionsvergleichsmatrix:**\n| Funktion | Wir | Wettbewerber A | Wettbewerber B |\n|---------|-----|-------------|-------------|\n| Multi-Agent-Orchestrierung | ✅ | ❌ | Teilweise |\n| Selbstorganisierende Teams | ✅ | ❌ | ❌ |\n| A2A-Protokoll | ✅ | ❌ | ❌ |\n| Autonome Einstellung | ✅ | ❌ | ❌ |\n\n**Empfehlung:** Launch-Zeitplan beschleunigen. Zeitfenster: 6–9 Monate, bevor Wettbewerber in den Multi-Agent-Bereich eintreten.",
+    "cicdConfig": "### CI/CD-Pipeline-Konfiguration\n\n6-stufige Deployment-Pipeline mit Zero-Downtime-Garantie.\n\n**Pipeline-Stufen:**\n```\ndev → test → staging → canary (5%) → production → post-deploy\n```\n\n**Kennzahlen:**\n- Build-Zeit: **4m 32s** (P95)\n- Mindest-Testabdeckung als Gate: **94 %**\n- Rollback-Trigger: Fehlerrate > 0,5 % im Canary\n- Deploy-Frequenz: **12x/Tag**\n\n**Sicherheit:**\n- Secrets über HashiCorp Vault (automatische Rotation)\n- Image-Signierung mit Cosign\n- SBOM-Erstellung bei jedem Build",
+    "componentDocs": "### Dokumentation der Komponentenbibliothek v2.0\n\nLebende Dokumentation für 47 React-Komponenten.\n\n**Aufschlüsselung der Komponenten:**\n| Kategorie | Anzahl | Testabdeckung |\n|----------|-------|---------------|\n| Layout | 8 | 97 % |\n| Formulare | 12 | 94 % |\n| Datenanzeige | 10 | 92 % |\n| Navigation | 6 | 95 % |\n| Feedback | 5 | 96 % |\n| Diagramme | 6 | 89 % |\n\n**Jeder Eintrag enthält:**\n- Interaktive Storybook-Beispiele mit Controls\n- TypeScript-Prop-Tabellen mit Standardwerten\n- Ergebnisse des WCAG-2.1-AA-Barrierefreiheits-Audits\n- Analyse der Auswirkung auf die Bundle-Größe\n- Migrationsleitfaden von v1\n\n```tsx\n<DataTable\n  columns={columns}\n  data={users}\n  sortable\n  pagination={{ pageSize: 20 }}\n  onRowClick={handleSelect}\n/>\n```\n\n**Design-Tokens:** 48 Variablen\n**Gesamt-Bundle:** 42 kb gzipped (tree-shakeable)",
+    "securityReport": "### Security-Audit-Bericht Q1\n\nVollumfängliches Security-Audit über 3 Angriffsflächen.\n\n**Zusammenfassung der Schwachstellen:**\n| Schweregrad | Gefunden | Behoben | Offen |\n|----------|-------|---------|------|\n| Kritisch | 2 | 2 | 0 |\n| Hoch | 5 | 4 | 1 |\n| Mittel | 11 | 8 | 3 |\n| Niedrig | 7 | 3 | 4 |\n\n**OWASP-Top-10-Konformität:**\n- A01 Broken Access Control — ✅ Bestanden\n- A02 Cryptographic Failures — ✅ Bestanden\n- A03 Injection — ✅ Bestanden (parametrisierte Queries)\n- A07 Auth Failures — ⚠️ MFA-Einführung ausstehend\n\n**Ergebnisse des Penetrationstests:**\n```\nExterne Perimeter: 0 Sicherheitslücken (48-h-Test)\nAPI-Oberfläche: 1 Umgehung des Rate-Limits (behoben)\nWeb-App: 2 XSS über SVG-Upload (behoben)\n```\n\n**90-Tage-Plan zur Behebung:**\n1. Woche 1–2: verbleibende Punkte mit hohem Schweregrad beheben\n2. Woche 3–4: WAF-Regelupdates ausrollen\n3. Monat 2: MFA für alle Admin-Endpunkte ausrollen\n4. Monat 3: erneutes Audit + Compliance-Zertifizierung",
+    "mlResults": "### Betrugserkennungsmodell v3 — Trainingsbericht\n\nProduktionsreifes Modell mit SOTA-Performance.\n\n**Finale Metriken:**\n| Metrik | v2 | v3 | Delta |\n|--------|-----|-----|-------|\n| Präzision | 96,1 % | 98,2 % | +2,1 % |\n| Recall | 94,3 % | 96,7 % | +2,4 % |\n| F1-Score | 95,2 % | 97,4 % | +2,2 % |\n| FPR | 0,003 % | 0,001 % | -67 % |\n\n**Hyperparameter-Suche:**\n- 200 Trials über Optuna (TPE-Sampler)\n- Beste Konfiguration: `lr=3e-4, layers=6, dropout=0.15`\n- Trainingszeit: 4 h 23 min auf 4× A100\n\n**Feature-Wichtigkeit (Top 5):**\n1. Transaktionsgeschwindigkeit (28,3 %)\n2. Abweichung der Händlerkategorie (19,7 %)\n3. Geografischer Anomalie-Score (15,2 %)\n4. Betrags-Perzentil (12,1 %)\n5. Tageszeit-Muster (8,6 %)\n\n**Deployment:** Canary-Rollout → 5 % Traffic → 48 h Monitoring → Vollproduktion",
+    "seoMatrix": "Keyword-Recherche-Matrix mit über 1.200 Begriffen in 8 Produktsegmenten. Enthält Trends zum Suchvolumen, Wettbewerbsbewertungen, Content-Gap-Analysen, SERP-Feature-Chancen und einen 6-Monats-Redaktionskalender mit prognostizierter Traffic-Wirkung (+340 % organisch).",
+    "financeReport": "Monatlicher Finanzabschluss für Mai 2025. Umsatz: 2,4 Mio. $ (+18 % ggü. Vormonat). Highlights: SaaS-ARR hat den Meilenstein von 24 Mio. $ überschritten, CAC-Payback auf 11 Monate gesunken, Bruttomarge auf 78 % verbessert. Enthält die Aufschlüsselung der Abteilungs-GuV und eine Cashflow-Prognose.",
+    "apiDocsV2": "Dokumentation des Entwicklerportals für API v2. Behandelt Authentifizierung (OAuth 2.0 + API-Keys), 86 Endpunkte mit Codebeispielen in 5 Sprachen, einen Leitfaden zur Webhook-Integration, Rate-Limiting-Richtlinien, die Versionierungsstrategie und die Konfiguration des interaktiven API-Playgrounds.",
+    "interviewNotes": "Synthese aus 24 Nutzerinterviews über 4 Personas (Power-User, Admins, neue Nutzer, abgewanderte Nutzer). Zentrale Erkenntnisse: Reibung im Onboarding bei Schritt 3, Dashboard-Anpassung ist der Feature-Wunsch Nr. 1, mobile Nutzung 3× höher als erwartet. Enthält Affinitätsdiagramme und Videoclips.",
+    "wireframes": "Hochauflösende Wireframes für die Mobile-App v2.0. Umfasst 32 Screens in 5 Nutzerflüssen: Onboarding, Dashboard, Benachrichtigungen, Einstellungen und Offline-Modus. Enthält Gesten-Annotationen, Übergangsspezifikationen und plattformspezifische Anpassungen für iOS und Android.",
+    "patentAnalysis": "Analyse der Patentlandschaft über 847 Patente im Bereich KI-gesteuerter Workflow-Automatisierung. 12 Freedom-to-Operate-Risiken, 3 mögliche Lizenzchancen und 5 Whitespace-Bereiche für eigene IP-Anmeldungen identifiziert. Enthält Claim-Mapping und Prior-Art-Bibliografie.",
+    "testFramework": "End-to-End-Testautomatisierungs-Framework für API-, UI- und Performance-Tests. 312 Testfälle in 8 Modulen. Enthält parallele Ausführung (4× schneller), visuelle Regression über Playwright, Lasttestszenarien (10.000 gleichzeitige Nutzer) und Slack-integriertes Reporting.",
+    "socialAssets": "Content-Bibliothek mit über 60 Social-Media-Assets für die Produkt-Launch-Kampagne. Enthält Karussell-Vorlagen, Video-Storyboards, A/B-Headline-Varianten, plattformspezifische Größen (LinkedIn, Twitter/X, Instagram), Farbpaletten konform zu den Brand Guidelines und einen Veröffentlichungsplan."
+  },
+  "channels": {
+    "general": "#general",
+    "announcements": "#announcements",
+    "watercooler": "#watercooler"
+  },
+  "messages": {
+    "general": {
+      "secretaryMorning": "Guten Morgen, Team. 18 Mitarbeitende aktiv, 12 Aufgaben in Bearbeitung. Heutige Prioritäten: Review der Payment-API, Dashboard-Komponenten, Deadline für die Q2-Forschung.",
+      "alexReport": "Gute Fortschritte. @Forschungsleitung — ich brauche den Wettbewerbsbericht für die Vorstandssitzung am Freitag. Schaffen wir es bis Donnerstag?",
+      "researchLeadReply": "Absolut, Alex. Der Bericht steht bei 90 %. Die finale Fassung mit Management-Zusammenfassung habe ich Donnerstagmorgen fertig.",
+      "engLeadApi": "Die Payment-Abstimmungs-API ist bereit fürs Review. @QA-Leitung bitte priorisieren — das betrifft die Finanzpipeline.",
+      "qaLeadReply": "Bin dran. Testbericht bis Tagesende. Die Regressionssuite hat 2 Grenzfälle im Webhook-Handler gefunden — Fixes sind gepusht.",
+      "pmStandup": "Kurzes Update — die Mockups für das Onboarding-Redesign sind von James freigegeben. Wir gehen in die Sprint-Planung. @Frontend-Entwickler kannst du die Dashboard-Komponenten schätzen?",
+      "frontendEstimate": "Dashboard-Karten: 2 Tage. Diagramm-Komponenten: 3 Tage. Die Aufschlüsselung der Komponenten teile ich bis Tagesende in den Deliverables.",
+      "chiefOfStaffSync": "Teamübergreifender Sync: Engineering wartet auf die Design-Tokens aus dem Produktbereich. @UI-Designer bitte den Token-Export heute ins gemeinsame Repo pushen.",
+      "uiDesignerTokens": "Erledigt! Design-Tokens ins gemeinsame Paket exportiert. 42 Farb-Tokens, 8 Abstandsstufen, 6 Typografie-Presets. PR-Link in den Deliverables.",
+      "sarahReview": "Ausgezeichnetes Tempo heute. 3 PRs gemergt, 2 Deliverables verifiziert. Halten wir dieses Tempo für die Q2-Deadline.",
+      "dataAnalystInsight": "Dashboard-Analytics: 89 % der Nutzer schließen das Onboarding in unter 3 Minuten ab. Die mobile Conversion hinkt mit 62 % noch hinterher — Mobile-Optimierung hat Priorität.",
+      "devopsDeployment": "Staging-Deployment abgeschlossen. Alle Health Checks laufen durch. Performance-Budget: API-p99 bei 180 ms, letzte Woche noch 340 ms.",
+      "strategyMarket": "Update zur Wettbewerbslage: Zwei Wettbewerber haben diese Woche ähnliche Funktionen gelauncht. Unser Vorsprung liegt weiterhin in der autonomen Agentenkoordination — niemand sonst hat Multi-Agent-Aufgabendelegation."
+    },
+    "engineering": {
+      "sarahArchitecture": "Team, ich habe das Dokument zur Payment-Architektur durchgesehen. Der Idempotenz-Ansatz sieht solide aus. Ein Punkt: Haben wir das Ablaufen der verteilten Locks unter hoher Last bedacht?",
+      "srBackendReply": "Guter Hinweis. Ich habe eine Sliding-Window-Verlängerung ergänzt — läuft die Operation noch, wenn die TTL 80 % erreicht, verlängert sie sich automatisch. PR ist aktualisiert.",
+      "devopsCi": "CI-Pipeline ist grün. Build-Zeit nach Caching-Optimierung auf 4m32s gesunken. Deploye jetzt nach Staging.",
+      "sarahBuildTime": "Tolle Arbeit bei der Build-Zeit. Nehmen wir uns nächsten Sprint 3 Minuten vor. @DevOps-Engineer kannst du dir die Parallelisierung der Testsuiten ansehen?",
+      "frontendLib": "Komponentenbibliothek zu 80 % fertig. Diagramme, Tabellen, Formulare, Modals sind alle drin. Als Nächstes das Data Grid.",
+      "backendMigration": "Migrationsskripte für die Datenbank von Payment v2 sind fertig. Rückwärtskompatibles Schema — Zero-Downtime-Deployment bestätigt.",
+      "engLeadCodeReview": "Code-Review für PRs #127–#134 abgeschlossen. Alle freigegeben. @Senior-Backend-Entwickler bitte den Payment-Reconciliation-Branch mergen, sobald er bereit ist.",
+      "securityDep": "@Senior-Backend-Entwickler zur Info — 2 transitive Dependencies mit CVEs im Payment-Modul markiert. jsonwebtoken muss auf 9.x aktualisiert werden. Patch-PR kommt gleich.",
+      "qaE2e": "E2E-Suite erweitert: 312 Testfälle, 98,4 % Erfolgsrate. Die 5 instabilen Tests waren Timing-Probleme — mit Retry-Logik behoben. Die vollständige Regression ist release-bereit.",
+      "sarahShipIt": "Ausgezeichnete Fortschritte, alle zusammen. Ziel für den Staging-Freeze ist Mittwoch. Los geht's! 🚀",
+      "engLeadWrapUp": "Verstanden. Ich habe das Sprint-Board aktualisiert — 23 Aufgaben erledigt, 4 im Review, 2 blockiert durch das Payment-Modul. Die blockierten Aufgaben gehen zur priorisierten Klärung an den Senior-Backend-Entwickler. Staging-Freeze am Mittwoch bestätigt, die letzte Runde der Code-Reviews koordiniere ich morgen früh."
+    },
+    "product": {
+      "jamesFunnel": "Auf Basis der Funnel-Analyse von @Datenanalyst priorisieren wir die Neugestaltung des Onboardings. Das ist die Top-Initiative für Q2.",
+      "pmMockups": "@UI-Designer kannst du die Mockups bis Donnerstag fertig haben? Ich erstelle heute das PRD.",
+      "uiDesignerReply": "Schon angefangen! Der Figma-Link kommt in die Deliverables. Die neuen Design-Tokens sind ebenfalls für Engineering bereit.",
+      "emilyA11y": "Die Richtung gefällt mir sehr. Achten wir darauf, die Barrierefreiheitsstandards einzuhalten — mindestens WCAG AA. Ich schaue es mir Donnerstagnachmittag an.",
+      "dataAnalystConversion": "Der neue Checkout-Flow zeigt im A/B-Test eine 23 % höhere Conversion. Vollständiger Bericht in den Deliverables."
+    },
+    "alpha": {
+      "engLeadSprint": "Alpha-Sprint, Tag 3. Backend-API fertig, Frontend-Integration gestartet. @Mobile-Entwickler — die Payment-Endpunkte sind auf Staging live.",
+      "mobileIntegration": "Starte jetzt mit der Integration. Payment-Flow voraussichtlich in 2 Tagen fertig.",
+      "jamesTimeline": "Zeitplan ist eng, aber wir liegen im Plan. @QA-Leitung bitte bis Freitag den End-to-End-Testplan vorbereiten. Dieser Launch ist vorstandsrelevant.",
+      "qaLeadTestPlan": "Der Testplan deckt Payment-Flow, Fehlerbehandlung und Lasttests ab. Den Scan vor dem Launch stimme ich mit @Security-Auditor ab."
+    }
+  }
+}
