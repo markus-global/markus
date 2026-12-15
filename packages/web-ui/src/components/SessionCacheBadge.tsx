@@ -46,7 +46,7 @@ export function SessionCacheBadge({ metrics }: SessionCacheBadgeProps) {
               defaultValue: '前缀缓存命中率 {{pct}}% · 缓存读 {{cacheRead}} / prompt 侧 {{denom}} tokens · {{calls}} 次调用',
             })
       }
-      className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] tabular-nums text-[var(--muted)]"
+      className="inline text-[10px] leading-none tabular-nums text-fg-tertiary/70 select-none whitespace-nowrap"
     >
       {unknown
         ? 'cache ?'

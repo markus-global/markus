@@ -6150,12 +6150,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                           showRemember={chatMode === 'direct'}
                           isCopied={copiedMsgId === msg.id}
                           isLastAgentMsg={msg.id === lastAgentMsgId}
+                          appendix={
+                            chatMode === 'direct' && activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID
+                              ? <SessionCacheBadgeHost sessionId={activeSessionId} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
+                              : undefined
+                          }
                         />
-                        {msg.sender === 'agent' && chatMode === 'direct' && activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID && (
-                          <div className="mt-1">
-                            <SessionCacheBadgeHost sessionId={activeSessionId} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
