@@ -5011,7 +5011,19 @@ export class APIServer {
     // same invariant (Σ cacheRead / Σ provider-aware prompt side). Medium: the
     // llm_request rows attributed to the chat session through its turn WorkUnits.
     if (path.match(/^\/api\/sessions\/[^/]+\/cache-metrics$/) && req.method === 'GET') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
       const sessionId = decodeURIComponent(path.split('/')[3] ?? '');
+      // Same ownership口径 as /messages and /title: a logged-in user must not
+      // read another user's session metrics. owner/admin stay exempt.
+      const session = this.storage?.chatSessionRepo.getSession(sessionId);
+      if (session && session.userId && session.userId !== authUser.userId) {
+        const isAdminOrOwner = authUser.role === 'owner' || authUser.role === 'admin';
+        if (!isAdminOrOwner) {
+          this.json(res, 403, { error: 'Access denied: this session belongs to another user' });
+          return;
+        }
+      }
       const repo = this.storage?.sessionCacheRepo as { forSession(id: string): unknown } | undefined;
       if (!repo) {
         this.json(res, 503, { error: 'Session cache metrics unavailable' });

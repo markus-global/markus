@@ -58,11 +58,13 @@ export function requestHistoryWindow<T>(
  * 2026-12-15: 74 tool-elide + 33 checkpoint-collapse breaks = 18.5% of adjacent
  * call pairs).
  *
- * `Math.floor(total / block)` only grows as the transcript grows, so a session
+ * `Math.floor(total / block)` only changes at block boundaries, so a session
  * rewrites old messages at most once per block of messages and the only state
- * a caller needs is "what epoch did I last rewrite at". A shrinking transcript
- * (compaction) never re-opens the gate until it climbs back past the recorded
- * epoch — rewriting right after a compaction would be pure waste.
+ * a caller needs is "what epoch did I last rewrite at". Callers compare with
+ * `!==` (NOT `>`): a transcript that SHRANK (compaction) lands in a different
+ * epoch and therefore opens a fresh block window too — right after a compaction
+ * is the moment for one full cleanup, and `>` would starve it until the
+ * session climbed back past the pre-compaction epoch.
  */
 export function historyRewriteEpoch(
   total: number,

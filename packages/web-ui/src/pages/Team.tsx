@@ -18,6 +18,7 @@ import {
 import { MarkdownMessage, ImagePreviewModal } from '../components/MarkdownMessage.tsx';
 import { LinkifiedText } from '../components/LinkifiedText.tsx';
 import { AgentWaitBadge } from '../components/AgentWaitBadge.tsx';
+import { SessionCacheBadgeHost } from '../components/SessionCacheBadgeHost.tsx';
 import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
 import { UserInputModal } from '../components/UserInputModal.tsx';
 import { ToolApprovalModal } from '../components/ToolApprovalModal.tsx';
@@ -5425,6 +5426,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                         <span data-testid="header-stopped-badge" className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-gray-500/20 text-gray-400 font-medium leading-none">
                           {t('common:status.offline')}
                         </span>
+                      )}
+                      {chatMode === 'direct' && activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID && (
+                        <SessionCacheBadgeHost sessionId={activeSessionId} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
                       )}
                       {isAdminUser && showEntityInfo && (
                         <button
