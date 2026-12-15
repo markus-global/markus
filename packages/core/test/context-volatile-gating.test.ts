@@ -45,13 +45,51 @@ function volatileBlob(teamStatus = 'Secretary: idle'): string {
   ].join('\n');
 }
 
+/**
+ * P0-2 (2026-12-15): the durable `[State checkpoint]` append is a HISTORY
+ * REWRITE and now rides the `history-window` block gate
+ * (`SESSION_REQUEST_HISTORY_BLOCK` = 100 messages). One `prep()` models one
+ * boundary crossed: pad the SAME turn with tool iterations until the
+ * transcript enters the next block. The single user message is untouched, so
+ * the volatile change-gating semantics under test are unchanged.
+ */
+let prepCall = 0;
+
+/**
+ * Pad the transcript into the next `history-window` block (100 messages) so the
+ * history-rewrite gate opens on this call.
+ *
+ * P0-2 (2026-12-15): the durable `[State checkpoint]` append is a HISTORY
+ * REWRITE and now rides that gate. Padding is PREPENDED (older assistant/tool
+ * pairs) so the current user turn — and therefore `isFirstCallOfTurn` and the
+ * change-gating semantics under test — is untouched.
+ */
+function padHistory(sessionMessages: LLMMessage[]): LLMMessage[] {
+  prepCall += 1;
+  const padTo = prepCall * 100;
+  const padding: LLMMessage[] = [];
+  for (let i = 0; sessionMessages.length + padding.length < padTo; i++) {
+    padding.push({
+      role: 'assistant',
+      content: '',
+      toolCalls: [{ id: `padc${prepCall}_${i}`, name: 'shell_execute', arguments: '{}' }],
+    } as unknown as LLMMessage);
+    padding.push({
+      role: 'tool',
+      content: `pad ${i}`,
+      toolCallId: `padc${prepCall}_${i}`,
+    } as unknown as LLMMessage);
+  }
+  return [...padding, ...sessionMessages];
+}
+
 async function prep(
   sessionMessages: LLMMessage[],
   opts: { volatileState?: string; sessionId?: string } = {},
 ) {
   return engine.prepareMessages({
     systemPrompt: 'SYSTEM_PROMPT',
-    sessionMessages,
+    sessionMessages: padHistory(sessionMessages),
     memory,
     sessionId: opts.sessionId ?? 'sess_gating',
     modelContextWindow: WINDOW,
@@ -200,7 +238,8 @@ async function prepWith(
 ) {
   return engine.prepareMessages({
     systemPrompt: 'SYSTEM_PROMPT',
-    sessionMessages,
+    // P0-2: the checkpoint write rides the block gate — cross a boundary.
+    sessionMessages: padHistory(sessionMessages),
     memory: mem as never,
     sessionId: opts.sessionId,
     modelContextWindow: WINDOW,

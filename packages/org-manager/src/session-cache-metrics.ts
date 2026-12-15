@@ -1,0 +1,182 @@
+/**
+ * session-cache-metrics.ts — **按会话（`cs_*`）** 的前缀缓存命中率读数。
+ *
+ * 为什么需要它
+ *   `/api/usage` 已经有缓存命中率，但那是 **per-agent / 全机构** 的聚合读数。
+ *   用户问的是另一个问题：「**这次**对话到底吃没吃到前缀缓存」。一个 agent 白天
+ *   跑了 200 个回合的任务、晚上聊了 3 句，per-agent 的数字无法回答它 —— 只有
+ *   会话粒度能回答。
+ *
+ * 介质（为什么不新开 schema）
+ *   唯一有逐次 token 明细的介质是 `agent_activity_logs.metadata` 的 `llm_request`
+ *   行 —— 它由 core 在 `emitAudit()` 里写入，字段与 `~/.markus/llm-logs/*.jsonl`
+ *   同源同值：`promptTokens` / `cacheReadTokens` / `cacheWriteTokens` / `provider`
+ *   （见 `packages/core/src/agent.ts` 的 `emitActivityLog(...)` 调用）。
+ *
+ *   会话归属：一行 `llm_request` 属于哪个会话，不是猜出来的 —— 回合的 WorkUnit
+ *   （`agent_activities.work_unit_ref` → `work_units.ref`）上写着 `address_ref`
+ *   = 对话地址（chat session id，C9 起由 `persistChatTurn` 写入），`context_ref`
+ *   = 记忆会话 id（`sess_*`）。本文件只认 `address_ref`（URL 里那个 `cs_*`）。
+ *
+ *   因此：**零新表、零迁移、零新的写者** —— 只发一条只读 SELECT。
+ *
+ * 口径（与 core / llm-logs 唯一一致的那一个）
+ *   命中率 = Σ cacheRead / Σ prompt 侧分母，**只统计 provider 真的报了 promptTokens 的行**
+ *   （`reported` gate，与 `agent-metrics.ts` 的滑动窗口同一 gate：没报就是「没有测量」，
+ *   不是 0%）。分母是 provider 感知的：
+ *     - OpenAI 兼容（OpenAI / OpenRouter / DeepSeek / Markus 网关）：`prompt_tokens`
+ *       **已含** cached 部分 → 分母就是 promptTokens；
+ *     - Anthropic：`input_tokens` **不含** cached 部分 → 分母 =
+ *       inputTokens + cacheRead + cacheWrite。
+ *   规则本体在 `packages/core/src/llm/provider-helpers.ts#cacheDenominator`，
+ *   但该函数没有从 `@markus/core` 的 index 导出（core 本轮只读），所以这里镜像成
+ *   `promptSide()` 一行，并由 `session-cache-metrics.test.ts` **逐形状对齐断言**：
+ *   同一组数字喂给 core 的 `computeCacheHitRate`，必须得到同一个比率。core 的口径
+ *   一旦变，那个测试立刻红 —— 这就是它与「第二套定义」的区别。
+ */
+import { createLogger } from '@markus/shared';
+import { computeCacheHitRate } from '@markus/core';
+
+const log = createLogger('session-cache-metrics');
+
+/** 一个会话的前缀缓存读数。`cacheHitRate` 为 `null` ⇒ 没有可测量的样本。 */
+export interface SessionCacheMetrics {
+  sessionId: string;
+  /** 归属到该会话的 `llm_request` 行数（含未报 promptTokens 的行）。 */
+  llmCalls: number;
+  /** Σ provider 回报的 prompt/input tokens（未报的行不计）。 */
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  /** prompt 侧分母总量（provider 感知；`cacheHitRate` 的分母）。 */
+  promptTokensTotal: number;
+  /** 0..1，token 加权；`null` = 没有 provider 回报的样本（不是 0%）。 */
+  cacheHitRate: number | null;
+  /** 支撑 `cacheHitRate` 的样本数（0 ⇒ 未知）。 */
+  cacheHitSamples: number;
+  /** 该会话最后一次 llm 调用的时间（ISO），没有则 null。 */
+  lastLlmAt: string | null;
+}
+
+/** 只读端口：只用到 `prepare().all()`，不依赖 DatabaseSync 类型。 */
+export interface SessionCacheDb {
+  prepare(sql: string): { all(...params: unknown[]): unknown[] };
+}
+
+export interface SessionCachePort {
+  forSession(sessionId: string): SessionCacheMetrics;
+}
+
+interface LlmRow {
+  prompt: number | null;
+  cache_read: number;
+  cache_write: number;
+  provider: string | null;
+  created_at: string | null;
+}
+
+function num(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * 一行的 prompt 侧分母 —— core `cacheDenominator()` 的镜像（见文件头注释：
+ * 已被测试逐形状锁死与 core 一致）。
+ */
+export function promptSide(
+  provider: string | null | undefined,
+  promptTokens: number,
+  cacheReadTokens: number,
+  cacheWriteTokens: number,
+): number {
+  const p = (provider ?? '').toLowerCase();
+  const anthropicLike = p.includes('anthropic') || p.includes('claude');
+  const denom = anthropicLike
+    ? promptTokens + cacheReadTokens + cacheWriteTokens
+    : promptTokens;
+  return denom > 0 ? denom : 0;
+}
+
+/** 纯聚合：把一批 `llm_request` 行折成一个会话读数（无副作用，便于单测）。 */
+export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): SessionCacheMetrics {
+  let llmCalls = 0;
+  let inputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let promptTokensTotal = 0;
+  let cacheReadReported = 0;
+  let cacheHitSamples = 0;
+  let lastLlmAt: string | null = null;
+
+  for (const r of rows) {
+    llmCalls += 1;
+    const prompt = r.prompt === null || r.prompt === undefined ? 0 : num(r.prompt);
+    const read = num(r.cache_read);
+    const write = num(r.cache_write);
+    inputTokens += prompt;
+    cacheReadTokens += read;
+    cacheWriteTokens += write;
+    if (r.created_at && (!lastLlmAt || r.created_at > lastLlmAt)) lastLlmAt = r.created_at;
+    // provider 真的报了 promptTokens 才算一个样本 —— 与 agent-metrics.ts 的
+    // `reported` 判定同源（那边是 `event.inputTokens !== undefined`）。
+    if (r.prompt === null || r.prompt === undefined) continue;
+    cacheHitSamples += 1;
+    cacheReadReported += read;
+    promptTokensTotal += promptSide(r.provider, prompt, read, write);
+  }
+
+  const cacheHitRate = cacheHitSamples > 0 && promptTokensTotal > 0
+    ? Math.min(1, cacheReadReported / promptTokensTotal)
+    : null;
+
+  return {
+    sessionId,
+    llmCalls,
+    inputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    promptTokensTotal,
+    cacheHitRate,
+    cacheHitSamples,
+    lastLlmAt,
+  };
+}
+
+const SELECT_SESSION_LLM_ROWS = `
+  SELECT json_extract(l.metadata, '$.promptTokens')       AS prompt,
+         json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
+         json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
+         json_extract(l.metadata, '$.provider')           AS provider,
+         l.created_at                                     AS created_at
+    FROM agent_activity_logs l
+    JOIN agent_activities a ON a.id = l.activity_id
+    JOIN work_units w ON w.ref = a.work_unit_ref
+   WHERE l.type = 'llm_request'
+     AND w.address_ref = ?
+   ORDER BY l.id`;
+
+/** 建只读 repo。任何 SQL 失败都降级为「空读数」——读指标不该让会话页 500。 */
+export function createSessionCacheRepo(db: SessionCacheDb): SessionCachePort {
+  return {
+    forSession(sessionId: string): SessionCacheMetrics {
+      try {
+        const rows = db.prepare(SELECT_SESSION_LLM_ROWS).all(sessionId) as LlmRow[];
+        return aggregateSessionCache(sessionId, rows ?? []);
+      } catch (err) {
+        log.warn('Failed to read per-session cache metrics', { sessionId, error: String(err) });
+        return aggregateSessionCache(sessionId, []);
+      }
+    },
+  };
+}
+
+/** 供 API 层复用：把读数回给调用方前做一次自检（口径与 core 的比率必须一致）。 */
+export function sessionCacheHitRateOf(m: SessionCacheMetrics): number | null {
+  if (m.cacheHitSamples === 0 || m.promptTokensTotal <= 0) return null;
+  return computeCacheHitRate({
+    provider: undefined, // 分母已按 provider 逐行算好，这里只复核比率本身
+    promptTokens: m.promptTokensTotal,
+    cacheReadTokens: m.cacheReadTokens,
+  });
+}

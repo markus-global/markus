@@ -944,5 +944,9 @@
     "escalationUnbounded": "没有截止时间：不会自动唤醒，只有新信箱消息才会——这就是「静默死亡」形态，应尽快修正。",
     "rawTitle": "原始订阅记录",
     "rawRecord": "记录 {{n}}"
+  },
+  "sessionCache": {
+    "unknown": "该会话还没有 provider 回报的 token 用量（未知，不是 0% 命中）",
+    "measured": "前缀缓存命中率 {{pct}}% · 缓存读 {{cacheRead}} / prompt 侧 {{denom}} tokens · {{calls}} 次调用"
   }
 }

@@ -891,9 +891,19 @@ describe('Scheme A prefix-cache invariants', () => {
     });
 
     const system = String(prepared.messages[0]!.content);
-    expect(system).toContain('[SLOTS]');
-    expect(system).toContain('fix the prefix cache');
-    expect(system).toContain('[CONTEXT SUMMARY]');
+    // P0-1 (2026-12-15): slots + summary are NO LONGER concatenated into the
+    // system string (a `session_pin` write / a compaction must not invalidate
+    // the cached system prefix). They are derived as their own messages on
+    // EVERY prepare path without being passed explicitly.
+    expect(system).not.toContain('[SLOTS]');
+    expect(system).not.toContain('[CONTEXT SUMMARY]');
+    const contextText = prepared.messages
+      .slice(1)
+      .map((m) => String((m as { content?: unknown }).content ?? ''))
+      .join('\n');
+    expect(contextText).toContain('[SLOTS]');
+    expect(contextText).toContain('fix the prefix cache');
+    expect(contextText).toContain('[CONTEXT SUMMARY]');
     expect(prepared.slotsSegment).toContain('[SLOTS]');
     expect(prepared.summarySegment).toContain('[CONTEXT SUMMARY]');
   });
@@ -915,8 +925,12 @@ describe('Scheme A prefix-cache invariants', () => {
       slotsSegment: '[SLOTS] explicit wins',
     });
 
-    const system = String(prepared.messages[0]!.content);
-    expect(system).toContain('explicit wins');
-    expect(system).not.toContain('from memory');
+    // P0-1: the slot segment is a message now, not system-string text.
+    const contextText = prepared.messages
+      .slice(1)
+      .map((m) => String((m as { content?: unknown }).content ?? ''))
+      .join('\n');
+    expect(contextText).toContain('explicit wins');
+    expect(contextText).not.toContain('from memory');
   });
 });

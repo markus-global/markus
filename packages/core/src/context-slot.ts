@@ -63,7 +63,15 @@ export function buildSlotSegment(entries: SlotEntry[], maxChars: number = SLOT_M
  */
 export function buildSummarySegment(summary: string, pagedOut?: number): string {
   if (!summary) return '';
-  const header = pagedOut ? `${pagedOut} earlier messages paged out` : 'history paged out earlier';
+  // P1-2 (2026-12-15): the paged-out COUNT is no longer part of this header.
+  // It flip-flopped across compactions (501 → 502 → 501 at the 36 083rd byte
+  // of the system text, measured 2026-12-15) and every flip rewrote the header
+  // — one byte there invalidated the rest of the prefix. The header now carries
+  // the STABLE fact only; the count lives in the summary body (and in
+  // `session_retrieve`). P0-1 additionally moved this whole segment out of the
+  // system string, so even a body change can only invalidate this message.
+  void pagedOut;
+  const header = 'history paged out earlier';
   return (
     `[CONTEXT SUMMARY] (platform compaction anchor, not compacted, recoverable via session_retrieve — ${header})\n` +
     summary.slice(0, CONTEXT_SLOT_MAX_CHARS)

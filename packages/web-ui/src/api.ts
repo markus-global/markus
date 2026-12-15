@@ -1570,6 +1570,24 @@ export interface AgentUsageInfo {
 }
 
 /**
+ * 单个会话（`cs_*`）的前缀缓存读数 —— `GET /api/sessions/:id/cache-metrics`。
+ * 口径与 `/api/usage` 的 per-agent 数字同源：Σ cacheRead / Σ provider 感知的 prompt 侧。
+ * `cacheHitRate === null` 表示**没有 provider 回报的样本**（不是 0%）。
+ */
+export interface SessionCacheMetrics {
+  sessionId: string;
+  llmCalls: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  promptTokensTotal: number;
+  cacheHitRate: number | null;
+  cacheHitRateUnknown?: boolean;
+  cacheHitSamples: number;
+  lastLlmAt: string | null;
+}
+
+/**
  * Handlers shared by the two chat stream endpoints (`agents.messageStream` and
  * `sessions.reattachStream`).
  *
@@ -2728,6 +2746,9 @@ export const api = {
       request<{ message: ChatMessageInfo }>(
         `/sessions/${sessionId}/messages/${encodeURIComponent(messageId)}`
       ),
+    /** 该会话的前缀缓存命中率（session 粒度的 `/api/usage` 读数）。 */
+    cacheMetrics: (sessionId: string) =>
+      request<SessionCacheMetrics>(`/sessions/${encodeURIComponent(sessionId)}/cache-metrics`),
     delete: (sessionId: string) => request(`/sessions/${sessionId}`, { method: 'DELETE' }),
     /**
      * @deprecated Retired: the backend no longer honours session-level model

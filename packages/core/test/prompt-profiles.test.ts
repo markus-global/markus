@@ -46,7 +46,9 @@ describe('prompt profiles (AGENT-RUNTIME §4)', () => {
     expect(text).toContain('STOP');
     expect(text).toContain('task_submit_review');
     expect(text).toContain('Platform Handbook (on demand)');
-    expect(text).toMatch(/file_read` the handbook at this absolute path/);
+    // P1-1 (2026-12-15): the handbook location is a CONSTANT logical path — the
+    // install-specific absolute path must never leak into the system string.
+    expect(text).toMatch(/file_read` the AGENT HANDBOOK shipped with this install/);
     expect(text).toContain('templates/roles/HANDBOOK.md');
     expect(text).toContain('Conversation vs task');
     expect(text).toContain('Conversation-first');
@@ -400,7 +402,7 @@ describe('prompt profiles (AGENT-RUNTIME §4)', () => {
     expect(getDefaultTokenCounter().countTokens(`${text}\n${volatile ?? ''}`)).toBeGreaterThan(1000);
   });
 
-  it('A-handbook-injected-absolute-path: handbookPath is injected verbatim; no full text dump', async () => {
+  it('A-handbook-path-is-constant: handbook location is a stable logical path, not the install absolute path', async () => {
     const engine = new ContextEngine();
     const absPath = '/opt/markus/templates/roles/HANDBOOK.md';
     const { text } = await engine.buildSystemPrompt({
@@ -412,9 +414,13 @@ describe('prompt profiles (AGENT-RUNTIME §4)', () => {
       promptProfile: 'converse',
       handbookPath: absPath,
     });
-    // The absolute path is injected so the agent reads it WITHOUT searching.
+    // P1-1 (2026-12-15): the install-specific absolute path is NOT interpolated
+    // — it alternates between a dev checkout and /Applications/Markus.app and a
+    // single byte of difference invalidates the cached system prefix. The
+    // handbook location is a constant logical path (resolved with glob_find).
     expect(text).toContain('Platform Handbook (on demand)');
-    expect(text).toContain(absPath);
+    expect(text).not.toContain(absPath);
+    expect(text).toContain('templates/roles/HANDBOOK.md');
     expect(text).toContain('AGENT HANDBOOK');
     // Handbook is NEVER dumped into the prompt (no auto-injection / context bloat).
     expect(text).not.toContain('How Markus Works — The Big Picture');

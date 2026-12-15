@@ -210,15 +210,20 @@ describe('MemoryStore — session cap: elide first, compact last', () => {
       expect(untouched).toHaveLength(24);
       expect(elidedCount(untouched)).toBe(0);
 
-      // Cross 40 messages: the band is constrained — newest 8 verbatim, the rest stubbed.
-      // 24 rounds = 48 messages / 24 tool results ⇒ 24 - 8 = 16 elided, count unchanged.
-      for (let i = 12; i < 24; i++) {
+      // P0-2 (2026-12-15): durable-history elision is a REWRITE and now rides
+      // the same `history-window` block gate as the request path — it fires
+      // when the transcript crosses a 100-message boundary, NOT on the first
+      // append past SESSION_ELIDE_AT (40) (that rewrote stored history
+      // mid-block and broke the cached prefix).
+      // 50 rounds = 100 messages ⇒ one boundary crossed: newest 8 tool results
+      // verbatim, the other 42 stubbed, message count unchanged.
+      for (let i = 12; i < 50; i++) {
         store.appendMessage('sess_cap', call(`c${i}`));
         store.appendMessage('sess_cap', tool(`c${i}`, 4000));
       }
       const messages = store.getRecentMessages('sess_cap', 10_000);
-      expect(messages).toHaveLength(48);
-      expect(elidedCount(messages)).toBe(16);
+      expect(messages).toHaveLength(100);
+      expect(elidedCount(messages)).toBe(42);
       // The newest 8 results are still verbatim: the working set is never sacrificed.
       expect(messages.slice(-16).filter((m) => m.role === 'tool' && String(m.content) === 'x'.repeat(4000))).toHaveLength(8);
       expectPaired(messages);

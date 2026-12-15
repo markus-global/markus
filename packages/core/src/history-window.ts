@@ -45,3 +45,29 @@ export function requestHistoryWindow<T>(
 ): T[] {
   return messages.slice(requestHistoryStart(messages.length, minMessages, block));
 }
+
+/**
+ * Block epoch of the request history — the ONE gate for HISTORY REWRITES.
+ *
+ * `requestHistoryStart` quantizes the window HEAD so the replayed prefix stays
+ * byte-identical between slides. The same block size quantizes the other
+ * history rewrites (`collapseStateCheckpoints`, `elideForRequest`, the durable
+ * state-checkpoint append): they used to run on EVERY call, so any session that
+ * crossed a checkpoint or an elision threshold had old messages rewritten
+ * mid-turn and the cached prefix invalidated from that point on (measured
+ * 2026-12-15: 74 tool-elide + 33 checkpoint-collapse breaks = 18.5% of adjacent
+ * call pairs).
+ *
+ * `Math.floor(total / block)` only grows as the transcript grows, so a session
+ * rewrites old messages at most once per block of messages and the only state
+ * a caller needs is "what epoch did I last rewrite at". A shrinking transcript
+ * (compaction) never re-opens the gate until it climbs back past the recorded
+ * epoch — rewriting right after a compaction would be pure waste.
+ */
+export function historyRewriteEpoch(
+  total: number,
+  block: number = SESSION_REQUEST_HISTORY_BLOCK,
+): number {
+  if (!Number.isFinite(total) || total <= 0) return 0;
+  return Math.floor(total / Math.max(1, Math.floor(block)));
+}

@@ -75,6 +75,7 @@ import {
 import { indexArchiveBodies, healStubLines, accumulateResidue } from './residue-repair.js';
 import { writeFileAtomic } from '../atomic-write.js';
 import { elideForStorage } from '../tool-result-elision.js';
+import { historyRewriteEpoch } from '../history-window.js';
 import { buildSlotSegment, buildSummarySegment, sanitizeSlotKey, type SlotEntry } from '../context-slot.js';
 import { DEFAULT_COMPACT_KEEP_LAST } from '../context-budget.js';
 // DR5 — the injection measurement must be the injector's own, so the store imports the
@@ -541,6 +542,14 @@ export class MemoryStore implements IMemoryStore {
    * with `this.entries` (agent-authored observations). See MEMORY_FRAGMENTS_MAX_CHARS.
    */
   private fragments: MemoryEntry[] = [];
+
+  /**
+   * P0-2 (2026-12-15): last `history-window` block epoch at which this session's
+   * DURABLE history was allowed to be rewritten (`elideForStorage`). Same
+   * quantization as the request path — one gate for every history rewrite, so a
+   * store-level elision cannot invalidate the cached prefix mid-block.
+   */
+  private lastStorageRewriteEpoch = new Map<string, number>();
   private fragmentFile: string;
   private fragmentArchiveFile: string;
   /**
@@ -2192,7 +2201,17 @@ export class MemoryStore implements IMemoryStore {
     // task turn can issue 250+ tool calls, and the 240 results before the newest 8
     // were being replayed verbatim forever. Past this size a stable byte prefix is
     // worth less than the payload it keeps alive.
-    if (session.messages.length > MemoryStore.SESSION_ELIDE_AT) {
+    // P0-2 (2026-12-15): durable-history elision is a REWRITE, so it rides the
+    // SAME block gate as the request path (`historyRewriteEpoch`). It used to
+    // fire on the first append past SESSION_ELIDE_AT and again on every append
+    // afterwards, rewriting stored tool results mid-block — a second writer
+    // breaking the cached prefix that the request path had just stabilised.
+    const storageRewriteEpoch = historyRewriteEpoch(session.messages.length);
+    if (
+      session.messages.length > MemoryStore.SESSION_ELIDE_AT
+      && this.lastStorageRewriteEpoch.get(session.id) !== storageRewriteEpoch
+    ) {
+      this.lastStorageRewriteEpoch.set(session.id, storageRewriteEpoch);
       const { messages, elided, freedChars } = elideForStorage(session.messages, {
         keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
         minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,

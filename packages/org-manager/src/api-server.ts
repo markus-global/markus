@@ -5006,6 +5006,27 @@ export class APIServer {
       return;
     }
 
+    // Per-session prefix-cache hit rate. `/api/usage` answers "how much did this
+    // AGENT cache"; this answers "did THIS conversation cache" — session grain,
+    // same invariant (Σ cacheRead / Σ provider-aware prompt side). Medium: the
+    // llm_request rows attributed to the chat session through its turn WorkUnits.
+    if (path.match(/^\/api\/sessions\/[^/]+\/cache-metrics$/) && req.method === 'GET') {
+      const sessionId = decodeURIComponent(path.split('/')[3] ?? '');
+      const repo = this.storage?.sessionCacheRepo as { forSession(id: string): unknown } | undefined;
+      if (!repo) {
+        this.json(res, 503, { error: 'Session cache metrics unavailable' });
+        return;
+      }
+      const metrics = repo.forSession(sessionId) as { cacheHitRate: number | null };
+      this.json(res, 200, {
+        ...metrics,
+        sessionId,
+        // null ⇒ nothing measured. Callers must render "unknown", not 0%.
+        cacheHitRateUnknown: metrics.cacheHitRate === null,
+      });
+      return;
+    }
+
     if (path.match(/^\/api\/sessions\/[^/]+\/messages$/) && req.method === 'GET') {
       const authUser = await this.requireAuth(req, res);
       if (!authUser) return;
