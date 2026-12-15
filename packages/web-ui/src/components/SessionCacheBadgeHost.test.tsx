@@ -65,10 +65,16 @@ describe('SessionCacheBadgeHost — 会话头部挂载宿主', () => {
     expect(container.querySelector('[data-session-cache]')).toBeNull();
   });
 
-  it('Team.tsx 会话头部挂载了宿主（防只建组件不挂）', () => {
+  it('Team.tsx 在消息气泡底部的 hover 操作行里挂载宿主（不在头部）', () => {
     const self = dirname(fileURLToPath(import.meta.url));
     const src = readFileSync(join(self, '../pages/Team.tsx'), 'utf8');
     expect(src).toContain("import { SessionCacheBadgeHost } from '../components/SessionCacheBadgeHost.tsx'");
     expect(src).toContain('<SessionCacheBadgeHost sessionId={activeSessionId}');
+    // 只挂一次，且在 MessageActions 所在 hover 容器里（不是头部）
+    expect(src.split('<SessionCacheBadgeHost').length - 1).toBe(1);
+    const mountIdx = src.indexOf('<SessionCacheBadgeHost');
+    const actionsIdx = src.indexOf('group-hover/msg:opacity-100');
+    expect(actionsIdx).toBeGreaterThan(-1);
+    expect(mountIdx).toBeGreaterThan(actionsIdx);
   });
 });

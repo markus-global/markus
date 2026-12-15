@@ -5427,9 +5427,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                           {t('common:status.offline')}
                         </span>
                       )}
-                      {chatMode === 'direct' && activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID && (
-                        <SessionCacheBadgeHost sessionId={activeSessionId} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
-                      )}
                       {isAdminUser && showEntityInfo && (
                         <button
                           onClick={e => {
@@ -6154,6 +6151,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                           isCopied={copiedMsgId === msg.id}
                           isLastAgentMsg={msg.id === lastAgentMsgId}
                         />
+                        {msg.sender === 'agent' && chatMode === 'direct' && activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID && (
+                          <div className="mt-1">
+                            <SessionCacheBadgeHost sessionId={activeSessionId} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
