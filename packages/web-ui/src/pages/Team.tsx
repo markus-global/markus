@@ -6152,7 +6152,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                           isLastAgentMsg={msg.id === lastAgentMsgId}
                           appendix={
                             chatMode === 'direct' && activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID
-                              ? <SessionCacheBadgeHost sessionId={activeSessionId} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
+                              ? <SessionCacheBadgeHost sessionId={activeSessionId} messageId={msg.id} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
                               : undefined
                           }
                         />

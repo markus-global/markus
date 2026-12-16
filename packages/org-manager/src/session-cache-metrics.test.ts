@@ -133,4 +133,33 @@ describe('createSessionCacheRepo', () => {
     expect(m.sessionId).toBe('cs_abc');
     expect(m.cacheHitRate).toBeCloseTo(0.75);
   });
+
+  it('forMessage：把 (sessionId, messageId) 两个绑定参数传给 SQL，并把该轮行折成读数', () => {
+    let bound: unknown[] = [];
+    const repo = createSessionCacheRepo({
+      prepare: () => ({
+        all: (...params: unknown[]) => {
+          bound = params;
+          return [row({ prompt: 1000, cache_read: 500 }), row({ prompt: 2000, cache_read: 1500 })];
+        },
+      }),
+    });
+    const m = repo.forMessage('cs_abc', 'cm_xyz');
+    expect(bound).toEqual(['cs_abc', 'cm_xyz']);
+    expect(m.llmCalls).toBe(2);
+    expect(m.cacheHitRate).toBeCloseTo(2000 / 3000);
+  });
+
+  it('forMessage：SQL 失败时降级为空读数（llmCalls=0）——调用方据此不画徽章', () => {
+    const repo = createSessionCacheRepo({
+      prepare: () => ({
+        all: () => {
+          throw new Error('no such table: execution_stream_logs');
+        },
+      }),
+    });
+    const m = repo.forMessage('cs_x', 'cm_x');
+    expect(m.llmCalls).toBe(0);
+    expect(m.cacheHitRate).toBeNull();
+  });
 });

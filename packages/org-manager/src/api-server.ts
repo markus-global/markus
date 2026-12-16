@@ -5024,15 +5024,24 @@ export class APIServer {
           return;
         }
       }
-      const repo = this.storage?.sessionCacheRepo as { forSession(id: string): unknown } | undefined;
+      const repo = this.storage?.sessionCacheRepo as {
+        forSession(id: string): unknown;
+        forMessage?(sid: string, mid: string): unknown;
+      } | undefined;
       if (!repo) {
         this.json(res, 503, { error: 'Session cache metrics unavailable' });
         return;
       }
-      const metrics = repo.forSession(sessionId) as { cacheHitRate: number | null };
+      // `?messageId=` 把读数绑定到那一条气泡（该回复所属那一轮），而不是会话累计。
+      // 气泡下的数字必须能和气泡对得上（Owner 2026-12-16）。
+      const messageId = url.searchParams.get('messageId') ?? undefined;
+      const metrics = (messageId && typeof repo.forMessage === 'function'
+        ? repo.forMessage(sessionId, messageId)
+        : repo.forSession(sessionId)) as { cacheHitRate: number | null };
       this.json(res, 200, {
         ...metrics,
         sessionId,
+        ...(messageId ? { messageId } : {}),
         // null ⇒ nothing measured. Callers must render "unknown", not 0%.
         cacheHitRateUnknown: metrics.cacheHitRate === null,
       });

@@ -71,6 +71,14 @@ export interface SessionCacheDb {
 
 export interface SessionCachePort {
   forSession(sessionId: string): SessionCacheMetrics;
+  /**
+   * 一条气泡（该条 assistant 消息）所属那一轮的读数。
+   *
+   * 消息 → 回合的结构链接在 `execution_stream_logs`（source_type='chat' 且
+   * source_id = 消息 id，C9-B 起带 work_unit_ref）—— 不是按时间近邻猜的。
+   * 没链的消息（老数据）返回空读数（llmCalls=0），调用方据此不画徽章。
+   */
+  forMessage(sessionId: string, messageId: string): SessionCacheMetrics;
 }
 
 interface LlmRow {
@@ -177,6 +185,27 @@ const SELECT_SESSION_LLM_ROWS = `
      AND w.address_ref = ?
    ORDER BY l.id`;
 
+const SELECT_MESSAGE_LLM_ROWS = `
+  SELECT json_extract(l.metadata, '$.promptTokens')       AS prompt,
+         json_extract(l.metadata, '$.outputTokens')       AS output,
+         json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
+         json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
+         json_extract(l.metadata, '$.provider')           AS provider,
+         json_extract(l.metadata, '$.contextWindow')      AS context_window,
+         json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
+         l.created_at                                     AS created_at
+    FROM agent_activity_logs l
+    JOIN agent_activities a ON a.id = l.activity_id
+    JOIN work_units w ON w.ref = a.work_unit_ref
+   WHERE l.type = 'llm_request'
+     AND w.address_ref = ?
+     AND w.ref IN (SELECT DISTINCT work_unit_ref
+                     FROM execution_stream_logs
+                    WHERE source_type = 'chat'
+                      AND source_id = ?
+                      AND work_unit_ref IS NOT NULL)
+   ORDER BY l.id`;
+
 /** 建只读 repo。任何 SQL 失败都降级为「空读数」——读指标不该让会话页 500。 */
 export function createSessionCacheRepo(db: SessionCacheDb): SessionCachePort {
   return {
@@ -186,6 +215,15 @@ export function createSessionCacheRepo(db: SessionCacheDb): SessionCachePort {
         return aggregateSessionCache(sessionId, rows ?? []);
       } catch (err) {
         log.warn('Failed to read per-session cache metrics', { sessionId, error: String(err) });
+        return aggregateSessionCache(sessionId, []);
+      }
+    },
+    forMessage(sessionId: string, messageId: string): SessionCacheMetrics {
+      try {
+        const rows = db.prepare(SELECT_MESSAGE_LLM_ROWS).all(sessionId, messageId) as LlmRow[];
+        return aggregateSessionCache(sessionId, rows ?? []);
+      } catch (err) {
+        log.warn('Failed to read per-message cache metrics', { sessionId, messageId, error: String(err) });
         return aggregateSessionCache(sessionId, []);
       }
     },

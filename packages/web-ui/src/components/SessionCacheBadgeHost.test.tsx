@@ -1,11 +1,12 @@
 /**
- * SessionCacheBadgeHost —— 会话视图挂载点的宿主级取证。
+ * SessionCacheBadgeHost —— 气泡底部读数挂载点的宿主级取证。
  *
  * 用真实宿主组件 + mock `api.sessions.cacheMetrics` 证明：
- *  1. 挂载后按 sessionId 拉一次，按接口返回渲染读数；
+ *  1. 挂载后按 (sessionId, messageId) 拉一次（读数绑定到那一条气泡），按接口返回渲染读数；
  *  2. cacheHitRate: null → 「未知」，不渲染 0%；
- *  3. 占位/空 sessionId 不请求也不渲染；
- *  4. Team.tsx 的会话头部确实挂了这个宿主（静态断言，防只建组件不挂）。
+ *  3. 占位/空 sessionId、缺 messageId 不请求也不渲染；
+ *  4. llmCalls === 0（这条气泡没有可归属的 llm 调用）→ 不画徽章；
+ *  5. Team.tsx 在气泡底部的 hover 操作行里挂载宿主，并把 msg.id 传进去。
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
@@ -36,17 +37,17 @@ const metrics = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe('SessionCacheBadgeHost — 会话头部挂载宿主', () => {
+describe('SessionCacheBadgeHost — 气泡底部挂载宿主', () => {
   afterEach(() => {
     cleanup();
     h.cacheMetrics.mockReset();
   });
 
-  it('按 sessionId 拉 cache-metrics 并渲染读数', async () => {
+  it('按 (sessionId, messageId) 拉该气泡那一轮的读数并渲染', async () => {
     h.cacheMetrics.mockResolvedValue(metrics());
-    const { container } = render(<SessionCacheBadgeHost sessionId="cs_1" />);
+    const { container } = render(<SessionCacheBadgeHost sessionId="cs_1" messageId="cm_1" />);
     await waitFor(() => expect(container.querySelector('[data-session-cache]')).toBeTruthy());
-    expect(h.cacheMetrics).toHaveBeenCalledWith('cs_1');
+    expect(h.cacheMetrics).toHaveBeenCalledWith('cs_1', 'cm_1');
     expect(container.querySelector('[data-session-cache]')!.textContent).toBe(
       'Cache hit 67% · input 18.4k tokens · output 900 tokens · context 42%',
     );
@@ -56,7 +57,7 @@ describe('SessionCacheBadgeHost — 会话头部挂载宿主', () => {
     h.cacheMetrics.mockResolvedValue(
       metrics({ cacheHitRate: null, cacheHitSamples: 0, cacheReadTokens: 0 }),
     );
-    const { container } = render(<SessionCacheBadgeHost sessionId="cs_1" />);
+    const { container } = render(<SessionCacheBadgeHost sessionId="cs_1" messageId="cm_1" />);
     await waitFor(() => expect(container.querySelector('[data-session-cache]')).toBeTruthy());
     const node = container.querySelector('[data-session-cache]') as HTMLElement;
     expect(node.dataset['sessionCache']).toBe('unknown');
@@ -64,17 +65,28 @@ describe('SessionCacheBadgeHost — 会话头部挂载宿主', () => {
     expect(node.textContent).not.toContain('0%');
   });
 
-  it('占位/空 sessionId 不请求也不渲染', () => {
-    const { container } = render(<SessionCacheBadgeHost sessionId="__new__" placeholderId="__new__" />);
-    expect(h.cacheMetrics).not.toHaveBeenCalled();
+  it('这条气泡没有可归属的 llm 调用（llmCalls = 0）→ 不画徽章', async () => {
+    h.cacheMetrics.mockResolvedValue(metrics({ llmCalls: 0, cacheHitRate: null, cacheHitSamples: 0 }));
+    const { container } = render(<SessionCacheBadgeHost sessionId="cs_1" messageId="cm_old" />);
+    await waitFor(() => expect(h.cacheMetrics).toHaveBeenCalledWith('cs_1', 'cm_old'));
     expect(container.querySelector('[data-session-cache]')).toBeNull();
   });
 
-  it('Team.tsx 在消息气泡底部的 hover 操作行里挂载宿主（不在头部）', () => {
+  it('占位/空 sessionId、缺 messageId 不请求也不渲染', () => {
+    const a = render(<SessionCacheBadgeHost sessionId="__new__" messageId="cm_1" placeholderId="__new__" />);
+    expect(h.cacheMetrics).not.toHaveBeenCalled();
+    expect(a.container.querySelector('[data-session-cache]')).toBeNull();
+    a.unmount();
+    const b = render(<SessionCacheBadgeHost sessionId="cs_1" />);
+    expect(h.cacheMetrics).not.toHaveBeenCalled();
+    expect(b.container.querySelector('[data-session-cache]')).toBeNull();
+  });
+
+  it('Team.tsx 在消息气泡底部的 hover 操作行里挂载宿主，并把 msg.id 传进去', () => {
     const self = dirname(fileURLToPath(import.meta.url));
     const src = readFileSync(join(self, '../pages/Team.tsx'), 'utf8');
     expect(src).toContain("import { SessionCacheBadgeHost } from '../components/SessionCacheBadgeHost.tsx'");
-    expect(src).toContain('<SessionCacheBadgeHost sessionId={activeSessionId}');
+    expect(src).toContain('<SessionCacheBadgeHost sessionId={activeSessionId} messageId={msg.id}');
     // 只挂一次，且在 MessageActions 所在 hover 容器里（不是头部）
     expect(src.split('<SessionCacheBadgeHost').length - 1).toBe(1);
     const mountIdx = src.indexOf('<SessionCacheBadgeHost');

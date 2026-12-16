@@ -2751,9 +2751,11 @@ export const api = {
       request<{ message: ChatMessageInfo }>(
         `/sessions/${sessionId}/messages/${encodeURIComponent(messageId)}`
       ),
-    /** 该会话的前缀缓存命中率（session 粒度的 `/api/usage` 读数）。 */
-    cacheMetrics: (sessionId: string) =>
-      request<SessionCacheMetrics>(`/sessions/${encodeURIComponent(sessionId)}/cache-metrics`),
+    /** 该会话的前缀缓存命中率。带 `messageId` 时绑定到那一条气泡（该回复所属那一轮）。 */
+    cacheMetrics: (sessionId: string, messageId?: string) =>
+      request<SessionCacheMetrics>(
+        `/sessions/${encodeURIComponent(sessionId)}/cache-metrics${messageId ? `?messageId=${encodeURIComponent(messageId)}` : ''}`,
+      ),
     delete: (sessionId: string) => request(`/sessions/${sessionId}`, { method: 'DELETE' }),
     /**
      * @deprecated Retired: the backend no longer honours session-level model
