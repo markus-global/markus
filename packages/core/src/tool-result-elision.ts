@@ -148,28 +148,20 @@ export function elideStaleToolResults(messages: LLMMessage[], opts: ElideOptions
 }
 
 /**
- * TWO CALL SITES, ONE POLICY
- * --------------------------
- * Before this, `elideStaleToolResults` had zero production callers (design review
- * R3: "写了不调"). Both callers now go through the named entry points below so the
- * policy — which constants, which turn boundary — is decided in ONE file.
+ * ONE CALL SITE, ONE POLICY
+ * -------------------------
+ * Elision is a VIEW decision: it compresses what the model sees in THIS request
+ * and never rewrites the stored transcript. (A store-side elide existed until
+ * 2026-12-16 — it ran with no pressure gate, rewrote 145 stored tool results
+ * into head+tail stubs at ~41% fill, and the agent spent 43 calls re-reading
+ * one file for lines that sat in the omitted middle.)
  *
- * The two differ in a single parameter, and that difference is deliberate:
+ * `elideForRequest` protects the CURRENT TURN. Inside a turn, history IS the
+ * agent's working memory, so nothing at or after the turn start is touched.
+ * This is the module's original contract.
  *
- *  - `elideForRequest` protects the CURRENT TURN. Inside a turn, history IS the
- *    agent's working memory, so nothing at or after the turn start is touched.
- *    This is the module's original contract.
- *
- *  - `elideForStorage` compresses the DURABLE transcript, where the age window is
- *    the only honest boundary: a single task turn can issue 250+ tool calls, and
- *    the 240 results before the last 8 are not "working memory" — they are
- *    payloads already acted on, replayed on every subsequent request from then
- *    on (measured: 175k prompt tokens/call, 89% of it cache reads of exactly this
- *    ballast). Keeping the newest `keepRecent` results verbatim, regardless of
- *    which turn they belong to, is the whole point.
- *
- * Neither entry point may drop or renumber `toolCallId` — that is a 400 from the
- * provider, strictly worse than a cache miss.
+ * It may not drop or renumber `toolCallId` — that is a 400 from the provider,
+ * strictly worse than a cache miss.
  */
 export interface StaleElisionPolicy {
   /** Keep this many most-recent tool results verbatim. */
@@ -191,16 +183,3 @@ export function elideForRequest(
   });
 }
 
-/** Durable transcript: age window only — the newest N results stay verbatim. */
-export function elideForStorage(
-  messages: LLMMessage[],
-  policy: StaleElisionPolicy,
-): ElideResult {
-  return elideStaleToolResults(messages, {
-    keepRecent: policy.keepRecent,
-    minChars: policy.minChars,
-    // `messages.length` == "no index is protected": eligibility is purely the
-    // keepRecent window. Not a magic sentinel — an index past the last message.
-    currentTurnStart: messages.length,
-  });
-}

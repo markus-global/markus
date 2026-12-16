@@ -975,13 +975,17 @@ export const CONTEXT_TOOL_RESULT_KEEP_RECENT = 8;
  * itself costs tokens, and small results are usually the interesting ones
  * (status lines, exit codes, short diffs).
  *
- * Lowered 2 000 → 500 (2026-12-15): the measured middle of the distribution is
- * ~760 chars, so a 2 000 threshold left 202 of 312 results verbatim
- * (153 691 chars = 68.5% of a 362k-token prompt). With the pass now gated on
- * pressure (see `elideForRequest`) a lower threshold costs nothing when the
- * context is not under pressure.
+ * REVERTED 500 → 2 000 (2026-12-16): "pressure-gated, so a lower threshold costs
+ * nothing" ignored what a re-read costs. A 1.3k-char read is ~350 tokens;
+ * cutting its middle saves ~200 tokens and buys a FULL re-read the moment the
+ * agent still needs those lines. Measured: with 500, a session at ~41% fill
+ * (pressure gate CLOSED — so it was the *other* writer, the durable-transcript
+ * pass, that did it) spent 43 calls / 4 min re-reading the same file, because
+ * the lines it needed sat in the omitted middle.
+ * 2 000 keeps medium reads verbatim; only real blobs earn a stub (dsh's own
+ * pruner uses 8 192).
  */
-export const CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS = 500;
+export const CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS = 2000;
 
 /**
  * Head/tail kept when a stale tool result is elided (dsh pruner shape: keep a

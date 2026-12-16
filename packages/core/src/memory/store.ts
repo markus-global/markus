@@ -50,8 +50,6 @@ import {
   NOTEBOOK_TTL_MS_AGENT,
   NOTEBOOK_TTL_MS_SYSTEM,
   SESSION_STORAGE_COMPACT_TRIGGER,
-  CONTEXT_TOOL_RESULT_KEEP_RECENT,
-  CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
   CONTEXT_SLOT_MAX_CHARS,
   DEFAULT_KNOWLEDGE_INJECTION_CAP_CHARS,
 } from '@markus/shared';
@@ -74,8 +72,6 @@ import {
 } from './knowledge-facts.js';
 import { indexArchiveBodies, healStubLines, accumulateResidue } from './residue-repair.js';
 import { writeFileAtomic } from '../atomic-write.js';
-import { elideForStorage } from '../tool-result-elision.js';
-import { historyRewriteEpoch } from '../history-window.js';
 import { buildSlotSegment, buildSummarySegment, sanitizeSlotKey, type SlotEntry } from '../context-slot.js';
 import { DEFAULT_COMPACT_KEEP_LAST } from '../context-budget.js';
 // DR5 — the injection measurement must be the injector's own, so the store imports the
@@ -543,13 +539,6 @@ export class MemoryStore implements IMemoryStore {
    */
   private fragments: MemoryEntry[] = [];
 
-  /**
-   * P0-2 (2026-12-15): last `history-window` block epoch at which this session's
-   * DURABLE history was allowed to be rewritten (`elideForStorage`). Same
-   * quantization as the request path — one gate for every history rewrite, so a
-   * store-level elision cannot invalidate the cached prefix mid-block.
-   */
-  private lastStorageRewriteEpoch = new Map<string, number>();
   private fragmentFile: string;
   private fragmentArchiveFile: string;
   /**
@@ -2200,58 +2189,18 @@ export class MemoryStore implements IMemoryStore {
   // --- Disk persistence ---
 
   private checkAndCompact(session: ConversationSession): void {
-    // ── Lever 1 (cheap, keeps every message): elide stale tool results ──────
+    // The stored transcript is the RECORD, never a cache of what the model sees.
+    // Elision is a per-request VIEW decision (`elideForRequest`, context-engine)
+    // and lives only there: it is recomputable, reversible, and pressure-gated.
+    // Mutating stored messages is irreversible — and it breaks the cached prefix
+    // the request path had just stabilised. Measured 2026-12-16: a store-side
+    // elide at ~41% fill (pressure gate CLOSED) rewrote 145 tool results into
+    // head+tail stubs; the agent then spent 43 calls re-reading one file for the
+    // lines that sat in the omitted middle.
     //
-    // R6 (design review, 2026-12-10): a stored transcript was append-only with a
-    // SINGLE control — compact at 2 000 messages, keep 1 000 — so the 40–1 000 band
-    // had no constraint whatsoever, while every appended message is replayed on
-    // EVERY later LLM request (`requestHistory` returns the whole transcript).
+    // A stored transcript shrinks ONLY by compaction, once it outgrew the cap.
     //
-    // Ordered BEFORE compaction on purpose: elision keeps every message, every
-    // assistant reasoning step and every `toolCallId`, and the stub names its own
-    // size and how to get the data back. Compaction archives turns into a summary
-    // and is strictly lossier, so it must be the LAST lever, never the first.
-    //
-    // This DOES rewrite already-stored history, which the previous version of this
-    // method called forbidden. The rule still holds where the cache is actually
-    // measured — the live request path, which is byte-stable per turn and elides
-    // separately (`elideForRequest`). For DURABLE history the trade-off flips: one
-    // task turn can issue 250+ tool calls, and the 240 results before the newest 8
-    // were being replayed verbatim forever. Past this size a stable byte prefix is
-    // worth less than the payload it keeps alive.
-    // P0-2 (2026-12-15): durable-history elision is a REWRITE, so it rides the
-    // SAME block gate as the request path (`historyRewriteEpoch`). It used to
-    // fire on the first append past SESSION_ELIDE_AT and again on every append
-    // afterwards, rewriting stored tool results mid-block — a second writer
-    // breaking the cached prefix that the request path had just stabilised.
-    const storageRewriteEpoch = historyRewriteEpoch(session.messages.length);
-    if (
-      session.messages.length > MemoryStore.SESSION_ELIDE_AT
-      && this.lastStorageRewriteEpoch.get(session.id) !== storageRewriteEpoch
-    ) {
-      this.lastStorageRewriteEpoch.set(session.id, storageRewriteEpoch);
-      const { messages, elided, freedChars } = elideForStorage(session.messages, {
-        keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
-        minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
-      });
-      if (elided > 0) {
-        // Same array identity is kept (`elideStaleToolResults` copies once), so a
-        // reader holding the session sees the elided form too — one writer, one
-        // stored truth. `toolCallId` survives by construction (spread).
-        session.messages = messages;
-        this.debouncedSaveSession(session);
-        log.info('Elided stale tool results from stored session', {
-          sessionId: session.id,
-          elided,
-          freedChars,
-          keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
-          minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
-          messageCount: messages.length,
-        });
-      }
-    }
-
-    // ── Lever 2 (lossy, deliberate): compact a transcript that outgrew the cap ──
+    // ── Compaction (lossy, deliberate): a transcript that outgrew the cap ──
     if (session.messages.length <= MemoryStore.SESSION_MESSAGE_CAP) return;
 
     // Keep half the cap, DERIVED rather than a second constant: two independent
@@ -2276,16 +2225,6 @@ export class MemoryStore implements IMemoryStore {
    * can therefore never produce keep >= cap >= trigger.
    */
   private static readonly SESSION_MESSAGE_CAP = Math.floor(SESSION_STORAGE_COMPACT_TRIGGER / 2);
-
-  /**
-   * From this message count on, every append re-runs the stale-tool-result pass.
-   *
-   * 40 = the band R6 named as unconstrained. Below it a session is working memory
-   * and is left completely alone; above it, the newest `CONTEXT_TOOL_RESULT_KEEP_RECENT`
-   * results stay verbatim and only ≥ `CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS` blobs older
-   * than that window are replaced by their visible stub.
-   */
-  private static readonly SESSION_ELIDE_AT = 40;
 
   private static readonly MAX_MEMORY_ENTRIES = 500;
 
