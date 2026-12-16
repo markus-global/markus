@@ -947,6 +947,8 @@
   },
   "sessionCache": {
     "unknown": "Cette session n'a pas encore d'utilisation de jetons rapportée par le fournisseur (inconnu, pas un taux de réussite de 0 %)",
-    "measured": "Taux de réussite du cache de préfixe {{pct}} % · lectures du cache {{cacheRead}} / {{denom}} jetons côté prompt · {{calls}} appels"
+    "measured": "Taux de réussite du cache de préfixe {{pct}} % · lectures du cache {{cacheRead}} / {{denom}} jetons côté prompt · sortie {{output}} jetons · {{calls}} appels",
+    "badge": "Réussite du cache {{pct}} % · entrée {{input}} jetons · sortie {{output}} jetons",
+    "badgeUnknown": "Réussite du cache ?"
   }
 }

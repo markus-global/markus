@@ -24,6 +24,7 @@ const metrics = (over: Record<string, unknown> = {}) => ({
   sessionId: 'cs_1',
   llmCalls: 12,
   inputTokens: 18_400,
+  outputTokens: 900,
   cacheReadTokens: 12_300,
   cacheWriteTokens: 0,
   promptTokensTotal: 18_400,
@@ -44,7 +45,9 @@ describe('SessionCacheBadgeHost — 会话头部挂载宿主', () => {
     const { container } = render(<SessionCacheBadgeHost sessionId="cs_1" />);
     await waitFor(() => expect(container.querySelector('[data-session-cache]')).toBeTruthy());
     expect(h.cacheMetrics).toHaveBeenCalledWith('cs_1');
-    expect(container.querySelector('[data-session-cache]')!.textContent).toBe('cache 67% · 12.3k/18.4k');
+    expect(container.querySelector('[data-session-cache]')!.textContent).toBe(
+      'Cache hit 67% · input 18.4k tokens · output 900 tokens',
+    );
   });
 
   it('cacheHitRate: null → 未知，不画 0%', async () => {
@@ -55,7 +58,7 @@ describe('SessionCacheBadgeHost — 会话头部挂载宿主', () => {
     await waitFor(() => expect(container.querySelector('[data-session-cache]')).toBeTruthy());
     const node = container.querySelector('[data-session-cache]') as HTMLElement;
     expect(node.dataset['sessionCache']).toBe('unknown');
-    expect(node.textContent).toBe('cache ?');
+    expect(node.textContent).toBe('Cache hit ?');
     expect(node.textContent).not.toContain('0%');
   });
 

@@ -1578,6 +1578,7 @@ export interface SessionCacheMetrics {
   sessionId: string;
   llmCalls: number;
   inputTokens: number;
+  outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
   promptTokensTotal: number;

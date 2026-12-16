@@ -16,6 +16,7 @@ function metrics(over: Partial<SessionCacheMetrics> = {}): SessionCacheMetrics {
     sessionId: 'cs_test',
     llmCalls: 12,
     inputTokens: 18_400,
+    outputTokens: 900,
     cacheReadTokens: 12_300,
     cacheWriteTokens: 0,
     promptTokensTotal: 18_400,
@@ -27,13 +28,13 @@ function metrics(over: Partial<SessionCacheMetrics> = {}): SessionCacheMetrics {
 }
 
 describe('SessionCacheBadge', () => {
-  it('把会话命中率渲染成「cache 67% · 12.3k/18.4k」', () => {
+  it('把会话命中率渲染成带标签的「Cache hit 67% · input 18.4k tokens · output 900 tokens」', () => {
     const { container } = render(<SessionCacheBadge metrics={metrics()} />);
     const node = container.querySelector('[data-session-cache]') as HTMLElement;
     expect(node).toBeTruthy();
     expect(node.dataset['sessionCache']).toBe('measured');
     expect(node.dataset['cacheHitRate']).toBe('0.6684');
-    expect(node.textContent).toBe('cache 67% · 12.3k/18.4k');
+    expect(node.textContent).toBe('Cache hit 67% · input 18.4k tokens · output 900 tokens');
   });
 
   it('没有 provider 回报的样本时是「未知」，不是 0%', () => {
@@ -43,7 +44,7 @@ describe('SessionCacheBadge', () => {
     const node = container.querySelector('[data-session-cache]') as HTMLElement;
     expect(node.dataset['sessionCache']).toBe('unknown');
     expect(node.dataset['cacheHitRate']).toBe('');
-    expect(node.textContent).toBe('cache ?');
+    expect(node.textContent).toBe('Cache hit ?');
     expect(node.textContent).not.toContain('0%');
   });
 

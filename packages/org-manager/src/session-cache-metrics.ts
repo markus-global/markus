@@ -46,6 +46,8 @@ export interface SessionCacheMetrics {
   llmCalls: number;
   /** Σ provider 回报的 prompt/input tokens（未报的行不计）。 */
   inputTokens: number;
+  /** Σ provider 回报的 output tokens（未报的行不计）—— 气泡底部跟输入并排的那个数。 */
+  outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
   /** prompt 侧分母总量（provider 感知；`cacheHitRate` 的分母）。 */
@@ -69,6 +71,7 @@ export interface SessionCachePort {
 
 interface LlmRow {
   prompt: number | null;
+  output?: number | null;
   cache_read: number;
   cache_write: number;
   provider: string | null;
@@ -102,6 +105,7 @@ export function promptSide(
 export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): SessionCacheMetrics {
   let llmCalls = 0;
   let inputTokens = 0;
+  let outputTokens = 0;
   let cacheReadTokens = 0;
   let cacheWriteTokens = 0;
   let promptTokensTotal = 0;
@@ -115,6 +119,7 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
     const read = num(r.cache_read);
     const write = num(r.cache_write);
     inputTokens += prompt;
+    outputTokens += num(r.output);
     cacheReadTokens += read;
     cacheWriteTokens += write;
     if (r.created_at && (!lastLlmAt || r.created_at > lastLlmAt)) lastLlmAt = r.created_at;
@@ -134,6 +139,7 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
     sessionId,
     llmCalls,
     inputTokens,
+    outputTokens,
     cacheReadTokens,
     cacheWriteTokens,
     promptTokensTotal,
@@ -145,6 +151,7 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
 
 const SELECT_SESSION_LLM_ROWS = `
   SELECT json_extract(l.metadata, '$.promptTokens')       AS prompt,
+         json_extract(l.metadata, '$.outputTokens')       AS output,
          json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
          json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
          json_extract(l.metadata, '$.provider')           AS provider,

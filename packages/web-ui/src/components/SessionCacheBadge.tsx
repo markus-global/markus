@@ -29,6 +29,7 @@ export function SessionCacheBadge({ metrics }: SessionCacheBadgeProps) {
   // 分母是 provider 感知的 prompt 侧总量（Anthropic 含 cache read/write，
   // OpenAI 兼容就是 prompt_tokens）—— badge 上显示的分子/分母与命中率同源。
   const denom = metrics.promptTokensTotal > 0 ? metrics.promptTokensTotal : metrics.inputTokens;
+  const output = metrics.outputTokens ?? 0;
 
   return (
     <span
@@ -42,15 +43,21 @@ export function SessionCacheBadge({ metrics }: SessionCacheBadgeProps) {
               pct,
               cacheRead: metrics.cacheReadTokens,
               denom,
+              output,
               calls: metrics.llmCalls,
-              defaultValue: '前缀缓存命中率 {{pct}}% · 缓存读 {{cacheRead}} / prompt 侧 {{denom}} tokens · {{calls}} 次调用',
+              defaultValue: '前缀缓存命中率 {{pct}}% · 缓存读 {{cacheRead}} / prompt 侧 {{denom}} tokens · 输出 {{output}} tokens · {{calls}} 次调用',
             })
       }
       className="inline text-[10px] leading-none tabular-nums text-fg-tertiary/70 select-none whitespace-nowrap"
     >
       {unknown
-        ? 'cache ?'
-        : `cache ${pct}% · ${formatCompactTokens(metrics.cacheReadTokens)}/${formatCompactTokens(denom)}`}
+        ? i18n.t('sessionCache.badgeUnknown', '缓存命中 ?')
+        : i18n.t('sessionCache.badge', {
+            pct,
+            input: formatCompactTokens(denom),
+            output: formatCompactTokens(output),
+            defaultValue: '缓存命中 {{pct}}% · 输入 {{input}} tokens · 输出 {{output}} tokens',
+          })}
     </span>
   );
 }
