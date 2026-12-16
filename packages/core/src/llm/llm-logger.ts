@@ -17,6 +17,10 @@ export interface LLMLogEntry {
   responseToolCalls?: Array<{ name: string; args: string }>;
   inputTokens: number;
   outputTokens: number;
+  /** P0-3 (2026-12-15): prefix-cache reads reported by the provider (miss = 0). */
+  cacheReadTokens?: number;
+  /** P0-3 (2026-12-15): prefix-cache writes reported by the provider (miss = 0). */
+  cacheWriteTokens?: number;
   durationMs: number;
   finishReason: string;
 }

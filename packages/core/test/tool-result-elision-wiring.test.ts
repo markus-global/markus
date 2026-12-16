@@ -8,9 +8,11 @@
  *
  *   1. the request pack (`ContextEngine.prepareMessages`) really elides, with
  *      `CONTEXT_TOOL_RESULT_KEEP_RECENT` / `CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS`;
- *   2. the durable transcript (`MemoryStore.appendMessage`) elides in the
- *      40–1 000 message band and then compacts above the cap — elide FIRST,
- *      compact LAST.
+ *   2. the durable transcript (`MemoryStore.appendMessage`) is NEVER elided:
+ *      it is the record, so it stays verbatim and only compacts above the cap.
+ *      (A store-side elide existed until 2026-12-16: no pressure gate, rewrote
+ *      145 stored tool results into head+tail stubs at ~41% fill, cost 43 calls
+ *      of re-reading one file.)
  *
  * Invariants that must never bend (a violation is a provider 400, not a cheap miss):
  *   - every `toolCallId` survives, and no tool message is left orphaned;
@@ -27,7 +29,6 @@ import { CONTEXT_TOOL_RESULT_KEEP_RECENT, CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS } 
 import {
   ELIDED_MARKER,
   elideForRequest,
-  elideForStorage,
   toolResultCountBoundary,
 } from '../src/tool-result-elision.js';
 import { findCurrentTurnStart } from '../src/turn-boundary.js';
@@ -106,7 +107,7 @@ describe('elideForRequest — the live pack', () => {
   });
 
   it('honours minChars — a small result is never replaced by a stub', () => {
-    const messages = rounds(12, 500);
+    const messages = rounds(12, 300);
     const { elided } = elideForRequest(messages, findCurrentTurnStart(messages), {
       keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
       minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
@@ -128,32 +129,6 @@ describe('elideForRequest — the live pack', () => {
   });
 });
 
-describe('elideForStorage — the durable transcript', () => {
-  it('elides across turns, including a long single turn (the 250-call case)', () => {
-    // ONE turn with 20 huge tool results: the shape that actually costs 175k/call.
-    const messages: LLMMessage[] = [msg({ role: 'user', content: 'TASK: big turn' })];
-    for (let i = 0; i < 20; i++) messages.push(call(`c${i}`), tool(`c${i}`, 4000));
-
-    // A turn-scoped pass finds NOTHING eligible here — the last user message is index 0.
-    expect(elideForRequest(messages, findCurrentTurnStart(messages), {
-      keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
-      minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
-    }).elided).toBe(0);
-
-    // The age-window pass does the work: 20 - 8 = 12 elided.
-    const { messages: out, elided, freedChars } = elideForStorage(messages, {
-      keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
-      minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
-    });
-    expect(elided).toBe(12);
-    expect(freedChars).toBe(12 * 4000);
-    expect(elidedCount(out)).toBe(12);
-    expect(out).toHaveLength(messages.length);
-    const { called, answered } = orphans(out);
-    expect(answered).toEqual(called);
-  });
-});
-
 describe('ContextEngine.prepareMessages — wiring', () => {
   const engine = new ContextEngine();
   const memory = { serializeSlots: () => '', serializeSummary: () => '' } as never;
@@ -165,6 +140,8 @@ describe('ContextEngine.prepareMessages — wiring', () => {
       memory,
       sessionId: 'sess_elide',
       modelContextWindow: 1_000_000,
+      // Above the pressure line (75% of the usable budget): elision is gated on load.
+      reportedInputTokens: 800_000,
     });
   }
 
@@ -181,7 +158,7 @@ describe('ContextEngine.prepareMessages — wiring', () => {
   });
 });
 
-describe('MemoryStore — session cap: elide first, compact last', () => {
+describe('MemoryStore — the record is never elided; only compaction shrinks it', () => {
   let tmp: string;
   let store: MemoryStore;
 
@@ -204,23 +181,22 @@ describe('MemoryStore — session cap: elide first, compact last', () => {
     tmp = mkdtempSync(join(tmpdir(), 'markus-t3-'));
     store = new MemoryStore(tmp);
     try {
-      // 12 rounds = 24 messages, still under SESSION_ELIDE_AT(40) ⇒ nothing touched.
       seed(12);
       const untouched = store.getRecentMessages('sess_cap', 10_000);
       expect(untouched).toHaveLength(24);
       expect(elidedCount(untouched)).toBe(0);
 
-      // Cross 40 messages: the band is constrained — newest 8 verbatim, the rest stubbed.
-      // 24 rounds = 48 messages / 24 tool results ⇒ 24 - 8 = 16 elided, count unchanged.
-      for (let i = 12; i < 24; i++) {
+      // 50 rounds = 100 messages, well past the old elision band (40) — the
+      // stored record MUST stay verbatim (elide is a request-view decision).
+      for (let i = 12; i < 50; i++) {
         store.appendMessage('sess_cap', call(`c${i}`));
         store.appendMessage('sess_cap', tool(`c${i}`, 4000));
       }
       const messages = store.getRecentMessages('sess_cap', 10_000);
-      expect(messages).toHaveLength(48);
-      expect(elidedCount(messages)).toBe(16);
-      // The newest 8 results are still verbatim: the working set is never sacrificed.
-      expect(messages.slice(-16).filter((m) => m.role === 'tool' && String(m.content) === 'x'.repeat(4000))).toHaveLength(8);
+      expect(messages).toHaveLength(100);
+      expect(elidedCount(messages)).toBe(0);
+      // Every result is still its full original length.
+      expect(messages.filter((m) => m.role === 'tool' && String(m.content) === 'x'.repeat(4000))).toHaveLength(50);
       expectPaired(messages);
     } finally {
       rmSync(tmp, { recursive: true, force: true });

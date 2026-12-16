@@ -26,6 +26,7 @@ import {
   SESSION_REQUEST_HISTORY_BLOCK,
   CONTEXT_TOOL_RESULT_KEEP_RECENT,
   CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+  CONTEXT_PROACTIVE_COMPACT_RATIO,
   CONTEXT_VOLATILE_REARM_CALLS,
   CONTEXT_CRIT_RATIO,
   PROMPT_AFFORD_OUTPUT_RESERVE,
@@ -54,6 +55,7 @@ import { getDefaultTokenCounter, type TokenCounter } from './token-counter.js';
 import { summarizeComposition, formatComposition } from './context-composition.js';
 import { elideForRequest } from './tool-result-elision.js';
 import { findCurrentTurnStart } from './turn-boundary.js';
+import { historyRewriteEpoch } from './history-window.js';
 import { normalizeHistoryContent } from './llm/message-content.js';
 import { omittedNotice, isPlausibleReported, truncateWithNotice } from './context-budgets.js';
 import type { EnvironmentProfile } from './environment-profile.js';
@@ -335,6 +337,15 @@ export class ContextEngine {
    * grepping logs.
    */
   private lastElisionBySession = new Map<string, { elided: number; freedChars: number }>();
+
+  /**
+   * P0-2 / P2-2 (2026-12-15): last history-window block epoch at which this
+   * session was allowed to REWRITE older messages (`collapseStateCheckpoints`,
+   * `elideForRequest`, the durable state-checkpoint append). Between block
+   * boundaries the transcript stays append-only, so the byte prefix a provider
+   * already cached remains valid. One gate, one map, one decision point.
+   */
+  private lastRewriteEpochBySession = new Map<string, number>();
 
   /** Last elision pass for a session (observability only; see the field doc). */
   getLastElisionStats(sessionId: string): { elided: number; freedChars: number } {
@@ -888,7 +899,13 @@ export class ContextEngine {
       stable.push('');
       stable.push('\n## Platform Handbook (on demand)');
       stable.push('The rules above are **always-on**. Long-form detail (org diagrams, recovery tables, quality essays, operational procedures) lives in the **AGENT HANDBOOK** — a single source of truth shipped with the build, NOT injected into the prompt, NOT copied per-agent (upgrades automatically on rebuild/release).');
-      stable.push(`When you need depth, \`file_read\` the handbook at this absolute path (no searching needed): \`${opts.handbookPath ?? DEFAULT_HANDBOOK_PATH}\``);
+      // P1-1 (2026-12-15): do NOT interpolate the runtime absolute path here.
+      // It alternates between a dev checkout and `/Applications/Markus.app`, and
+      // ONE byte difference in the system string invalidates the whole cached
+      // prefix from this line onward (measured: 2 `system-head-changed` breaks
+      // in one day). Emit the constant logical location instead — the handbook
+      // still ships with the install and resolves in one `glob_find`.
+      stable.push(`When you need depth, \`file_read\` the AGENT HANDBOOK shipped with this install, at \`${DEFAULT_HANDBOOK_PATH}\` relative to the install root (locate it with \`glob_find\` pattern \`**/roles/HANDBOOK.md\` if the install root is unclear).`);
     }
 
     // NOTE: Scenario section was deliberately moved OUT of Tier 1 into Tier 2.
@@ -2543,80 +2560,66 @@ export class ContextEngine {
 
     // ── Stage 1: Pathological single-message shrink only ────────────────
     messages = this.shrinkOversizedMessages(messages, CONTEXT_ABSURD_MESSAGE_CHARS);
+
+    // ── P0-2 / P2-2 (2026-12-15): the ONE history-rewrite gate ────────────
+    //
+    // Rewriting an OLD message invalidates the byte prefix from that index on,
+    // so the next call re-bills the whole replayed history. Before this gate,
+    // `collapseStateCheckpoints` and `elideForRequest` ran on EVERY call and
+    // rewrote old messages in place — measured 2026-12-15 on the real llm-logs:
+    // 107 of 122 real prefix breaks (74 tool-elide + 33 checkpoint-collapse)
+    // out of 659 adjacent call pairs (18.5%).
+    //
+    // The quantization is the SAME one `history-window` already uses for the
+    // window head (`SESSION_REQUEST_HISTORY_BLOCK` = 100 messages): a session
+    // may rewrite old messages at most once per block boundary, and when it
+    // does, the pass is a FULL cleanup (everything eligible — keep the newest
+    // window verbatim, elide the rest) so one rewrite buys a whole block of
+    // byte-stable prefix. `!==` rather than `>`: a transcript that SHRANK
+    // (compaction) starts a fresh block window too.
+    //
+    // ONE gate, no second copy: the durable state-checkpoint append below reads
+    // THIS boolean (a block may only APPEND a new checkpoint once).
+    //
+    // 2026-12-15 fix (22:24-restart llm-logs): the gate must NOT decide whether
+    // the request-local views (collapse / elide) run. They transform a COPY of
+    // the history on every call and are never persisted, so gating them made the
+    // payload FLIP: the boundary call sent the collapsed/elided form and the next
+    // call in the same epoch sent the raw form again. Measured: loop_agt_b56cd62
+    // call 0 = 1 checkpoint @95 → call 1 = 23 checkpoints @18..119; cs_01e3 =
+    // 1 @187 → 4 @2/175/189/211 → 1 @208. That was 10 of the 11 post-restart
+    // prefix breaks. A view that is NOT persisted must be applied identically on
+    // every call — determinism is what keeps the prefix stable; only the durable
+    // WRITE (checkpoint append) stays behind the block gate.
+    const rewriteEpoch = historyRewriteEpoch(messages.length);
+    // The persisted snapshot is the restart-safe half of this state: after a
+    // restart the in-memory maps are empty, and without it the first call
+    // looked like "every section changed" and appended a checkpoint (prefix
+    // break per session per restart — measured 2026-12-15).
+    const persistedSnapshot = opts.sessionId
+      ? opts.memory.getContextSnapshot?.(opts.sessionId)
+      : undefined;
+    const prevRewriteEpoch = opts.sessionId
+      ? this.lastRewriteEpochBySession.get(opts.sessionId) ?? persistedSnapshot?.lastRewriteEpoch
+      : undefined;
+    const rewriteAllowed =
+      !opts.sessionId || prevRewriteEpoch === undefined || rewriteEpoch !== prevRewriteEpoch;
+
     // Collapse accumulated state checkpoints BEFORE sanitising: they are
     // synthetic messages that pile up one per state change (measured 2026-10-29:
     // 247 across 26 sessions / 3.4M chars; one session carried 26 of them at
     // 474 695 chars, replayed in full on EVERY call). See the method for why
     // "keep only the newest" would be lossy and newest-per-section is not.
+    // Runs on EVERY call: pure + deterministic, and new checkpoints are only
+    // appended at block boundaries (gated below) — so the collapsed form is
+    // byte-identical across calls within an epoch and changes only there.
     messages = this.collapseStateCheckpoints(messages);
     messages = this.sanitizeMessageSequence(messages);
     // ContextOS v2: transient harness prompts must never stack up in history
     // (see dedupeTransientPrompts).
     messages = this.dedupeTransientPrompts(messages);
 
-    // ── Stage 2: elide STALE tool results (T3 — the cost lever) ──────────
-    //
-    // Before this, `elideStaleToolResults` had ZERO production callers (design
-    // review R3: "写了不调"). Every LLM call replayed every tool result of the
-    // session verbatim, which is the mechanism behind 175k prompt tokens/call.
-    //
-    // Policy lives in `tool-result-elision.ts` (`elideForRequest`), not here: this
-    // call site only supplies the boundary. Emitting the count makes the effect
-    // observable — a silent rewrite is the failure mode we already paid for.
-    //
-    // Runs AFTER sanitize/dedupe on purpose: those two can DROP messages, and
-    // eliding first would have produced a boundary index into a sequence that no
-    // longer exists.
-    const turnStart = findCurrentTurnStart(messages);
-    const elision = elideForRequest(messages, turnStart, {
-      keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
-      minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
-    });
-    if (elision.elided > 0) {
-      messages = elision.messages;
-      log.info('Stale tool results elided', {
-        agentId: opts.agentId,
-        sessionId: opts.sessionId,
-        elided: elision.elided,
-        freedChars: elision.freedChars,
-        keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
-        minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
-        turnStart,
-        messageCount: messages.length,
-      });
-    }
-    this.lastElisionBySession.set(opts.sessionId, {
-      elided: elision.elided,
-      freedChars: elision.freedChars,
-    });
-
-    // Facts, not estimates.
-    const variableChars = messages.reduce(
-      (n, m) => n + getTextContent(m.content).length + (m.toolCalls?.length ? JSON.stringify(m.toolCalls).length : 0),
-      0,
-    );
-
-    // ── NO PRE-FLIGHT ESTIMATE. Post-hoc only. ─────────────────────────────
-    //
-    // The provider returns the exact prompt size with EVERY response, so "how big
-    // was the last request" is never a guess. The only thing an estimate could add
-    // is "will the NEXT request fit" — and ours measured 2x low on real sessions
-    // (1,206,024 chars -> 678k provider tokens vs 332k estimated), i.e. it would
-    // have authorised requests that do not fit while reporting plenty of room.
-    //
-    // A wrong number guarding a hard boundary is worse than no guard: it produces
-    // false confidence, then trims the wrong thing when it finally reacts. So the
-    // platform no longer predicts. The agent is told the measured water level and
-    // owns compaction; a request that does not fit fails loudly at the provider
-    // and is surfaced, not silently pre-shrunk by guesswork.
-    //
-    // What remains is a PAYLOAD bound, not a token guess: a single absurd message
-    // is still shrunk above (`shrinkOversizedMessages`) because one 5MB tool
-    // result can break a request on its own.
-
-    // ── ContextOS: build the agent-visible [CONTEXT] water-level hint ──
-    // Three segments: fixed (system + tools + slots) vs variable (history).
-    // Rendered as a compact one-liner + a WARN/CRIT escalation line.
+    // ── Water level (reading) BEFORE Stage 2: the elision gate needs it ──
     // Measured water level only. A reading describes ONE pack, so it carries the
     // message count it measured; history is append-only, so a DECREASE can only
     // mean a rewrite (compaction) and invalidates it.
@@ -2649,6 +2652,104 @@ export class ContextEngine {
     if (usedPct !== undefined && remembered) {
       this.reportedInputBySession.set(opts.sessionId, { ...remembered, pct: usedPct });
     }
+
+    // ── Stage 2: elide STALE tool results (T3 — the cost lever) ──────────
+    //
+    // Before this, `elideStaleToolResults` had ZERO production callers (design
+    // review R3: "写了不调"). Every LLM call replayed every tool result of the
+    // session verbatim, which is the mechanism behind 175k prompt tokens/call.
+    //
+    // Policy lives in `tool-result-elision.ts` (`elideForRequest`), not here: this
+    // call site only supplies the boundary. Emitting the count makes the effect
+    // observable — a silent rewrite is the failure mode we already paid for.
+    //
+    // Runs AFTER sanitize/dedupe on purpose: those two can DROP messages, and
+    // eliding first would have produced a boundary index into a sequence that no
+    // longer exists.
+    const turnStart = findCurrentTurnStart(messages);
+    // P0-2: elision rewrites OLD tool messages, so its boundary must move only
+    // on the block grid — otherwise a new tool result slides it by one and
+    // rewrites a message that was kept verbatim a moment ago (the 74 tool-elide
+    // breaks measured on 2026-12-15).
+    //
+    // The boundary is quantised on the SAME grid as `rewriteEpoch` (the start of
+    // the last block), and the pass runs on EVERY call: a deterministic view is
+    // byte-stable within the block, and it cannot flip between the cleaned and
+    // the raw form across calls (which gating a request-local view does — see
+    // the comment at the gate above).
+    //
+    // Below one block (`blockStart === 0`) there is no grid to quantise onto yet:
+    // fall back to the turn boundary, which is what a short session always did
+    // (and what the wiring / deep-budget tests lock).
+    const block = SESSION_REQUEST_HISTORY_BLOCK;
+    const blockStart = rewriteEpoch * block;
+    const elideBoundary = blockStart > 0 ? Math.min(turnStart, blockStart) : turnStart;
+    // dsh pruner shape: trim only when the water level warrants it. Elision
+    // rewrites OLD tool messages (a prefix break), so paying that when the
+    // budget is fine buys nothing — 2026-12-15 measured 74 tool-elide breaks a
+    // day fired regardless of load. Below the pressure line history stays
+    // byte-identical.
+    const elideAllowed = usedPct !== undefined && usedPct >= CONTEXT_PROACTIVE_COMPACT_RATIO * 100;
+    const elision = elideAllowed
+      ? elideForRequest(messages, elideBoundary, {
+          keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+          minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+        })
+      : { messages, elided: 0, freedChars: 0 };
+    if (elision.elided > 0) {
+      messages = elision.messages;
+      log.info('Stale tool results elided', {
+        agentId: opts.agentId,
+        sessionId: opts.sessionId,
+        elided: elision.elided,
+        freedChars: elision.freedChars,
+        keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
+        minChars: CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
+        turnStart,
+        elideBoundary,
+        messageCount: messages.length,
+      });
+    }
+    this.lastElisionBySession.set(opts.sessionId, {
+      elided: elision.elided,
+      freedChars: elision.freedChars,
+    });
+    // The gate is spent for this block only AFTER the pass ran, so a throw in
+    // the pass cannot silently skip the next block's cleanup.
+    if (opts.sessionId && rewriteAllowed) {
+      this.lastRewriteEpochBySession.set(opts.sessionId, rewriteEpoch);
+    }
+
+    // Facts, not estimates.
+    const variableChars = messages.reduce(
+      (n, m) => n + getTextContent(m.content).length + (m.toolCalls?.length ? JSON.stringify(m.toolCalls).length : 0),
+      0,
+    );
+
+    // ── NO PRE-FLIGHT ESTIMATE. Post-hoc only. ─────────────────────────────
+    //
+    // The provider returns the exact prompt size with EVERY response, so "how big
+    // was the last request" is never a guess. The only thing an estimate could add
+    // is "will the NEXT request fit" — and ours measured 2x low on real sessions
+    // (1,206,024 chars -> 678k provider tokens vs 332k estimated), i.e. it would
+    // have authorised requests that do not fit while reporting plenty of room.
+    //
+    // A wrong number guarding a hard boundary is worse than no guard: it produces
+    // false confidence, then trims the wrong thing when it finally reacts. So the
+    // platform no longer predicts. The agent is told the measured water level and
+    // owns compaction; a request that does not fit fails loudly at the provider
+    // and is surfaced, not silently pre-shrunk by guesswork.
+    //
+    // What remains is a PAYLOAD bound, not a token guess: a single absurd message
+    // is still shrunk above (`shrinkOversizedMessages`) because one 5MB tool
+    // result can break a request on its own.
+
+    // ── ContextOS: build the agent-visible [CONTEXT] water-level hint ──
+    // Three segments: fixed (system + tools + slots) vs variable (history).
+    // Rendered as a compact one-liner + a WARN/CRIT escalation line.
+    // Measured water level only. A reading describes ONE pack, so it carries the
+    // message count it measured; history is append-only, so a DECREASE can only
+    // mean a rewrite (compaction) and invalidates it.
     const metrics = `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · chars ${variableChars} · output reserve ${outputReserve}`;
     let hintLines = usedPct === undefined
       ? `[CONTEXT pending — no provider measurement for this session yet · ${metrics}]`
@@ -2808,7 +2909,15 @@ export class ContextEngine {
     // user statements that the model feels obliged to acknowledge.
     const sections = volatileState ? this.splitVolatileSections(volatileState) : [];
     const isFirstCallOfTurn = !messages.slice(turnStart + 1).some((m) => m.role === 'assistant');
-    const prevSnapshot = this.volatileSnapshot.get(opts.sessionId);
+    const prevSnapshot =
+      this.volatileSnapshot.get(opts.sessionId) ??
+      (persistedSnapshot
+        ? {
+            hashes: new Map(Object.entries(persistedSnapshot.hashes)),
+            checkpointedHashes: new Map(Object.entries(persistedSnapshot.checkpointedHashes)),
+            callsSinceFull: persistedSnapshot.callsSinceFull,
+          }
+        : undefined);
     const callsSinceFull = prevSnapshot ? prevSnapshot.callsSinceFull : Number.POSITIVE_INFINITY;
     const forceFull =
       isFirstCallOfTurn || !prevSnapshot || callsSinceFull >= CONTEXT_VOLATILE_REARM_CALLS;
@@ -2818,6 +2927,10 @@ export class ContextEngine {
     const changedBodies: string[] = [];
     const omitted: string[] = [];
     const nextHashes = new Map<string, string>();
+    // P2-2: section key → body hash ALREADY persisted in a durable
+    // `[SYSTEM] [State checkpoint]`. Carried forward call to call; only the
+    // block-gated checkpoint write (below) extends it.
+    const nextCheckpointed = new Map<string, string>(prevSnapshot?.checkpointedHashes ?? []);
     let anyChanged = false;
     for (const sec of sections) {
       const h = ContextEngine.hashSection(sec.body);
@@ -2839,15 +2952,37 @@ export class ContextEngine {
         anyChanged = true;
         changedBodies.push(sec.body);
       }
+      // P2-2: a section may be OMITTED from the tail only while a durable
+      // checkpoint already carries its CURRENT body. The checkpoint write now
+      // rides the block gate (`rewriteAllowed`), so a section that changed
+      // mid-block keeps going out verbatim in the ephemeral tail until the next
+      // gate persists it — otherwise the "verbatim copies are in your history"
+      // line below would be false and the agent would silently lose the section.
+      const checkpointed = prevSnapshot?.checkpointedHashes.get(sec.key) === h;
+      if (rewriteAllowed && changed && !alwaysFresh) {
+        nextCheckpointed.set(sec.key, h);
+      }
       // `forceFull` short-circuits, so `prevSnapshot!` is only dereferenced when
       // a previous snapshot actually exists.
-      if (forceFull || changed || alwaysFresh) freshBodies.push(sec.body);
+      if (forceFull || changed || alwaysFresh || !checkpointed) freshBodies.push(sec.body);
       else omitted.push(sec.key);
     }
+    const nextCallsSinceFull = freshBodies.length > 0 ? 0 : callsSinceFull + 1;
     this.volatileSnapshot.set(opts.sessionId, {
       hashes: nextHashes,
-      callsSinceFull: freshBodies.length > 0 ? 0 : callsSinceFull + 1,
+      checkpointedHashes: nextCheckpointed,
+      callsSinceFull: nextCallsSinceFull,
     });
+    // Persist on the session record: a process restart must not look like
+    // "every volatile section changed" (see the persistedSnapshot read above).
+    if (opts.sessionId) {
+      opts.memory.setContextSnapshot?.(opts.sessionId, {
+        hashes: Object.fromEntries(nextHashes),
+        checkpointedHashes: Object.fromEntries(nextCheckpointed),
+        callsSinceFull: nextCallsSinceFull,
+        lastRewriteEpoch: rewriteEpoch,
+      });
+    }
 
     // ── Completeness guarantee: checkpoint delivered state into history ──
     //
@@ -2873,7 +3008,12 @@ export class ContextEngine {
     // Written here rather than at the ~8 `prepareMessages` call sites on purpose:
     // single choke point, so a new call site cannot forget it (same rationale as
     // the slots/summary derivation above).
-    if (anyChanged && opts.sessionId && changedBodies.length > 0) {
+    // P2-2: the durable checkpoint write rides the SAME block gate as the
+    // collapse that later folds it (one gate, not two). While the gate is
+    // closed the changed sections still go out verbatim in the ephemeral tail
+    // and STAY fresh until they are checkpointed (see the `checkpointed` test
+    // in the section loop above), so nothing is lost in the meantime.
+    if (anyChanged && opts.sessionId && changedBodies.length > 0 && rewriteAllowed) {
       // ── Write ONLY the sections that changed ────────────────────────────
       //
       // This used to write EVERY section whenever ANY one of them changed, so a
@@ -2929,6 +3069,29 @@ export class ContextEngine {
       : null;
 
     let finalMessages = messages;
+
+    // ── P0-1 (2026-12-15): [SLOTS] + [CONTEXT SUMMARY] are MESSAGES now ────
+    //
+    // Both are derived content that CHANGES mid-session: `[SLOTS]` is written
+    // by the agent (`session_pin`), `[CONTEXT SUMMARY]` is rewritten by every
+    // compaction (`N earlier messages paged out`). While they were concatenated
+    // into `messages[0].content`, any change invalidated the cached prefix from
+    // that point to the END of the system string — including the ~37k chars of
+    // system prompt that had not changed at all (measured 2026-12-15: 7
+    // system-head-changed breaks; P1-2's paged-out counter only ever cost prefix
+    // because it lived here). They are now messages placed AFTER the history and
+    // BEFORE the ephemeral `[Live context]` tail (which must stay last): a
+    // change to either invalidates only itself.
+    //
+    // Order is most-stable → least-stable (summary, then slots), so a pin write
+    // does not also invalidate the compaction anchor.
+    const pinnedSegmentMessages: LLMMessage[] = [];
+    if (summarySegment) pinnedSegmentMessages.push({ role: 'user', content: summarySegment });
+    if (slotsSegment) pinnedSegmentMessages.push({ role: 'user', content: slotsSegment });
+    if (pinnedSegmentMessages.length > 0) {
+      finalMessages = [...finalMessages, ...pinnedSegmentMessages];
+    }
+
     if (liveStateMsg) {
       // Scheme A placement is load-bearing for the prefix cache: the volatile
       // snapshot MUST be the LAST message.
@@ -2948,14 +3111,12 @@ export class ContextEngine {
 
     return {
       messages: [
-        {
-          role: 'system',
-          content: [
-            opts.systemPrompt,
-            slotsSegment ? `\n\n${slotsSegment}` : '',
-            summarySegment ? `\n\n${summarySegment}` : '',
-          ].join(''),
-        },
+        // P0-1: the system string is CONSTANT for the whole session — it no
+        // longer carries per-pin / per-compaction state (see
+        // `pinnedSegmentMessages` above). Everything that can change between
+        // calls lives at the tail: history appends, then the pinned segments,
+        // then the ephemeral `[Live context]` message.
+        { role: 'system', content: opts.systemPrompt },
         ...finalMessages,
       ],
       usage: {
@@ -3062,7 +3223,7 @@ export class ContextEngine {
    */
   private volatileSnapshot = new Map<
     string,
-    { hashes: Map<string, string>; callsSinceFull: number }
+    { hashes: Map<string, string>; checkpointedHashes: Map<string, string>; callsSinceFull: number }
   >();
 
   private static readonly VOLATILE_SNAPSHOT_MAX_SESSIONS = 64;

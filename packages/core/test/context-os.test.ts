@@ -81,15 +81,23 @@ describe('context-engine — ContextOS usage hint & slot preservation', () => {
       slotsSegment: slots,
       toolDefinitions: [],
     });
-    // Slot appears in the system message (fixed段), NOT as a standalone variable message
+    // P0-1 (2026-12-15): slots are NO LONGER concatenated into the system
+    // string (a `session_pin` write used to rewrite messages[0].content and
+    // invalidate the whole cached prefix). They are a standalone message placed
+    // after the history and before the `[Live context]` tail.
     const sysMsg = prepared.messages[0] as { role: string; content: string };
     expect(sysMsg.role).toBe('system');
-    expect(sysMsg.content).toContain('goal: land context-os');
-    // Slots must not leak into non-system messages
-    for (const m of prepared.messages.slice(1)) {
-      const c = (m as { content?: string }).content;
-      if (typeof c === 'string') expect(c).not.toContain('[SLOTS] (agent-managed');
-    }
+    expect(sysMsg.content).not.toContain('goal: land context-os');
+    const slotIdx = prepared.messages.findIndex(
+      (m) => typeof (m as { content?: unknown }).content === 'string'
+        && String((m as { content: string }).content).includes('goal: land context-os'),
+    );
+    expect(slotIdx).toBeGreaterThan(0);
+    const tailIdx = prepared.messages.findIndex(
+      (m) => typeof (m as { content?: unknown }).content === 'string'
+        && String((m as { content: string }).content).includes('[Live context]'),
+    );
+    if (tailIdx >= 0) expect(slotIdx).toBeLessThan(tailIdx);
   });
 
   it('8/20 复现：压缩/截断后 pin 锚点仍保留（可变段被压缩但固定槽位不丢）', async () => {
@@ -116,9 +124,20 @@ describe('context-engine — ContextOS usage hint & slot preservation', () => {
       toolDefinitions: [],
     });
 
-    // The anchor must remain in the fixed system segment even after compaction
+    // P0-1 (2026-12-15): the anchor is NO LONGER in the system string — pinned
+    // slots are their own message after the history and before the [Live
+    // context] tail, so a `session_pin` write cannot invalidate the system
+    // prefix. The anchor must still survive compaction (same content, message
+    // position > 0).
     const sysMsg = prepared.messages[0] as { role: string; content: string };
-    expect(sysMsg.content).toContain('goal: land ContextOS anchor');
+    expect(sysMsg.content).not.toContain('[SLOTS]');
+    expect(sysMsg.content).not.toContain('goal: land ContextOS anchor');
+    const slotMsg = prepared.messages.find(
+      (m) => typeof (m as { content?: unknown }).content === 'string'
+        && String((m as { content: string }).content).includes('[SLOTS]'),
+    ) as { content: string } | undefined;
+    expect(slotMsg).toBeDefined();
+    expect(slotMsg!.content).toContain('goal: land ContextOS anchor');
     // And the slot must still be readable from the store (not deleted)
     expect(store.serializeSlots(session.id)).toContain('goal: land ContextOS anchor');
   });
@@ -551,11 +570,18 @@ describe('compact — summary anchor lives in [CONTEXT SUMMARY] fixed segment (n
     });
     const sysMsg = prepared.messages[0] as { role: string; content: string };
     expect(sysMsg.role).toBe('system');
-    expect(sysMsg.content).toContain('[CONTEXT SUMMARY]');
-    // Must NOT appear as any non-system message
-    for (const m of prepared.messages.slice(1)) {
-      const c = (m as { content?: unknown })?.content;
-      if (typeof c === 'string') expect(c).not.toContain('[CONTEXT SUMMARY]');
-    }
+    // P0-1 (2026-12-15): the compaction anchor is NO LONGER concatenated into
+    // the system string (a rewrite of the system string invalidated the whole
+    // cached prefix). It is its own message after the history and before the
+    // `[Live context]` tail — and it must still be there exactly once.
+    expect(sysMsg.content).not.toContain('[CONTEXT SUMMARY]');
+    const summaryMsgs = prepared.messages.slice(1).filter(
+      (m) => typeof (m as { content?: unknown }).content === 'string'
+        && String((m as { content: string }).content).includes('[CONTEXT SUMMARY]'),
+    );
+    expect(summaryMsgs).toHaveLength(1);
+    // Still never a user-visible turn: the tail must stay last.
+    expect(String((prepared.messages[prepared.messages.length - 1] as { content: string }).content))
+      .toContain('[Live context]');
   });
 });

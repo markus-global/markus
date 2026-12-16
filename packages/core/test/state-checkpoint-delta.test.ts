@@ -40,8 +40,21 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * P0-2 (2026-12-15): the durable checkpoint write is a HISTORY REWRITE and now
+ * rides the `history-window` block gate (`SESSION_REQUEST_HISTORY_BLOCK` = 100
+ * messages). One `pack()` models one boundary crossed: pad the transcript into
+ * the next block so the write under test is enabled exactly as in production.
+ */
+let packCall = 0;
+
 async function pack(sessionId: string, volatileState: string): Promise<void> {
-  const history: LLMMessage[] = [{ role: 'user', content: 'do the thing' }];
+  packCall += 1;
+  const padTo = packCall * 100;
+  const history: LLMMessage[] = Array.from(
+    { length: padTo },
+    (_, i) => ({ role: 'user' as const, content: `pad ${i}` }),
+  );
   await engine.prepareMessages({
     systemPrompt: 'sys',
     sessionMessages: history,

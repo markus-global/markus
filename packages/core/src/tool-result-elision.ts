@@ -1,4 +1,11 @@
-import { getTextContent, type LLMMessage } from '@markus/shared';
+import {
+  getTextContent,
+  type LLMMessage,
+  CONTEXT_TOOL_RESULT_ELIDE_HEAD_CHARS,
+  CONTEXT_TOOL_RESULT_ELIDE_TAIL_CHARS,
+  CONTEXT_TOOL_RESULT_ELIDE_HEAD_RATIO,
+  CONTEXT_TOOL_RESULT_ELIDE_TAIL_RATIO,
+} from '@markus/shared';
 
 /**
  * Elide STALE tool results when the request no longer fits.
@@ -106,15 +113,34 @@ export function elideStaleToolResults(messages: LLMMessage[], opts: ElideOptions
   for (const i of toElide) {
     const m = next[i]!;
     const text = getTextContent(m.content);
-    freedChars += text.length;
+    // Keep a working head + a trailer instead of the whole stub (dsh pruner shape).
+    // An all-stub elision made the agent re-run the tool to see what it had —
+    // which costs more than the kept bytes. Both are capped by a fraction of the
+    // text so a 600-char result still shrinks meaningfully.
+    const headLen = Math.min(
+      CONTEXT_TOOL_RESULT_ELIDE_HEAD_CHARS,
+      Math.floor(text.length * CONTEXT_TOOL_RESULT_ELIDE_HEAD_RATIO),
+    );
+    const tailLen = Math.min(
+      CONTEXT_TOOL_RESULT_ELIDE_TAIL_CHARS,
+      Math.floor(text.length * CONTEXT_TOOL_RESULT_ELIDE_TAIL_RATIO),
+    );
+    const head = text.slice(0, headLen);
+    const tail = tailLen > 0 ? text.slice(text.length - tailLen) : '';
+    const omitted = text.length - headLen - tailLen;
+    const stub =
+      `${ELIDED_MARKER} — ${text.length.toLocaleString()} chars; kept first ` +
+      `${headLen.toLocaleString()} + last ${tailLen.toLocaleString()}, middle ` +
+      `${omitted.toLocaleString()} chars omitted to free context; ` +
+      `nothing was decided from it that is not already in your later messages. ` +
+      `Re-run the tool (or re-read the file) if you need it again — that also gives you ` +
+      `the CURRENT state instead of this stale copy.]\n` +
+      `${head}\n[... ${omitted.toLocaleString()} chars omitted ...]\n${tail}`;
+    freedChars += text.length - stub.length;
     next[i] = {
       // Spread first: `toolCallId` and every other transport field must survive.
       ...m,
-      content:
-        `${ELIDED_MARKER} — ${text.length.toLocaleString()} chars, omitted to free context; ` +
-        `nothing was decided from it that is not already in your later messages. ` +
-        `Re-run the tool (or re-read the file) if you need it again — that also gives you ` +
-        `the CURRENT state instead of this stale copy.]`,
+      content: stub,
     };
   }
 
@@ -122,28 +148,20 @@ export function elideStaleToolResults(messages: LLMMessage[], opts: ElideOptions
 }
 
 /**
- * TWO CALL SITES, ONE POLICY
- * --------------------------
- * Before this, `elideStaleToolResults` had zero production callers (design review
- * R3: "写了不调"). Both callers now go through the named entry points below so the
- * policy — which constants, which turn boundary — is decided in ONE file.
+ * ONE CALL SITE, ONE POLICY
+ * -------------------------
+ * Elision is a VIEW decision: it compresses what the model sees in THIS request
+ * and never rewrites the stored transcript. (A store-side elide existed until
+ * 2026-12-16 — it ran with no pressure gate, rewrote 145 stored tool results
+ * into head+tail stubs at ~41% fill, and the agent spent 43 calls re-reading
+ * one file for lines that sat in the omitted middle.)
  *
- * The two differ in a single parameter, and that difference is deliberate:
+ * `elideForRequest` protects the CURRENT TURN. Inside a turn, history IS the
+ * agent's working memory, so nothing at or after the turn start is touched.
+ * This is the module's original contract.
  *
- *  - `elideForRequest` protects the CURRENT TURN. Inside a turn, history IS the
- *    agent's working memory, so nothing at or after the turn start is touched.
- *    This is the module's original contract.
- *
- *  - `elideForStorage` compresses the DURABLE transcript, where the age window is
- *    the only honest boundary: a single task turn can issue 250+ tool calls, and
- *    the 240 results before the last 8 are not "working memory" — they are
- *    payloads already acted on, replayed on every subsequent request from then
- *    on (measured: 175k prompt tokens/call, 89% of it cache reads of exactly this
- *    ballast). Keeping the newest `keepRecent` results verbatim, regardless of
- *    which turn they belong to, is the whole point.
- *
- * Neither entry point may drop or renumber `toolCallId` — that is a 400 from the
- * provider, strictly worse than a cache miss.
+ * It may not drop or renumber `toolCallId` — that is a 400 from the provider,
+ * strictly worse than a cache miss.
  */
 export interface StaleElisionPolicy {
   /** Keep this many most-recent tool results verbatim. */
@@ -165,16 +183,3 @@ export function elideForRequest(
   });
 }
 
-/** Durable transcript: age window only — the newest N results stay verbatim. */
-export function elideForStorage(
-  messages: LLMMessage[],
-  policy: StaleElisionPolicy,
-): ElideResult {
-  return elideStaleToolResults(messages, {
-    keepRecent: policy.keepRecent,
-    minChars: policy.minChars,
-    // `messages.length` == "no index is protected": eligibility is purely the
-    // keepRecent window. Not a magic sentinel — an index past the last message.
-    currentTurnStart: messages.length,
-  });
-}

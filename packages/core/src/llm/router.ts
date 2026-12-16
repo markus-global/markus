@@ -277,6 +277,9 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
     responseToolCalls?: Array<{ name: string; args: string }>;
     inputTokens: number;
     outputTokens: number;
+    /** P0-3 (2026-12-15): cache reads/writes from the provider usage block. */
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
     durationMs: number;
     finishReason: string;
     cuCost?: number;
@@ -2507,6 +2510,13 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
         responseToolCalls: response.toolCalls?.map(tc => ({ name: tc.name, args: JSON.stringify(tc.arguments) })),
         inputTokens: response.usage.inputTokens,
         outputTokens: response.usage.outputTokens,
+        // P0-3: carry the provider's cache counters into the log line so the
+        // hit rate is computable from `~/.markus/llm-logs/*.jsonl` alone
+        // (hitRate = cacheRead / (inputTokens + cacheRead + cacheWrite)).
+        // Missing readings are logged as 0 (never dropped) so every line
+        // carries a number the hit rate can be computed from.
+        cacheReadTokens: response.usage.cacheReadTokens ?? 0,
+        cacheWriteTokens: response.usage.cacheWriteTokens ?? 0,
         durationMs,
         finishReason: response.finishReason,
         cuCost: response.cuCost,

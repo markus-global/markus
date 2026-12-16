@@ -40,10 +40,26 @@ const memory = {
 const WINDOW = 1_000_000;
 const CKPT = '[SYSTEM] [State checkpoint]';
 
+/**
+ * P0-2 (2026-12-15): the checkpoint collapse is a HISTORY REWRITE and now runs
+ * only when the session crosses a `history-window` block boundary
+ * (`SESSION_REQUEST_HISTORY_BLOCK` = 100 messages) — the gate that keeps the
+ * replayed byte prefix cacheable between boundaries. One `prep()` models one
+ * boundary crossed: pad the transcript into the next block so the collapse
+ * under test is enabled exactly as it is in production.
+ */
+let prepCall = 0;
+
 async function prep(sessionMessages: LLMMessage[], sessionId = 'sess_ckpt') {
+  prepCall += 1;
+  const padTo = prepCall * 100;
+  const pad: LLMMessage[] = Array.from(
+    { length: Math.max(0, padTo - sessionMessages.length) },
+    (_, i) => ({ role: 'user' as const, content: `pad ${i}` }),
+  );
   return engine.prepareMessages({
     systemPrompt: 'SYSTEM_PROMPT',
-    sessionMessages,
+    sessionMessages: [...sessionMessages, ...pad],
     memory,
     sessionId,
     modelContextWindow: WINDOW,

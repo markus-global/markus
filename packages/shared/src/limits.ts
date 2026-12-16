@@ -974,8 +974,33 @@ export const CONTEXT_TOOL_RESULT_KEEP_RECENT = 8;
  * A tool result shorter than this is not worth replacing with a stub: the stub
  * itself costs tokens, and small results are usually the interesting ones
  * (status lines, exit codes, short diffs).
+ *
+ * REVERTED 500 → 2 000 (2026-12-16): "pressure-gated, so a lower threshold costs
+ * nothing" ignored what a re-read costs. A 1.3k-char read is ~350 tokens;
+ * cutting its middle saves ~200 tokens and buys a FULL re-read the moment the
+ * agent still needs those lines. Measured: with 500, a session at ~41% fill
+ * (pressure gate CLOSED — so it was the *other* writer, the durable-transcript
+ * pass, that did it) spent 43 calls / 4 min re-reading the same file, because
+ * the lines it needed sat in the omitted middle.
+ * 2 000 keeps medium reads verbatim; only real blobs earn a stub (dsh's own
+ * pruner uses 8 192).
  */
-export const CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS = 2_000;
+export const CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS = 2000;
+
+/**
+ * Head/tail kept when a stale tool result is elided (dsh pruner shape: keep a
+ * working prefix + a trailer, drop the middle).
+ *
+ * Keeping a head costs the agent one fewer re-read (the elided stub alone makes
+ * it re-run the tool, which costs more than the kept bytes). Both are capped as
+ * a fraction of the text so a 600-char result is still elided meaningfully; the
+ * caps below only bound the very large ones.
+ */
+export const CONTEXT_TOOL_RESULT_ELIDE_HEAD_CHARS = 4_096;
+export const CONTEXT_TOOL_RESULT_ELIDE_TAIL_CHARS = 1_024;
+/** Fractions of the original text used for the kept head/tail (bounded by the caps above). */
+export const CONTEXT_TOOL_RESULT_ELIDE_HEAD_RATIO = 0.35;
+export const CONTEXT_TOOL_RESULT_ELIDE_TAIL_RATIO = 0.1;
 
 /** When message history exceeds this fraction of the packing budget, run
  *  compact/summarize even if still under the hard window.

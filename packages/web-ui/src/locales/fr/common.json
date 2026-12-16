@@ -944,5 +944,12 @@
     "escalationUnbounded": "Aucune échéance : rien ne le réveille automatiquement. Seul un nouvel élément de la boîte aux lettres le fera — c'est le cas de la « mort silencieuse », que l'agent doit corriger lors de sa prochaine attente.",
     "rawTitle": "Enregistrements d'abonnement bruts",
     "rawRecord": "Enregistrement {{n}}"
+  },
+  "sessionCache": {
+    "unknown": "Cette session n'a pas encore d'utilisation de jetons rapportée par le fournisseur (inconnu, pas un taux de réussite de 0 %)",
+    "measured": "Taux de réussite du cache de préfixe {{pct}} % · lectures du cache {{cacheRead}} / {{denom}} jetons côté prompt · sortie {{output}} jetons · {{calls}} appels",
+    "badge": "Réussite du cache {{pct}} % · entrée {{input}} jetons · sortie {{output}} jetons · contexte {{context}} %",
+    "badgeNoContext": "Réussite du cache {{pct}} % · entrée {{input}} jetons · sortie {{output}} jetons",
+    "badgeUnknown": "Réussite du cache ?"
   }
 }

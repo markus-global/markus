@@ -944,5 +944,12 @@
     "escalationUnbounded": "Keine Frist: Nichts weckt es automatisch. Nur ein neuer Postfacheintrag tut das – das ist der Fall des stillen Ausfalls und sollte beim nächsten Warten des Agenten behoben werden.",
     "rawTitle": "Roh-Subskriptionsdaten",
     "rawRecord": "Eintrag {{n}}"
+  },
+  "sessionCache": {
+    "unknown": "Diese Sitzung hat noch keine vom Anbieter gemeldete Token-Nutzung (unbekannt, keine 0-%-Trefferrate)",
+    "measured": "Präfix-Cache-Trefferrate {{pct}} % · Cache-Lesungen {{cacheRead}} / {{denom}} Prompt-Tokens · Ausgabe {{output}} Tokens · {{calls}} Aufrufe",
+    "badge": "Cache-Treffer {{pct}} % · Eingabe {{input}} Tokens · Ausgabe {{output}} Tokens · Kontext {{context}} %",
+    "badgeNoContext": "Cache-Treffer {{pct}} % · Eingabe {{input}} Tokens · Ausgabe {{output}} Tokens",
+    "badgeUnknown": "Cache-Treffer ?"
   }
 }

@@ -36,8 +36,11 @@ describe('elideStaleToolResults', () => {
     });
 
     expect(elided).toBe(1);                 // c1 and c2 are eligible; c3 is in the current turn
-    expect(freedChars).toBe(5000);
-    expect(String(messages[2]!.content)).toContain(ELIDED_MARKER);
+    const stub = String(messages[2]!.content);
+    // Head+tail are kept, so the freed amount is original − stub (no longer the whole 5000).
+    expect(freedChars).toBe(5000 - stub.length);
+    expect(stub.length).toBeLessThan(5000);
+    expect(stub).toContain(ELIDED_MARKER);
     expect(String(messages[4]!.content)).toBe('x'.repeat(5000)); // kept (most recent)
   });
 

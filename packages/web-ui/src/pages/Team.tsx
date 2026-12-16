@@ -18,6 +18,7 @@ import {
 import { MarkdownMessage, ImagePreviewModal } from '../components/MarkdownMessage.tsx';
 import { LinkifiedText } from '../components/LinkifiedText.tsx';
 import { AgentWaitBadge } from '../components/AgentWaitBadge.tsx';
+import { SessionCacheBadgeHost } from '../components/SessionCacheBadgeHost.tsx';
 import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
 import { UserInputModal } from '../components/UserInputModal.tsx';
 import { ToolApprovalModal } from '../components/ToolApprovalModal.tsx';
@@ -6149,6 +6150,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                           showRemember={chatMode === 'direct'}
                           isCopied={copiedMsgId === msg.id}
                           isLastAgentMsg={msg.id === lastAgentMsgId}
+                          appendix={
+                            chatMode === 'direct' && activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID
+                              ? <SessionCacheBadgeHost sessionId={activeSessionId} messageId={msg.id} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
+                              : undefined
+                          }
                         />
                       </div>
                     )}

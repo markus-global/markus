@@ -944,5 +944,12 @@
     "escalationUnbounded": "Sin plazo: nada lo despertará automáticamente. Solo un mensaje nuevo; es el caso de silencio permanente y debe corregirse.",
     "rawTitle": "Registros de suscripción",
     "rawRecord": "Registro {{n}}"
+  },
+  "sessionCache": {
+    "unknown": "Esta sesión aún no tiene uso de tokens informado por el proveedor (desconocido, no es una tasa de acierto del 0 %)",
+    "measured": "Tasa de acierto de caché de prefijo {{pct}}% · lecturas de caché {{cacheRead}} / {{denom}} tokens del prompt · salida {{output}} tokens · {{calls}} llamadas",
+    "badge": "Acierto de caché {{pct}}% · entrada {{input}} tokens · salida {{output}} tokens · contexto {{context}}%",
+    "badgeNoContext": "Acierto de caché {{pct}}% · entrada {{input}} tokens · salida {{output}} tokens",
+    "badgeUnknown": "Acierto de caché ?"
   }
 }

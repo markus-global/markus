@@ -944,5 +944,12 @@
     "escalationUnbounded": "마감이 없습니다: 자동으로 깨워 주는 것이 없습니다. 새 메일함 항목만이 깨울 수 있으며, 이는 조용히 멈추는 경우에 해당하므로 에이전트의 다음 대기에서 수정해야 합니다.",
     "rawTitle": "원본 구독 레코드",
     "rawRecord": "레코드 {{n}}"
+  },
+  "sessionCache": {
+    "unknown": "이 세션에는 아직 프로바이더가 보고한 토큰 사용량이 없습니다(알 수 없음, 0% 적중률 아님)",
+    "measured": "프리픽스 캐시 적중률 {{pct}}% · 캐시 읽기 {{cacheRead}} / 프롬프트 측 {{denom}} 토큰 · 출력 {{output}} 토큰 · {{calls}}회 호출",
+    "badge": "캐시 적중 {{pct}}% · 입력 {{input}} 토큰 · 출력 {{output}} 토큰 · 컨텍스트 {{context}}%",
+    "badgeNoContext": "캐시 적중 {{pct}}% · 입력 {{input}} 토큰 · 출력 {{output}} 토큰",
+    "badgeUnknown": "캐시 적중 ?"
   }
 }

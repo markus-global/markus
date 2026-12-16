@@ -1570,6 +1570,29 @@ export interface AgentUsageInfo {
 }
 
 /**
+ * 单个会话（`cs_*`）的前缀缓存读数 —— `GET /api/sessions/:id/cache-metrics`。
+ * 口径与 `/api/usage` 的 per-agent 数字同源：Σ cacheRead / Σ provider 感知的 prompt 侧。
+ * `cacheHitRate === null` 表示**没有 provider 回报的样本**（不是 0%）。
+ */
+export interface SessionCacheMetrics {
+  sessionId: string;
+  llmCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  promptTokensTotal: number;
+  cacheHitRate: number | null;
+  cacheHitRateUnknown?: boolean;
+  cacheHitSamples: number;
+  lastLlmAt: string | null;
+  /** 最近一次调用的模型上下文窗口（tokens）；null ⇒ 没记录。 */
+  contextWindow?: number | null;
+  /** 最近一次调用的上下文水位（0..100，prompt ÷ (window − reserve)）；null ⇒ 没记录。 */
+  contextUsedPct?: number | null;
+}
+
+/**
  * Handlers shared by the two chat stream endpoints (`agents.messageStream` and
  * `sessions.reattachStream`).
  *
@@ -2727,6 +2750,11 @@ export const api = {
     getMessageDetail: (sessionId: string, messageId: string) =>
       request<{ message: ChatMessageInfo }>(
         `/sessions/${sessionId}/messages/${encodeURIComponent(messageId)}`
+      ),
+    /** 该会话的前缀缓存命中率。带 `messageId` 时绑定到那一条气泡（该回复所属那一轮）。 */
+    cacheMetrics: (sessionId: string, messageId?: string) =>
+      request<SessionCacheMetrics>(
+        `/sessions/${encodeURIComponent(sessionId)}/cache-metrics${messageId ? `?messageId=${encodeURIComponent(messageId)}` : ''}`,
       ),
     delete: (sessionId: string) => request(`/sessions/${sessionId}`, { method: 'DELETE' }),
     /**

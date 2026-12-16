@@ -1128,6 +1128,10 @@ export class Agent {
   private stopReason?: string;
   private toolResultCounter = 0;
   private lastEstimatedInputTokens = 0;
+  /** Window / reserve of the last prepared pack — carried into the llm_request
+   *  audit so the session badge can show the context-water-level percentage. */
+  private lastPrepareContextWindow?: number;
+  private lastPrepareOutputReserve?: number;
   /** A2: sessions that have already run a memory-flush preflight (dedup). */
   private flushedSessions = new Set<string>();
   /** A2: last observed context-usage percent per session, used by the flush preflight. */
@@ -4174,6 +4178,12 @@ export class Agent {
       });
       route = { provider: this.getEffectiveProvider(), model: effectiveModel };
     }
+    const modelContextWindow = this.llmRouter.getModelContextWindow(route.provider, route.model);
+    const modelMaxOutput = resolveOutputReserve({
+      catalogMaxOutput: this.getModelMaxOutputForBudget(),
+    });
+    this.lastPrepareContextWindow = modelContextWindow;
+    this.lastPrepareOutputReserve = modelMaxOutput;
     return {
       // Feeds `compactionGuidance` (context-budget.ts): the economics of
       // compacting depend on what a cached vs uncached token actually costs.
@@ -4191,7 +4201,7 @@ export class Agent {
       // Window belongs to the model that will RECEIVE this prompt (see the
       // previewRoute note above) — capability routing may pick another model
       // than the agent's configured default for the same turn.
-      modelContextWindow: this.llmRouter.getModelContextWindow(route.provider, route.model),
+      modelContextWindow,
       // RESERVE IS DERIVED, not the catalog ceiling.
       //
       // This used to be `this.getModelMaxOutputForBudget()` — the provider's
@@ -4204,9 +4214,7 @@ export class Agent {
       // See `context-budgets.ts#resolveOutputReserve`: the reserve can never be
       // smaller than what we send (or the provider may reject the request) and
       // never larger than the catalog ceiling.
-      modelMaxOutput: resolveOutputReserve({
-        catalogMaxOutput: this.getModelMaxOutputForBudget(),
-      }),
+      modelMaxOutput,
       scenario: this.activeScenario ?? this.lastTurnScenario,
     };
   }
@@ -5485,6 +5493,25 @@ export class Agent {
               cacheWriteTokens: event.cacheWriteTokens ?? 0,
               cacheHitRate: cacheHit,
               provider: event.provider,
+              // Context-window water level, same numbers the harness uses for
+              // its [CONTEXT x% used] hint: prompt tokens ÷ (window − reserve).
+              ...(this.lastPrepareContextWindow
+                ? {
+                    contextWindow: this.lastPrepareContextWindow,
+                    ...(this.lastPrepareOutputReserve !== undefined &&
+                    this.lastPrepareContextWindow - this.lastPrepareOutputReserve > 0 &&
+                    typeof event.inputTokens === 'number'
+                      ? {
+                          contextUsedPct:
+                            Math.round(
+                              (event.inputTokens /
+                                (this.lastPrepareContextWindow - this.lastPrepareOutputReserve)) *
+                                1000,
+                            ) / 10,
+                        }
+                      : {}),
+                  }
+                : {}),
             }
           : {}),
       });

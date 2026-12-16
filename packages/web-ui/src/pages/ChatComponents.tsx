@@ -343,7 +343,7 @@ export function friendlyAgentError(err: unknown, t: TFunction): string {
 // ─── MessageActions ───────────────────────────────────────────────────────────
 
 export function MessageActions({
-  msg, onCopy, onRetry, onResume, onReply, onRemember, isCopied, isLastAgentMsg, showRemember,
+  msg, onCopy, onRetry, onResume, onReply, onRemember, isCopied, isLastAgentMsg, showRemember, appendix,
 }: {
   msg: ChatMsg;
   onCopy: (msg: ChatMsg) => void;
@@ -355,6 +355,8 @@ export function MessageActions({
   isLastAgentMsg?: boolean;
   /** Set true only for user↔agent DM chat — never group/A2A. */
   showRemember?: boolean;
+  /** Rendered as plain text right after the AI disclaimer (same hover row). */
+  appendix?: React.ReactNode;
 }) {
   const { t } = useTranslation(['team', 'common']);
   const isError = msg.isError || (msg.sender === 'agent' && msg.text.startsWith('⚠'));
@@ -425,6 +427,9 @@ export function MessageActions({
           {t('page.messageActions.aiGeneratedDisclaimer')}
         </span>
       )}
+      {msg.sender === 'agent' && appendix ? (
+        <span className="ml-1 inline-flex items-center text-[10px] leading-none text-fg-tertiary/70 select-none whitespace-nowrap">{appendix}</span>
+      ) : null}
     </div>
   );
 }

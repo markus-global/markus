@@ -5006,6 +5006,48 @@ export class APIServer {
       return;
     }
 
+    // Per-session prefix-cache hit rate. `/api/usage` answers "how much did this
+    // AGENT cache"; this answers "did THIS conversation cache" — session grain,
+    // same invariant (Σ cacheRead / Σ provider-aware prompt side). Medium: the
+    // llm_request rows attributed to the chat session through its turn WorkUnits.
+    if (path.match(/^\/api\/sessions\/[^/]+\/cache-metrics$/) && req.method === 'GET') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      const sessionId = decodeURIComponent(path.split('/')[3] ?? '');
+      // Same ownership口径 as /messages and /title: a logged-in user must not
+      // read another user's session metrics. owner/admin stay exempt.
+      const session = this.storage?.chatSessionRepo.getSession(sessionId);
+      if (session && session.userId && session.userId !== authUser.userId) {
+        const isAdminOrOwner = authUser.role === 'owner' || authUser.role === 'admin';
+        if (!isAdminOrOwner) {
+          this.json(res, 403, { error: 'Access denied: this session belongs to another user' });
+          return;
+        }
+      }
+      const repo = this.storage?.sessionCacheRepo as {
+        forSession(id: string): unknown;
+        forMessage?(sid: string, mid: string): unknown;
+      } | undefined;
+      if (!repo) {
+        this.json(res, 503, { error: 'Session cache metrics unavailable' });
+        return;
+      }
+      // `?messageId=` 把读数绑定到那一条气泡（该回复所属那一轮），而不是会话累计。
+      // 气泡下的数字必须能和气泡对得上（Owner 2026-12-16）。
+      const messageId = url.searchParams.get('messageId') ?? undefined;
+      const metrics = (messageId && typeof repo.forMessage === 'function'
+        ? repo.forMessage(sessionId, messageId)
+        : repo.forSession(sessionId)) as { cacheHitRate: number | null };
+      this.json(res, 200, {
+        ...metrics,
+        sessionId,
+        ...(messageId ? { messageId } : {}),
+        // null ⇒ nothing measured. Callers must render "unknown", not 0%.
+        cacheHitRateUnknown: metrics.cacheHitRate === null,
+      });
+      return;
+    }
+
     if (path.match(/^\/api\/sessions\/[^/]+\/messages$/) && req.method === 'GET') {
       const authUser = await this.requireAuth(req, res);
       if (!authUser) return;
