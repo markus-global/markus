@@ -4,6 +4,8 @@
  * 数据来源是 `GET /api/sessions/:id/cache-metrics`（见 `api.ts#sessions.cacheMetrics`）。
  * 呈现规则里唯一需要坚持的一点：`cacheHitRate === null` 是「**没有测量**」，
  * 不是「0% 命中」——所以渲染成 `cache ?`，绝不画一个看起来正常的 0%。
+ * 同理，`contextUsedPct === null`（旧会话 / provider 未回报）**整段省略**，
+ * 不画一个没信息量的 `上下文 ?%`。
  */
 import React from 'react';
 import i18n from '../i18n/index.ts';
@@ -53,13 +55,20 @@ export function SessionCacheBadge({ metrics }: SessionCacheBadgeProps) {
     >
       {unknown
         ? i18n.t('sessionCache.badgeUnknown', '缓存命中 ?')
-        : i18n.t('sessionCache.badge', {
-            pct,
-            input: formatCompactTokens(denom),
-            output: formatCompactTokens(output),
-            context: contextPct === null ? '?' : Math.round(contextPct),
-            defaultValue: '缓存命中 {{pct}}% · 输入 {{input}} tokens · 输出 {{output}} tokens · 上下文 {{context}}%',
-          })}
+        : contextPct === null
+          ? i18n.t('sessionCache.badgeNoContext', {
+              pct,
+              input: formatCompactTokens(denom),
+              output: formatCompactTokens(output),
+              defaultValue: '缓存命中 {{pct}}% · 输入 {{input}} tokens · 输出 {{output}} tokens',
+            })
+          : i18n.t('sessionCache.badge', {
+              pct,
+              input: formatCompactTokens(denom),
+              output: formatCompactTokens(output),
+              context: Math.round(contextPct),
+              defaultValue: '缓存命中 {{pct}}% · 输入 {{input}} tokens · 输出 {{output}} tokens · 上下文 {{context}}%',
+            })}
     </span>
   );
 }

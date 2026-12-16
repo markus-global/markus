@@ -39,6 +39,14 @@ describe('SessionCacheBadge', () => {
     expect(node.textContent).toBe('Cache hit 67% · input 18.4k tokens · output 900 tokens · context 42%');
   });
 
+  it('没有上下文读数（旧会话 / provider 未回报）时整段省略，不画「context ?%」', () => {
+    const { container } = render(<SessionCacheBadge metrics={metrics({ contextUsedPct: null })} />);
+    const node = container.querySelector('[data-session-cache]') as HTMLElement;
+    expect(node.textContent).toBe('Cache hit 67% · input 18.4k tokens · output 900 tokens');
+    expect(node.textContent).not.toContain('context');
+    expect(node.textContent).not.toContain('?');
+  });
+
   it('没有 provider 回报的样本时是「未知」，不是 0%', () => {
     const { container } = render(
       <SessionCacheBadge metrics={metrics({ cacheHitRate: null, cacheHitSamples: 0, cacheReadTokens: 0 })} />,
