@@ -23,6 +23,8 @@ function metrics(over: Partial<SessionCacheMetrics> = {}): SessionCacheMetrics {
     cacheHitRate: 0.6684,
     cacheHitSamples: 12,
     lastLlmAt: '2026-12-15T10:00:00.000Z',
+    contextWindow: 1_000_000,
+    contextUsedPct: 42,
     ...over,
   };
 }
@@ -34,7 +36,7 @@ describe('SessionCacheBadge', () => {
     expect(node).toBeTruthy();
     expect(node.dataset['sessionCache']).toBe('measured');
     expect(node.dataset['cacheHitRate']).toBe('0.6684');
-    expect(node.textContent).toBe('Cache hit 67% · input 18.4k tokens · output 900 tokens');
+    expect(node.textContent).toBe('Cache hit 67% · input 18.4k tokens · output 900 tokens · context 42%');
   });
 
   it('没有 provider 回报的样本时是「未知」，不是 0%', () => {

@@ -1586,6 +1586,10 @@ export interface SessionCacheMetrics {
   cacheHitRateUnknown?: boolean;
   cacheHitSamples: number;
   lastLlmAt: string | null;
+  /** 最近一次调用的模型上下文窗口（tokens）；null ⇒ 没记录。 */
+  contextWindow?: number | null;
+  /** 最近一次调用的上下文水位（0..100，prompt ÷ (window − reserve)）；null ⇒ 没记录。 */
+  contextUsedPct?: number | null;
 }
 
 /**

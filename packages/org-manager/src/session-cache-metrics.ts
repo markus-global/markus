@@ -58,6 +58,10 @@ export interface SessionCacheMetrics {
   cacheHitSamples: number;
   /** 该会话最后一次 llm 调用的时间（ISO），没有则 null。 */
   lastLlmAt: string | null;
+  /** 最近一次 llm_request 记录的上下文窗口（tokens）；null ⇒ 没有记录。 */
+  contextWindow: number | null;
+  /** 最近一次调用的上下文窗口水位（0..100，= prompt ÷ (window − reserve)）；null ⇒ 没有记录。 */
+  contextUsedPct: number | null;
 }
 
 /** 只读端口：只用到 `prepare().all()`，不依赖 DatabaseSync 类型。 */
@@ -72,6 +76,8 @@ export interface SessionCachePort {
 interface LlmRow {
   prompt: number | null;
   output?: number | null;
+  context_window?: number | null;
+  context_used_pct?: number | null;
   cache_read: number;
   cache_write: number;
   provider: string | null;
@@ -112,6 +118,8 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
   let cacheReadReported = 0;
   let cacheHitSamples = 0;
   let lastLlmAt: string | null = null;
+  let contextWindow: number | null = null;
+  let contextUsedPct: number | null = null;
 
   for (const r of rows) {
     llmCalls += 1;
@@ -123,6 +131,8 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
     cacheReadTokens += read;
     cacheWriteTokens += write;
     if (r.created_at && (!lastLlmAt || r.created_at > lastLlmAt)) lastLlmAt = r.created_at;
+    if (r.context_window !== null && r.context_window !== undefined) contextWindow = num(r.context_window);
+    if (r.context_used_pct !== null && r.context_used_pct !== undefined) contextUsedPct = num(r.context_used_pct);
     // provider 真的报了 promptTokens 才算一个样本 —— 与 agent-metrics.ts 的
     // `reported` 判定同源（那边是 `event.inputTokens !== undefined`）。
     if (r.prompt === null || r.prompt === undefined) continue;
@@ -146,6 +156,8 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
     cacheHitRate,
     cacheHitSamples,
     lastLlmAt,
+    contextWindow,
+    contextUsedPct,
   };
 }
 
@@ -155,6 +167,8 @@ const SELECT_SESSION_LLM_ROWS = `
          json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
          json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
          json_extract(l.metadata, '$.provider')           AS provider,
+         json_extract(l.metadata, '$.contextWindow')      AS context_window,
+         json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id

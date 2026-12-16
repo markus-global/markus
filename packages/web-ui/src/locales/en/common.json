@@ -948,7 +948,7 @@
   "sessionCache": {
     "unknown": "This session has no provider-reported token usage yet (unknown, not a 0% hit rate)",
     "measured": "Prefix cache hit rate {{pct}}% · cache read {{cacheRead}} / prompt-side {{denom}} tokens · output {{output}} tokens · {{calls}} calls",
-    "badge": "Cache hit {{pct}}% · input {{input}} tokens · output {{output}} tokens",
+    "badge": "Cache hit {{pct}}% · input {{input}} tokens · output {{output}} tokens · context {{context}}%",
     "badgeUnknown": "Cache hit ?"
   }
 }

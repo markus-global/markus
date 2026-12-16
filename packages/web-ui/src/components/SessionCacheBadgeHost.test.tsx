@@ -31,6 +31,8 @@ const metrics = (over: Record<string, unknown> = {}) => ({
   cacheHitRate: 0.6684,
   cacheHitSamples: 12,
   lastLlmAt: '2026-12-15T10:00:00.000Z',
+  contextWindow: 1_000_000,
+  contextUsedPct: 42,
   ...over,
 });
 
@@ -46,7 +48,7 @@ describe('SessionCacheBadgeHost — 会话头部挂载宿主', () => {
     await waitFor(() => expect(container.querySelector('[data-session-cache]')).toBeTruthy());
     expect(h.cacheMetrics).toHaveBeenCalledWith('cs_1');
     expect(container.querySelector('[data-session-cache]')!.textContent).toBe(
-      'Cache hit 67% · input 18.4k tokens · output 900 tokens',
+      'Cache hit 67% · input 18.4k tokens · output 900 tokens · context 42%',
     );
   });
 
