@@ -472,7 +472,16 @@
       "confirmApproveReqTitle": "Diese Anforderung genehmigen?",
       "confirmApproveReqMessage": "„{{title}}“ genehmigen, damit die zugehörige Arbeit weiterlaufen kann?",
       "confirmRejectReqTitle": "Diese Anforderung ablehnen?",
-      "confirmRejectReqMessage": "„{{title}}“ mit dem von dir eingegebenen Grund ablehnen?"
+      "confirmRejectReqMessage": "„{{title}}“ mit dem von dir eingegebenen Grund ablehnen?",
+      "reviewAccept": "Abschluss annehmen",
+      "reviewSendBack": "Zur Überarbeitung zurück",
+      "accepting": "Wird angenommen…",
+      "sendingBack": "Wird zurückgeschickt…",
+      "unknownStatus": "Unbekannter Status",
+      "confirmAcceptReviewTitle": "Abschluss annehmen?",
+      "confirmAcceptReviewMessage": "„{{title}}“ als abgeschlossen markieren?",
+      "confirmSendBackTitle": "Zur Überarbeitung zurückschicken?",
+      "confirmSendBackMessage": "„{{title}}“ zurück auf In Arbeit setzen, damit der Ausführende weitermacht?"
     },
     "compact": {
       "failed": "Fehlgeschlagen",

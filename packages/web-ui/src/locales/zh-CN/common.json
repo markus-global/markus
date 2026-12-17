@@ -472,7 +472,16 @@
       "confirmApproveReqTitle": "确认批准需求？",
       "confirmApproveReqMessage": "确定批准「{{title}}」以便后续工作继续吗？",
       "confirmRejectReqTitle": "确认拒绝需求？",
-      "confirmRejectReqMessage": "确定按你填写的原因拒绝「{{title}}」吗？"
+      "confirmRejectReqMessage": "确定按你填写的原因拒绝「{{title}}」吗？",
+      "reviewAccept": "通过评审",
+      "reviewSendBack": "退回修改",
+      "accepting": "通过中…",
+      "sendingBack": "退回中…",
+      "unknownStatus": "未知状态",
+      "confirmAcceptReviewTitle": "通过评审并结束需求？",
+      "confirmAcceptReviewMessage": "确定把「{{title}}」标记为已完成吗？",
+      "confirmSendBackTitle": "退回修改？",
+      "confirmSendBackMessage": "「{{title}}」将退回到进行中，由执行者继续处理。"
     },
     "compact": {
       "failed": "失败",

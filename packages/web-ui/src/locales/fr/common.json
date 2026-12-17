@@ -472,7 +472,16 @@
       "confirmApproveReqTitle": "Approuver cette exigence ?",
       "confirmApproveReqMessage": "Approuver « {{title}} » pour que les travaux associés puissent avancer ?",
       "confirmRejectReqTitle": "Rejeter cette exigence ?",
-      "confirmRejectReqMessage": "Rejeter « {{title}} » avec le motif saisi ?"
+      "confirmRejectReqMessage": "Rejeter « {{title}} » avec le motif saisi ?",
+      "reviewAccept": "Accepter l'achèvement",
+      "reviewSendBack": "Renvoyer pour modifications",
+      "accepting": "Acceptation…",
+      "sendingBack": "Renvoi…",
+      "unknownStatus": "Statut inconnu",
+      "confirmAcceptReviewTitle": "Accepter l'achèvement ?",
+      "confirmAcceptReviewMessage": "Marquer « {{title}} » comme terminée ?",
+      "confirmSendBackTitle": "Renvoyer pour modifications ?",
+      "confirmSendBackMessage": "Remettre « {{title}} » En cours pour que l'exécutant poursuive ?"
     },
     "compact": {
       "failed": "Échec",
