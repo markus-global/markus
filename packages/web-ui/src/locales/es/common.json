@@ -442,7 +442,16 @@
       "confirmApproveReqTitle": "Aprobar este requisito?",
       "confirmApproveReqMessage": "Aprobar “{{title}}” para que el trabajo relacionado pueda continuar?",
       "confirmRejectReqTitle": "Rechazar este requisito?",
-      "confirmRejectReqMessage": "Rechazo “{{title}}” con la razón por la que entraste?"
+      "confirmRejectReqMessage": "Rechazo “{{title}}” con la razón por la que entraste?",
+      "reviewAccept": "Aceptar finalización",
+      "reviewSendBack": "Devolver para cambios",
+      "accepting": "Aceptando…",
+      "sendingBack": "Devolviendo…",
+      "unknownStatus": "Estado desconocido",
+      "confirmAcceptReviewTitle": "¿Aceptar la finalización?",
+      "confirmAcceptReviewMessage": "¿Marcar “{{title}}” como completada?",
+      "confirmSendBackTitle": "¿Devolver para cambios?",
+      "confirmSendBackMessage": "¿Mover “{{title}}” de vuelta a En progreso para que el ejecutor continúe?"
     },
     "compact": {
       "failed": "Fallido",

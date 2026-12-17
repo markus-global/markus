@@ -472,7 +472,16 @@
       "confirmApproveReqTitle": "この要件を承認しますか？",
       "confirmApproveReqMessage": "「{{title}}」を承認して関連作業を進めますか？",
       "confirmRejectReqTitle": "この要件を却下しますか？",
-      "confirmRejectReqMessage": "入力した理由で「{{title}}」を却下しますか？"
+      "confirmRejectReqMessage": "入力した理由で「{{title}}」を却下しますか？",
+      "reviewAccept": "完了を承認",
+      "reviewSendBack": "差し戻し",
+      "accepting": "承認中…",
+      "sendingBack": "差し戻し中…",
+      "unknownStatus": "不明なステータス",
+      "confirmAcceptReviewTitle": "完了を承認しますか？",
+      "confirmAcceptReviewMessage": "「{{title}}」を完了としてマークしますか？",
+      "confirmSendBackTitle": "差し戻しますか？",
+      "confirmSendBackMessage": "「{{title}}」を進行中に戻し、実行者に続行させますか？"
     },
     "compact": {
       "failed": "失敗",

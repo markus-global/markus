@@ -472,7 +472,16 @@
       "confirmApproveReqTitle": "Approve this requirement?",
       "confirmApproveReqMessage": "Approve “{{title}}” so related work can proceed?",
       "confirmRejectReqTitle": "Reject this requirement?",
-      "confirmRejectReqMessage": "Reject “{{title}}” with the reason you entered?"
+      "confirmRejectReqMessage": "Reject “{{title}}” with the reason you entered?",
+      "reviewAccept": "Accept completion",
+      "reviewSendBack": "Send back for changes",
+      "accepting": "Accepting…",
+      "sendingBack": "Sending back…",
+      "unknownStatus": "Unknown status",
+      "confirmAcceptReviewTitle": "Accept completion?",
+      "confirmAcceptReviewMessage": "Mark “{{title}}” as completed?",
+      "confirmSendBackTitle": "Send back for changes?",
+      "confirmSendBackMessage": "Move “{{title}}” back to In Progress so the executor can continue?"
     },
     "compact": {
       "failed": "Failed",

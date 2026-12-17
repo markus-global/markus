@@ -472,7 +472,16 @@
       "confirmApproveReqTitle": "이 요구사항을 승인할까요?",
       "confirmApproveReqMessage": "“{{title}}”을(를) 승인하여 관련 작업을 진행할까요?",
       "confirmRejectReqTitle": "이 요구사항을 반려할까요?",
-      "confirmRejectReqMessage": "입력한 사유로 “{{title}}”을(를) 반려할까요?"
+      "confirmRejectReqMessage": "입력한 사유로 “{{title}}”을(를) 반려할까요?",
+      "reviewAccept": "완료 승인",
+      "reviewSendBack": "수정 요청",
+      "accepting": "승인 중…",
+      "sendingBack": "반려 중…",
+      "unknownStatus": "알 수 없는 상태",
+      "confirmAcceptReviewTitle": "완료를 승인할까요?",
+      "confirmAcceptReviewMessage": "“{{title}}”을(를) 완료로 표시할까요?",
+      "confirmSendBackTitle": "수정을 요청할까요?",
+      "confirmSendBackMessage": "“{{title}}”을(를) 진행 중으로 되돌려 실행자가 계속 처리하게 할까요?"
     },
     "compact": {
       "failed": "실패",

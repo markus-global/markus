@@ -407,27 +407,65 @@ export function TaskApprovalCard({ info }: { info: TaskApprovalInfo }) {
 
 // ─── RequirementApprovalCard — inline approval for proposed requirements ──────
 
-type ReqCardState = 'loading' | 'pending' | 'approving' | 'rejecting' | 'in_progress' | 'completed' | 'rejected' | 'cancelled' | 'archived';
+type ReqCardState =
+  | 'loading'
+  | 'pending' | 'approving' | 'rejecting'
+  | 'review' | 'accepting' | 'sendingBack'
+  | 'in_progress' | 'blocked' | 'failed'
+  | 'completed' | 'rejected' | 'cancelled' | 'archived'
+  | 'unknown';
 
-const REQ_STATUS_TO_CARD_STATE: Record<string, ReqCardState> = {
+/** 需求状态全集（镜像 `RequirementStatus = ItemStatus`，见 packages/shared/src/types/task.ts）。 */
+type ReqStatus =
+  | 'pending' | 'in_progress' | 'blocked' | 'review' | 'completed'
+  | 'failed' | 'rejected' | 'cancelled' | 'archived';
+
+/**
+ * 需求状态 → 卡片状态：**穷举**映射，不用 `?? 'pending'` 兜底。
+ *
+ * 事故（Owner 2026-12-17 实测）：需求在 `review`（评审中）时，聊天气泡底部卡片仍画成
+ * 「待审批」并给出批准 / 拒绝按钮 —— `review` 没进旧表，兜底 `?? 'pending'` 把未知状态
+ * 当成了待审批（点批准后端也 400：approveRequirement 只接受 pending）。同文件的
+ * `TaskApprovalCard` 早前就因同一类 fallback 事故补过一次（rejected / revision 漏映射）。
+ *
+ * 两条纪律：
+ *   ① 映射声明成 `Record<ReqStatus, ReqCardState>`：共享枚举多一个状态 → tsc 直接报错，
+ *      不可能再静默退回「待审批」；
+ *   ② 运行时表外值（历史遗留的 pending_review / approved 等）落到 `unknown`：中性外观、
+ *      零动作按钮。猜错状态比不显示更糟。
+ */
+const REQ_STATUS_TO_CARD_STATE: Record<ReqStatus, ReqCardState> = {
   pending: 'pending',
   in_progress: 'in_progress',
+  blocked: 'blocked',
+  review: 'review',
   completed: 'completed',
+  failed: 'failed',
   rejected: 'rejected',
   cancelled: 'cancelled',
   archived: 'archived',
 };
 
+function reqStatusToCardState(status: string | null | undefined): ReqCardState {
+  return (REQ_STATUS_TO_CARD_STATE as Record<string, ReqCardState>)[status ?? ''] ?? 'unknown';
+}
+
 const REQ_STATUS_CONFIG: Record<string, { icon: IconName; labelKey: string; borderClass: string; bgClass: string; badgeClass: string; textClass: string }> = {
   pending:     { icon: 'clipboard', labelKey: 'execution.card.pendingApproval', ...toneCls('attention') },
   approving:   { icon: 'hourglass', labelKey: 'execution.card.approving',      ...toneCls('attention') },
   rejecting:   { icon: 'hourglass', labelKey: 'execution.card.rejecting',      ...toneCls('attention') },
+  review:      { icon: 'eye',       labelKey: 'execution.card.inReview',       ...toneCls('attention') },
+  accepting:   { icon: 'hourglass', labelKey: 'execution.card.accepting',      ...toneCls('attention') },
+  sendingBack: { icon: 'hourglass', labelKey: 'execution.card.sendingBack',    ...toneCls('attention') },
   in_progress: { icon: 'play',  labelKey: 'execution.card.inProgress',     ...toneCls('active') },
+  blocked:     { icon: 'ban',       labelKey: 'execution.card.blocked',        ...toneCls('blocked') },
+  failed:      { icon: 'x-circle',  labelKey: 'execution.card.failed',         ...toneCls('danger') },
   completed:   { icon: 'check-circle', labelKey: 'execution.card.completed',      ...toneCls('success') },
   rejected:    { icon: 'x-circle', labelKey: 'execution.card.rejected',       ...toneCls('danger') },
   cancelled:   { icon: 'ban',  labelKey: 'execution.card.cancelled',     ...toneCls('neutral') },
   archived:    { icon: 'package', labelKey: 'execution.card.archived',       ...toneCls('neutral') },
   loading:     { icon: 'hourglass', labelKey: 'execution.card.loading',        ...toneCls('neutral') },
+  unknown:     { icon: 'help-circle', labelKey: 'execution.card.unknownStatus', ...toneCls('neutral') },
 };
 
 const REQ_WS_EVENTS = [
@@ -438,17 +476,30 @@ const REQ_WS_EVENTS = [
 export function RequirementApprovalCard({ info }: { info: RequirementApprovalInfo }) {
   const { t } = useTranslation('common');
   const [cardState, setCardState] = useState<ReqCardState>('loading');
+  const [rawStatus, setRawStatus] = useState('');
   const [rejectReason, setRejectReason] = useState('');
   const [showRejectInput, setShowRejectInput] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<'approve' | 'reject' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'approve' | 'reject' | 'acceptReview' | 'sendBack' | null>(null);
+
+  /** 重拉服务端状态（动作失败后不能假设状态没变）；拉不到 → 'unknown'，绝不回退成 pending。 */
+  const refreshStatus = useCallback(async () => {
+    try {
+      const { requirement } = await api.requirements.get(info.requirementId);
+      setRawStatus(requirement.status);
+      setCardState(reqStatusToCardState(requirement.status));
+    } catch {
+      setCardState('unknown');
+    }
+  }, [info.requirementId]);
 
   useEffect(() => {
     let cancelled = false;
     api.requirements.get(info.requirementId).then(({ requirement }) => {
       if (cancelled) return;
-      setCardState(REQ_STATUS_TO_CARD_STATE[requirement.status] ?? 'pending');
+      setRawStatus(requirement.status);
+      setCardState(reqStatusToCardState(requirement.status));
     }).catch(() => {
-      if (!cancelled) setCardState('pending');
+      if (!cancelled) setCardState('unknown');
     });
     return () => { cancelled = true; };
   }, [info.requirementId]);
@@ -458,7 +509,8 @@ export function RequirementApprovalCard({ info }: { info: RequirementApprovalInf
       wsClient.on(evt, (event) => {
         const p = event.payload as Record<string, unknown>;
         if ((p['id'] as string) === info.requirementId && p['status']) {
-          setCardState(REQ_STATUS_TO_CARD_STATE[p['status'] as string] ?? 'pending');
+          setRawStatus(p['status'] as string);
+          setCardState(reqStatusToCardState(p['status'] as string));
         }
       })
     );
@@ -477,7 +529,7 @@ export function RequirementApprovalCard({ info }: { info: RequirementApprovalInf
       setCardState('in_progress');
       markNotifRead();
     } catch {
-      setCardState('pending');
+      await refreshStatus();
     }
   };
 
@@ -490,7 +542,33 @@ export function RequirementApprovalCard({ info }: { info: RequirementApprovalInf
       setCardState('rejected');
       markNotifRead();
     } catch {
-      setCardState('pending');
+      await refreshStatus();
+    }
+  };
+
+  /** 评审态 · 通过：review → completed（受理人裁决）。 */
+  const runAcceptReview = async () => {
+    setConfirmAction(null);
+    setCardState('accepting');
+    try {
+      await api.requirements.updateStatus(info.requirementId, 'completed');
+      setCardState('completed');
+      markNotifRead();
+    } catch {
+      await refreshStatus();
+    }
+  };
+
+  /** 评审态 · 退回修改：review → in_progress，交回执行者继续处理。 */
+  const runSendBack = async () => {
+    setConfirmAction(null);
+    setCardState('sendingBack');
+    try {
+      await api.requirements.updateStatus(info.requirementId, 'in_progress');
+      setCardState('in_progress');
+      markNotifRead();
+    } catch {
+      await refreshStatus();
     }
   };
 
@@ -504,7 +582,8 @@ export function RequirementApprovalCard({ info }: { info: RequirementApprovalInf
   };
 
   const isPending = cardState === 'pending' || cardState === 'approving' || cardState === 'rejecting';
-  const cfg = REQ_STATUS_CONFIG[cardState] ?? REQ_STATUS_CONFIG['loading']!;
+  const isReview = cardState === 'review' || cardState === 'accepting' || cardState === 'sendingBack';
+  const cfg = REQ_STATUS_CONFIG[cardState] ?? REQ_STATUS_CONFIG['unknown']!;
 
   const goToReq = () => navBus.navigate(PAGE.WORK, { openRequirement: info.requirementId });
 
@@ -566,6 +645,33 @@ export function RequirementApprovalCard({ info }: { info: RequirementApprovalInf
         </div>
       )}
 
+      {isReview && (
+        <div className="mt-2 pt-2 border-t border-border-default/30 space-y-2" data-req-review-actions>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setConfirmAction('acceptReview')}
+              disabled={cardState !== 'review'}
+              className="flex-1 px-3 py-1.5 text-xs font-medium rounded-md bg-green-600 hover:bg-green-500 text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {cardState === 'accepting' ? t('execution.card.accepting') : t('execution.card.reviewAccept')}
+            </button>
+            <button
+              onClick={() => setConfirmAction('sendBack')}
+              disabled={cardState !== 'review'}
+              className="flex-1 px-3 py-1.5 text-xs font-medium rounded-md bg-surface-elevated hover:bg-surface-overlay text-fg-secondary border border-border-default transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {cardState === 'sendingBack' ? t('execution.card.sendingBack') : t('execution.card.reviewSendBack')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {cardState === 'unknown' && rawStatus && (
+        <div className="mt-1 text-[10px] font-mono text-fg-tertiary truncate" title={rawStatus}>
+          {rawStatus}
+        </div>
+      )}
+
       {confirmAction === 'approve' && (
         <ConfirmModal
           variant="primary"
@@ -583,6 +689,26 @@ export function RequirementApprovalCard({ info }: { info: RequirementApprovalInf
           message={t('execution.card.confirmRejectReqMessage', { title: info.title })}
           confirmLabel={t('reject')}
           onConfirm={() => { void runReject(); }}
+          onCancel={() => setConfirmAction(null)}
+        />
+      )}
+      {confirmAction === 'acceptReview' && (
+        <ConfirmModal
+          variant="primary"
+          title={t('execution.card.confirmAcceptReviewTitle')}
+          message={t('execution.card.confirmAcceptReviewMessage', { title: info.title })}
+          confirmLabel={t('execution.card.reviewAccept')}
+          onConfirm={() => { void runAcceptReview(); }}
+          onCancel={() => setConfirmAction(null)}
+        />
+      )}
+      {confirmAction === 'sendBack' && (
+        <ConfirmModal
+          variant="danger"
+          title={t('execution.card.confirmSendBackTitle')}
+          message={t('execution.card.confirmSendBackMessage', { title: info.title })}
+          confirmLabel={t('execution.card.reviewSendBack')}
+          onConfirm={() => { void runSendBack(); }}
           onCancel={() => setConfirmAction(null)}
         />
       )}
