@@ -90,7 +90,6 @@ markus/
 │   ├── cli/                      Command-line entry point (@markus-global/cli)
 │   ├── comms/                    Slack / Feishu / WhatsApp / Telegram external bridges
 │   ├── a2a/                      Agent-to-agent channel tools
-│   ├── gui/                      GUI automation (VNC + OmniParser)
 │   ├── remote/                   Remote access (Cloudflare Tunnel / Tailscale / FRP / ngrok)
 │   ├── external/                 External signal sources (webhook / RSS adapters)
 │   └── chrome-extension/         Browser extension
