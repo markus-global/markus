@@ -1,4 +1,4 @@
-import type { AgentToolHandler } from '../agent.js';
+import type { AgentToolHandler, ToolHandlerResult } from '../agent.js';
 import { createLogger } from '@markus/shared';
 
 const log = createLogger('gui-tool');
@@ -83,7 +83,7 @@ export class GUITool implements AgentToolHandler {
     };
   }
 
-  async execute(params: Record<string, unknown>): Promise<string> {
+  async execute(params: Record<string, unknown>): Promise<ToolHandlerResult> {
     const { action, ...actionParams } = params;
     
     try {
@@ -102,16 +102,22 @@ export class GUITool implements AgentToolHandler {
             message: 'Screen info retrieved (simulated)',
           });
         
-        case 'capture_screenshot':
-          return JSON.stringify({
-            success: true,
-            data: {
-              path: `/tmp/screenshot-${Date.now()}.png`,
-              width: 1920,
-              height: 1080,
-            },
-            message: 'Screenshot captured (simulated)',
-          });
+        case 'capture_screenshot': {
+          const shotPath = `/tmp/screenshot-${Date.now()}.png`;
+          return {
+            content: JSON.stringify({
+              success: true,
+              data: {
+                path: shotPath,
+                width: 1920,
+                height: 1080,
+              },
+              message: 'Screenshot captured (simulated)',
+            }),
+            // 通道 A：截图路径作为图片附件（模型支持视觉时自动内联）。
+            images: [{ path: shotPath, label: 'gui screenshot' }],
+          };
+        }
         
         case 'analyze_screen':
           return JSON.stringify({

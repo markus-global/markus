@@ -1997,6 +1997,7 @@ export class MemoryStore implements IMemoryStore {
     let lastUserIntent = '';
     const toolCallsSeen = new Set<string>();
     let lastAssistant = '';
+    const imageAnchors: string[] = [];
 
     for (const msg of messages) {
       if (msg.role === 'system') continue;
@@ -2007,6 +2008,14 @@ export class MemoryStore implements IMemoryStore {
         // Keep the latest user intent verbatim (short), older ones collapsed.
         const line = text.replace(/\s+/g, ' ').trim();
         lastUserIntent = line.slice(0, 300);
+        // Mid-turn image attachments: the inline image_url part is dropped by
+        // getTextContent, but the TEXT anchor carries the absolute path. Keep
+        // those anchor lines across compaction so the agent can view_image(path)
+        // to recover an image that was paged out.
+        for (const m of text.matchAll(/^\[SYSTEM\] IMAGE ATTACHED[^\n]*/gm)) {
+          const anchor = m[0].trim();
+          if (anchor && !imageAnchors.includes(anchor)) imageAnchors.push(anchor);
+        }
       } else if (msg.role === 'assistant') {
         // Keep the last assistant decision/answer head for context continuity.
         lastAssistant = text.replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -2026,6 +2035,9 @@ export class MemoryStore implements IMemoryStore {
     }
 
     if (lastUserIntent) summaryParts.unshift(`Latest user intent: ${lastUserIntent}`);
+    // Anchor image paths right after the intent so the compacted anchor line
+    // (session.summary is capped) still carries them.
+    if (imageAnchors.length > 0) summaryParts.splice(1, 0, ...imageAnchors.slice(-8));
     if (lastAssistant) summaryParts.push(`Last assistant: ${lastAssistant}`);
 
     // Cap at 3000 chars: denser than before (2000) but still bounded.

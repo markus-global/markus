@@ -602,8 +602,8 @@ export async function runSubagentLoop(
           result = JSON.stringify({ error: `Unknown tool: ${tc.name}` });
         } else {
           try {
-            result = await handler.execute(tc.arguments);
-            result = ctx.offloadLargeResult(tc.name, result);
+            const raw = await handler.execute(tc.arguments);
+            result = ctx.offloadLargeResult(tc.name, typeof raw === 'string' ? raw : raw.content);
           } catch (err) {
             result = `Error: ${String(err)}`;
           }

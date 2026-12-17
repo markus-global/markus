@@ -10,9 +10,13 @@
  */
 
 import { createLogger } from '@markus/shared';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import type { MarkusBrowserBridge } from './markus-browser-bridge.js';
 import type { MCPToolDescriptor } from './mcp-client.js';
-import type { AgentToolHandler } from '../agent.js';
+import type { AgentToolHandler, ToolHandlerResult } from '../agent.js';
+import { imageMimeForPath } from '../image-attachment.js';
 
 const log = createLogger('browser-mcp');
 
@@ -106,7 +110,7 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
   // Inspection tools
   {
     name: 'take_screenshot',
-    description: 'Take a screenshot of the selected page, save it to a local image file, and return the absolute file path. The saved file can be passed to vision tools (describe_image / upload_reference) or inspected directly — it is not a base64 string.',
+    description: 'Take a screenshot of the selected page, save it to a local image file, and return the absolute file path. When your active model supports image input the screenshot is attached inline to your context automatically — you can see it directly, do NOT call describe_image for it. The returned absolute path can still be passed to view_image (to re-view it later) or describe_image / upload_reference.',
     inputSchema: { type: 'object', properties: { format: { type: 'string', description: 'Image format (png or jpg)' }, quality: { type: 'number', description: 'Quality 0-100 for jpg' }, fullPage: { type: 'boolean', description: 'Capture full page' } } },
   },
   {
@@ -159,6 +163,38 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
 ];
 
 /**
+ * 通道 A：把 take_screenshot 的结果变成 `{ content, images }`。
+ *
+ * 后端有两种形态：
+ *  - 嵌入式浏览器 / npx chrome-devtools-mcp：content 是本地绝对路径
+ *  - Chrome 扩展：content 是 `data:image/png;base64,...`（持久化成临时文件，拿到 path）
+ * content 本身保持不变。不是截图结果时原样返回 content。
+ */
+export function screenshotToolResult(content: string, maxBytes = 4 * 1024 * 1024): ToolHandlerResult {
+  const trimmed = content.trim();
+  if (!trimmed) return content;
+  const m = /^data:image\/([a-z0-9.+-]+);base64,(.+)$/i.exec(trimmed);
+  if (m) {
+    try {
+      const buf = Buffer.from(m[2]!, 'base64');
+      if (buf.length === 0 || buf.length > maxBytes) return content;
+      const ext = m[1]!.toLowerCase() === 'jpeg' ? 'jpg' : m[1]!.toLowerCase();
+      const dir = join(tmpdir(), 'markus-screenshots');
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `screenshot-${Date.now()}.${ext}`);
+      writeFileSync(file, buf);
+      return { content, images: [{ path: file, label: 'screenshot' }] };
+    } catch {
+      return content;
+    }
+  }
+  if (!trimmed.includes('\n') && imageMimeForPath(trimmed) && existsSync(trimmed)) {
+    return { content, images: [{ path: trimmed, label: 'screenshot' }] };
+  }
+  return content;
+}
+
+/**
  * Creates tool handlers that forward calls through the browser bridge.
  * These handlers have the same interface as MCPClientManager's tool handlers,
  * so they can be used with BrowserSessionManager.wrapToolHandlers().
@@ -176,7 +212,7 @@ export function createBridgeToolHandlers(
       if (result.error) {
         return `Error: ${result.error}`;
       }
-      return result.content;
+      return tool.name === 'take_screenshot' ? screenshotToolResult(result.content) : result.content;
     },
   }));
 }

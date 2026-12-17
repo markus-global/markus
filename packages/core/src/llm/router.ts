@@ -1830,6 +1830,20 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
       }
     } else {
       const capabilityType = options?.capabilityType ?? LLMRouter.inferCapability(request);
+      // Image-bearing request: the TEXT route model sees images → keep it.
+      //
+      // Owner decision 2026-12-17: when the model that serves text this turn can
+      // accept image input, the request stays on it (text + image together).
+      // Only when the text route model is text-only do we switch to the
+      // `image_recognition` capability assignment (previous behaviour). If neither
+      // sees images, `stripImagesForTextModel` remains the last line of defence.
+      if (capabilityType === 'image_recognition') {
+        const textRoute = this.selectForCapability('text', request, options?.sessionId);
+        const textModel = this.resolveModelForProvider(textRoute.provider, textRoute.model);
+        if (this.getModelInputTypes(textRoute.provider, textModel).includes('image')) {
+          return { primary: textRoute.provider, routedModel: textRoute.model };
+        }
+      }
       // Always use selectForCapability for text so routingDefaultModel is applied.
       // (Previously text-without-assignment called selectProvider and ignored it,
       // leaving agents stuck on the provider's active flash model.)
@@ -1838,6 +1852,30 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
       routedModel = routeResult.model;
     }
     return { primary, routedModel };
+  }
+
+  /**
+   * Provider + model the TEXT route would use for this request, ignoring
+   * image-bearing inference — the single query behind `Agent.modelSeesImages()`.
+   *
+   * `resolveRoute` normally infers `image_recognition` from an image-bearing
+   * last user turn. That's the wrong question when the caller wants to know
+   * "can the model we would use see images?" — asking it would make the answer
+   * depend on the image itself. So we force `capabilityType: 'text'` and resolve
+   * exactly what a text turn would target (turn override / custom model /
+   * routingDefaultModel / text assignment / default provider, in that order).
+   */
+  resolveTextRoute(
+    request: Pick<LLMRequest, 'messages' | 'model'>,
+    providerName?: string,
+    options?: ChatOptions,
+  ): { provider: string; model?: string } {
+    const { primary, routedModel } = this.resolveRoute(
+      { messages: request.messages, ...(request.model ? { model: request.model } : {}) } as LLMRequest,
+      providerName,
+      { ...options, capabilityType: 'text' },
+    );
+    return { provider: primary, model: this.resolveModelForProvider(primary, routedModel) };
   }
 
   /**

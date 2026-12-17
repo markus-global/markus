@@ -94,7 +94,18 @@ describe('createMultiModalTools', () => {
   });
 
   describe('generate_image', () => {
-    const img = (tools: ReturnType<typeof createMultiModalTools>) => tools.find(t => t.name === 'generate_image')!;
+    // generate_image 现在返回 { content, images }（通道 A：生成图自动附给视觉模型）。
+    // 测试消费的是 JSON 文本，这里把结构化结果解包回文本。
+    const img = (tools: ReturnType<typeof createMultiModalTools>) => {
+      const handler = tools.find(t => t.name === 'generate_image')!;
+      return {
+        ...handler,
+        execute: async (args: Record<string, unknown>) => {
+          const r = await handler.execute(args);
+          return typeof r === 'string' ? r : r.content;
+        },
+      };
+    };
     it('rejects empty args with a model-clear missing-prompt error (not upstream Zod)', async () => {
       const generateImage = vi.fn();
       const tools = createMultiModalTools(createContext({
