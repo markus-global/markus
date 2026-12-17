@@ -847,9 +847,13 @@ export const SUBAGENT_RETRY_BASE_MS = 2000;
 export const SHELL_TIMEOUT_DEFAULT_MS = 60_000;
 
 /** Maximum allowed timeout for shell commands (ms).
- *  5 minutes caps even explicitly requested long-running operations.
- *  Prevents commands from hanging indefinitely (e.g. interactive git rebase). */
-export const SHELL_TIMEOUT_MAX_MS = 300_000;
+ *  30 minutes caps even explicitly requested long-running operations (builds, full
+ *  regression suites, batch jobs). Anything longer belongs in `background_exec`,
+ *  which does not block the turn.
+ *  ⚠ Raising this must raise `progressGraceMs` in org-manager's agent-conservator
+ *  in the same change — that window is calibrated as 2× this cap, or a legitimately
+ *  long command gets the agent marked as a stuck busy flag. */
+export const SHELL_TIMEOUT_MAX_MS = 30 * 60_000;
 
 /** Maximum concurrent persistent shell sessions per agent.
  *  The default session is per execution context (one per concurrent

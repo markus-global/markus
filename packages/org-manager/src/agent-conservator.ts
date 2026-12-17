@@ -79,8 +79,8 @@ interface AgentDirtyConfig {
    * 被误判为 stuck busy flag，触发无谓的恢复心跳。而 lastProgressAt 恰恰是「它正在干活」
    * 最直接的证据。
    *
-   * 取值依据：单个不产生中间进展的工具调用最长为 shell 命令（SHELL_TIMEOUT_MAX_MS = 5
-   * 分钟），故窗口必须大于 5 分钟；取 10 分钟（2× 上界）留余量。
+   * 取值依据：单个不产生中间进展的工具调用最长为 shell 命令（SHELL_TIMEOUT_MAX_MS = 30
+   * 分钟），故窗口必须大于 30 分钟；取 60 分钟（2× 上界）留余量。
    */
   progressGraceMs: number;
 }
@@ -89,7 +89,7 @@ const DEFAULT_DIRTY_CONFIG: AgentDirtyConfig = {
   enabled: true,
   staleAfterMs: 5 * 60_000, // 5 分钟无进展
   heartbeatGraceMs: 2 * 60_000, // 心跳 2 分钟内视为存活
-  progressGraceMs: 10 * 60_000, // 10 分钟内有工具/LLM 进展即视为存活（> shell 5 分钟上界）
+  progressGraceMs: 60 * 60_000, // 60 分钟内有工具/LLM 进展即视为存活（> shell 30 分钟上界）
 };
 
 interface AgentDirtyInput {
@@ -428,7 +428,7 @@ export const DEFAULT_CONSERVATOR_CONFIG: ConservatorConfig = {
   enabled: true,
   staleAfterMs: 5 * 60_000,
   heartbeatGraceMs: 2 * 60_000,
-  progressGraceMs: 10 * 60_000,
+  progressGraceMs: 60 * 60_000,
   stallAfterMs: 30 * 60_000,
   retryBaseMs: CONSERVATOR_RETRY_AFTER_MS,
   backoffMaxMs: CONSERVATOR_BACKOFF_MAX_MS,
