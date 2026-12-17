@@ -117,6 +117,57 @@ describe('parseModelListPayload', () => {
     expect(m.reasoning).toBe(true);
   });
 
+  // Local inference servers cannot follow a spec that does not exist: OpenAI's
+  // /v1/models only carries id/object/created/owned_by, so every server that
+  // wants to advertise image input invents a dialect. These are the shapes
+  // actually observed in the wild (survey 2026-12-17).
+  it('reads vision from the local-server *kind* dialects (omlx model_type, LM Studio type)', () => {
+    const [omlx] = parseModelListPayload({
+      object: 'list',
+      data: [{
+        id: 'qwen4-35b-a3b-uncensored',
+        object: 'model',
+        created: 1797514018,
+        owned_by: 'omlx',
+        model_type: 'vlm',
+        max_model_len: 1048576,
+      }],
+    });
+    expect(omlx.vision).toBe(true);
+    expect(omlx.contextWindow).toBe(1048576);
+
+    const [lmStudio] = parseModelListPayload({
+      models: [{ id: 'qwen2-vl-7b-instruct', object: 'model', type: 'vlm' }],
+    });
+    expect(lmStudio.vision).toBe(true);
+  });
+
+  it('reads vision from the llama.cpp modalities object and the HF pipeline_tag', () => {
+    const [llama] = parseModelListPayload({
+      data: [{ id: 'qwen3-vl-8b', modalities: { vision: true, audio: false } }],
+    });
+    expect(llama.vision).toBe(true);
+
+    const [hf] = parseModelListPayload({
+      data: [{ id: 'Qwen/Qwen2.5-VL-7B-Instruct', pipeline_tag: 'image-text-to-text' }],
+    });
+    expect(hf.vision).toBe(true);
+  });
+
+  it('reads the OpenRouter arrow-string modality ("text+image->text")', () => {
+    const [m] = parseModelListPayload({
+      data: [{ id: 'x/y', architecture: { modality: 'text+image->text' } }],
+    });
+    expect(m.vision).toBe(true);
+  });
+
+  it('does not invent vision for a text-only or capability-less entry', () => {
+    const [llm] = parseModelListPayload({ models: [{ id: 'qwen3:8b', type: 'llm' }] });
+    expect(llm.vision).toBeUndefined();
+    const [bare] = parseModelListPayload({ data: [{ id: 'gpt-4o', object: 'model' }] });
+    expect(bare.vision).toBeUndefined();
+  });
+
   it('parses the Gemini { models: [...] } shape and strips the models/ prefix', () => {
     const [m] = parseModelListPayload({
       models: [{ name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', inputTokenLimit: 1048576, outputTokenLimit: 65536 }],
