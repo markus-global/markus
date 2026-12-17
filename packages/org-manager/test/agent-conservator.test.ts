@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { SHELL_TIMEOUT_MAX_MS } from '@markus/shared';
 import {
   AgentConservator,
   evaluateConservator,
@@ -359,18 +360,18 @@ describe('evaluateConservator — lastProgressAt 存活判据（长工具调用�
     expect(v.action).toBe('none');
   });
 
-  it('进展窗口覆盖整个长工具上界（shell 最长 5 分钟；9 分钟前仍有进展 → 存活）', () => {
-    const v = evaluateConservator(longToolCall({ lastProgressAt: minutesAgo(9) }), () => undefined, NOW_342);
+  it('进展窗口覆盖整个长工具上界（shell 最长 30 分钟；29 分钟前仍有进展 → 存活）', () => {
+    const v = evaluateConservator(longToolCall({ lastProgressAt: minutesAgo(29) }), () => undefined, NOW_342);
     expect(v.dirty.dirty).toBe(false);
   });
 
   it('窗口是有界的：进展超出 progressGraceMs 后不再豁免', () => {
-    const v = evaluateConservator(longToolCall({ lastProgressAt: minutesAgo(11) }), () => undefined, NOW_342);
+    const v = evaluateConservator(longToolCall({ lastProgressAt: minutesAgo(61) }), () => undefined, NOW_342);
     expect(v.dirty.dirty).toBe(true);
   });
 
   it('守卫未被削弱（1）：无活动、无任务、心跳与进展皆陈旧 → 仍判 stuck busy flag', () => {
-    const v = evaluateConservator(longToolCall({ lastProgressAt: minutesAgo(45) }), () => undefined, NOW_342);
+    const v = evaluateConservator(longToolCall({ lastProgressAt: minutesAgo(90) }), () => undefined, NOW_342);
     expect(v.dirty.dirty).toBe(true);
     expect(v.dirty.recovery).toBe('trigger-heartbeat');
   });
@@ -381,8 +382,9 @@ describe('evaluateConservator — lastProgressAt 存活判据（长工具调用�
     expect(v.dirty.recovery).toBe('trigger-heartbeat');
   });
 
-  it('配置理由可核对：progressGraceMs 必须大于单个长工具上界（shell 5 分钟）', () => {
-    expect(DEFAULT_CONSERVATOR_CONFIG.progressGraceMs).toBeGreaterThan(5 * 60_000);
+  it('配置理由可核对：shell 上界 = 30 分钟，且 progressGraceMs 必须大于该上界', () => {
+    expect(SHELL_TIMEOUT_MAX_MS).toBe(30 * 60_000);
+    expect(DEFAULT_CONSERVATOR_CONFIG.progressGraceMs).toBeGreaterThan(SHELL_TIMEOUT_MAX_MS);
   });
 
   it('端到端：长工具执行期间不再触发 recovery heartbeat（线上故障的复现）', async () => {
