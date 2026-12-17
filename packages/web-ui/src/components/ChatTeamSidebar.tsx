@@ -1716,6 +1716,10 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
               <p className="text-[10px] font-semibold text-fg-muted uppercase tracking-wider mb-1 px-2.5">{t('chat.groups')}</p>
               {groupChatsByTeam.custom.map(gc => {
                 const isActive = chatMode === 'channel' && activeChannel === gc.channelKey;
+                // 未读数：与团队行 / 未归属群聊行同一份 `unreadByChannel`（key = channelKey，
+                // 自建群是 `group:custom:<id>`；服务端 unread_update 的 conversationKey 也是
+                // `channel:<channelKey>`，Team.tsx 剥掉前缀后就是这里的 key）。
+                const chUnread = unreadByChannel?.[gc.channelKey] ?? 0;
                 return (
                   <button
                     key={gc.id}
@@ -1737,6 +1741,9 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
                       <span className="truncate font-medium text-[12px] leading-tight block">{gc.name}</span>
                       <div className="text-[10px] text-fg-secondary leading-tight mt-0.5">{t('chat.members_other', { count: gc.memberCount ?? 0 })}</div>
                     </div>
+                    {chUnread > 0 && (
+                      <span className="min-w-[16px] h-[16px] flex items-center justify-center text-[9px] font-semibold text-white bg-red-500 rounded-full px-1 leading-none shrink-0">{chUnread}</span>
+                    )}
                   </button>
                 );
               })}
