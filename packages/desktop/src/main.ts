@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, dialog, session } from 'electron';
+import { app, BrowserWindow, shell, dialog } from 'electron';
 import { setChromiumProxyApplier, SPLASH_COPY, splashStatus } from '@markus/shared';
 import { getUiLocale } from './ui-locale.js';
 import { applyEmbeddedBrowserProxy } from './embedded-browser.js';
@@ -149,17 +149,10 @@ app.whenReady().then(async () => {
   setChromiumProxyApplier(applyEmbeddedBrowserProxy);
   void ensureWindowsShortcuts();
 
-  // Handle file downloads (e.g. Chrome extension zip from Settings)
-  session.defaultSession.on('will-download', (_event, item) => {
-    const filename = item.getFilename();
-    const downloadsPath = app.getPath('downloads');
-    item.setSavePath(join(downloadsPath, filename));
-    item.on('done', (_e, state) => {
-      if (state === 'completed') {
-        shell.showItemInFolder(join(downloadsPath, filename));
-      }
-    });
-  });
+  // Downloads (chat images, Chrome extension zip from Settings, …) are left to
+  // Electron's default handling: when no will-download listener calls
+  // item.setSavePath(), Electron shows the native save dialog so the user picks
+  // the destination and confirms overwrites. Do NOT pin a path here.
 
   // Detect a hidden auto-start launch (macOS: openAsHidden; Windows: --hidden
   // arg we register with setLoginItemSettings). The window is still created and
