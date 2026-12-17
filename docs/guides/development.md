@@ -80,7 +80,7 @@ The repository is a pnpm workspace monorepo:
 
 ```
 markus/
-├── packages/                     pnpm workspace (13 packages)
+├── packages/                     pnpm workspace (10 packages)
 │   ├── shared/                   Shared types/constants/utilities
 │   ├── core/                     Agent runtime: LLM routing, tools, skills, memory, heartbeat, workspace isolation
 │   ├── storage/                  SQLite/PostgreSQL repository layer
@@ -89,9 +89,7 @@ markus/
 │   ├── desktop/                  Electron desktop app
 │   ├── cli/                      Command-line entry point (@markus-global/cli)
 │   ├── comms/                    Slack / Feishu / WhatsApp / Telegram external bridges
-│   ├── a2a/                      Agent-to-agent channel tools
 │   ├── remote/                   Remote access (Cloudflare Tunnel / Tailscale / FRP / ngrok)
-│   ├── external/                 External signal sources (webhook / RSS adapters)
 │   └── chrome-extension/         Browser extension
 ├── scripts/                      Build/release/utility scripts
 ├── templates/                    Agent role (ROLE.md) and skill (SKILL.md) templates

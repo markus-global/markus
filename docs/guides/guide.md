@@ -42,7 +42,7 @@ pnpm install
 pnpm build
 ```
 
-You should see 13 workspace packages compile successfully.
+You should see 10 workspace packages compile successfully.
 
 ### 3. Configure
 

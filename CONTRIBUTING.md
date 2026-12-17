@@ -123,8 +123,6 @@ packages/
 ├── desktop/         Electron desktop app (macOS / Windows / Linux)
 ├── cli/             CLI entry point + service assembly (@markus-global/cli)
 ├── comms/           External messaging bridges (Slack, Feishu, WhatsApp, Telegram)
-├── a2a/             Agent-to-Agent communication protocol
-├── gui/             GUI automation (VNC, screenshots, input control, visual analysis)
 ├── remote/          Remote access (Cloudflare Tunnel, Tailscale, FRP, ngrok)
 └── chrome-extension/  Browser automation extension
 
