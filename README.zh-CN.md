@@ -143,7 +143,7 @@ Markus 组织跑完——跟你下载的是同一个产品。它自己的智能�
 
 一个 TypeScript monorepo：智能体运行时与上下文引擎、REST + WebSocket 接口、React 控制台、
 Electron 桌面应用、SQLite 存储、消息桥接（Slack、飞书、WhatsApp、Telegram、Discord）、
-GUI 与浏览器自动化，以及智能体之间的通信协议。
+浏览器自动化，以及智能体之间的通信协议。
 
 内部细节都好好写在文档里——从 **[文档索引](docs/README.md)** 开始：
 

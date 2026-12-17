@@ -37,7 +37,7 @@ describe('isToolErrorResult', () => {
 
   it('recognises legacy { error } and { success: false }', () => {
     expect(isToolErrorResult(JSON.stringify({ error: 'TTS failed' }))).toBe(true);
-    expect(isToolErrorResult(JSON.stringify({ success: false, error: 'gui' }))).toBe(true);
+    expect(isToolErrorResult(JSON.stringify({ success: false, error: 'browser timeout' }))).toBe(true);
     expect(isToolErrorResult(JSON.stringify({ success: true, error: null }))).toBe(false);
     expect(isToolErrorResult(toolOk({ images: [] }))).toBe(false);
   });

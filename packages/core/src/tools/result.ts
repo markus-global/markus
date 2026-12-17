@@ -23,7 +23,7 @@ export function toolErr(error: string, extra: Record<string, unknown> = {}): str
  *
  * Tools are still inconsistent, so we recognise all conventions in use:
  *   - `{ status: 'error' | 'denied' | 'rejected' }`  (shell, settings, HITL)
- *   - `{ success: false }`                           (gui, explicit flag)
+ *   - `{ success: false }`                           (explicit flag)
  *   - `{ error: <truthy> }` with no `success: true`  (legacy multimodal / unknown-tool)
  *   - non-JSON plain-text error strings (e.g. `"Error: ..."`, `"Failed to ..."`) so a
  *     thrown-string failure is not mistaken for a successful result by the loop detector

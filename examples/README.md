@@ -31,12 +31,3 @@ pnpm example:release-notes -- --from v0.9.0 --to HEAD --output release-notes.md
 The start ref is exclusive and the end ref is inclusive. The command refuses to
 overwrite an existing file unless `--force` is supplied. Use
 `pnpm example:release-notes -- --help` for all options.
-
-## GUI automation
-
-`gui-automation-workflow.ts` demonstrates screen inspection and desktop input.
-It requires the GUI automation environment described in the source file.
-
-```bash
-pnpm example:gui
-```

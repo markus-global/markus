@@ -3474,6 +3474,9 @@ export class ContextEngine {
           t.startsWith('[SYSTEM]') || t.startsWith('[Conversation history summary');
         if (
           prev && prev.role === msg.role && msg.role === 'user' &&
+          // Only merge plain-string user messages. Merging a parts-array message
+          // flattens its image_url parts into text (images silently dropped).
+          typeof msg.content === 'string' && typeof prev.content === 'string' &&
           !isSystemInjected(msgText) && !isSystemInjected(prevText)
         ) {
           // Merge into a NEW object — never mutate the stored message.

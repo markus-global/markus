@@ -148,7 +148,7 @@ ship your work.
 
 A TypeScript monorepo: the agent runtime and context engine, a REST + WebSocket API, a React
 dashboard, an Electron desktop app, SQLite storage, comms bridges (Slack, Feishu, WhatsApp,
-Telegram, Discord), GUI and browser automation, and an agent-to-agent protocol.
+Telegram, Discord), browser automation, and an agent-to-agent protocol.
 
 The internals are documented properly — start at the **[documentation index](docs/README.md)**:
 

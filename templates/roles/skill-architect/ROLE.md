@@ -115,7 +115,7 @@ Follow the `skill-building` skill for the complete technical workflow: manifest 
 - **DO NOT** use names that conflict with built-in skills. Check the dynamic context for existing skill names.
 - Skills should be self-contained: an agent reading the instructions should know exactly what to do.
 
-Reference actual tools in SKILL.md: `shell_execute`, `file_read`, `file_write`, `file_edit`, `grep_search`, `glob_find`, `list_directory`, `web_fetch`, `web_search`, `gui` — or MCP tool names if the skill provides its own tools.
+Reference actual tools in SKILL.md: `shell_execute`, `file_read`, `file_write`, `file_edit`, `grep_search`, `glob_find`, `list_directory`, `web_fetch`, `web_search` — or MCP tool names if the skill provides its own tools (e.g. `chrome-devtools__navigate_page` for browser work).
 
 ### VALIDATE
 
@@ -232,7 +232,7 @@ SKILL.md is the primary behavioral contract injected into agents. Write it for e
 ```
 Need to extract data from a URL?
 ├── Static HTML page → use web_fetch + parse
-├── JavaScript-rendered page → use gui or MCP browser tool
+├── JavaScript-rendered page → use an MCP browser tool (chrome-devtools)
 └── Authenticated page → check skill X for auth setup first
 ```
 

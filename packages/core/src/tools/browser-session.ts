@@ -1,7 +1,18 @@
 import { createLogger } from '@markus/shared';
-import type { AgentToolHandler } from '../agent.js';
+import type { AgentToolHandler, ToolHandlerResult } from '../agent.js';
 
 const log = createLogger('browser-session');
+
+/** Text view of a handler result — wrapper logic (stale-page detection, tab
+ *  annotation) works on text; structured image attachments pass through. */
+function resultText(r: ToolHandlerResult): string {
+  return typeof r === 'string' ? r : r.content;
+}
+
+/** Re-attach annotated text to the original shape (preserves `images`). */
+function withAnnotated(r: ToolHandlerResult, content: string): ToolHandlerResult {
+  return typeof r === 'string' ? content : { ...r, content };
+}
 
 /**
  * Hidden field injected into tool args by Agent.executeTool() so wrappers
@@ -243,7 +254,7 @@ export class BrowserSessionManager {
 
     try {
       const result = await listHandler.execute({});
-      const livePages = this.parsePageEntries(result);
+      const livePages = this.parsePageEntries(resultText(result));
       const liveIds = new Set(livePages.map(p => p.id));
 
       const prefix = `${agentId}::`;
@@ -464,13 +475,15 @@ export class BrowserSessionManager {
         return this.withAgentLock(agentId, async () => {
           const owned = this.getOwned(ownerKey);
           const prevIds = new Set(owned);
-          let result = await handler.execute(args);
+          let raw = await handler.execute(args);
+          let result = resultText(raw);
 
           // Stale page recovery: reconnect and retry
           if (this.isStalePageError(result)) {
             const ok = await this.reconnectMcp(agentId);
             if (ok) {
-              result = await handler.execute(args);
+              raw = await handler.execute(args);
+              result = resultText(raw);
             }
           }
 
@@ -495,7 +508,7 @@ export class BrowserSessionManager {
             }
             this.markBrowserUsedIfSuccess(ownerKey, result);
           }
-          return this.annotateResponse(result, ownerKey);
+          return withAnnotated(raw, this.annotateResponse(result, ownerKey));
         });
       },
     };
@@ -509,14 +522,18 @@ export class BrowserSessionManager {
         return this.withAgentLock(agentId, async () => {
           const currentPageId = this.currentPage.get(ownerKey);
           if (currentPageId !== undefined) args._pageId = currentPageId;
-          let result = await handler.execute(args);
+          let raw = await handler.execute(args);
+          let result = resultText(raw);
 
           if (this.isStalePageError(result)) {
             const ok = await this.reconnectMcp(agentId);
-            if (ok) result = await handler.execute(args);
+            if (ok) {
+              raw = await handler.execute(args);
+              result = resultText(raw);
+            }
           }
 
-          return this.annotateResponse(result, ownerKey);
+          return withAnnotated(raw, this.annotateResponse(result, ownerKey));
         });
       },
     };
@@ -545,7 +562,8 @@ export class BrowserSessionManager {
           args.bringToFront = this._bringToFront;
         }
         return this.withAgentLock(agentId, async () => {
-          const result = await handler.execute(args);
+          const raw = await handler.execute(args);
+          const result = resultText(raw);
 
           if (this.isStalePageError(result)) {
             const ok = await this.reconnectMcp(agentId);
@@ -570,9 +588,9 @@ export class BrowserSessionManager {
           this.markBrowserUsedIfSuccess(ownerKey, result);
           const annotated = this.annotateResponse(result, ownerKey);
           if (claimingShared && pageId !== undefined && !this.isToolError(result)) {
-            return `${annotated}\nClaimed shared user tab ${pageId}. You may now operate on it in this session.`;
+            return withAnnotated(raw, `${annotated}\nClaimed shared user tab ${pageId}. You may now operate on it in this session.`);
           }
-          return annotated;
+          return withAnnotated(raw, annotated);
         });
       },
     };
@@ -608,7 +626,8 @@ export class BrowserSessionManager {
             }
           }
 
-          const result = await handler.execute(args);
+          const raw = await handler.execute(args);
+          const result = resultText(raw);
 
           if (this.isStalePageError(result)) {
             const ok = await this.reconnectMcp(agentId);
@@ -623,7 +642,7 @@ export class BrowserSessionManager {
             }
           }
 
-          return this.annotateResponse(result, ownerKey);
+          return withAnnotated(raw, this.annotateResponse(result, ownerKey));
         });
       },
     };
@@ -651,7 +670,8 @@ export class BrowserSessionManager {
           await this.ensureCorrectPage(agentId, ownerKey);
           const currentPageId = this.currentPage.get(ownerKey);
           if (currentPageId !== undefined) args._pageId = currentPageId;
-          const result = await handler.execute(args);
+          const raw = await handler.execute(args);
+          const result = resultText(raw);
 
           if (this.isStalePageError(result)) {
             const ok = await this.reconnectMcp(agentId);
@@ -661,7 +681,7 @@ export class BrowserSessionManager {
           }
 
           this.markBrowserUsedIfSuccess(ownerKey, result);
-          return this.annotateResponse(result, ownerKey);
+          return withAnnotated(raw, this.annotateResponse(result, ownerKey));
         });
       },
     };
@@ -676,7 +696,7 @@ export class BrowserSessionManager {
     ownerKey: string,
     args: Record<string, unknown>,
     newPageHandler?: AgentToolHandler,
-  ): Promise<string> {
+  ): Promise<ToolHandlerResult> {
     return this.withAgentLock(agentId, async () => {
       return this.navigateAutoCreateLocked(agentId, ownerKey, args, newPageHandler);
     });
@@ -688,7 +708,7 @@ export class BrowserSessionManager {
     ownerKey: string,
     args: Record<string, unknown>,
     newPageHandler?: AgentToolHandler,
-  ): Promise<string> {
+  ): Promise<ToolHandlerResult> {
     const url = args.url as string | undefined;
     if (!url) {
       return JSON.stringify({ error: 'Cannot navigate: no URL provided. Call new_page first or provide a URL.' });
@@ -703,11 +723,15 @@ export class BrowserSessionManager {
     if (args.timeout) newPageArgs.timeout = args.timeout;
 
     try {
-      let result = await newPageHandler.execute(newPageArgs);
+      let raw = await newPageHandler.execute(newPageArgs);
+      let result = resultText(raw);
 
       if (this.isStalePageError(result)) {
         const ok = await this.reconnectMcp(agentId);
-        if (ok) result = await newPageHandler.execute(newPageArgs);
+        if (ok) {
+          raw = await newPageHandler.execute(newPageArgs);
+          result = resultText(raw);
+        }
       }
 
       if (!this.isStalePageError(result)) {
@@ -725,7 +749,7 @@ export class BrowserSessionManager {
       }
 
       this.markBrowserUsedIfSuccess(ownerKey, result);
-      return this.annotateResponse(result, ownerKey);
+      return withAnnotated(raw, this.annotateResponse(result, ownerKey));
     } catch (err) {
       return JSON.stringify({ error: `Failed to auto-create new tab: ${err}` });
     }
@@ -757,7 +781,8 @@ export class BrowserSessionManager {
           // eliminating dependency on shared selectedPageId state.
           const currentPageId = this.currentPage.get(ownerKey);
           if (currentPageId !== undefined) args._pageId = currentPageId;
-          const result = await handler.execute(args);
+          const raw = await handler.execute(args);
+          const result = resultText(raw);
 
           if (this.isStalePageError(result)) {
             const ok = await this.reconnectMcp(agentId);
@@ -772,7 +797,7 @@ export class BrowserSessionManager {
           }
 
           this.markBrowserUsedIfSuccess(ownerKey, result);
-          return this.annotateResponse(result, ownerKey);
+          return withAnnotated(raw, this.annotateResponse(result, ownerKey));
         });
       },
     };

@@ -78,7 +78,8 @@ import {
 } from './skill-warnings.js';
 import { clickChromeAllowDialog } from './tools/chrome-dialog-clicker.js';
 import { MarkusBrowserBridge } from './tools/markus-browser-bridge.js';
-import { createBridgeToolHandlers, getBridgeToolDescriptors } from './tools/markus-browser-mcp.js';
+import { createBridgeToolHandlers, getBridgeToolDescriptors, screenshotToolResult } from './tools/markus-browser-mcp.js';
+import { createViewImageTool } from './tools/view-image.js';
 import type { EmbeddedBrowserHost } from './tools/embedded-browser-host.js';
 import type { EmbeddedTerminalHost } from './tools/embedded-terminal-host.js';
 import {
@@ -1209,12 +1210,13 @@ export class AgentManager {
       description: `[MCP:${serverName}] ${tool.description}`,
       inputSchema: tool.inputSchema,
       execute: async (args: Record<string, unknown>) => {
+        const finalize = (content: string) => (tool.name === 'take_screenshot' ? screenshotToolResult(content) : content);
         if (this.browserMode === 'system-chrome') {
           // System Chrome mode: extension only — no embedded fallback.
           if (this.browserBridge.connected) {
             const result = await this.browserBridge.callTool(tool.name, args);
             if (result.error) return `Error: ${result.error}`;
-            return result.content;
+            return finalize(result.content);
           }
           return `Browser backend unavailable: browser.mode is set to "system-chrome" but the Chrome extension is not connected. Open Settings → Browser Automation → switch to "内置浏览器", or install & connect the Chrome extension (tool: ${tool.name}).`;
         }
@@ -1222,17 +1224,17 @@ export class AgentManager {
         if (this.embeddedBrowserHost?.available()) {
           const result = await this.embeddedBrowserHost.callTool(tool.name, args);
           if (result.error) return `Error: ${result.error}`;
-          return result.content;
+          return finalize(result.content);
         }
         if (this.browserBridge.connected) {
           const result = await this.browserBridge.callTool(tool.name, args);
           if (result.error) return `Error: ${result.error}`;
-          return result.content;
+          return finalize(result.content);
         }
         // npx fallback — strip _pageId (npx MCP doesn't understand it;
         // tab selection is handled by ensureCorrectPage + select_page)
         const { _pageId, ...cleanArgs } = args;
-        return this.mcpManager.callToolScoped(serverName, agentId, tool.name, cleanArgs);
+        return finalize(await this.mcpManager.callToolScoped(serverName, agentId, tool.name, cleanArgs));
       },
     }));
 
@@ -1867,6 +1869,15 @@ export class AgentManager {
     })) {
       agent.registerTool(tool);
     }
+
+    // 通道 B：view_image 需要当前 session / 入队 / modelSeesImages，
+    // 而 createMultiModalTools 的 ctx 拿不到 session ⇒ 在这里用闭包注册。
+    agent.registerTool(createViewImageTool({
+      modelSeesImages: () => agent.modelSeesImages(),
+      getCurrentSessionId: () => agent.getCurrentSessionId(),
+      enqueueImageAttachment: (sessionId, image, toolName) => agent.enqueueImageAttachments(sessionId, [image], toolName),
+      getRouteLabel: () => agent.getTurnRouteLabel(),
+    }));
 
     await this.registerCodingTools(agent);
 
@@ -2795,6 +2806,12 @@ export class AgentManager {
     })) {
       agent.registerTool(tool);
     }
+    agent.registerTool(createViewImageTool({
+      modelSeesImages: () => agent.modelSeesImages(),
+      getCurrentSessionId: () => agent.getCurrentSessionId(),
+      enqueueImageAttachment: (sessionId, image, toolName) => agent.enqueueImageAttachments(sessionId, [image], toolName),
+      getRouteLabel: () => agent.getTurnRouteLabel(),
+    }));
 
     await this.registerCodingTools(agent);
 

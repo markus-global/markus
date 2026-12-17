@@ -409,14 +409,12 @@ Markus is an **AI Digital Employees Platform** that lets organizations hire, man
 ## 2. Package Structure
 
 ```
-packages/                   # 12 workspace packages (external/ is vendored, not a workspace)
+packages/                   # 10 workspace packages
 ├── shared/             # Shared types, constants, utils (governance/project/knowledge types)
 ├── core/               # Agent runtime (core engine) + ReviewService
 ├── storage/            # SQLite persistence + Repository layer
 ├── org-manager/        # Org management + REST API + governance (Project/Report/Knowledge/Trust)
 ├── comms/              # Communication adapters (Feishu, etc.)
-├── a2a/                # Agent-to-Agent protocol types + DelegationManager
-├── gui/                # GUI automation (VNC + OmniParser)
 ├── web-ui/             # Web admin UI (governance/project/knowledge/report pages)
 ├── desktop/            # Electron desktop app wrapping the platform
 ├── remote/             # Remote-access agent (`RemoteAccessAgent`)

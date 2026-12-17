@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import type { AgentToolHandler } from '../agent.js';
+import type { AgentToolHandler, ToolHandlerResult } from '../agent.js';
 import { isProviderTosBlockedMessage, type ImageResult, type MultiModalProviderInterface, type MultiModalToolSchemas, type VideoResult, type VideoReference, type VideoFrameImage, type TTSOptions, type DecisionAnswer, type DecisionCriteria, type DecisionEntry, type DecisionQuestion, type DecisionQuestionType, type DecisionResult } from '../llm/provider.js';
 import { createLogger, markusPath, type ModelCapabilityType, type LLMRequest } from '@markus/shared';
 import { toolErr, toolOk } from './result.js';
@@ -652,12 +652,12 @@ export function createMultiModalTools(ctx: MultiModalToolsContext): AgentToolHan
     {
       name: 'describe_image',
       description:
-        'Recognize / describe the content of one or more images using a vision-capable model. ' +
-        'Use this when you receive an image (or need to "see" a local image file / image URL) and want a text ' +
-        'understanding of its content — works even when your current chat model does not support vision. ' +
-        'Input images by absolute local path (e.g. a chat-attachment path) or http(s) URL. ' +
-        'Recommended: pass provider+model that supports vision (e.g. provider: "markus", model: "google/gemini-3.7-flash") — ' +
-        'no need to reconfigure capability routing.',
+        'Get a TEXT description of one or more images using a separate vision-capable model. ' +
+        'Use this ONLY when your active chat model cannot accept image input, or when you explicitly need ' +
+        'a text transcription (e.g. to paste into a document). ' +
+        'If your model can see images directly (images attached inline in your context, or via view_image), ' +
+        'do NOT call describe_image for them — you already see them. ' +
+        'Input images by absolute local path or http(s) URL.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -715,8 +715,8 @@ export function createMultiModalTools(ctx: MultiModalToolsContext): AgentToolHan
         if (candidates.length === 0) {
           return toolErr(
             `No vision-capable model available for image recognition. ` +
-              `Pass provider+model that supports image input on this call ` +
-              `(e.g. provider: "markus", model: "google/gemini-3.7-flash"), or set capability routing for image_recognition. ${ROUTING_HINT}`,
+              `Pass provider+model that supports image input on this call, ` +
+              `or set capability routing for image_recognition. ${ROUTING_HINT}`,
           );
         }
 
@@ -827,7 +827,7 @@ export function createMultiModalTools(ctx: MultiModalToolsContext): AgentToolHan
       getInputSchema() {
         return getProviderSchema(ctx, 'image_generation', 'generate_image', this).inputSchema;
       },
-      async execute(args: Record<string, unknown>): Promise<string> {
+      async execute(args: Record<string, unknown>): Promise<ToolHandlerResult> {
         const prompt = readRequiredString(args, 'prompt', ['description', 'text', 'image_prompt']);
         if (!prompt) {
           return missingRequiredStringError(
@@ -868,12 +868,16 @@ export function createMultiModalTools(ctx: MultiModalToolsContext): AgentToolHan
             log.info(`Generated ${images.length} image(s) via ${name}/${model ?? provider.model}`, {
               paths: images.map(img => img.filePath),
             });
-            return toolOk({
-              provider: name,
-              model: model ?? provider.model,
-              images,
-              renderHint: 'Show each image in your reply with its images[].markdown (local path). Do not invent data-URI/base64.',
-            });
+            return {
+              content: toolOk({
+                provider: name,
+                model: model ?? provider.model,
+                images,
+                renderHint: 'Show each image in your reply with its images[].markdown (local path). Do not invent data-URI/base64.',
+              }),
+              // 通道 A：生成图直接给看（模型支持视觉时内联，不支持则退回文本 note）。
+              images: images.map(img => ({ path: img.filePath, label: 'generated image' })),
+            };
           } catch (err) {
             lastError = err;
             log.warn(`Image generation via ${name} failed${i < candidates.length - 1 ? ', trying next provider' : ''}: ${err}`);

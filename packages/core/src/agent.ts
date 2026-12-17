@@ -122,6 +122,16 @@ import { extractShellWriteTargets } from './write-guard.js';
 import { shellSessionIdFor } from './tools/shell-session.js';
 import { requestHistoryWindow } from './history-window.js';
 import {
+  normalizeToolResult,
+  loadInlineImage,
+  buildInlineImageParts,
+  MAX_INLINE_IMAGES_PER_MESSAGE,
+  type ToolImageAttachment,
+  type ToolHandlerResult,
+  type PendingImageAttachment,
+} from './image-attachment.js';
+export type { ToolImageAttachment, ToolHandlerResult } from './image-attachment.js';
+import {
   normalizeTurnSessionHint,
   describeTurnSessionHint,
   channelMemorySessionId,
@@ -378,7 +388,11 @@ export interface AgentToolHandler {
   getDescription?(): string;
   /** Dynamic inputSchema override — called at LLM request time for provider-aware tools */
   getInputSchema?(): Record<string, unknown>;
-  execute(args: Record<string, unknown>, onOutput?: ToolOutputCallback): Promise<string>;
+  /**
+   * Tool result is a string, or `{ content, images? }` to attach local images
+   * to the next request (通道 A). `runTool` is the single normalize point.
+   */
+  execute(args: Record<string, unknown>, onOutput?: ToolOutputCallback): Promise<ToolHandlerResult>;
 }
 
 export type ApprovalCallback = (request: {
@@ -1087,6 +1101,15 @@ export class Agent {
    * user messages between tool results (which is invalid message ordering).
    */
   private get pendingInjections(): Map<string, string[]> { return this.workspace().pendingInjections; }
+  /**
+   * 待发图片附件（workspace 级、按 sessionId 分桶，仿 pendingInjections）。
+   * 懒初始化：测试里手搭的 partial workspace 可能没有这个字段。
+   */
+  private get pendingImageAttachments(): Map<string, PendingImageAttachment[]> {
+    const ws = this.workspace();
+    if (!ws.pendingImageAttachments) ws.pendingImageAttachments = new Map();
+    return ws.pendingImageAttachments;
+  }
   private get activeStreamToken(): ExecutionCancelToken | undefined { return this.workspace().activeStreamToken; }
   private set activeStreamToken(v: ExecutionCancelToken | undefined) { this.workspace().activeStreamToken = v; }
   /** One chat turn / session model pick from the Chat UI (provider must be enabled). */
@@ -4293,6 +4316,112 @@ export class Agent {
     }
     log.info('Flushed pending injections into session', { sessionId, count: queue.length });
     this.pendingInjections.delete(sessionId);
+  }
+
+  /**
+   * 入队待发图片附件（通道 A：runTool normalize 之后；通道 B：view_image 工具）。
+   * 同一 workspace 内按 sessionId 分桶；真正去重/限额/编码在 flush 时做。
+   */
+  enqueueImageAttachments(
+    sessionId: string | undefined,
+    images: ToolImageAttachment[],
+    toolName?: string,
+  ): void {
+    const sid = sessionId ?? this.currentSessionId;
+    if (!sid) {
+      log.warn('Image attachment dropped: no active session', { agentId: this.id, count: images.length });
+      return;
+    }
+    if (!images.length) return;
+    const map = this.pendingImageAttachments;
+    let queue = map.get(sid);
+    if (!queue) {
+      queue = [];
+      map.set(sid, queue);
+    }
+    for (const img of images) {
+      if (!img || typeof img.path !== 'string' || !img.path.trim()) continue;
+      const entry: PendingImageAttachment = { path: img.path };
+      if (img.label) entry.label = img.label;
+      if (toolName) entry.toolName = toolName;
+      queue.push(entry);
+    }
+  }
+
+  /**
+   * 唯一 flush 点（`requestHistory` 开头）：把本 session 的待发图片变成
+   * **一条 user 消息**（text anchor + image_url data URL parts）。
+   *
+   * - `modelSeesImages()` 为真 → 内联图片（去重、≤4 张、≤4 MiB、data URL）。
+   * - 为假 → 不注入 image part，只留文本 note 指路 `describe_image`。
+   * - 单张坏掉不抛：跳过该图 + 文本 note。
+   * - 写入历史后不重写（直到压缩）——保留策略（设计稿 §6）。
+   */
+  private flushPendingImageAttachments(sessionId: string): void {
+    const map = this.pendingImageAttachments;
+    const queue = map.get(sessionId);
+    if (!queue || queue.length === 0) return;
+    map.delete(sessionId);
+
+    // 同 path 同消息只留一张（保序）。
+    const deduped: PendingImageAttachment[] = [];
+    const seen = new Set<string>();
+    for (const img of queue) {
+      if (seen.has(img.path)) continue;
+      seen.add(img.path);
+      deduped.push(img);
+    }
+
+    const toolNames = [...new Set(deduped.map(i => i.toolName).filter((n): n is string => !!n))];
+    const toolLabel = toolNames.length > 0 ? toolNames.join(', ') : 'tool';
+    const allPaths = deduped.map(i => i.path);
+
+    if (!this.modelSeesImages()) {
+      const note =
+        `[SYSTEM] IMAGE ATTACHED (from tool ${toolLabel}): ${allPaths.join(', ')}\n` +
+        'The active model does NOT support image input, so no image was inlined in this request. ' +
+        'Call describe_image with each path above to view it (or switch to a vision-capable model).';
+      this.memory.appendMessage(sessionId, { role: 'user', content: note });
+      log.info('Image attachments flushed as text-only note (no vision)', {
+        sessionId, count: deduped.length,
+      });
+      return;
+    }
+
+    const dataUrls: string[] = [];
+    const inlinedPaths: string[] = [];
+    const skipped: string[] = [];
+    for (const img of deduped) {
+      if (inlinedPaths.length >= MAX_INLINE_IMAGES_PER_MESSAGE) {
+        skipped.push(`${img.path} (over the ${MAX_INLINE_IMAGES_PER_MESSAGE}-image per-message limit — call view_image(path) later)`);
+        continue;
+      }
+      const loaded = loadInlineImage(img.path);
+      if (loaded.dataUrl) {
+        inlinedPaths.push(img.path);
+        dataUrls.push(loaded.dataUrl);
+      } else {
+        skipped.push(`${img.path} (${loaded.note ?? 'could not inline'})`);
+      }
+    }
+
+    const head =
+      `[SYSTEM] IMAGE ATTACHED (from tool ${toolLabel}): ${(inlinedPaths.length > 0 ? inlinedPaths : allPaths).join(', ')}\n` +
+      'Images are attached inline in this context — you can see them directly; do NOT call describe_image for them.' +
+      (skipped.length > 0 ? `\nNot inlined: ${skipped.join('; ')}` : '');
+
+    if (dataUrls.length === 0) {
+      // 全部跳过：仍然留一条文本 note（路径 + describe_image 指引）。
+      this.memory.appendMessage(sessionId, { role: 'user', content: head });
+      log.warn('Image attachments could not be inlined', { sessionId, skipped: skipped.length });
+      return;
+    }
+
+    const parts = buildInlineImageParts(head, dataUrls);
+    this.memory.appendMessage(sessionId, { role: 'user', content: parts });
+    log.info('Flushed image attachments into session', {
+      sessionId, inlined: dataUrls.length, skipped: skipped.length, tool: toolLabel,
+    });
   }
 
   /**
@@ -9345,8 +9474,59 @@ export class Agent {
     return state;
   }
 
+  /**
+   * 这一轮实际会用的路由模型能不能看图——**唯一判定入口**（I1）。
+   *
+   * 用 `resolveTextRoute`（router 的同一个 inputTypes 查询）解析「文本路由」
+   * 的 provider+model，再查 `getModelInputTypes(...).includes('image')`。
+   * 不能用 provider 默认模型：turn override / per-agent custom model 都会
+   * 让实际发送的 model 与 provider.model 不同（旧 bug：漏传 model）。
+   */
+  modelSeesImages(): boolean {
+    const provider = this.getEffectiveProvider();
+    const model = this.getEffectiveModel();
+    try {
+      if (typeof this.llmRouter.resolveTextRoute === 'function') {
+        const route = this.llmRouter.resolveTextRoute(
+          { messages: [], ...(model ? { model } : {}) },
+          provider,
+          { sessionId: this.currentSessionId },
+        );
+        if (typeof this.llmRouter.getModelInputTypes === 'function') {
+          return this.llmRouter.getModelInputTypes(route.provider, route.model).includes('image');
+        }
+        return this.llmRouter.modelSupportsVision(route.provider, route.model);
+      }
+    } catch (error) {
+      log.warn('resolveTextRoute failed — falling back to configured model', {
+        agentId: this.id,
+        error: String(error),
+      });
+    }
+    return this.llmRouter.modelSupportsVision(provider, model);
+  }
+
+  /** provider/model label of the route modelSeesImages() judged (for tool messages). */
+  getTurnRouteLabel(): string {
+    const provider = this.getEffectiveProvider();
+    const model = this.getEffectiveModel();
+    try {
+      if (typeof this.llmRouter.resolveTextRoute === 'function') {
+        const route = this.llmRouter.resolveTextRoute(
+          { messages: [], ...(model ? { model } : {}) },
+          provider,
+          { sessionId: this.currentSessionId },
+        );
+        return `${route.provider}/${route.model ?? 'default'}`;
+      }
+    } catch { /* fall through */ }
+    const p = provider ?? this.llmRouter.getDefaultProvider?.() ?? 'unknown';
+    const m = model ?? this.llmRouter.getActiveModelName?.(p) ?? 'default';
+    return `${p}/${m}`;
+  }
+
   getModelSupportsVision(): boolean {
-    return this.llmRouter.modelSupportsVision(this.getEffectiveProvider());
+    return this.modelSeesImages();
   }
 
   /**
@@ -9430,12 +9610,16 @@ export class Agent {
           const label = fileNames?.[i] || p.split('/').pop() || `file_${i + 1}`;
           return IMAGE_EXT.test(p) ? `  ${i + 1}. ![${label}](${p})` : `  ${i + 1}. ${label} — ${p}`;
         }).join('\n')
-        + `\nRead/process these files directly with file tools. For IMAGE files, call the describe_image tool with the file's path to understand its visual content (works even if your chat model lacks vision). If you need a public URL (e.g. for image generation or an external vision model), call upload_reference with the file's path as its "path" parameter — do NOT fabricate a URL.`
+        + `\nRead/process these files directly with file tools. `
+        + (this.modelSeesImages()
+          ? 'Images are attached inline in this context — you can see them directly; do NOT call describe_image for them.'
+          : "For IMAGE files, call the describe_image tool with the file's path to understand its visual content (works even if your chat model lacks vision).")
+        + ` If you need a public URL (e.g. for image generation or an external vision model), call upload_reference with the file's path as its "path" parameter — do NOT fabricate a URL.`
       : '';
 
     if (!images?.length) return text + anchorText;
 
-    const supportsVision = this.llmRouter.modelSupportsVision(this.getEffectiveProvider());
+    const supportsVision = this.modelSeesImages();
 
     if (supportsVision) {
       const parts: LLMContentPart[] = [{ type: 'text', text: text + anchorText }];
@@ -9484,6 +9668,9 @@ export class Agent {
     minMessages: number = SESSION_REQUEST_HISTORY_MIN,
     block: number = SESSION_REQUEST_HISTORY_BLOCK,
   ): LLMMessage[] {
+    // 所有 loop（chat / task / review / …）构建下一个请求前都过这里：
+    // 此刻本轮 tool 消息已全部 append，是 flush 待发图片附件的唯一合法点。
+    this.flushPendingImageAttachments(sessionId);
     const all = this.memory.getRecentMessages(sessionId, Number.MAX_SAFE_INTEGER);
     // ── Replay the WHOLE history ────────────────────────────────────────────
     //
@@ -10791,7 +10978,14 @@ export class Agent {
         log.debug(`Executing tool: ${toolCall.name}`, { args: effectiveArgs, attempt });
         const span = startSpan('agent.tool', { tool: toolCall.name, attempt });
         try {
-          const result = await handler.execute(effectiveArgs, onOutput);
+          const rawResult = await handler.execute(effectiveArgs, onOutput);
+          // 单点 normalize（I3）：handler 可返回 `{ content, images }`；下游所有
+          // 消费 string 的代码（offloadLargeResult / loopDetector / audit / activity）
+          // 原样拿到文本，图片只进 pendingImageAttachments 队列。
+          const { content: result, images } = normalizeToolResult(rawResult);
+          if (images?.length) {
+            this.enqueueImageAttachments(sessionId ?? this.currentSessionId, images, toolCall.name);
+          }
           this.registerAsyncCallbacksFromToolResult(toolCall.name, effectiveArgs, result, sessionId);
           this.recordToolUsage(toolCall.name, true);
           this.consecutiveFailures = 0;

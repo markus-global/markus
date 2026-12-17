@@ -135,7 +135,8 @@ async function callTool(
 ): Promise<string> {
   const handler = tools.get(name);
   if (!handler) throw new Error(`Tool ${name} not found`);
-  return handler.execute(args);
+  const r = await handler.execute(args);
+  return typeof r === 'string' ? r : r.content;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

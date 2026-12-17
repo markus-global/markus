@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentActivity, AgentActivityType } from '@markus/shared';
+import type { PendingImageAttachment } from './image-attachment.js';
 
 /**
  * AgentScenario：一次 handleMessage / stream turn 的场景标签。
@@ -177,6 +178,14 @@ export interface SessionWorkspace {
   turnDeltaCursor?: number;
   /** Buffered user messages injected while tool calls are in-flight. */
   pendingInjections: Map<string, string[]>;
+  /**
+   * 待发图片附件（按 sessionId 分桶，仿 pendingInjections）。
+   *
+   * 唯一写入点：`Agent.enqueueImageAttachments()`（runTool normalize 之后 + view_image 工具）。
+   * 唯一 flush 点：`Agent.requestHistory()` 开头（`flushPendingImageAttachments`）——
+   * 此时本轮所有 tool 消息都已 append，图片以一条 user 消息（content parts）进入历史。
+   */
+  pendingImageAttachments: Map<string, PendingImageAttachment[]>;
   activeStreamToken?: { cancelled: boolean; userStopped?: boolean };
   /**
    * 本回合的回复是否**直接呈现给人**（`human_chat` 回合）。
@@ -262,9 +271,9 @@ export interface ActivatedSkillState {
   instructions: Map<string, string>;
 }
 
-/** 创建一个全新的会话工作区（pendingInjections 为空 Map）。 */
+/** 创建一个全新的会话工作区（pendingInjections / pendingImageAttachments 为空 Map）。 */
 export function createSessionWorkspace(workerId = 1): SessionWorkspace {
-  return { workerId, pendingInjections: new Map() };
+  return { workerId, pendingInjections: new Map(), pendingImageAttachments: new Map() };
 }
 
 /** 进程级 AsyncLocalStorage：承载「当前分身工作区」。 */
