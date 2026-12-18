@@ -112,15 +112,30 @@ describe('team_status', () => {
 });
 
 describe('delegate_message', () => {
-  it('dispatches message to agent', async () => {
+  it('posts to the team group chat via ctx.delegateMessage', async () => {
     const ctx = createMockManagerContext();
     const tool = findManagerTool(ctx, 'delegate_message');
     const result = JSON.parse(await tool.execute({
       agent_id: 'agt_001',
       message: 'Please review the PR',
     }));
-    expect(result.status).toBe('dispatched');
+    expect(result.status).toBe('sent');
     expect(ctx.delegateMessage).toHaveBeenCalledWith('agt_001', 'Please review the PR', 'manager');
+  });
+
+  it('reports an error instead of claiming success when the team group post fails', async () => {
+    const ctx = createMockManagerContext({
+      delegateMessage: vi.fn(async () => {
+        throw new Error('Agent agt_ghost is not in your team');
+      }),
+    });
+    const tool = findManagerTool(ctx, 'delegate_message');
+    const result = JSON.parse(await tool.execute({
+      agent_id: 'agt_ghost',
+      message: 'Please review the PR',
+    }));
+    expect(result.status).toBe('error');
+    expect(String(result.error)).toContain('not in your team');
   });
 });
 

@@ -391,8 +391,14 @@ describe('AgentManager lifecycle and role utilities', () => {
     expect(status.hasTemplate).toBe(false);
   });
 
-  it('manager agent delegateMessage tool sends to colleague', async () => {
+  it('manager agent delegate_message posts in the team group chat, @mentioning the colleague', async () => {
     const manager = createManager();
+    const sendGroupMessage = vi.fn(async () => 'Message sent to group chat');
+    manager.setGroupChatHandlers({
+      sendGroupMessage,
+      createGroupChat: vi.fn(async (name: string) => ({ id: 'gc_1', name })),
+      listGroupChats: vi.fn(async () => []),
+    });
     const mgr = await manager.createAgent({
       name: 'Manager',
       roleName: 'custom',
@@ -413,8 +419,74 @@ describe('AgentManager lifecycle and role utilities', () => {
     const delegateTool = mgr.getTools().get('delegate_message');
     expect(delegateTool).toBeDefined();
     const raw = await delegateTool!.execute({ agent_id: worker.id, message: 'Please update the docs' });
-    expect(JSON.parse(raw).status).toBe('dispatched');
+    expect(JSON.parse(raw).status).toBe('sent');
+    expect(sendGroupMessage).toHaveBeenCalledTimes(1);
+    const [channelKey, text, senderId, senderName] = sendGroupMessage.mock.calls[0] as unknown as [string, string, string, string];
+    expect(channelKey).toBe('group:team_mgr');
+    expect(text).toBe('@[Worker] Please update the docs');
+    expect(senderId).toBe(mgr.id);
+    expect(senderName).toBe('Manager');
     await manager.stopAgent(worker.id);
+  });
+
+  it('manager delegate_message refuses an agent outside the manager team', async () => {
+    const manager = createManager();
+    const sendGroupMessage = vi.fn(async () => 'Message sent to group chat');
+    manager.setGroupChatHandlers({
+      sendGroupMessage,
+      createGroupChat: vi.fn(async (name: string) => ({ id: 'gc_1', name })),
+      listGroupChats: vi.fn(async () => []),
+    });
+    const mgr = await manager.createAgent({
+      name: 'Manager',
+      roleName: 'custom',
+      orgId: 'org_mgr',
+      teamId: 'team_mgr',
+      agentRole: 'manager',
+      tools: [],
+    });
+    const outsider = await manager.createAgent({
+      name: 'Outsider',
+      roleName: 'custom',
+      orgId: 'org_mgr',
+      teamId: 'team_other',
+      tools: [],
+    });
+    const delegateTool = mgr.getTools().get('delegate_message');
+    const raw = await delegateTool!.execute({ agent_id: outsider.id, message: 'hi' });
+    const result = JSON.parse(raw);
+    expect(result.status).toBe('error');
+    expect(String(result.error)).toContain('not in your team');
+    expect(sendGroupMessage).not.toHaveBeenCalled();
+  });
+
+  it('manager delegate_message reports an error when the manager has no team group chat', async () => {
+    const manager = createManager();
+    const sendGroupMessage = vi.fn(async () => 'Message sent to group chat');
+    manager.setGroupChatHandlers({
+      sendGroupMessage,
+      createGroupChat: vi.fn(async (name: string) => ({ id: 'gc_1', name })),
+      listGroupChats: vi.fn(async () => []),
+    });
+    const mgr = await manager.createAgent({
+      name: 'Lonely Manager',
+      roleName: 'custom',
+      orgId: 'org_mgr',
+      agentRole: 'manager',
+      tools: [],
+    });
+    const worker = await manager.createAgent({
+      name: 'Worker',
+      roleName: 'custom',
+      orgId: 'org_mgr',
+      tools: [],
+    });
+    const delegateTool = mgr.getTools().get('delegate_message');
+    const raw = await delegateTool!.execute({ agent_id: worker.id, message: 'hi' });
+    const result = JSON.parse(raw);
+    expect(result.status).toBe('error');
+    expect(String(result.error)).toContain('team');
+    expect(sendGroupMessage).not.toHaveBeenCalled();
   });
 
   it('setHubClient and setBuilderService are stored on manager', async () => {

@@ -2207,11 +2207,8 @@ export class AgentManager {
               return { ...a, skills: [] };
             }
           }),
-        delegateMessage: async (targetId, message, _from) => {
-          const target = this.getAgent(targetId);
-          const reply = await target.sendMessage(message, id, { name: config.name, role: 'manager' }, { sourceType: 'a2a_message', scenario: 'a2a', waitForReply: false });
-          return stripInternalBlocks(reply);
-        },
+        delegateMessage: (targetId, message) =>
+          this.postDelegationToTeamChat(id, config.name, config.teamId, targetId, message),
         getTeamStatus: () =>
           filterByTeam(this.listAgents()).map(a => {
             try {
@@ -3100,11 +3097,8 @@ export class AgentManager {
               return { ...a, skills: [] };
             }
           }),
-        delegateMessage: async (targetId, message) => {
-          const target = this.getAgent(targetId);
-          const reply = await target.sendMessage(message, id, { name: config.name, role: 'manager' }, { sourceType: 'a2a_message', scenario: 'a2a', waitForReply: false });
-          return stripInternalBlocks(reply);
-        },
+        delegateMessage: (targetId, message) =>
+          this.postDelegationToTeamChat(id, config.name, config.teamId, targetId, message),
         getTeamStatus: () =>
           filterByTeamRestored(this.listAgents()).map(a => {
             try {
@@ -4212,6 +4206,38 @@ export class AgentManager {
 
   setHubClient(client: { search: (opts?: { type?: string; query?: string }) => Promise<Array<{ id: string; name: string; type: string; description: string; author: string; version?: string; downloads?: number }>>; downloadAndInstall: (itemId: string) => Promise<{ type: string; installed: unknown }> }): void {
     this.hubClient = client;
+  }
+
+  /**
+   * `delegate_message`: post the delegation into the manager's team group chat
+   * (`group:<teamId>`) with an @mention of the target teammate. The team channel
+   * is the single delivery path — persisted, visible to the whole team, and routed
+   * to the mentioned agent by the normal group-chat mention delivery — instead of
+   * a private a2a message nobody else could see.
+   */
+  private async postDelegationToTeamChat(
+    managerId: string,
+    managerName: string,
+    teamId: string | undefined,
+    targetId: string,
+    message: string,
+  ): Promise<string> {
+    if (!teamId) {
+      throw new Error(
+        'You are not in a team, so you have no team group chat to post in. Use agent_send_group_message with an explicit channel_key, or task_create for tracked work.'
+      );
+    }
+    const target = this.getAgent(targetId);
+    if (target.config.teamId !== teamId) {
+      throw new Error(
+        `Agent ${target.config.name} (${targetId}) is not in your team — delegate_message only reaches your own team group chat.`
+      );
+    }
+    const sendGroupMessage = this.groupChatHandlers?.sendGroupMessage;
+    if (!sendGroupMessage) {
+      throw new Error('Team group chat is not available in this runtime.');
+    }
+    return sendGroupMessage(`group:${teamId}`, `@[${target.config.name}] ${message}`, managerId, managerName);
   }
 
   setGroupChatHandlers(handlers: {

@@ -310,22 +310,29 @@ export function createManagerTools(ctx: ManagerToolsContext): AgentToolHandler[]
     },
     {
       name: 'delegate_message',
-      description: 'Send a message to a specific agent on your team. Use this to delegate work or ask for updates.',
+      description: 'Post a message in your team group chat and @mention a specific agent on your team. Use this to delegate work or ask for updates — the whole team sees it.',
       inputSchema: {
         type: 'object',
         properties: {
-          agent_id: { type: 'string', description: 'The ID of the agent to send the message to' },
+          agent_id: { type: 'string', description: 'The ID of the agent on your team to @mention in the team group chat' },
           message: { type: 'string', description: 'The message to send' },
         },
         required: ['agent_id', 'message'],
       },
       async execute(args: Record<string, unknown>): Promise<string> {
-        const targetId = args['agent_id'] as string;
-        const message = args['message'] as string;
-        ctx.delegateMessage(targetId, message, 'manager').catch((err: unknown) => {
-          log.warn(`Delegated task to ${targetId} failed in background`, { error: String(err) });
-        });
-        return JSON.stringify({ status: 'dispatched', message: 'Task dispatched. The agent will work on it independently.' });
+        const targetId = typeof args['agent_id'] === 'string' ? args['agent_id'] : '';
+        const message = typeof args['message'] === 'string' ? args['message'] : '';
+        if (!targetId || !message) {
+          return JSON.stringify({ status: 'error', error: 'agent_id and message are required.' });
+        }
+        try {
+          const result = await ctx.delegateMessage(targetId, message, 'manager');
+          return JSON.stringify({ status: 'sent', message: 'Posted in your team group chat with an @mention of the agent.', result });
+        } catch (err) {
+          // Delivery failure must reach the caller: previously the error was
+          // swallowed in a background .catch while the tool reported success.
+          return JSON.stringify({ status: 'error', error: String(err) });
+        }
       },
     },
 
