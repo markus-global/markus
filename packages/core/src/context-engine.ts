@@ -2070,13 +2070,14 @@ export class ContextEngine {
       case 'a2a': {
         // ── 一条直接来自另一个 agent 的消息 —— **不是**已删除的 A2A 对话媒介 ──
         //
-        // 消费点（实测 2026-12-10）：manager 的 `delegate_message` 以
-        // `sourceType:'a2a_message' + scenario:'a2a'` 投递给成员
-        // （agent-manager.ts 两处 `delegateMessage` 装配）；群渠道的 `a2a_message`
-        // 回合在本文件 `rawScenario === 'a2a' && isGroupChannel` 处被归一成
-        // `group_chat`，走不到这里。
+        // 消费点：非群频道的 a2a 投递（`agent-delivery.ts` 入队 `mention` /
+        // `a2a_message`，mailbox 场景表映射为 `a2a`）。群渠道（`group:*`）的同类
+        // 投递在本文件 `rawScenario === 'a2a' && isGroupChannel` 处被归一成
+        // `group_chat`，走不到这里。manager 的 `delegate_message` 自 2026-12-18 起
+        // 改为在团队群发消息（`group:<teamId>` + @[目标名]，见 agent-manager.ts），
+        // 不再直投 a2a。
         // 所以本段只描述「同事给你发了一条消息」：没有会话、没有回信工具，
-        // 你的文字回复就是本回合的结果（delegate_message 把它交回发送方）。
+        // 你的文字回复就是本回合的结果（交回发送方）。
         lines.push('**Another agent sent you this message directly.** It is not a human conversation — no human is waiting on your reply, and there is no agent-to-agent messaging tool to call.');
         lines.push('');
         lines.push('**Communication channel**: your text response is returned to the sender as this turn\'s result. Humans do NOT see this.');
