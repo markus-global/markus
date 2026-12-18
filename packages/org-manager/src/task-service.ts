@@ -851,29 +851,30 @@ export class TaskService implements ApprovalTargetPort {
         } catch { /* agent not found */ }
       };
 
-      // 1. Notify @mentioned agents as 'mention' type (always, even during review)
+      // 1. Human @mentions are notified directly (they never travel by mailbox).
       if (mentions) {
         for (const mid of mentions) {
           if (this.isHumanUser(mid)) {
             this.notifyHumanMention(mid, authorName, content, { taskId, taskTitle });
             notified.add(mid);
-          } else {
-            enqueueFor(mid, 'mention', `You were mentioned by ${authorName} in a comment`);
           }
         }
       }
 
-      // Wake exactly the agents the attention decision named. Mentions are
-      // already enqueued above as `mention` (explicit addressing); this loop
-      // covers the two state-change signals: human author and reviewer verdict.
+      // 2. Every agent wake — mention, assignee reply, reviewer verdict — comes
+      //    from the single attention decision. (Before, mentions were enqueued
+      //    here and then skipped in the decision loop, so the decision could not
+      //    say "this mention is already delivered by the inject/post-task path".)
       for (const target of attention.wake) {
-        if (target.reason === 'mention') continue;
+        if (this.isHumanUser(target.agentId)) continue;
         enqueueFor(
           target.agentId,
-          'task_comment',
-          target.reason === 'review_verdict'
-            ? `Reviewer verdict from ${authorName} on the task you are executing`
-            : `Comment from ${authorName} on a task you own or execute`,
+          target.reason === 'mention' ? 'mention' : 'task_comment',
+          target.reason === 'mention'
+            ? `You were mentioned by ${authorName} in a comment`
+            : target.reason === 'review_verdict'
+              ? `Reviewer verdict from ${authorName} on the task you are executing`
+              : `Comment from ${authorName} on a task you own or execute`,
         );
       }
     }

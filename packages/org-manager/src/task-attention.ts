@@ -68,8 +68,15 @@ export function isTerminalTaskStatus(status: string | undefined): boolean {
  * Precedence matters:
  *  1. A decision record never fans out — its delivery is another channel's job.
  *  2. Mentions always wake (explicit addressing is the cheapest signal we have).
- *  3. Human authors wake the card's owner-side agents (humans write rarely, so
- *     the signal is high-value).
+ *  3. A human author's comment has ONE default responder: the assignee (the
+ *     person who owns the card). The creator is NOT auto-woken — only a
+ *     mention reaches them. Two state-dependent exceptions:
+ *       - while the task is executing (`in_progress`), the comment is injected
+ *         into the running session (context), so no mailbox wake is needed;
+ *       - on a terminal card, the assignee's reply is owned by the post-task
+ *         turn (`handlePostTaskComment`), so no mailbox wake is needed either.
+ *     If the human @mentions the assignee while one of those paths already
+ *     delivers the comment, that mention is not doubled.
  *  4. A reviewer posting while the card is in `review` wakes the assignee
  *     (this is a revision verdict).
  *  5. Everything else — including the 2026-10-17 storm case of one agent
@@ -82,38 +89,44 @@ export function resolveCommentAttention(input: CommentAttentionInput): CommentAt
     return { wake: [], recordOnly: true, reason: 'record_only' };
   }
 
-  if (mentions.length > 0) {
-    return {
-      wake: mentions.map(agentId => ({ agentId, reason: 'mention' as const })),
-      recordOnly: false,
-      reason: 'mention',
-    };
-  }
+  const wake: WakeTarget[] = [];
+  const seen = new Set<string>();
+  const add = (agentId: string | undefined, reason: WakeTarget['reason']) => {
+    if (!agentId || agentId === input.authorId || seen.has(agentId)) return;
+    seen.add(agentId);
+    wake.push({ agentId, reason });
+  };
 
-  const { assignedAgentId, createdBy } = input;
+  const { assignedAgentId } = input;
 
   if (input.authorType === 'human') {
-    const targets: WakeTarget[] = [];
-    if (assignedAgentId && assignedAgentId !== input.authorId) {
-      targets.push({ agentId: assignedAgentId, reason: 'human_author' });
+    // The assignee is already reached by another channel when the task is
+    // executing (live session inject) or terminal (post-task reply).
+    const assigneeAlreadyDelivered =
+      input.taskStatus === 'in_progress' || isTerminalTaskStatus(input.taskStatus);
+
+    for (const mid of mentions) {
+      if (assigneeAlreadyDelivered && mid === assignedAgentId) continue;
+      add(mid, 'mention');
     }
-    if (createdBy && createdBy !== input.authorId && createdBy !== assignedAgentId) {
-      targets.push({ agentId: createdBy, reason: 'human_author' });
+
+    if (!assigneeAlreadyDelivered) {
+      // Non-executing states: only the assignee replies. Creator wake was the
+      // bug — the creator now hears about it only via an explicit mention.
+      add(assignedAgentId, 'human_author');
     }
-    if (targets.length > 0) {
-      return { wake: targets, recordOnly: false, reason: 'human_author' };
+  } else {
+    for (const mid of mentions) add(mid, 'mention');
+    if (input.taskStatus === 'review' && input.reviewerId && input.reviewerId === input.authorId) {
+      add(assignedAgentId, 'review_verdict');
     }
   }
 
-  if (input.taskStatus === 'review' && input.reviewerId && input.reviewerId === input.authorId && assignedAgentId) {
-    return {
-      wake: [{ agentId: assignedAgentId, reason: 'review_verdict' }],
-      recordOnly: false,
-      reason: 'review_verdict',
-    };
+  if (wake.length === 0) {
+    return { wake: [], recordOnly: true, reason: 'record_only' };
   }
-
-  return { wake: [], recordOnly: true, reason: 'record_only' };
+  const reason: WakeReason = wake.some(t => t.reason === 'mention') ? 'mention' : wake[0]!.reason;
+  return { wake, recordOnly: false, reason };
 }
 
 /**

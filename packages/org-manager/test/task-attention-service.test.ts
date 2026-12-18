@@ -167,4 +167,58 @@ describe('comment attention — only a human enters a running session', () => {
 
     expect(ctx.agents.get(AGENT)!.enqueueToMailbox).toHaveBeenCalledTimes(1);
   });
+
+  it('a human comment while in_progress enters context and wakes nobody (creator included)', async () => {
+    const task = ctx.create({ creatorRole: 'agent', createdBy: PEER });
+    // Agent-created tasks auto-start under an auto-tier policy → in_progress.
+    expect(ctx.ts.getTask(task.id)!.status).toBe('in_progress');
+
+    const result = await ctx.ts.postTaskComment(
+      task.id, 'user-1', 'Jason Carter',
+      'take this into account',
+      undefined, undefined, { authorType: 'human' },
+    );
+
+    expect(ctx.agents.get(AGENT)!.injectUserMessage).toHaveBeenCalledTimes(1);
+    expect(ctx.agents.get(AGENT)!.enqueueToMailbox).not.toHaveBeenCalled();
+    expect(ctx.agents.get(PEER)!.enqueueToMailbox).not.toHaveBeenCalled();
+    expect(result.notifiedAgentIds).toEqual([]);
+  });
+
+  it('a human comment in a non-executing state wakes only the assignee, not the creator', async () => {
+    const task = ctx.create({ creatorRole: 'human', createdBy: PEER });
+    // Human-created task stays pending (not approved) → non-executing state.
+    expect(ctx.ts.getTask(task.id)!.status).toBe('pending');
+
+    const result = await ctx.ts.postTaskComment(
+      task.id, 'user-1', 'Jason Carter',
+      'please check this',
+      undefined, undefined, { authorType: 'human' },
+    );
+
+    expect(ctx.agents.get(AGENT)!.enqueueToMailbox).toHaveBeenCalledTimes(1);
+    expect(ctx.agents.get(PEER)!.enqueueToMailbox).not.toHaveBeenCalled();
+    expect(result.notifiedAgentIds).toEqual([AGENT]);
+  });
+
+  it('a human comment on a completed card replies via the post-task turn and wakes nobody else', async () => {
+    const task = ctx.create({ creatorRole: 'agent', createdBy: PEER });
+    ctx.ts.updateTaskStatus(task.id, 'review', AGENT, false, false, 'agent', 'submitted');
+    ctx.ts.updateTaskStatus(task.id, 'completed', REVIEWER, false, false, 'agent', 'review approved');
+    // Status transitions enqueue their own mailbox items; only the comment's wake matters here.
+    ctx.agents.get(AGENT)!.enqueueToMailbox.mockClear();
+    ctx.agents.get(PEER)!.enqueueToMailbox.mockClear();
+
+    const result = await ctx.ts.postTaskComment(
+      task.id, 'user-1', 'Jason Carter',
+      'one more thing',
+      undefined, undefined, { authorType: 'human' },
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+    expect(ctx.agents.get(AGENT)!.sendSessionReply).toHaveBeenCalledTimes(1);
+    expect(ctx.agents.get(AGENT)!.enqueueToMailbox).not.toHaveBeenCalled();
+    expect(ctx.agents.get(PEER)!.enqueueToMailbox).not.toHaveBeenCalled();
+    expect(result.notifiedAgentIds).toEqual([]);
+  });
 });

@@ -36,16 +36,22 @@
 
 | 触发条件 | 处理 |
 |---|---|
-| `mentions` 命中 | 立即唤醒（`mention`） |
-| 作者是 human | 唤醒 assignee / creator（人很少，高优先） |
+| `mentions` 命中 | 立即唤醒（`mention`）；in_progress / 终态时如果 @ 的就是 assignee 本人，该路已由注入 / post-task 回复承接，不重复唤醒 |
+| 作者是 human，任务 `in_progress` | 评论注入执行中会话（成为上下文），**不额外唤醒**任何 agent（除其他被 @ 的人） |
+| 作者是 human，任务终态 | 负责人的回复由 `handlePostTaskComment` 拥有，不再额外投递 mailbox |
+| 作者是 human，其他状态（pending / review / blocked …） | **只唤醒 assignee（负责人）**；creator 不再自动唤醒，除非被 @mention |
 | reviewer 在 review 期发 | 唤醒 assignee（打回） |
 | 其他（agent 对 agent 的普通评论） | **不唤醒**，仅留痕（record-only） |
+
+> 2026-12-18 修订（Owner 口径）：任务详情页的评论，**执行中 = 进上下文**；**其他状态 = 只有负责人回复**；**其他 agent 只有被 `@mention` 才回复**。旧口径「human 评论同时唤醒 assignee + creator」会造成创建者与负责人双双回复的噪声，已收窄为只有 assignee。
 
 ### 3.1 在跑会话的评论注入
 
 `injectCommentIntoRunningTask` 只把 **human** 作者的评论注入在跑会话；agent 对 agent 的评论一律不注入（`shouldInjectIntoSession`）。没有摘要窗口，也没有合并投递 —— 评论要么以原文进会话，要么只留痕。
 
-`completed` 的卡：只有 directive（mention / human / reviewer 打回）才起 post-task 回合；普通评论不再起 turn。
+`completed` 等终态卡：只有 human 评论才起 post-task 回合（回复者 = 负责人 assignee）；普通 agent 评论不再起 turn。
+
+**单一执行点**：所有唤醒目标（mention / 负责人回复 / reviewer verdict）只由 `resolveCommentAttention` 给出，`postTaskComment` 只负责按 decision 投递（human 的 @ 通知走 `notifyHumanMention`）。
 
 ### 3.2 提示词（系数层）
 
