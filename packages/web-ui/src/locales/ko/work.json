@@ -725,6 +725,8 @@
     "dragHint": "차단하는 작업에서 차단되는 작업으로 드래그 · 화살표를 클릭하면 제거",
     "noTasks": "표시할 작업이 없습니다",
     "reqLabel": "REQ",
+    "collapseReq": "요구사항 접기",
+    "expandReq": "요구사항 펼치기",
     "taskCount_one": "작업 {{count}}개",
     "taskCount_other": "작업 {{count}}개",
     "depCount_one": "의존 {{count}}",

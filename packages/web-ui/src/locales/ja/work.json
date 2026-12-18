@@ -725,6 +725,8 @@
     "dragHint": "ブロック元からブロック対象のタスクへドラッグ · エッジをクリックすると削除",
     "noTasks": "表示するタスクがありません",
     "reqLabel": "REQ",
+    "collapseReq": "要件を折りたたむ",
+    "expandReq": "要件を展開",
     "taskCount_one": "{{count}} タスク",
     "taskCount_other": "{{count}} タスク",
     "depCount_one": "{{count}} 依存",
