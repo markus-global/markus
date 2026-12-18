@@ -725,6 +725,8 @@
     "dragHint": "Drag from the blocker to the blocked task · Click an edge to remove",
     "noTasks": "No tasks to display",
     "reqLabel": "REQ",
+    "collapseReq": "Collapse requirement",
+    "expandReq": "Expand requirement",
     "taskCount_one": "{{count}} task",
     "taskCount_other": "{{count}} tasks",
     "depCount_one": "{{count}} dep",

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, type DragEvent, type
 import { useTranslation } from 'react-i18next';
 import { api, wsClient, ApiError, invalidateApiCache, type ProjectInfo, type TaskInfo, type AgentInfo, type TaskLogEntry, type TaskComment, type RequirementComment, type RequirementInfo, type HumanUserInfo, type RoundSummary, type AuthUser, type ActivityRecord, type StatusTransitionInfo, type WorkflowInfo, type WorkflowRunInfo, type WorkflowTemplateInfo, type MilestoneInfo } from '../api.ts';
 import { L1_PANEL } from '../lib/l1Panel.ts';
+import { resolveActorName } from '../lib/actorName.ts';
 import { isTerminal as isTerminalStatus, TERMINAL_REQUIREMENT_STATUSES } from '../lib/taskStatus.ts';
 import { BLOCKED_TONE, taskStatusLabel, taskStatusChip } from '../lib/stateVocabulary.ts';
 import { deriveReviewSessions, activeReviewSession, hasLiveReview, type ReviewSession } from '../lib/taskReview.ts';
@@ -484,15 +485,7 @@ function DependencySearchSelect({ options, onSelect, placeholder, noMatchesText,
   );
 }
 
-function resolveActorName(id: string | undefined, agents: AgentInfo[], users: HumanUserInfo[], adminLabel = 'Admin'): string | null {
-  if (!id) return null;
-  const agent = agents.find(a => a.id === id);
-  if (agent) return agent.name;
-  const user = users.find(u => u.id === id);
-  if (user) return user.name;
-  if (id === 'anonymous') return adminLabel;
-  return null;
-}
+
 
 function AgentNameLink({ agentId, agents }: { agentId: string; agents: AgentInfo[] }) {
   const { t } = useTranslation(['work', 'common']);
@@ -7124,6 +7117,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
               return [dagFocusReq, ...base];
             })()}
             agents={agents}
+            users={users}
             showArchived={showClosed}
             onShowArchivedChange={setShowClosed}
             // The graph owns the click semantics (see lib/dagFocus.ts), so it gets

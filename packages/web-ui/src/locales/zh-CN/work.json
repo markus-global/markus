@@ -723,6 +723,8 @@
     "dragHint": "拖拽连线（从阻塞方拖到被阻塞方） · 点击边线移除",
     "noTasks": "暂无任务可显示",
     "reqLabel": "需求",
+    "collapseReq": "折叠需求",
+    "expandReq": "展开需求",
     "taskCount_one": "{{count}} 个任务",
     "taskCount_other": "{{count}} 个任务",
     "depCount_one": "{{count}} 个依赖",

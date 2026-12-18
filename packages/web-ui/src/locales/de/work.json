@@ -725,6 +725,8 @@
     "dragHint": "Vom Blocker zur blockierten Aufgabe ziehen · Klicke auf eine Kante, um sie zu entfernen",
     "noTasks": "Keine Aufgaben anzuzeigen",
     "reqLabel": "REQ",
+    "collapseReq": "Anforderung einklappen",
+    "expandReq": "Anforderung ausklappen",
     "taskCount_one": "{{count}} Aufgabe",
     "taskCount_other": "{{count}} Aufgaben",
     "depCount_one": "{{count}} Abhängigkeit",

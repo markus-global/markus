@@ -725,6 +725,8 @@
     "dragHint": "Faites glisser du bloqueur vers la tâche bloquée · Cliquez sur une arête pour la supprimer",
     "noTasks": "Aucune tâche à afficher",
     "reqLabel": "EXIG",
+    "collapseReq": "Réduire l'exigence",
+    "expandReq": "Développer l'exigence",
     "taskCount_one": "{{count}} tâche",
     "taskCount_other": "{{count}} tâches",
     "depCount_one": "{{count}} dép.",

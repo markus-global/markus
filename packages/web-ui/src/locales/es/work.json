@@ -723,6 +723,8 @@
     "dragHint": "Arrastre desde el bloqueador hasta la tarea bloqueada · Pulse el borde para eliminar",
     "noTasks": "No hay tareas que mostrar",
     "reqLabel": "REQ",
+    "collapseReq": "Contraer requisito",
+    "expandReq": "Expandir requisito",
     "taskCount_one": "{{count}} tarea",
     "taskCount_other": "{{count}} tareas",
     "depCount_one": "{{count}} dep",
