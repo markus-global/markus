@@ -179,6 +179,93 @@ export function isUsableProviderModelId(id: string): boolean {
   return !NON_CONVERSATIONAL_MODEL_RE.test(v);
 }
 
+/** Lower-case a "model kind" token and collapse punctuation into dashes. */
+function normalizeKindToken(value: unknown): string {
+  return typeof value === 'string'
+    ? value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+    : '';
+}
+
+/**
+ * Kind tokens whose value means "this model accepts images" — the *kind*
+ * dialect of the vision flag (`type` / `model_type` / `pipeline_tag` …), as
+ * opposed to a modality list or a capability object.
+ */
+const VISION_KIND_TOKENS: ReadonlySet<string> = new Set([
+  'vlm',
+  'vision',
+  'vision-language',
+  'multimodal',
+  'multi-modal',
+  'image-text-to-text',
+  'image-to-text',
+  'image-text',
+]);
+
+/** Fields that carry a model *kind* rather than a modality list or flags. */
+const KIND_FIELDS = ['model_type', 'modelType', 'type', 'kind', 'task', 'pipeline_tag', 'model_class'] as const;
+
+/**
+ * Does this model-list entry advertise image input?
+ *
+ * There is no standard answer to copy: OpenAI's `/v1/models` only carries
+ * `id / object / created / owned_by`, so every server that wants to advertise
+ * image input invents a field. The dialects seen in the wild:
+ *
+ * - OpenRouter — `architecture.input_modalities: ['text','image']`, and the
+ *   arrow string `architecture.modality: 'text+image->text'`
+ * - LM Studio — `/api/v0/models` reports `type: 'vlm'` (vs `'llm'`,
+ *   `'embeddings'`); `/api/v1/models` reports `capabilities: { vision: true }`
+ * - llama.cpp `/props` — `modalities: { vision: true }` (an object of flags,
+ *   not a list)
+ * - llama-swap — `/v1/models` reports `capabilities: { vision: true }`
+ * - HuggingFace model cards — `pipeline_tag: 'image-text-to-text'`
+ * - omlx (observed) — `model_type: 'vlm'`
+ * - Ollama — `/api/show` → `capabilities: ['completion','vision', …]`, read by
+ *   `LLMRouter.probeOllamaModel` rather than here
+ *
+ * Positive only: an entry that names no vision dialect (`type: 'llm'`, or a
+ * server like vLLM that only reports `max_model_len`) leaves `vision`
+ * undefined, and the caller keeps treating the model as text-only — exactly
+ * as before. We never guess from the model id.
+ */
+export function detectVisionSupport(o: Record<string, unknown>): boolean {
+  const arch = (o['architecture'] ?? {}) as Record<string, unknown>;
+  const modalities = [
+    ...toArray(arch['input_modalities']),
+    ...toArray(o['input_modalities']),
+    ...toArray(o['input_types']),
+    ...toArray(arch['modality']),
+    ...toArray(o['modalities']),
+  ].map(String);
+  // OpenRouter packs the same fact into one arrow string ("text+image->text"):
+  // split it into tokens so the modality check below sees `image`.
+  const arrowModalities = [arch['modality'], o['modality']]
+    .flatMap(v => (typeof v === 'string' ? v.split(/[^a-z]+/i) : []))
+    .map(String);
+  // llama.cpp `/props` reports `modalities: { vision: true }` — an object of
+  // flags rather than a list.
+  const modalityFlags = o['modalities'] && typeof o['modalities'] === 'object' && !Array.isArray(o['modalities'])
+    ? o['modalities'] as Record<string, unknown>
+    : {};
+  const capsArr = toArray(o['capabilities']).map(String);
+  const capsObj = (o['capabilities'] ?? {}) as Record<string, unknown>;
+  const flagged = (key: string): boolean =>
+    capsObj[key] === true || capsArr.includes(key) || o[key] === true;
+
+  return (
+    KIND_FIELDS.some(f => VISION_KIND_TOKENS.has(normalizeKindToken(o[f]))) ||
+    modalities.includes('image') ||
+    modalities.includes('vision') ||
+    arrowModalities.includes('image') ||
+    modalityFlags['vision'] === true ||
+    modalityFlags['image'] === true ||
+    flagged('vision') ||
+    flagged('supports_vision') ||
+    flagged('image_input')
+  );
+}
+
 /** Normalize one raw list entry into a DiscoveredModel (or drop it). */
 function normalizeModelEntry(raw: unknown): DiscoveredModel | null {
   if (typeof raw === 'string') {
@@ -193,22 +280,13 @@ function normalizeModelEntry(raw: unknown): DiscoveredModel | null {
   const id = stripModelsPrefix(rawId);
   if (!id) return null;
 
-  const arch = (o['architecture'] ?? {}) as Record<string, unknown>;
-  const modalities = [
-    ...toArray(arch['input_modalities']),
-    ...toArray(o['input_modalities']),
-    ...toArray(arch['modality']),
-  ].map(String);
   const capsArr = toArray(o['capabilities']).map(String);
   const capsObj = (o['capabilities'] ?? {}) as Record<string, unknown>;
   const supportedParams = toArray(o['supported_parameters']).map(String);
   const flagged = (key: string): boolean =>
     capsObj[key] === true || capsArr.includes(key) || o[key] === true;
 
-  const vision =
-    modalities.includes('image') ||
-    modalities.includes('vision') ||
-    flagged('vision');
+  const vision = detectVisionSupport(o);
   const reasoning =
     flagged('reasoning') || flagged('thinking') || supportedParams.includes('reasoning');
 
