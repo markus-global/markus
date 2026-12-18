@@ -52,10 +52,82 @@ describe('resolveCommentAttention — the single "does this wake anyone?" decisi
     expect(result.recordOnly).toBe(true);
   });
 
-  it('a human comment wakes the assignee and the creator', () => {
-    const result = resolveCommentAttention({ ...base, authorId: 'user-1', authorType: 'human' });
+  it('a human comment on a non-executing card wakes only the assignee (not the creator)', () => {
+    const result = resolveCommentAttention({
+      ...base,
+      taskStatus: 'review',
+      authorId: 'user-1',
+      authorType: 'human',
+    });
     expect(result.reason).toBe('human_author');
-    expect(result.wake.map(t => t.agentId).sort()).toEqual(['agent-be', 'agent-lead']);
+    expect(result.wake).toEqual([{ agentId: 'agent-be', reason: 'human_author' }]);
+  });
+
+  it('a human comment while the task is executing wakes nobody — it is injected into the running session', () => {
+    const result = resolveCommentAttention({
+      ...base,
+      taskStatus: 'in_progress',
+      authorId: 'user-1',
+      authorType: 'human',
+    });
+    expect(result.recordOnly).toBe(true);
+    expect(result.wake).toHaveLength(0);
+  });
+
+  it('a human comment on a terminal card leaves the reply to the post-task turn (no mailbox wake)', () => {
+    const result = resolveCommentAttention({
+      ...base,
+      taskStatus: 'completed',
+      authorId: 'user-1',
+      authorType: 'human',
+    });
+    expect(result.recordOnly).toBe(true);
+    expect(result.wake).toHaveLength(0);
+  });
+
+  it('a mention of another agent still wakes them while the task is executing', () => {
+    const result = resolveCommentAttention({
+      ...base,
+      taskStatus: 'in_progress',
+      authorId: 'user-1',
+      authorType: 'human',
+      mentions: ['agent-other'],
+    });
+    expect(result.reason).toBe('mention');
+    expect(result.wake).toEqual([{ agentId: 'agent-other', reason: 'mention' }]);
+  });
+
+  it('does not double-wake the assignee when a human @mentions them and the inject/post-task path already delivers', () => {
+    const inProgress = resolveCommentAttention({
+      ...base,
+      taskStatus: 'in_progress',
+      authorId: 'user-1',
+      authorType: 'human',
+      mentions: ['agent-be'],
+    });
+    expect(inProgress.recordOnly).toBe(true);
+    const completed = resolveCommentAttention({
+      ...base,
+      taskStatus: 'completed',
+      authorId: 'user-1',
+      authorType: 'human',
+      mentions: ['agent-be'],
+    });
+    expect(completed.recordOnly).toBe(true);
+  });
+
+  it('a human @mention adds the mentioned agent on top of the assignee in non-executing states', () => {
+    const result = resolveCommentAttention({
+      ...base,
+      taskStatus: 'pending',
+      authorId: 'user-1',
+      authorType: 'human',
+      mentions: ['agent-other'],
+    });
+    expect(result.wake).toEqual([
+      { agentId: 'agent-other', reason: 'mention' },
+      { agentId: 'agent-be', reason: 'human_author' },
+    ]);
   });
 
   it('a reviewer verdict during review wakes the assignee', () => {
