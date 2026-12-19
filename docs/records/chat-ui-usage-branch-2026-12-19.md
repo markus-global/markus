@@ -32,6 +32,12 @@ Modelled on DSH 0.3.0-rc.4's chat UI (read-only source inspection):
   - writes branch metadata (`kind:'branch'`, `parentSessionId`, `sourceMessageId`,
     `inheritedMessageCount`, `memorySessionId`), title `Title (n)` (incrementing an existing
     trailing number), and returns the child descriptor;
+  - inherits usage like DSH's forked-log projections: `metadata.inheritedUsage` snapshots the
+    parent's aggregated usage (calls/tokens/cache/duration/context), and each copied assistant
+    message carries `usageSnapshot` so its `用量` bubble still resolves in the child. The
+    child's `turnCount` naturally counts copied user messages; `stepCount`/tokens add inherited
+    + new calls. Blob-externalized message metadata is hydrated through `getMessage` when the
+    raw SQL fallback cannot see inside the pointer;
   - ownership follows the existing session-access rule (owner/admin or same user).
 - `SqliteChatSessionRepo.appendMessage` gained an optional `createdAt` for copied branch rows.
 - Per-bubble attribution no longer depends on execution-stream segments existing: assistant
@@ -58,6 +64,8 @@ Modelled on DSH 0.3.0-rc.4's chat UI (read-only source inspection):
   - It refetches on message/stream state changes and polls every 2.5s while a turn is running;
     hidden when there is no provider-reported usage.
   - Cache percentage uses DSH's honest rounding (99.6 stays 99.6, never 100).
+  - A branch child's footer includes the inherited usage (`inheritedUsage` merge), so the
+    stats do not disappear when a branch is opened.
 - All new strings added to zh-CN/en plus the remaining locales for key parity.
 
 ## Semantics / limitations
@@ -85,6 +93,19 @@ Modelled on DSH 0.3.0-rc.4's chat UI (read-only source inspection):
 - Per-bubble checks after the attribution fix: old plain reply `cm_f797a9acdceb4a9f` returns
   1 call / 40,510 tokens (previously 0); branch-child reply returns 1 call / 43,593 tokens;
   user messages remain 0. `session-cache-metrics.test.ts` is now 14 tests passing.
+- Headless Chrome walkthrough (isolated profile, own auth cookie; no user window touched):
+  - opened `cs_22b8a014a2b14ba6` (branch `(3)`): both inherited assistant bubbles render
+    `用量 199.5k tok` / `用量 40.5k tok` + cache badges, and the composer footer renders
+    `2 轮 7 步 · 149 tok/s · 240.1k tok · 缓存命中 85% · 上下文 4%`;
+  - clicked the visible `建分支会话` button; a new `(4)` child opened with copied history and
+    the same inherited footer; DB confirmed `inheritedMessageCount=4`,
+    `inheritedUsage.llmCalls=7`, and per-message `usageSnapshot`s;
+  - `(5)`–`(6)` were created by repeated runs of the same click check. Test branches were
+    left in the sidebar for inspection (delete them from the session list if unwanted).
+- `session-cache-metrics.test.ts` now covers inherited snapshot parsing/merge (16 tests
+  passing). Note: the CUA helper still reported `accessibility:false, screenRecording:false`
+  even after the permission grant; the visual verification above used an isolated headless
+  Chrome via CDP instead of the desktop window.
 
 ## DSH source anchors (inside app.asar)
 

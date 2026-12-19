@@ -92,6 +92,11 @@ import { leanChatMessage } from './message-lean.js';
 import { enqueueGatewayTaskReceipt } from './gateway-task-receipt.js';
 import { createWorklogEntityResolver } from './worklog-entity.js';
 import { deriveSessionTitle } from './session-title.js';
+import {
+  mergeInheritedUsage, inheritedUsageOf, snapshotInheritedUsage,
+  metricsFromInheritedUsage,
+  type InheritedUsage, type SessionCacheMetrics,
+} from './session-cache-metrics.js';
 import type { BillingService } from './billing-service.js';
 import type { AuditService, AuditEventType } from './audit-service.js';
 import type { LicenseService } from './license-service.js';
@@ -5074,6 +5079,15 @@ export class APIServer {
       try {
         agent = this.orgService.getAgentManager().getAgent(parent.agentId) as unknown as typeof agent;
       } catch { /* DB-only branch is still valid */ }
+      const cacheRepo = this.storage.sessionCacheRepo as {
+        forSession?: (id: string) => SessionCacheMetrics;
+        forMessage?: (sid: string, mid: string) => SessionCacheMetrics;
+      } | undefined;
+      let parentMetrics: SessionCacheMetrics | null = null;
+      try {
+        const raw = cacheRepo?.forSession?.(parentSessionId);
+        if (raw) parentMetrics = mergeInheritedUsage(raw, inheritedUsageOf(parent.metadata));
+      } catch { /* metrics are an enhancement; branching must still work */ }
       // Title: mirror DSH's `Title (1)` increment; skip taken names.
       const siblings: Array<{ title?: string | null }> = this.storage.chatSessionRepo.getSessionsByAgent(
         parent.agentId, 200, parent.userId ?? authUser.userId,
@@ -5092,10 +5106,28 @@ export class APIServer {
       try {
         const prefix = messages.slice(0, idx + 1);
         for (const m of prefix) {
-          const copiedMeta = m.metadata ? { ...m.metadata } : undefined;
+          let copiedMeta: Record<string, unknown> | undefined = m.metadata ? { ...m.metadata } : undefined;
           if (copiedMeta) {
             delete copiedMeta['isStreaming'];
             delete copiedMeta['streamId'];
+          }
+          // Preserve per-bubble usage for inherited answers. The copied message
+          // gets a new id in the child, so its parent work unit is not
+          // addressable there; carry the turn's usage snapshot explicitly.
+          if (m.role === 'assistant') {
+            let snap: InheritedUsage | null = copiedMeta
+              ? inheritedUsageOf({ inheritedUsage: copiedMeta['usageSnapshot'] })
+              : null;
+            if (!snap && cacheRepo?.forMessage) {
+              try {
+                const mm = cacheRepo.forMessage(parentSessionId, m.id);
+                if (mm && mm.llmCalls > 0) snap = snapshotInheritedUsage(mm);
+              } catch { /* leave this bubble without a usage badge */ }
+            }
+            if (snap) {
+              copiedMeta = copiedMeta ?? {};
+              copiedMeta['usageSnapshot'] = snap;
+            }
           }
           const createdAt = m.createdAt instanceof Date ? m.createdAt.toISOString() : String(m.createdAt ?? '');
           this.storage.chatSessionRepo.appendMessage(
@@ -5115,6 +5147,9 @@ export class APIServer {
           sourceExcerpt: String(source.content ?? '').slice(0, 240),
           createdFrom: 'branch_button',
           inheritedMessageCount: prefix.length,
+          ...(parentMetrics && parentMetrics.llmCalls > 0
+            ? { inheritedUsage: snapshotInheritedUsage(parentMetrics) }
+            : {}),
           ...(memory.copied ? { memorySessionId: child.id, memoryMessageCount: memory.messageCount } : {}),
         };
         this.storage.chatSessionRepo.updateSessionMetadata(child.id, childMeta);
@@ -5166,9 +5201,27 @@ export class APIServer {
       // `?messageId=` 把读数绑定到那一条气泡（该回复所属那一轮），而不是会话累计。
       // 气泡下的数字必须能和气泡对得上（Owner 2026-12-16）。
       const messageId = url.searchParams.get('messageId') ?? undefined;
-      const metrics = (messageId && typeof repo.forMessage === 'function'
+      let metrics = (messageId && typeof repo.forMessage === 'function'
         ? repo.forMessage(sessionId, messageId)
-        : repo.forSession(sessionId)) as { cacheHitRate: number | null };
+        : repo.forSession(sessionId)) as SessionCacheMetrics;
+      if (!messageId) {
+        // A branch child's footer includes the inherited turn history, just as
+        // DSH's tokenUsage projection folds a forked session's copied log.
+        metrics = mergeInheritedUsage(metrics, inheritedUsageOf(session?.metadata));
+      } else if (metrics.llmCalls === 0) {
+        // Branch-copied assistant bubbles carry a usageSnapshot in their
+        // (possibly externalized) metadata. getMessage hydrates blob-backed
+        // metadata; raw SQL in forMessage cannot see inside those pointers.
+        try {
+          const msg = this.storage?.chatSessionRepo.getMessage(sessionId, messageId) as { metadata?: unknown } | null;
+          let meta = msg?.metadata;
+          if (typeof meta === 'string') meta = JSON.parse(meta);
+          if (meta && typeof meta === 'object') {
+            const snap = inheritedUsageOf({ inheritedUsage: (meta as Record<string, unknown>)['usageSnapshot'] });
+            if (snap) metrics = metricsFromInheritedUsage(sessionId, snap);
+          }
+        } catch { /* no snapshot → keep the empty reading */ }
+      }
       this.json(res, 200, {
         ...metrics,
         sessionId,
