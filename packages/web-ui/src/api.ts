@@ -1600,6 +1600,10 @@ export interface SessionCacheMetrics {
   durationMs?: number;
   tokensPerSec?: number | null;
   totalTokens?: number;
+  /** Tool wall time (ms), for the activity dialog. */
+  toolMs?: number;
+  /** Prompt tokens of the latest request, for the context dialog. */
+  contextUsedTokens?: number | null;
 }
 
 /**

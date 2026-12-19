@@ -62,12 +62,16 @@ export interface SessionCacheMetrics {
   contextWindow: number | null;
   /** 最近一次调用的上下文窗口水位（0..100，= prompt ÷ (window − reserve)）；null ⇒ 没有记录。 */
   contextUsedPct: number | null;
+  /** Prompt tokens of the latest request (for the context dialog figures). */
+  contextUsedTokens: number | null;
   /** Number of user turns persisted for the session (chat_messages role=user). */
   turnCount: number;
   /** LLM requests — one "step" in DSH terms. Mirrors llmCalls. */
   stepCount: number;
   /** Summed wall duration of llm_request rows (ms) — for the session tok/s pill. */
   durationMs: number;
+  /** Summed tool_end duration (ms) for the activity dialog's tool-time row. */
+  toolMs: number;
   /** outputTokens / (durationMs/1000); null when no duration was reported. */
   tokensPerSec: number | null;
   /** Prompt-side tokens (provider-aware) + output tokens for the session. */
@@ -91,9 +95,11 @@ export interface InheritedUsage {
   cacheReadReported: number;
   cacheHitSamples: number;
   durationMs: number;
+  toolMs: number;
   lastLlmAt: string | null;
   contextWindow: number | null;
   contextUsedPct: number | null;
+  contextUsedTokens: number | null;
 }
 
 export function snapshotInheritedUsage(m: SessionCacheMetrics): InheritedUsage {
@@ -109,9 +115,11 @@ export function snapshotInheritedUsage(m: SessionCacheMetrics): InheritedUsage {
       : 0,
     cacheHitSamples: m.cacheHitSamples,
     durationMs: m.durationMs ?? 0,
+    toolMs: m.toolMs ?? 0,
     lastLlmAt: m.lastLlmAt,
     contextWindow: m.contextWindow ?? null,
     contextUsedPct: m.contextUsedPct ?? null,
+    contextUsedTokens: m.contextUsedTokens ?? null,
   };
 }
 
@@ -139,9 +147,11 @@ export function metricsFromInheritedUsage(
     lastLlmAt: s.lastLlmAt,
     contextWindow: s.contextWindow,
     contextUsedPct: s.contextUsedPct,
+    contextUsedTokens: s.contextUsedTokens,
     turnCount,
     stepCount: s.llmCalls,
     durationMs: s.durationMs,
+    toolMs: s.toolMs,
     tokensPerSec,
     totalTokens: s.promptTokensTotal + s.outputTokens,
   };
@@ -169,9 +179,11 @@ export function inheritedUsageOf(metadata: unknown): InheritedUsage | null {
     cacheReadReported: num('cacheReadReported'),
     cacheHitSamples: num('cacheHitSamples'),
     durationMs: num('durationMs'),
+    toolMs: num('toolMs'),
     lastLlmAt: typeof r['lastLlmAt'] === 'string' ? r['lastLlmAt'] : null,
     contextWindow: typeof r['contextWindow'] === 'number' && Number.isFinite(r['contextWindow']) ? r['contextWindow'] : null,
     contextUsedPct: typeof r['contextUsedPct'] === 'number' && Number.isFinite(r['contextUsedPct']) ? r['contextUsedPct'] : null,
+    contextUsedTokens: typeof r['contextUsedTokens'] === 'number' && Number.isFinite(r['contextUsedTokens']) ? r['contextUsedTokens'] : null,
   };
 }
 
@@ -200,6 +212,7 @@ export function mergeInheritedUsage(
     ? Math.min(1, cacheReadReported / promptTokensTotal)
     : null;
   const durationMs = (base.durationMs ?? 0) + inherited.durationMs;
+  const toolMs = (base.toolMs ?? 0) + inherited.toolMs;
   const tokensPerSec = durationMs > 0
     ? Math.round((outputTokens / (durationMs / 1000)) * 10) / 10
     : null;
@@ -217,7 +230,9 @@ export function mergeInheritedUsage(
     lastLlmAt: base.lastLlmAt ?? inherited.lastLlmAt,
     contextWindow: base.contextWindow ?? inherited.contextWindow,
     contextUsedPct: base.contextUsedPct ?? inherited.contextUsedPct,
+    contextUsedTokens: base.contextUsedTokens ?? inherited.contextUsedTokens,
     durationMs,
+    toolMs,
     tokensPerSec,
     totalTokens: promptTokensTotal + outputTokens,
   };
@@ -280,6 +295,7 @@ export function aggregateSessionCache(
   sessionId: string,
   rows: LlmRow[],
   turnCount = 0,
+  toolMs = 0,
 ): SessionCacheMetrics {
   let llmCalls = 0;
   let inputTokens = 0;
@@ -292,6 +308,7 @@ export function aggregateSessionCache(
   let lastLlmAt: string | null = null;
   let contextWindow: number | null = null;
   let contextUsedPct: number | null = null;
+  let lastPromptTokens: number | null = null;
   let durationMs = 0;
 
   for (const r of rows) {
@@ -306,6 +323,7 @@ export function aggregateSessionCache(
     if (r.created_at && (!lastLlmAt || r.created_at > lastLlmAt)) lastLlmAt = r.created_at;
     if (r.context_window !== null && r.context_window !== undefined) contextWindow = num(r.context_window);
     if (r.context_used_pct !== null && r.context_used_pct !== undefined) contextUsedPct = num(r.context_used_pct);
+    if (r.prompt !== null && r.prompt !== undefined) lastPromptTokens = num(r.prompt);
     durationMs += num(r.duration_ms);
     // provider 真的报了 promptTokens 才算一个样本 —— 与 agent-metrics.ts 的
     // `reported` 判定同源（那边是 `event.inputTokens !== undefined`）。
@@ -335,9 +353,11 @@ export function aggregateSessionCache(
     lastLlmAt,
     contextWindow,
     contextUsedPct,
+    contextUsedTokens: contextUsedPct !== null ? lastPromptTokens : null,
     turnCount,
     stepCount: llmCalls,
     durationMs,
+    toolMs,
     tokensPerSec,
     totalTokens: promptTokensTotal + outputTokens,
   };
@@ -426,7 +446,19 @@ export function createSessionCacheRepo(db: SessionCacheDb): SessionCachePort {
           ).all(sessionId) as Array<{ cnt?: number }>;
           turnCount = num(countRows?.[0]?.cnt);
         } catch { /* turn count is an enhancement; token metrics must still load */ }
-        return aggregateSessionCache(sessionId, rows ?? [], turnCount);
+        let toolMs = 0;
+        try {
+          const toolRows = db.prepare(
+            `SELECT COALESCE(SUM(json_extract(l.metadata, '$.durationMs')), 0) AS total
+               FROM agent_activity_logs l
+               JOIN agent_activities a ON a.id = l.activity_id
+               JOIN work_units w ON w.ref = a.work_unit_ref
+              WHERE l.type = 'tool_end'
+                AND w.address_ref = ?`,
+          ).all(sessionId) as Array<{ total?: number }>;
+          toolMs = num(toolRows?.[0]?.total);
+        } catch { /* tool time is an enhancement; the dialog simply omits it */ }
+        return aggregateSessionCache(sessionId, rows ?? [], turnCount, toolMs);
       } catch (err) {
         log.warn('Failed to read per-session cache metrics', { sessionId, error: String(err) });
         return aggregateSessionCache(sessionId, []);

@@ -117,6 +117,17 @@ describe('aggregateSessionCache', () => {
     expect(m.tokensPerSec).toBeCloseTo(200); // 600 output / 3s
     expect(m.totalTokens).toBe(m.promptTokensTotal + m.outputTokens);
   });
+
+  it('captures the latest request prompt and summed tool time for the click dialogs', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row({ prompt: 1000, cache_read: 900 }), output: 10, duration_ms: 500, context_window: 1_000_000, context_used_pct: 5 } as never,
+      { ...row({ prompt: 2000, cache_read: 1000 }), output: 20, duration_ms: 500, context_window: 1_000_000, context_used_pct: 6 } as never,
+    ], 2, 400);
+    expect(m.contextUsedTokens).toBe(2000);
+    expect(m.toolMs).toBe(400);
+    expect(m.contextWindow).toBe(1_000_000);
+    expect(m.contextUsedPct).toBe(6);
+  });
 });
 
 describe('createSessionCacheRepo', () => {

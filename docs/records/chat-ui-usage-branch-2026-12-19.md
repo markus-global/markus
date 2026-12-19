@@ -102,7 +102,7 @@ Modelled on DSH 0.3.0-rc.4's chat UI (read-only source inspection):
     `inheritedUsage.llmCalls=7`, and per-message `usageSnapshot`s;
   - `(5)`–`(6)` were created by repeated runs of the same click check. Test branches were
     left in the sidebar for inspection (delete them from the session list if unwanted).
-- `session-cache-metrics.test.ts` now covers inherited snapshot parsing/merge (16 tests
+- `session-cache-metrics.test.ts` now covers inherited snapshot parsing/merge (17 tests
   passing). Note: the CUA helper still reported `accessibility:false, screenRecording:false`
   even after the permission grant; the visual verification above used an isolated headless
   Chrome via CDP instead of the desktop window.
@@ -111,6 +111,38 @@ Screenshots from the headless walkthrough:
 
 - [Usage badge + composer footer](assets/chat-ui-usage-2026-12-19.png)
 - [After branch click: inherited footer preserved](assets/chat-ui-branch-2026-12-19.png)
+
+## Clickable composer stats (2026-12-20)
+
+All three footer blocks are now trigger-anchored dialog buttons, matching DSH's
+`StatsPills` + `ContextMeter` interaction:
+
+- **Activity (`N 轮 N 步 · N tok/s`)** → `会话统计` dialog: model time (summed
+  llm_request `durationMs`), tool time (summed `tool_end` `durationMs`), output speed (TPS).
+- **Usage (`N tok · 缓存命中 N%`)** → `Token 用量` dialog: exact total, cache hit,
+  uncached input (`promptTotal − cacheRead − cacheWrite`), cache read, cache write (when
+  non-zero), output — the same bucket layout as DSH's session usage dialog.
+- **Context (`N%` ring)** → `上下文已用 N%` dialog: percentage, `~used / window`,
+  progress bar, latest-request prompt, context window, remaining tokens.
+- Dialogs close on Escape, outside pointerdown, second click on the trigger, or switching
+  to a sibling pill; each trigger has `aria-haspopup="dialog"` / `aria-expanded`.
+  `SessionCacheMetrics` gained `toolMs` and `contextUsedTokens` (also carried through
+  branch `inheritedUsage` snapshots and per-bubble usage snapshots).
+- TTFT and system/tools/messages composition are not persisted by Markus yet, so those DSH
+  rows are omitted rather than invented; the remaining rows are provider/DB facts.
+- Headless clicks on `cs_1bd0dd93d99e4d8a` verified:
+  - activity: `模型用时 13.7秒`, `工具调用用时 0.4秒`, `输出速度 149 tok/s`;
+  - usage: `240,059 tokens`, cache hit `85%`, uncached `34,889`, cache read `203,136`,
+    output `2,034`;
+  - context: `上下文已用 4%`, `~40.5k / 1M`, latest request `~40.5k`, window `1M`,
+    remaining `959.5k`;
+  - Escape, second-click, and outside-pointerdown all closed the panel.
+
+Dialogs:
+
+- [Session statistics](assets/chat-ui-dialog-activity-2026-12-20.png)
+- [Token usage](assets/chat-ui-dialog-usage-2026-12-20.png)
+- [Context occupancy](assets/chat-ui-dialog-context-2026-12-20.png)
 
 ## DSH source anchors (inside app.asar)
 

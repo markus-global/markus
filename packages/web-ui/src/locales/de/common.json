@@ -975,6 +975,23 @@
     "usageTitle": "This session: total tokens (input + output)",
     "cacheHit": "Cache hit {{pct}}%",
     "context": "Context {{pct}}%",
-    "contextTitle": "Context used {{pct}}% · {{used}} / {{window}} tokens"
+    "contextTitle": "Context used {{pct}}% · {{used}} / {{window}} tokens",
+    "durationSeconds": "{{s}}s",
+    "durationMinutes": "{{m}}m {{s}}s",
+    "statsDialogTitle": "Session stats",
+    "usageDialogTitle": "Token usage",
+    "llmTime": "Model time",
+    "toolTime": "Tool time",
+    "speed": "Output speed (TPS)",
+    "cacheHitLabel": "Cache hit",
+    "uncachedInput": "Uncached input",
+    "cacheRead": "Cache read",
+    "cacheWrite": "Cache write",
+    "output": "Output",
+    "tokenCount": "{{count}} tokens",
+    "contextUsed": "Context used {{pct}}%",
+    "contextRecentPrompt": "Latest request",
+    "contextWindow": "Context window",
+    "contextFree": "Remaining"
   }
 }

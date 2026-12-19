@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
-import { render, cleanup, waitFor } from '@testing-library/react';
+import { render, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import {
   SessionUsageFooter, formatCacheHitPercent, formatTokensPerSecond,
 } from './SessionUsageFooter.tsx';
@@ -31,6 +31,8 @@ function metrics(over: Partial<SessionCacheMetrics> = {}): SessionCacheMetrics {
     durationMs: 3000,
     tokensPerSec: 300,
     totalTokens: 19_300,
+    toolMs: 400,
+    contextUsedTokens: 420_000,
     ...over,
   };
 }
@@ -85,5 +87,70 @@ describe('session usage footer', () => {
     const node = container.querySelector('[data-turn-usage]') as HTMLElement;
     expect(node.dataset['turnUsage']).toBe('19300');
     expect(node.textContent).toContain('19.3k');
+  });
+
+  it('opens and closes the session statistics dialog from the activity block', async () => {
+    h.cacheMetrics.mockResolvedValue(metrics({ durationMs: 13_700, toolMs: 400, tokensPerSec: 149 }));
+    const { container } = render(<SessionUsageFooter sessionId="cs_1" />);
+    await waitFor(() => expect(container.querySelector('[data-session-stat="activity"]')).toBeTruthy());
+    const trigger = container.querySelector('[data-session-stat="activity"]') as HTMLButtonElement;
+    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
+    fireEvent.click(trigger);
+    const dialog = document.querySelector('[data-session-stat-dialog="activity"]') as HTMLElement;
+    expect(dialog).toBeTruthy();
+    expect(dialog.getAttribute('role')).toBe('dialog');
+    expect(dialog.querySelector('[data-session-stats-details]')).toBeTruthy();
+    expect(dialog.textContent).toContain('4 turns 12 steps');
+    expect(dialog.textContent).toContain('13.7s');
+    expect(dialog.textContent).toContain('0.4s');
+    expect(dialog.textContent).toContain('149 tok/s');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.querySelector('[data-session-stat-dialog]')).toBeNull();
+  });
+
+  it('shows exact token buckets in the usage dialog', async () => {
+    h.cacheMetrics.mockResolvedValue(metrics());
+    const { container } = render(<SessionUsageFooter sessionId="cs_1" />);
+    await waitFor(() => expect(container.querySelector('[data-session-stat="usage"]')).toBeTruthy());
+    fireEvent.click(container.querySelector('[data-session-stat="usage"]')!);
+    const dialog = document.querySelector('[data-session-stat-dialog="usage"]') as HTMLElement;
+    expect(dialog).toBeTruthy();
+    expect(dialog.querySelector('[data-session-stats-usage]')).toBeTruthy();
+    const text = dialog.textContent ?? '';
+    expect(text).toContain('19,300 tokens');
+    expect(text).toContain('67%');
+    expect(text).toContain('6,100');   // uncached input = 18,400 - 12,300
+    expect(text).toContain('12,300');  // cache read
+    expect(text).toContain('900');     // output
+  });
+
+  it('shows context pressure and usage figures in the context dialog, and closes on outside pointerdown', async () => {
+    h.cacheMetrics.mockResolvedValue(metrics({ contextUsedTokens: 420_000 }));
+    const { container } = render(<SessionUsageFooter sessionId="cs_1" />);
+    await waitFor(() => expect(container.querySelector('[data-session-stat="context"]')).toBeTruthy());
+    fireEvent.click(container.querySelector('[data-session-stat="context"]')!);
+    const dialog = document.querySelector('[data-session-stat-dialog="context"]') as HTMLElement;
+    expect(dialog).toBeTruthy();
+    expect(dialog.querySelector('[data-context-details]')).toBeTruthy();
+    const text = dialog.textContent ?? '';
+    expect(text).toContain('42%');
+    expect(text).toContain('420k');
+    expect(text).toContain('1M');
+    expect(text).toContain('580k');
+    fireEvent.pointerDown(document.body);
+    expect(document.querySelector('[data-session-stat-dialog]')).toBeNull();
+  });
+
+  it('switches dialogs between pills and closes on a second click', async () => {
+    h.cacheMetrics.mockResolvedValue(metrics());
+    const { container } = render(<SessionUsageFooter sessionId="cs_1" />);
+    await waitFor(() => expect(container.querySelector('[data-session-stat="activity"]')).toBeTruthy());
+    fireEvent.click(container.querySelector('[data-session-stat="activity"]')!);
+    expect(document.querySelector('[data-session-stat-dialog="activity"]')).toBeTruthy();
+    fireEvent.click(container.querySelector('[data-session-stat="usage"]')!);
+    expect(document.querySelector('[data-session-stat-dialog="activity"]')).toBeNull();
+    expect(document.querySelector('[data-session-stat-dialog="usage"]')).toBeTruthy();
+    fireEvent.click(container.querySelector('[data-session-stat="usage"]')!);
+    expect(document.querySelector('[data-session-stat-dialog]')).toBeNull();
   });
 });
