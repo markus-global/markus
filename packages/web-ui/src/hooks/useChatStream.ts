@@ -52,6 +52,7 @@ import { sessionStreamState } from '../lib/sessionStreamState.ts';
 import { newMessageId } from '../lib/messageId.ts';
 import { friendlyAgentError, isMarkusCreditError, dispatchCreditNotification } from '../pages/ChatComponents.tsx';
 import type { ActivityStep } from '../components/ActivityIndicator.tsx';
+import { optimisticStreamHintWasOnPlaceholder, viewIsOnStreamSession } from '../lib/streamSessionView.ts';
 
 /* ── Volatile read-only state snapshot (refreshed every Team render) ───────── */
 
@@ -311,6 +312,13 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
     if (!agentId || !sessionId || sessionId === NEW_CHAT_PLACEHOLDER_ID) return;
     // A user-initiated stop is final for that turn — never reattach/resume it.
     if (userStoppedSessionsRef.current.has(sessionId)) return;
+    // convKey is the AGENT for direct chats, shared by every session tab. A
+    // reattach for a background sibling must not touch the current view's
+    // `sending` spinner; only the live view pointer can answer "am I on screen?".
+    const viewingThisSession = () => (
+      currentConvKeyRef.current === convKey
+      && (activeSessionBuffer.get(convKey) ?? NEW_CHAT_PLACEHOLDER_ID) === sessionId
+    );
     let abortCtrl: AbortController | null = null;
     try {
       // Live send() still owns this session's SSE — keep consuming there; a second
@@ -324,7 +332,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
         && !sendCtl.signal.aborted
         && getStreamSession(convKey)?.has(sessionId)
       ) {
-        if (currentConvKeyRef.current === convKey) setSending(true);
+        if (viewingThisSession()) setSending(true);
         return;
       }
 
@@ -344,7 +352,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
         })) return;
         clearStreamSession(convKey, sessionId);
         if (currentConvKeyRef.current === convKey) {
-          setSending(false);
+          if (viewingThisSession()) setSending(false);
           updateConvMsgs(convKey, prev => finalizeLastStreamingBubble(prev), sessionId);
         }
       };
@@ -406,12 +414,14 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       }
 
       reattachCooldownRef.current.set(cooldownKey, Date.now());
-      for (const c of reattachCtrlsRef.current.values()) c.abort();
-      reattachCtrlsRef.current.clear();
+      // One controller per session: a reattach for tab B must not abort tab A's
+      // connection (the old abort-all left A's bubble frozen on its last chunk).
+      const previous = reattachCtrlsRef.current.get(sessionId);
+      if (previous) previous.abort();
       abortCtrl = new AbortController();
       reattachCtrlsRef.current.set(sessionId, abortCtrl);
       beginStream(convKey, sessionId);
-      setSending(true);
+      if (viewingThisSession()) setSending(true);
       setStreamSession(convKey, sessionId);
 
       // Ensure there is an agent bubble to stream into. Keep DB tool segments as
@@ -576,7 +586,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
         // back — release the session so the sidebar busy mark is removed.
         clearStreamSession(convKey, sessionId);
         if (currentConvKeyRef.current === convKey) {
-          setSending(false);
+          if (viewingThisSession()) setSending(false);
           // 身份衔接（补 #356 遗漏的第五条终局路径）：先把本地合成 id 收敛到服务端
           // 已命名的 messageId，使随后的 DB heal 复用**同一行**。否则本地合成 id 的
           // 气泡被整条替换成 DB messageId 行 → React 卸载旧节点、挂载新节点，观感
@@ -629,7 +639,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
         if (finalizedId) {
           updateConvMsgs(convKey, prev => alignStreamedAgentId(prev, finalizedId, result!.messageId), sessionId);
         }
-        setSending(false);
+        if (viewingThisSession()) setSending(false);
       }
       endStream(convKey);
       // This reattach's stream session is finished (stream completed) — remove
@@ -654,7 +664,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
         clearStreamSession(convKey, sessionId);
       }
       if (currentConvKeyRef.current === convKey) {
-        setSending(false);
+        if (viewingThisSession()) setSending(false);
         // The bubble this reattach was feeding is still marked streaming (the
         // handover / placeholder set isStreaming: true). Abort or death of the
         // reattach ends the local stream — finalize the bubble instead of
@@ -668,7 +678,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       }
       if (err instanceof Error && err.name === 'AbortError') return;
     }
-  }, [appendConvActivity, beginStream, clearStreamSession, endStream, getStreamSession, loadSessionMessages, readSessionMsgs, setSending, setStreamSession, updateConvMsgs, updateConvMsgsRaf]);
+  }, [activeSessionBuffer, appendConvActivity, beginStream, clearStreamSession, endStream, getStreamSession, loadSessionMessages, readSessionMsgs, setSending, setStreamSession, updateConvMsgs, updateConvMsgsRaf]);
 
   // ── Send (W4 / SM-3): one orchestration, two named dispatch units ─────────
   //
@@ -856,13 +866,25 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           streamSessionId = sessionId;
           // A new stream started in this session — clear any earlier user-stop.
           userStoppedSessionsRef.current.delete(sessionId);
-          if (prevStreamSessionId && prevStreamSessionId !== sessionId) {
-            clearStreamSession(sendKey, prevStreamSessionId);
-            // The turn moved from the placeholder id to the real session id —
-            // carry the optimistic in-flight hint across, or the view loses it
-            // and the fresh bubble turns back into an empty one.
-            if (volatile.selectedAgent && prevStreamSessionId === NEW_CHAT_PLACEHOLDER_ID) {
-              sessionStreamState.applyLocalOptimistic(volatile.selectedAgent, prevStreamSessionId, false);
+          if (prevStreamSessionId !== sessionId) {
+            if (prevStreamSessionId) clearStreamSession(sendKey, prevStreamSessionId);
+            // New-chat turns start with streamSessionId === null (there is no real
+            // session id yet), but their optimistic stream-state hint is written
+            // under the placeholder key. Carry that hint to the resolved session
+            // for BOTH the null and explicit-placeholder starts; otherwise the
+            // placeholder entry stays streaming=true forever and the sidebar shows
+            // the agent as busy after the turn (applyLocalOptimistic has no TTL for
+            // live entries).
+            const openedPlaceholder = optimisticStreamHintWasOnPlaceholder(
+              prevStreamSessionId,
+              NEW_CHAT_PLACEHOLDER_ID,
+            );
+            if (volatile.selectedAgent && openedPlaceholder) {
+              sessionStreamState.applyLocalOptimistic(
+                volatile.selectedAgent,
+                prevStreamSessionId ?? NEW_CHAT_PLACEHOLDER_ID,
+                false,
+              );
               sessionStreamState.applyLocalOptimistic(volatile.selectedAgent, sessionId, true);
             }
           }
@@ -875,12 +897,25 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           }
           // 占位 buffer 的提升由 setActiveSession 统一负责（见 promotePlaceholder）——
           // 不再需要手工把显示缓冲拷贝进一份单独的 session 缓存。
+          //
+          // View decision must use the LIVE manager pointer, not the snapshot taken
+          // when send() started. Between send and session_start the user may switch
+          // to another session of the same agent (same convKey); the stale snapshot
+          // would still say "placeholder", setActiveSessionId(newId) would run, and
+          // React would highlight the new session while the manager's view still
+          // pointed at the session the user chose.
+          const startedOnPlaceholder = optimisticStreamHintWasOnPlaceholder(
+            prevStreamSessionId,
+            NEW_CHAT_PLACEHOLDER_ID,
+          );
+          const liveSession = activeSessionBuffer.get(sendKey) ?? NEW_CHAT_PLACEHOLDER_ID;
+          const viewIsOnThisTurn = viewIsOnStreamSession(
+            liveSession,
+            sessionId,
+            NEW_CHAT_PLACEHOLDER_ID,
+          );
           if (currentConvKeyRef.current === sendKey) {
-            // Only update activeSessionId if this stream's session matches what user expects.
-            // If user was on __new_chat__ or the same session, update. Otherwise skip to
-            // prevent a different session's stream from hijacking the user's view.
-            const currentSess = volatile.activeSessionId;
-            if (!currentSess || currentSess === NEW_CHAT_PLACEHOLDER_ID || currentSess === sessionId) {
+            if (viewIsOnThisTurn) {
               setActiveSessionId(sessionId);
               // NOTE: do NOT write `activeSessionBuffer` here. That map IS the manager's
               // view pointer, and `setActiveSession` below is its single writer: it is what
@@ -891,19 +926,27 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
               // claimPlaceholder：这次落定的真 id 就是占位缓冲里那批乐观行的身份 ——
               // 即使视图已被切走，也必须把占位行折进本次真会话（否则切回来是空白）。
               setActiveSession(sendKey, sessionId, { claimPlaceholder: true });
-              promoteStreamCtl(sessionId);
               if (volatile.selectedAgent) setStoredActiveSession(volatile.selectedAgent, sessionId);
-              setOpenSessionTabs(prev => {
-                // Replace placeholder if exists; otherwise ensure the session tab is present
-                if (prev.some(t => t.id === NEW_CHAT_PLACEHOLDER_ID)) {
-                  return prev.map(t => t.id === NEW_CHAT_PLACEHOLDER_ID ? { ...t, id: sessionId } : t);
-                }
-                if (!prev.some(t => t.id === sessionId)) {
-                  return [...prev, { id: sessionId, agentId: volatile.selectedAgent ?? '', userId: null, title: '', createdAt: new Date().toISOString(), lastMessageAt: new Date().toISOString() }];
-                }
-                return prev;
-              });
+            } else if (startedOnPlaceholder) {
+              // The user switched to a sibling session while this stream was
+              // starting. Do not steal their view, but still fold the optimistic
+              // placeholder rows into the resolved session buffer (claimPlaceholder
+              // does not move the view when it points at another real session).
+              setActiveSession(sendKey, sessionId, { claimPlaceholder: true });
             }
+            // Controller ownership and tab identity belong to the resolved session
+            // regardless of which session tab is on screen.
+            promoteStreamCtl(sessionId);
+            setOpenSessionTabs(prev => {
+              // Replace placeholder if exists; otherwise ensure the session tab is present
+              if (prev.some(t => t.id === NEW_CHAT_PLACEHOLDER_ID)) {
+                return prev.map(t => t.id === NEW_CHAT_PLACEHOLDER_ID ? { ...t, id: sessionId } : t);
+              }
+              if (!prev.some(t => t.id === sessionId)) {
+                return [...prev, { id: sessionId, agentId: volatile.selectedAgent ?? '', userId: null, title: '', createdAt: new Date().toISOString(), lastMessageAt: new Date().toISOString() }];
+              }
+              return prev;
+            });
           }
         },
       });
@@ -1187,7 +1230,13 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
         // Preserve sessionId from error so subsequent messages stay in the same session
         const errSessionId = (e as Error & { sessionId?: string })?.sessionId;
         if (errSessionId && volatile.chatMode === 'direct' && currentConvKeyRef.current === sendKey) {
-          setActiveSessionId(errSessionId);
+          // Same live-pointer rule as session_start: an error from a background
+          // session must not pull the user away from the sibling tab they chose
+          // while the request was in flight.
+          const liveSession = activeSessionBuffer.get(sendKey);
+          if (viewIsOnStreamSession(liveSession, errSessionId, NEW_CHAT_PLACEHOLDER_ID)) {
+            setActiveSessionId(errSessionId);
+          }
           // Keep the routing gate in sync with the resolved session id so a
           // later reattach cannot mix this stream into another session's buffer.
           setActiveSession(sendKey, errSessionId, { claimPlaceholder: true });

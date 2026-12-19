@@ -109,12 +109,22 @@ describe('AgentMessageBody live streaming bubble', () => {
     expect(html).not.toContain('activity-text-shimmer');
   });
 
+  it('shows the DSH-style elapsed footer only while streaming', async () => {
+    const msg = { text: '正在流式输出的回答', segments: [{ type: 'text', content: '正在流式输出的回答' }] };
+    const streaming = await render(msg, true);
+    expect(streaming).toContain('data-streaming-status="true"');
+    expect(streaming).toContain('text-shimmer-active');
+
+    const settled = await render(msg, false);
+    expect(settled).not.toContain('data-streaming-status');
+  });
+
   it('shows the thinking indicator (not a blank bubble) when only reasoning arrived', async () => {
     const html = await render(
       { text: '', segments: [{ type: 'text', content: '', thinking: '内心独白内容' }] },
       true,
     );
-    expect(html).toContain('activity-text-shimmer');
+    expect(html).toContain('text-shimmer-active');
     // Reasoning is never rendered as the answer body while streaming.
     expect(html).not.toContain('内心独白内容');
   });
@@ -502,6 +512,16 @@ describe('formatWorkedFor — 「已工作」文案', () => {
     expect(out).toContain('"minutes":2');
     expect(out).toContain('"seconds":13');
   });
+
+  it('0 秒 / 不足 1 秒也显示为 1 秒（DSH 同款下限，绝不出现「已工作 0 秒」）', async () => {
+    const { formatWorkedFor } = await import('./ChatComponents.tsx');
+    for (const ms of [0, 1, 249, 999]) {
+      const out = formatWorkedFor(ms, t);
+      expect(out).toContain('common:execution.workedForSeconds');
+      expect(out).toContain('"seconds":1');
+      expect(out).not.toContain('"seconds":0');
+    }
+  });
 });
 
 describe('AgentMessageBody — 顶部一行的展开 / 收起', () => {
@@ -563,6 +583,25 @@ describe('AgentMessageBody — 顶部一行的展开 / 收起', () => {
 
     fireEvent.click(btn());
     expect(container.textContent).not.toContain('先说说思路');
+  });
+
+  it('展开顶部行后，过程历史进入有界滚动区，最终结论留在滚动区外', async () => {
+    const { container } = await renderBody(finishedTurn);
+    const { fireEvent } = await import('@testing-library/react');
+    const btn = () => container.querySelector('[data-worked-summary]')!;
+
+    fireEvent.click(btn());
+    const scroller = container.querySelector('.chat-process-scroll');
+    expect(scroller).toBeTruthy();
+    expect(scroller!.textContent).toContain('先说说思路');
+    expect(scroller!.textContent).toContain('1 个失败');
+    expect(scroller!.textContent).not.toContain('最终结论');
+    expect(container.textContent).toContain('最终结论');
+
+    // 过程行自己的展开内容走同一个有界滚动壳（不是把整条气泡拉长）。
+    const process = container.querySelector('[data-process-state]') as HTMLElement;
+    fireEvent.click(process);
+    expect(process.nextElementSibling?.classList.contains('chat-process-scroll')).toBe(true);
   });
 
   it('流式进行中不折叠 —— 不把用户正盯着的内容收走', async () => {

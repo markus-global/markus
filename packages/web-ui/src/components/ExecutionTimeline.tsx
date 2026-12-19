@@ -5,7 +5,7 @@
  * Non-component utilities (types, converters, helpers) live in execution-utils.ts
  * to keep this file components-only for Vite HMR Fast Refresh compatibility.
  */
-import { useState, useRef, useEffect, useCallback, memo, useMemo } from 'react';
+import { useState, useRef, useEffect, useCallback, memo, useMemo, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient } from '../api.ts';
@@ -15,6 +15,8 @@ import { MarkdownMessage } from './MarkdownMessage.tsx';
 import { ConfirmModal } from './ConfirmModal.tsx';
 import { CodingToolCard, type CodingToolSession } from './CodingToolCard.tsx';
 import { NamedIcon } from '../lib/namedIcons.tsx';
+import { TextShimmer } from './TextShimmer.tsx';
+import { latestCompletedParagraphFirstLine } from '../lib/reasoningPreview.ts';
 import { TONE, type Tone } from '../lib/tone.ts';
 import { Icon, type IconName } from './Icon.tsx';
 import {
@@ -921,6 +923,49 @@ function toolCallInfoToSession(info: ToolCallInfo): CodingToolSession | null {
 
 // ─── ToolCallRow — unified rendering for a single tool call ───────────────────
 
+/**
+ * Shared DSH-style disclosure leading box: the row's own glyph is replaced by
+ * a chevron on hover or keyboard focus, and stays a rotated chevron while the
+ * disclosure is open. This keeps the idle row quiet and makes expand/collapse
+ * state legible at a glance.
+ */
+function DisclosureLeading({
+  open,
+  expandable,
+  children,
+}: {
+  open: boolean;
+  expandable: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
+      <span
+        aria-hidden="true"
+        className={`inline-flex items-center justify-center transition-opacity duration-100 ${
+          open ? 'opacity-0' : ''
+        } ${expandable ? 'group-hover:opacity-0 group-focus-visible:opacity-0' : ''}`}
+      >
+        {children}
+      </span>
+      {expandable && (
+        <svg
+          aria-hidden="true"
+          className={`absolute inset-0 m-auto h-3.5 w-3.5 transition-[opacity,transform] duration-100 ${
+            open
+              ? 'rotate-180 opacity-100'
+              : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+          }`}
+          viewBox="0 0 20 20"
+          fill="currentColor"
+        >
+          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
 export function ToolCallRow({ info, time, hideApprovalCards }: {
   info: ToolCallInfo;
   showTime?: boolean;
@@ -981,11 +1026,18 @@ export function ToolCallRow({ info, time, hideApprovalCards }: {
     );
   }
 
+  const toolTitle = `${t(`execution.tools.${meta.key}`, { defaultValue: meta.label })}${info.status === 'running' ? '…' : ''}`;
+
   return (
     <>
       <div className="relative py-0.5 min-w-0">
-        <div
-          className={`flex items-center gap-2 min-w-0 rounded ${hasDetail ? 'cursor-pointer hover:bg-surface-elevated/30 transition-colors' : ''}`}
+        <button
+          type="button"
+          disabled={!hasDetail}
+          aria-expanded={hasDetail ? expanded : undefined}
+          className={`group flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm text-left text-[13px] leading-6 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-400/50 ${
+            hasDetail ? 'cursor-pointer text-fg-tertiary hover:text-fg-secondary' : 'cursor-default text-fg-tertiary'
+          }`}
           onClick={() => {
             if (!hasDetail) return;
             suppressVirtualScrollAdjust();
@@ -996,45 +1048,44 @@ export function ToolCallRow({ info, time, hideApprovalCards }: {
             });
           }}
         >
-          {/* The tool's own icon carries success/failure via color — no separate status badge. */}
-          <NamedIcon
-            name={meta.iconName}
-            size={15}
-            className={`shrink-0 ${
-              info.status === 'running' ? 'text-brand-500'
-              : info.status === 'error' || isStopped ? 'text-fg-tertiary'
-              : 'text-green-500'
-            }`}
-          />
-          <span className={`text-xs leading-snug shrink-0 ${
-            info.status === 'running' ? 'activity-text-shimmer'
-            : info.status === 'error' || isStopped ? 'text-fg-tertiary opacity-70'
-            : 'text-fg-secondary'
-          }`}>{t(`execution.tools.${meta.key}`, { defaultValue: meta.label })}{info.status === 'running' ? '…' : ''}</span>
-          {/* Expand chevron sits right after the tool name, mirroring ThinkingRow. */}
-          {hasDetail && (
-            <svg className={`w-3 h-3 shrink-0 text-fg-tertiary transition-transform ${expanded ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" /></svg>
-          )}
+          <DisclosureLeading open={expanded && hasDetail} expandable={hasDetail}>
+            {/* The tool's own icon carries success/failure via color — no separate status badge. */}
+            <NamedIcon
+              name={meta.iconName}
+              size={14}
+              className={
+                info.status === 'running' ? 'text-brand-500'
+                : info.status === 'error' || isStopped ? 'text-fg-tertiary'
+                : 'text-green-500'
+              }
+            />
+          </DisclosureLeading>
+          <TextShimmer active={info.status === 'running'} className="shrink-0 text-current" contentClassName="whitespace-nowrap">
+            {toolTitle}
+          </TextShimmer>
           {info.status === 'running' && (
             <svg className="w-3 h-3 animate-spin shrink-0" viewBox="0 0 24 24" fill="none">
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
             </svg>
           )}
-          {info.durationMs != null && info.status !== 'running' && (
-            <span className="text-[10px] text-fg-tertiary shrink-0">{formatDuration(info.durationMs)}</span>
-          )}
           {/* Shell command preview: only the FIRST line (multi-line commands otherwise
               collapse their newlines into one messy run-on line). Full text on expand. */}
           {shellCmd && (
-            <span className="font-mono text-[11px] text-fg-tertiary truncate min-w-0" title={shellCmd}>
-              <span className="select-none opacity-70">$ </span>{shellCmd.split('\n')[0]}
-            </span>
+            <>
+              <span className="mx-1.5 h-0.5 w-0.5 shrink-0 rounded-full bg-current opacity-40" aria-hidden="true" />
+              <span className="min-w-0 truncate font-mono text-[12px] text-current" title={shellCmd}>
+                <span className="select-none opacity-70">$ </span>{shellCmd.split('\n')[0]}
+              </span>
+            </>
           )}
           {hasSubagentLogs && (
-            <span className="text-[10px] text-fg-tertiary shrink-0 opacity-60">{t('execution.toolSteps', { count: info.subagentLogs!.filter(l => l.eventType === 'tool_end').length })}</span>
+            <span className="shrink-0 text-[11px] text-current opacity-60">{t('execution.toolSteps', { count: info.subagentLogs!.filter(l => l.eventType === 'tool_end').length })}</span>
           )}
-        </div>
+          {info.durationMs != null && info.status !== 'running' && (
+            <span className="ml-auto shrink-0 text-[11px] tabular-nums text-current opacity-60">{formatDuration(info.durationMs)}</span>
+          )}
+        </button>
         {/* Live streaming output (only while running) — render trailing window only */}
         {info.liveOutput && info.status === 'running' && (
           <pre ref={outputRef} className="mt-1 font-mono text-[11px] text-fg-tertiary bg-surface-secondary/60 rounded px-2 py-1.5 overflow-x-hidden whitespace-pre-wrap break-all">
@@ -1045,16 +1096,15 @@ export function ToolCallRow({ info, time, hideApprovalCards }: {
         )}
         {/* When the nested panel is collapsed mid-run, still show the latest sub-agent step. */}
         {!expanded && isSubagentTool && info.status === 'running' && latestSubagentLine && (
-          <div className="mt-1 ml-[23px] font-mono text-[11px] text-fg-tertiary truncate" title={latestSubagentLine}>
+          <div className="mt-1 ml-[22px] font-mono text-[11px] text-fg-tertiary truncate" title={latestSubagentLine}>
             {latestSubagentLine}
           </div>
         )}
-        {/* Inline expandable detail (args + result). NO height cap / inner scroll:
-            the bubble itself grows to fit — a nested scrollbar inside a bubble is
-            what made replies look truncated. Very long text is still trimmed by
-            TruncatedPre's "show more" affordance, not by a scroll box. */}
+        {/* Inline expandable detail (args + result). Its outer ProcessRun owns one
+            shared scroll cap; this part never introduces a second scrollbox.
+            Very long text is still trimmed by TruncatedPre's "show more". */}
         {expanded && hasDetail && (
-          <div className="mt-1 ml-[23px] border-l-2 border-border-default/60 pl-3 overflow-x-hidden">
+          <div className="chat-row-reveal mt-1 ml-[22px] pr-1 overflow-x-hidden">
             <ToolDetailContent info={info} time={time} />
           </div>
         )}
@@ -1075,6 +1125,10 @@ export function ToolCallRow({ info, time, hideApprovalCards }: {
 function ThinkingRow({ content, time, defaultExpanded }: { content: string; time?: string; showTime?: boolean; defaultExpanded?: boolean }) {
   const { t } = useTranslation('common');
   const [expanded, setExpanded] = useState(defaultExpanded ?? false);
+  const preview = useMemo(
+    () => latestCompletedParagraphFirstLine(content).replaceAll('**', ''),
+    [content],
+  );
   // Follow stream lifecycle: auto-open while the reply is active; leave user toggle alone after.
   useEffect(() => {
     if (defaultExpanded) setExpanded(true);
@@ -1082,24 +1136,32 @@ function ThinkingRow({ content, time, defaultExpanded }: { content: string; time
   return (
     <div className="min-w-0 py-0.5 overflow-hidden">
       <button
+        type="button"
+        aria-expanded={expanded}
         onClick={() => { suppressVirtualScrollAdjust(); setExpanded(e => !e); }}
-        className="flex items-center gap-2 text-xs w-full min-w-0"
+        className="group flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm text-left text-[13px] leading-6 text-fg-tertiary transition-colors hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-400/50"
       >
-        {/* Sparkles reads as "AI reasoning" — clearer than a lightbulb for younger
-            users, and shares the monochrome stroke style of the tool icons.
-            Thinking always "succeeds", so it keeps a steady violet accent that gives
-            it its own identity, distinct from the green/red status colors of tools. */}
-        <NamedIcon name="sparkles" size={15} className="shrink-0 text-violet-400" />
-        <span className={`shrink-0 ${defaultExpanded ? 'activity-text-shimmer' : 'text-fg-secondary'}`}>{t('execution.thinking')}</span>
-        {/* Chevron sits right after the title, not pinned to the far right. */}
-        <svg className={`w-3 h-3 shrink-0 text-fg-tertiary transition-transform ${expanded ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" /></svg>
+        {/* Neutral row tone like DSH's ReasoningRow; the sparkles glyph still
+            distinguishes reasoning from tool rows at a glance. */}
+        <DisclosureLeading open={expanded} expandable>
+          <NamedIcon name="sparkles" size={14} />
+        </DisclosureLeading>
+        <TextShimmer active={defaultExpanded} className="shrink-0 text-current" contentClassName="whitespace-nowrap">
+          {t('execution.thinking')}
+        </TextShimmer>
+        {!expanded && preview && (
+          <>
+            <span className="mx-1.5 h-0.5 w-0.5 shrink-0 rounded-full bg-current opacity-40" aria-hidden="true" />
+            <span className="min-w-0 truncate text-[13px] text-current opacity-80">{preview}</span>
+          </>
+        )}
         {expanded && time && <span className="ml-auto shrink-0 text-[10px] text-fg-tertiary tabular-nums">{time}</span>}
       </button>
       {/* Reasoning body rendered as a quote block so it reads as the agent's inner
           monologue, visually distinct from its actual answer text. */}
       {expanded && (
-        <div className="mt-1.5 ml-[23px] border-l-2 border-border-default/60 pl-3 overflow-hidden">
-          <MarkdownMessage content={content} className="text-xs text-fg-tertiary break-words" />
+        <div className="chat-row-reveal mt-1 mb-1 pl-[22px] pr-1 overflow-hidden">
+          <MarkdownMessage content={content} className="text-[13px] text-fg-secondary break-words" />
         </div>
       )}
     </div>

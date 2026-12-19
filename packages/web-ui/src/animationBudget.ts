@@ -83,6 +83,7 @@ const TICK_CLASSES = [
   'animate-bounce',
   'activity-text-shimmer',
   'exec-card-active',
+  'text-shimmer-active',
 ];
 
 /** Selector form, for tests/diagnostics only — the tick does not use it. */

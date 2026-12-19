@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, useMemo, memo, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo, memo, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -6,6 +6,8 @@ import { api, isAuthExpiredError, type AgentInfo } from '../api.ts';
 import { MarkdownMessage } from '../components/MarkdownMessage.tsx';
 import { LinkifiedText } from '../components/LinkifiedText.tsx';
 import { ActivityIndicator, type ActivityStep } from '../components/ActivityIndicator.tsx';
+import { TextShimmer } from '../components/TextShimmer.tsx';
+import { latestThinkingPreview } from '../lib/reasoningPreview.ts';
 import {
   MemoExecEntryRow,
   TaskApprovalCard, RequirementApprovalCard,
@@ -818,7 +820,11 @@ export function visibleTimelineBlocks(
  * 混在正文里很突兀。
  */
 export function formatWorkedFor(ms: number, t: TFunction): string {
-  const total = Math.max(0, Math.round(ms / 1000));
+  // A live turn starts at 0ms and a fast completed turn can round to 0s.
+  // "已工作 0 秒" reads as a glitch (and contradicts a visible turn). Clamp
+  // the displayed minimum to one second, matching DSH's RunningStatus /
+  // TurnProcessNodeView (Math.max(1000, elapsed) before formatting).
+  const total = Math.max(1, Math.floor(ms / 1000));
   // 显式写死 `common:` 前缀。这里的 `t` 由调用方传入，而调用方（AgentMessageBody）
   // 用的是 useTranslation(['team','common']) —— react-i18next 会把 t 绑到
   // namespaces[0]（即 'team'），于是 `execution.*` 这类只存在于 common 的 key
@@ -845,23 +851,103 @@ export type ProcessRunState = 'running' | 'done';
  * 常态，失败后往往自己重试并继续，给它一个惊叹号等于把「正常干活」画成「出事故」。
  * 失败次数照旧写在文字里（见 summary.errorCount），信息没丢，只是不再抢焦点。
  *
- * 为什么不能只靠颜色：这行只有 11px 高，颜色差异在暗色主题下最容易被忽略，
+ * 为什么不能只靠颜色：这行的小图标只有 14px 高，颜色差异在暗色主题下最容易被忽略，
  * 而且对色觉障碍用户等于没有区分；形状差异才是真正可辨的。
  */
 export function ProcessRunIcon({ state }: { state: ProcessRunState }) {
   if (state === 'running') {
     return (
       <span className="animate-spin inline-flex">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
           <path d="M12 3a9 9 0 1 0 9 9" />
         </svg>
       </span>
     );
   }
   return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M20 6.5 9.5 17 4 11.5" />
     </svg>
+  );
+}
+
+/**
+ * A bounded scroll surface for a group of process rows, adapted from DSH's
+ * ChatGroupSeat (max-height: min(400px, 50vh)) and its edge-fade mask.
+ *
+ * A single turn can contain hundreds of tool rows. Letting them grow the
+ * message bubble without bound pushes the actual answer off screen; instead
+ * the opened group scrolls inside the bubble and fades at whichever edge has
+ * more content. `ResizeObserver` is optional so SSR/jsdom tests still work.
+ */
+function ProcessScrollBody({ children, className = '' }: { children: ReactNode; className?: string }) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ up: false, down: false });
+  const updateEdges = useCallback(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const up = el.scrollTop > 2;
+    const down = el.scrollHeight - el.scrollTop - el.clientHeight > 2;
+    setEdges(prev => (prev.up === up && prev.down === down ? prev : { up, down }));
+  }, []);
+
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    updateEdges();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateEdges);
+    observer?.observe(el);
+    window.addEventListener('resize', updateEdges);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateEdges);
+    };
+  }, [updateEdges]);
+  // Content can grow without the element resizing (streaming tool output).
+  useEffect(() => { updateEdges(); });
+
+  return (
+    <div
+      ref={bodyRef}
+      onScroll={updateEdges}
+      data-scroll-up={edges.up || undefined}
+      data-scroll-down={edges.down || undefined}
+      className={`chat-process-scroll ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * DSH RunningStatus-like footer for the live turn. It replaces the old conic
+ * ring around the whole bubble with one quiet, timer-updated line, so the
+ * streaming state reads as the normal conversation rhythm rather than a
+ * separate "active card" UI. The clock lives in this leaf, so its 1s interval
+ * never re-renders the transcript.
+ */
+function StreamingElapsedStatus({ since }: { since?: string }) {
+  const { t } = useTranslation('common');
+  const startedAt = useMemo(() => {
+    const parsed = since ? Date.parse(since) : NaN;
+    return Number.isFinite(parsed) ? parsed : Date.now();
+  }, [since]);
+  const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - startedAt));
+  useEffect(() => {
+    const tick = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+
+  return (
+    <div data-streaming-status="true" className="border-t border-border-default/50 pt-1.5">
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{t('status.working')}</span>
+      <div className="flex items-center gap-1.5 text-[12px] leading-5 text-fg-tertiary">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-400 animate-pulse" aria-hidden="true" />
+        <TextShimmer active>{formatWorkedFor(elapsedMs, t)}</TextShimmer>
+      </div>
+    </div>
   );
 }
 
@@ -967,29 +1053,63 @@ const running = !!(isStreaming && (isLastBlock || summary.running)) || !!reconne
     ? (liveLabel ?? t('execution.thinkingEllipsis'))
     : (parts.join(' · ') || t('execution.processRun.label'));
   const stateLabel = t(`execution.processRun.state.${state}`);
+  const thinkingPreview = useMemo(
+    () => (running && !liveLabel ? latestThinkingPreview(entries) : ''),
+    [running, liveLabel, entries],
+  );
 
   return (
-    <div className="min-w-0">
+    <div className={`min-w-0${isStreaming ? ' chat-row-enter' : ''}`}>
       <button
         type="button"
         onClick={() => { setOpen(!open); if (!open) onExpand?.(); }}
         aria-expanded={open}
         data-process-state={state}
         title={labelText}
-        className="group relative w-full flex items-center gap-2 px-2 py-1 rounded-lg text-left text-[11px] leading-tight text-fg-tertiary bg-surface-elevated/25 hover:bg-surface-elevated/45 border border-border-default/40 hover:border-border-default/70 overflow-hidden transition-colors cursor-pointer select-none"
+        className="group relative flex h-6 w-full items-center gap-1.5 rounded-sm text-left text-[13px] leading-6 text-fg-tertiary transition-colors hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-400/50 cursor-pointer select-none"
       >
-        {/* 运行中：一道扫光横穿整行 —— 「还活着」的最轻量表达 */}
-        {running && <span className="process-run-sweep" aria-hidden="true" />}
-        <span
-          className={`relative shrink-0 flex items-center justify-center w-3 h-3 ${
-            state === 'running' ? 'text-brand-400' : ''
-          }`}
-        >
-          <ProcessRunIcon state={state} />
+        {/* DSH-style disclosure leading: the state glyph is replaced by a
+            chevron on hover (or while open) within the same 16px box. */}
+        <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center">
+          <span
+            aria-hidden="true"
+            className={`inline-flex items-center justify-center transition-opacity duration-100 ${
+              open ? 'opacity-0' : ''
+            } group-hover:opacity-0 group-focus-visible:opacity-0 ${
+              state === 'running' ? 'text-brand-400' : ''
+            }`}
+          >
+            <ProcessRunIcon state={state} />
+          </span>
+          <svg
+            aria-hidden="true"
+            className={`absolute inset-0 m-auto h-3.5 w-3.5 transition-[opacity,transform] duration-100 ${
+              open
+                ? 'rotate-180 opacity-100'
+                : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+            }`}
+            viewBox="0 0 20 20" fill="currentColor"
+          >
+            <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+          </svg>
         </span>
         <span className="sr-only">{stateLabel}</span>
-        <span className={`relative min-w-0 truncate ${running && !liveLabel ? 'activity-text-shimmer' : ''}`}>
-          {running ? labelText : (parts.length === 0
+        <span className="relative min-w-0 truncate">
+          {running ? (
+            liveLabel ? (
+              <span className="activity-text-shimmer">{liveLabel}</span>
+            ) : thinkingPreview ? (
+              <span className="inline-flex max-w-full items-center gap-1 align-bottom">
+                <span className="shrink-0">{t('execution.thinkingEllipsis')}</span>
+                <span className="shrink-0 opacity-40">·</span>
+                <TextShimmer active className="min-w-0 align-bottom" contentClassName="truncate">
+                  {thinkingPreview}
+                </TextShimmer>
+              </span>
+            ) : (
+              <TextShimmer active>{t('execution.thinkingEllipsis')}</TextShimmer>
+            )
+          ) : (parts.length === 0
             ? labelText
             : parts.map((p, i) => (
                 <span key={p + i}>
@@ -997,21 +1117,17 @@ const running = !!(isStreaming && (isLastBlock || summary.running)) || !!reconne
                 </span>
               )))}
         </span>
-        <svg
-          className={`relative ml-auto w-3 h-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
-          viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"
-        >
-          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-        </svg>
       </button>
       {open && (
-        <div className="mt-1 ml-[7px] pl-3 border-l-2 border-border-default/50 space-y-2 min-w-0 overflow-hidden">
-          {rows.length > 0 ? rows.map((row, i) => (
-            <MemoExecEntryRow key={i} entry={row} showTime={false} hideApprovalCards={hideApprovalCards} />
-          )) : (
-            <div className="py-1 text-[11px] text-fg-tertiary">{t('execution.noToolDetail')}</div>
-          )}
-        </div>
+        <ProcessScrollBody className="chat-row-reveal mt-1 mb-1 pl-[22px] pr-1">
+          <div className="space-y-1 min-w-0">
+            {rows.length > 0 ? rows.map((row, i) => (
+              <MemoExecEntryRow key={i} entry={row} showTime={false} hideApprovalCards={hideApprovalCards} />
+            )) : (
+              <div className="py-1 text-[11px] text-fg-tertiary">{t('execution.noToolDetail')}</div>
+            )}
+          </div>
+        </ProcessScrollBody>
       )}
     </div>
   );
@@ -1387,9 +1503,14 @@ export const AgentMessageBody = memo(function AgentMessageBody({
       interrupted,
       expanded: showFullHistory,
     });
-    const visibleBlocks = timeline.blocks;
     const showWorkedSummary = timeline.foldableCount > 0;
     const workedLabel = formatWorkedFor(entriesElapsedMs(fullLogEntries), t);
+    // DSH opens the finished turn's process as a bounded scroll group: the
+    // final answer stays below the fold and stays fully readable, while the
+    // history (which can hold hundreds of tool rows) scrolls inside a cap.
+    const splitHistory = showFullHistory && !isStreaming && !interrupted && timeline.foldableCount > 0;
+    const historyBlocks = splitHistory ? blocks.slice(0, timeline.foldableCount) : [];
+    const visibleBlocks = splitHistory ? blocks.slice(timeline.foldableCount) : timeline.blocks;
 
     // Collect approval cards once for the bubble footer. The timeline hides its
     // mid-row copies via hideApprovalCards so the same card is not shown twice.
@@ -1401,6 +1522,34 @@ export const AgentMessageBody = memo(function AgentMessageBody({
       const ra = parseRequirementApprovalFromResult(seg.tool, seg.result);
       if (ra) { inlineCards.push({ key: `req-${ra.requirementId}`, kind: 'req', info: ra }); }
     }
+
+    const renderTimelineBlock = (block: ChatTimelineBlock) => (
+      block.kind === 'text' ? (
+        <MarkdownMessage
+          key={block.key}
+          content={block.entry.content}
+          onMentionClick={onMentionClick}
+          knownNames={knownNames}
+          // 流式稳定窗口（W8）：与 ProcessRun 的 isLastBlock 同款身份判据 ——
+          // 只有全局末块（紧邻 live delta）走轻管线，收尾后补全。
+          streaming={isStreaming && block.key === lastTimelineKey}
+        />
+      ) : (
+        <ProcessRun
+          key={block.key}
+          entries={block.entries}
+          summary={block.summary}
+          isStreaming={isStreaming}
+          // 按**整条时间线**判「是不是最后一块」：过滤/切片后的下标已经不是全局位置，
+          // 所以用块的 key（entry 身份：`proc_<首条 id>` / `text_<entry id>`，全局唯一）
+          // 比身份，而不是比下标。判据与 ProcessTimeline 同源（lastTimelineBlockKey）。
+          isLastBlock={block.key === lastTimelineKey}
+          hideApprovalCards
+          reconnecting={!!msg.reconnecting}
+          onExpand={requestDetail}
+        />
+      )
+    );
 
     return (
       <div className="space-y-2 min-h-[1em] min-w-0 overflow-x-hidden">
@@ -1415,14 +1564,11 @@ export const AgentMessageBody = memo(function AgentMessageBody({
             aria-expanded={showFullHistory}
             data-worked-summary="true"
             title={workedLabel}
-            className="group relative w-full flex items-center gap-2 px-2 py-1 rounded-lg text-left text-[11px] leading-tight text-fg-tertiary bg-surface-elevated/25 hover:bg-surface-elevated/45 border border-border-default/40 hover:border-border-default/70 overflow-hidden transition-colors cursor-pointer select-none"
+            className="group flex w-full items-center gap-1.5 border-b border-border-default/50 pb-1.5 text-left text-[13px] leading-6 text-fg-tertiary transition-colors hover:text-fg-secondary cursor-pointer select-none"
           >
-            <span className="relative shrink-0 flex items-center justify-center w-3 h-3">
-              <ProcessRunIcon state="done" />
-            </span>
             <span className="relative min-w-0 truncate">{workedLabel}</span>
             <svg
-              className={`relative ml-auto w-3 h-3 shrink-0 transition-transform ${showFullHistory ? 'rotate-180' : ''}`}
+              className={`h-3.5 w-3.5 shrink-0 transition-transform duration-100 ${showFullHistory ? 'rotate-180' : ''}`}
               viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"
             >
               <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
@@ -1430,33 +1576,15 @@ export const AgentMessageBody = memo(function AgentMessageBody({
           </button>
         )}
 
-        {visibleBlocks.map(block => (
-          block.kind === 'text' ? (
-            <MarkdownMessage
-              key={block.key}
-              content={block.entry.content}
-              onMentionClick={onMentionClick}
-              knownNames={knownNames}
-              // 流式稳定窗口（W8）：与 ProcessRun 的 isLastBlock 同款身份判据 ——
-              // 只有全局末块（紧邻 live delta）走轻管线，收尾后补全。
-              streaming={isStreaming && block.key === lastTimelineKey}
-            />
-          ) : (
-            <ProcessRun
-              key={block.key}
-              entries={block.entries}
-              summary={block.summary}
-              isStreaming={isStreaming}
-              // 按**整条时间线**判「是不是最后一块」：过滤/切片后的下标已经不是全局位置，
-              // 所以用块的 key（entry 身份：`proc_<首条 id>` / `text_<entry id>`，全局唯一）
-              // 比身份，而不是比下标。判据与 ProcessTimeline 同源（lastTimelineBlockKey）。
-              isLastBlock={block.key === lastTimelineKey}
-              hideApprovalCards
-              reconnecting={!!msg.reconnecting}
-              onExpand={requestDetail}
-            />
-          )
-        ))}
+        {splitHistory && (
+          <ProcessScrollBody className="min-w-0">
+            <div className="space-y-2 min-w-0">
+              {historyBlocks.map(renderTimelineBlock)}
+            </div>
+          </ProcessScrollBody>
+        )}
+
+        {visibleBlocks.map(renderTimelineBlock)}
 
         {/* 刚开流、还没有任何 segment —— 别留一个空气泡。 */}
         {blocks.length === 0 && isStreaming && (
@@ -1512,6 +1640,8 @@ export const AgentMessageBody = memo(function AgentMessageBody({
           <ErrorFeedbackButton msg={msg} />
         )}
 
+        {isStreaming && <StreamingElapsedStatus since={msg.rawCreatedAt} />}
+
         {isStopped && (
           <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-fg-tertiary">
             <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>
@@ -1545,6 +1675,7 @@ export const AgentMessageBody = memo(function AgentMessageBody({
           <span>{t('page.emptyReply')}</span>
         </div>
       )}
+      {isStreaming && <StreamingElapsedStatus since={msg.rawCreatedAt} />}
       {isStopped && (
         <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-fg-tertiary">
           <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>

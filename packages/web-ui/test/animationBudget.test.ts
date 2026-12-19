@@ -68,6 +68,7 @@ const CONSUMER_CLASSES = [
   'animate-bounce',
   'activity-text-shimmer',
   'exec-card-active',
+  'text-shimmer-active',
 ];
 
 beforeEach(() => {

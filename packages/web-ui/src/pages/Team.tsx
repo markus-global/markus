@@ -5361,8 +5361,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                     </div>
                   ) : (
                     <div className="relative" ref={agentAvatarRef}>
-                      {/* 工作中的动态边框：复用流式气泡的 .streaming-ring（转子走合成层），
-                          不再另写一个静态 ring——同一个“正在产出”信号只允许一种表达。 */}
+                      {/* Header-level busy ring only. The streaming bubble itself
+                          now uses the DSH-style elapsed footer (StreamingElapsedStatus). */}
                       {headerAgentWorking && (
                         <span className="streaming-ring" aria-hidden="true"><span className="streaming-ring-spin" /></span>
                       )}
@@ -6079,16 +6079,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                     <div className={`mt-0.5 ${msg.sender === 'agent' ? 'py-1' : 'bg-surface-secondary rounded-2xl px-3.5 py-2.5 w-fit max-w-full'} ${
                       showStreamingBubble && msg.sender === 'agent' ? 'streaming-bubble' : ''
                     }`}>
-                      {/* The "agent is producing" ring. Two elements because the band
-                          (static, masked) and the rotor (rotating) must be able to move
-                          independently — a single pseudo-element cannot nest them, and
-                          fading/rotating the band would break the mask. See index.css
-                          `.streaming-ring` for why the rotation is a compositor op. */}
-                      {showStreamingBubble && msg.sender === 'agent' && (
-                        <span className="streaming-ring" aria-hidden="true">
-                          <span className="streaming-ring-spin" />
-                        </span>
-                      )}
                       {msg.sender === 'user'
                         ? <div className="text-sm text-fg-secondary whitespace-pre-wrap msg-break-anywhere">
                             {msg.images && msg.images.length > 0 && (
@@ -6783,6 +6773,4 @@ function AgentStatusDot({ agent }: { agent: AgentInfo }) {
     />
   );
 }
-
-
 
