@@ -145,7 +145,7 @@ export interface ModelDefinition {
    * or media models which never appear in a /models listing). Consumers use this
    * to label a model honestly instead of keeping their own hard-coded id list.
    */
-  source?: 'live' | 'builtin';
+  source?: 'live' | 'builtin' | 'custom';
 }
 
 export interface EnhancedProviderSettings {

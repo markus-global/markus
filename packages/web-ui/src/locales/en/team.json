@@ -525,7 +525,8 @@
     "loadFailed": "Failed to load models",
     "truncated": "…+{{count}} more — search to narrow",
     "reasoningTitle": "Reasoning effort",
-    "reasoningDefault": "Default"
+    "reasoningDefault": "Default",
+    "reasoningDefaultWithLevel": "Default ({{level}})"
   },
   "history": {
     "unreadUnknown": "Unread count unknown (load failed)",

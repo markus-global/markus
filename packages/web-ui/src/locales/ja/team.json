@@ -525,7 +525,8 @@
     "loadFailed": "モデルの読み込みに失敗しました",
     "truncated": "…他 {{count}} 件 — 検索で絞り込んでください",
     "reasoningTitle": "推論レベル",
-    "reasoningDefault": "デフォルト"
+    "reasoningDefault": "デフォルト",
+    "reasoningDefaultWithLevel": "デフォルト（{{level}}）"
   },
   "history": {
     "unreadUnknown": "未読件数は不明です（読み込みに失敗）",

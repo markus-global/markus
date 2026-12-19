@@ -525,7 +525,8 @@
     "loadFailed": "模型加载失败",
     "truncated": "…还有 {{count}} 个，搜索以缩小范围",
     "reasoningTitle": "推理等级",
-    "reasoningDefault": "默认"
+    "reasoningDefault": "默认",
+    "reasoningDefaultWithLevel": "默认（{{level}}）"
   },
   "history": {
     "unreadUnknown": "未读数未知（读取失败）",

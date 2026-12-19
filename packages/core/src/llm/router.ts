@@ -650,7 +650,15 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
         .map(m => ({ ...m, provider: providerName }));
     }
     const customModels = this.customModelCatalog.get(providerName) ?? [];
-    const merged = [...builtinModels, ...customModels.filter(cm => !builtinModels.some(bm => bm.id === cm.id))];
+    const merged = [
+      ...builtinModels,
+      // User-added models carry their own provenance (`custom`): the settings
+      // "available models" list hides `builtin` (hardcoded seeds) but must keep
+      // what the user added themselves.
+      ...customModels
+        .filter(cm => !builtinModels.some(bm => bm.id === cm.id))
+        .map(cm => ({ ...cm, source: (cm.source ?? 'custom') as 'custom' })),
+    ];
     // The static table above carries only non-discoverable entries (media models
     // and OAuth-only Codex), so a chat provider whose listing has not been
     // fetched yet — no key, offline, or first run — would otherwise render an
@@ -721,6 +729,12 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
         maxOutputTokens: m.max_output_tokens,
         cost: { input: 0, output: 0 },
         reasoning: m.supports_reasoning,
+        // Hub models declare only a boolean; use the same standard escalation
+        // ladder the catalog derives for `supports_reasoning` entries so the
+        // composer's effort row appears for the Markus provider too.
+        ...(m.supports_reasoning
+          ? { reasoningEffortLevels: ['low', 'medium', 'high'], defaultReasoningEffort: 'medium' }
+          : {}),
         inputTypes: hasVision ? ['text', 'image'] as Array<'text' | 'image'> : ['text' as const],
         capabilities: caps.length > 0
           ? caps

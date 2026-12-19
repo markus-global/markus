@@ -12371,6 +12371,40 @@ EXPLANATION_END`;
       return;
     }
 
+    // Settings — Fetch the provider's own model list ("获取可用模型").
+    // Explicit and user-triggered: nothing is hardcoded as an available model —
+    // this is the one path that asks the provider what it actually serves.
+    if (path.match(/^\/api\/settings\/llm\/providers\/[^/]+\/models\/refresh$/) && req.method === 'POST') {
+      const auth = await this.requireAuth(req, res);
+      if (!auth) return;
+      if (!this.llmRouter) {
+        this.json(res, 503, { error: 'LLM router not available' });
+        return;
+      }
+      const providerName = path.split('/')[5]!;
+      try {
+        if (providerName === 'markus') {
+          await this.llmRouter.refreshMarkusCatalog();
+          this.persistHealedMarkusRouting();
+        } else if (providerName === 'ollama') {
+          await this.llmRouter.refreshOllamaLocalModels?.();
+        } else {
+          const provider = this.llmRouter.getProvider(providerName);
+          await this.llmRouter.refreshProviderLiveModels(
+            providerName,
+            (provider as any)?.baseUrl,
+            (provider as any)?.apiKey,
+            { force: true },
+          );
+        }
+        this.invalidateRoutingCache();
+        this.json(res, 200, this.llmRouter.getEnhancedSettings());
+      } catch (err) {
+        this.json(res, 400, { error: String(err) });
+      }
+      return;
+    }
+
     // Settings — Delete custom model from provider catalog
     if (path.match(/^\/api\/settings\/llm\/providers\/[^/]+\/models\/[^/]+$/) && req.method === 'DELETE') {
       const auth = await this.requireAuth(req, res);
@@ -16483,6 +16517,7 @@ EXPLANATION_END`;
       exact('/api/settings/llm/providers', 'POST'),
       regex(/^\/api\/settings\/llm\/providers\/[^/]+\/models$/, 'POST'),
       regex(/^\/api\/settings\/llm\/providers\/[^/]+\/models\/[^/]+$/, 'DELETE'),
+      regex(/^\/api\/settings\/llm\/providers\/[^/]+\/models\/refresh$/, 'POST'),
       regex(/^\/api\/settings\/llm\/providers\/[^/]+\/model$/, 'POST'),
       regex(/^\/api\/settings\/llm\/providers\/[^/]+\/toggle$/, 'POST'),
       regex(/^\/api\/settings\/llm\/providers\/[^/]+\/test$/, 'POST'),

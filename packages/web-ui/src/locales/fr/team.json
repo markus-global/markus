@@ -525,7 +525,8 @@
     "loadFailed": "Impossible de charger les modèles",
     "truncated": "…+{{count}} de plus — affinez la recherche",
     "reasoningTitle": "Effort de raisonnement",
-    "reasoningDefault": "Par défaut"
+    "reasoningDefault": "Par défaut",
+    "reasoningDefaultWithLevel": "Par défaut ({{level}})"
   },
   "history": {
     "unreadUnknown": "Nombre de non-lus inconnu (échec du chargement)",

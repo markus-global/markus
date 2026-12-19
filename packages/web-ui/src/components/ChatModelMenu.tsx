@@ -21,6 +21,8 @@ interface ProviderModels {
     capabilities?: string[];
     /** Levels the model advertises (catalog truth) — empty = no effort knob. */
     reasoningEffortLevels?: string[];
+    /** Level the model uses when the user picks the default. */
+    defaultReasoningEffort?: string;
   }>;
 }
 
@@ -118,6 +120,7 @@ export function ChatModelMenu({
             mode?: string;
             capabilities?: string[];
             reasoningEffortLevels?: string[];
+            defaultReasoningEffort?: string;
           }>;
         }>;
       };
@@ -147,7 +150,7 @@ export function ChatModelMenu({
         // (image/speech/video) belong to capability routing, not to the composer.
         const models = (info.models ?? [])
           .filter(isChatCapableModel)
-          .map(m => ({ id: m.id, name: m.name, reasoningEffortLevels: m.reasoningEffortLevels }));
+          .map(m => ({ id: m.id, name: m.name, reasoningEffortLevels: m.reasoningEffortLevels, defaultReasoningEffort: m.defaultReasoningEffort }));
         if (models.length === 0) continue;
         list.push({
           provider: name,
@@ -247,6 +250,12 @@ export function ChatModelMenu({
     const p = providers.find(x => x.provider === effective.provider);
     return p?.models.find(m => m.id === effective.model)?.reasoningEffortLevels ?? [];
   }, [providers, effective?.provider, effective?.model]);
+  // The concrete level "default" stands for (catalog default) — never a bare "Default".
+  const defaultEffort = useMemo(() => {
+    if (!effective) return null as string | null;
+    const p = providers.find(x => x.provider === effective.provider);
+    return p?.models.find(m => m.id === effective.model)?.defaultReasoningEffort ?? null;
+  }, [providers, effective?.provider, effective?.model]);
   const effectiveEffort = (reasoningEffort ?? globalEffort) || null;
 
   // W13/RI-10: arrow keys walk the model list (role=listbox options) — before this
@@ -333,7 +342,9 @@ export function ChatModelMenu({
                         : 'border-border-default text-fg-secondary hover:bg-surface-primary'
                     }`}
                   >
-                    {t('chatModel.reasoningDefault', { defaultValue: 'Default' })}
+                    {defaultEffort
+                      ? t('chatModel.reasoningDefaultWithLevel', { level: defaultEffort, defaultValue: `Default (${defaultEffort})` })
+                      : t('chatModel.reasoningDefault', { defaultValue: 'Default' })}
                   </button>
                   {effortLevels.map(level => (
                     <button

@@ -525,7 +525,8 @@
     "loadFailed": "Modelle konnten nicht geladen werden",
     "truncated": "…+{{count}} weitere — suchen zum Eingrenzen",
     "reasoningTitle": "Reasoning-Aufwand",
-    "reasoningDefault": "Standard"
+    "reasoningDefault": "Standard",
+    "reasoningDefaultWithLevel": "Standard ({{level}})"
   },
   "history": {
     "unreadUnknown": "Anzahl ungelesener Einträge unbekannt (Laden fehlgeschlagen)",

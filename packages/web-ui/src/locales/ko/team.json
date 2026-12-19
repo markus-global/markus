@@ -525,7 +525,8 @@
     "loadFailed": "모델을 불러오지 못했습니다",
     "truncated": "…+{{count}}개 더 — 검색으로 좁히세요",
     "reasoningTitle": "추론 수준",
-    "reasoningDefault": "기본값"
+    "reasoningDefault": "기본값",
+    "reasoningDefaultWithLevel": "기본값 ({{level}})"
   },
   "history": {
     "unreadUnknown": "읽지 않은 개수를 알 수 없음 (불러오기 실패)",
