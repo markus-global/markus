@@ -1109,7 +1109,7 @@ export const SESSION_RESTORE_MAX_MESSAGE_TOKENS = 24_000;
 
 /** Tool results longer than this (chars) are offloaded to disk with a short
  *  preview left in the conversation. */
-export const TOOL_RESULT_OFFLOAD_CHARS = 12_000;
+export const TOOL_RESULT_OFFLOAD_CHARS = 8_000;
 
 /** Max colleagues listed in the identity section; remainder via team_list. */
 export const SYSTEM_COLLEAGUES_MAX = 10;

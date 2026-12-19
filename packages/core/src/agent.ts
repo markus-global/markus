@@ -257,7 +257,7 @@ const log = createLogger('agent');
  * aliases, schema wording). Sessions with an older frozen `toolSchemas` snapshot
  * rebuild once on their next turn instead of staying on a stale 76-tool header.
  */
-const TOOL_SURFACE_VERSION = 2;
+const TOOL_SURFACE_VERSION = 3;
 
 /**
  * C8-C: which path may produce a dream.

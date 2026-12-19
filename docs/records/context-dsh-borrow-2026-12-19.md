@@ -97,3 +97,33 @@ Session: `cs_1bd0dd93d99e4d8a` / `sess_1797692043709_zpu85x` (first call is cold
 after the prompt/schema change; later calls 97.8 / 96.4 / 86.7 / 88.3 / 99.1%).
 Restart persistence and compaction/churn behaviors are covered by
 `packages/core/test/cache-prefix-improvements.test.ts` (12 tests).
+
+## Follow-up: tool-result limits
+
+DSH's pruner defaults to 8,192 chars (4,096 head + 1,024 tail) and only runs at
+pressure; Markus already offloads with a preview. Tightened Markus defaults:
+
+- `TOOL_RESULT_OFFLOAD_CHARS`: 12,000 → **8,000** chars
+- `file_read` auto limit: 500 → **300 lines**, 40,000 → **24,000 chars**
+  (explicit `offset`/`limit` still reads any window)
+- `grep_search`: default `max_results` 50 → **30**, `context_lines` 2 → **1**,
+  output cap 30,000 → **16,000 chars**; explicit parameters still override.
+
+`TOOL_SURFACE_VERSION` bumped to 3 because grep's default-value descriptions
+changed, so previously frozen sessions refresh their schema once.
+
+## Why native `defer_loading` / `tool_addition` is not wired yet
+
+DeepSeek's official docs (2026-12) say **deferred tool loading is supported by the
+Anthropic-compatible Messages endpoint (`/anthropic/v1/messages`) and Responses
+API, but NOT by Chat Completions**. `defer_loading` is supported by
+`deepseek-flash` (ignored by `deepseek-v4-pro`); loading is addition-only via
+`tool_addition` blocks in a mid-conversation `system` message (or
+`tool_reference` inside `tool_result.content`).
+
+Markus's `deepseek` provider currently talks **Chat Completions** (`openai.ts`).
+Therefore native deferred-tool loading cannot be enabled by adding a field to
+the current request: it needs a new Messages-protocol adapter (including
+thinking blocks/tool_use/tool_result replay) or a provider switch. This round
+kept the working visible-catalog + stable-append behavior; the Messages adapter
+is the next architectural step if we want zero header rewrite on activation.

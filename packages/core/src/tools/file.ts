@@ -127,8 +127,8 @@ export function createFileReadTool(security?: SecurityGuard, workspacePath?: str
         const totalLines = lines.length;
 
         const startIdx = Math.max(0, offset - 1);
-        const AUTO_LINE_LIMIT = 500;
-        const MAX_CHARS = 40_000;
+        const AUTO_LINE_LIMIT = 300;
+        const MAX_CHARS = 24_000;
         const userSpecifiedLimit = limit !== null && limit !== undefined;
         let endIdx = limit ? Math.min(startIdx + limit, totalLines) : totalLines;
 
