@@ -50,11 +50,10 @@ import {
   NOTEBOOK_TTL_MS_AGENT,
   NOTEBOOK_TTL_MS_SYSTEM,
   SESSION_STORAGE_COMPACT_TRIGGER,
-  SESSION_STORAGE_COMPACT_TOKEN_RATIO,
   CONTEXT_SLOT_MAX_CHARS,
   DEFAULT_KNOWLEDGE_INJECTION_CAP_CHARS,
 } from '@markus/shared';
-import type { IMemoryStore, MemoryEntry, ConversationSession, CompactResult, MemoryHealth, DreamRecord, OrganizedRecord, SessionContextSnapshot } from './types.js';
+import type { IMemoryStore, MemoryEntry, ConversationSession, CompactResult, CompactOptions, CompactionPreview, MemoryHealth, DreamRecord, OrganizedRecord, SessionContextSnapshot, ReportedInputReading } from './types.js';
 // DR3 — the legacy-record migration must key the old instant with the SAME function the
 // dream writer uses, so the migrated record and a live record speak one window vocabulary.
 import { dayWindowKey } from './dream-trigger.js';
@@ -76,6 +75,9 @@ import { writeFileAtomic } from '../atomic-write.js';
 import { isSyntheticMessage } from '../turn-boundary.js';
 import { buildSlotSegment, buildSummarySegment, sanitizeSlotKey, type SlotEntry } from '../context-slot.js';
 import { DEFAULT_COMPACT_KEEP_LAST } from '../context-budget.js';
+import { resolveCompactionPolicy, selectBalancedCutoff, selectRetainedTailStart } from '../compaction-policy.js';
+import { formatCompactionAnchorLine } from '../compaction-summary.js';
+import { getDefaultTokenCounter } from '../token-counter.js';
 // DR5 — the injection measurement must be the injector's own, so the store imports the
 // injector rather than re-deriving "what would be injected" from a region size. The
 // reverse edge is `import type { IMemoryStore }` only, so there is no runtime cycle;
@@ -1474,14 +1476,14 @@ export class MemoryStore implements IMemoryStore {
    * Stored on the session record (which this store already owns and persists),
    * not in a store of its own: one fact, one home, one writer.
    */
-  recordReportedInputTokens(sessionId: string, reading: { tokens: number; messageCount: number; contextWindow?: number }): void {
+  recordReportedInputTokens(sessionId: string, reading: ReportedInputReading): void {
     const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
     if (!session) return;
     session.lastReportedInput = reading;
     this.debouncedSaveSession(session);
   }
 
-  getReportedInputTokens(sessionId: string): { tokens: number; messageCount: number; contextWindow?: number } | undefined {
+  getReportedInputTokens(sessionId: string): ReportedInputReading | undefined {
     const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
     const reading = session?.lastReportedInput;
     if (!reading || !Number.isFinite(reading.tokens) || reading.tokens <= 0) return undefined;
@@ -1868,38 +1870,43 @@ export class MemoryStore implements IMemoryStore {
    * are always safe.
    */
   private computeSafeCutoff(messages: LLMMessage[], cutoff: number): number {
-    if (cutoff <= 0 || cutoff >= messages.length) return cutoff;
-    let idx = cutoff;
-    while (idx < messages.length) {
-      const m = messages[idx]!;
-      if (m.role === 'assistant' && m.toolCalls?.length) {
-        // This assistant's results follow; extend cut past the whole
-        // tool-result run so assistant+results stay together in retained.
-        const wanted = new Set(m.toolCalls.map((t) => t.id));
-        let j = idx + 1;
-        while (j < messages.length && messages[j]!.role === 'tool') {
-          j++;
-        }
-        // The tool run ends at j. Keep results contiguous with their assistant:
-        // extend idx to the group end.
-        if (j > idx + 1) {
-          idx = j;
-          break;
-        }
-        // No tool messages follow (bare assistant w/ toolCalls) — safe to cut here.
-        break;
-      }
-      // Plain assistant (no toolCalls) — safe boundary; stop widening.
-      if (m.role === 'system' || m.role === 'user' || (m.role === 'assistant' && !m.toolCalls?.length)) {
-        break;
-      }
-      // tool message: skip forward (it belongs to whatever group it's a result for)
-      idx++;
-    }
-    return idx;
+    // DSH parity: snap BACKWARD to the start of an assistant(toolCalls)+
+    // results group, so the group stays in the retained tail. (The old
+    // forward-widening version could swallow the whole transcript when the
+    // cut landed on the trailing tool group — including the current prompt.)
+    return selectBalancedCutoff(messages, cutoff);
   }
 
-  compactSession(sessionId: string, keepLast: number = DEFAULT_COMPACT_KEEP_LAST): CompactResult {
+  /**
+   * Read-only preview of the exact span `compactSession` would page out.
+   * The LLM summary call needs the text BEFORE the commit; it uses
+   * `flushedCount` as the stability check against the later commit.
+   */
+  previewCompaction(
+    sessionId: string,
+    keepLast: number = DEFAULT_COMPACT_KEEP_LAST,
+  ): CompactionPreview {
+    const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
+    if (!session) return { found: false, older: [], flushedCount: 0, remaining: 0 };
+    if (session.messages.length <= keepLast) {
+      return { found: true, older: [], flushedCount: 0, remaining: session.messages.length };
+    }
+    const desiredCut = session.messages.length - keepLast;
+    const safeCut = this.computeSafeCutoff(session.messages, desiredCut);
+    const older = session.messages.slice(0, safeCut);
+    return {
+      found: true,
+      older,
+      flushedCount: older.length,
+      remaining: session.messages.length - older.length,
+    };
+  }
+
+  compactSession(
+    sessionId: string,
+    keepLast: number = DEFAULT_COMPACT_KEEP_LAST,
+    options: CompactOptions = {},
+  ): CompactResult {
     // SSOT / LRU fallback: the in-memory map only holds the N most recent
     // sessions (MAX_SESSIONS_IN_MEMORY=20) while thousands live on disk. Reading
     // ONLY `this.sessions` made compact() a silent no-op for any session that
@@ -1921,8 +1928,22 @@ export class MemoryStore implements IMemoryStore {
     const safeCut = this.computeSafeCutoff(session.messages, desiredCut);
     const older = session.messages.slice(0, safeCut);
     const flushedCount = older.length;
+    if (flushedCount === 0) {
+      // No balanced non-empty head exists (e.g. a lone trailing tool group).
+      // Treat as a no-op instead of writing an empty anchor.
+      return { summary: '', flushedCount: 0, remaining: session.messages.length, found: true };
+    }
 
-    const summary = this.buildHeuristicSummary(older);
+    // A caller-computed LLM summary is only usable while the exact span it
+    // described is still the span this commit removes. Otherwise (new tool
+    // results landed during the async summary call) fall back to the
+    // deterministic heuristic rather than attaching a summary of other data.
+    const overrideValid =
+      typeof options.summaryOverride === 'string'
+      && options.summaryOverride.trim().length > 0
+      && (options.expectedFlushedCount === undefined || options.expectedFlushedCount === flushedCount);
+    const summary = overrideValid ? options.summaryOverride!.trim() : this.buildHeuristicSummary(older);
+    const summarySource: 'llm' | 'heuristic' = overrideValid ? 'llm' : 'heuristic';
 
     // (ContextOS stage A) NEVER drop paged-out history — archive the full
     // fragment before replacing it with the summary anchor. The agent can
@@ -1972,18 +1993,32 @@ export class MemoryStore implements IMemoryStore {
     // Raw history is still fully recoverable via the archived fragment below.
     // 审计 P-09：摘要锚点是**追加式多代**（不再覆盖）——每次压缩各留一条代锚，
     // 最新在后、总代有界（超出的旧锚仍在归档 fragment 中，可 session_retrieve）。
-    const anchorLine = `- [${new Date().toISOString()}] ${summary.replace(/\s+/g, ' ').trim().slice(0, 400)}`;
+    // LLM handoffs keep their markdown structure and fit the larger prompt cap
+    // (validated by the caller BEFORE commit). The heuristic fallback keeps the
+    // old compact 400-char anchor format.
+    const anchorBody = summary.replace(/\r?\n+/g, ' | ').replace(/[ \t]+/g, ' ').trim();
+    const anchorLine = summarySource === 'llm'
+      ? formatCompactionAnchorLine(summary)
+      : `- [${new Date().toISOString()}] ${anchorBody.slice(0, 400)}`;
     const priorAnchors = (session.summary ?? '')
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l.length > 0);
-    session.summary = [...priorAnchors, anchorLine].slice(-MemoryStore.MAX_SUMMARY_ANCHORS).join('\n');
+    // An LLM summary is a full handoff that already merges the prior summary
+    // (the prompt replays it). Replacing the anchor avoids replaying up to six
+    // stale generations; the heuristic fallback keeps its old append behavior.
+    session.summary = summarySource === 'llm'
+      ? anchorLine
+      : [...priorAnchors, anchorLine].slice(-MemoryStore.MAX_SUMMARY_ANCHORS).join('\n');
     session.summaryPagedOut = flushedCount;
     session.messages = retained;
+    // The provider reading described the pre-compaction pack. Keeping it would
+    // let the next append re-trip token pressure (or report a stale water level).
+    delete session.lastReportedInput;
     this.saveSessionToDisk(session);
 
     log.info('Session compacted', { sessionId, flushedCount, remaining: session.messages.length });
-    return { summary, flushedCount, remaining: session.messages.length, found: true };
+    return { summary, flushedCount, remaining: session.messages.length, found: true, summarySource };
   }
 
   /**
@@ -2242,20 +2277,37 @@ export class MemoryStore implements IMemoryStore {
     // same 40 used by explicit `session compact`; 500 kept messages can still
     // carry hundreds of thousands of reasoning/tool tokens and make the
     // "compaction" a no-op for the next call.
-    const keepLast = Math.min(
+    const countKeepLast = Math.min(
       Math.floor(MemoryStore.SESSION_MESSAGE_CAP / 2),
       DEFAULT_COMPACT_KEEP_LAST,
     );
+    let keepLast = countKeepLast;
     const overCount = session.messages.length > MemoryStore.SESSION_MESSAGE_CAP;
-    const overTokens =
-      !!reading
-      && typeof window === 'number'
-      && window > 0
-      && reading.tokens >= window * SESSION_STORAGE_COMPACT_TOKEN_RATIO
-      // Do not re-compact a short tail that is *itself* over 80%: a 40-message
-      // pack that is still huge would otherwise trip on every append forever.
-      && reading.messageCount >= keepLast * 2;
+    let policy: ReturnType<typeof resolveCompactionPolicy> | undefined;
+    let overTokens = false;
+    if (reading && typeof window === 'number' && window > 0) {
+      policy = resolveCompactionPolicy(window, reading.outputReserve ?? 0);
+      overTokens = reading.tokens >= policy.thresholdTokens;
+      if (overTokens) {
+        // DSH retention: the newest `retainTokens` worth of messages, not a
+        // fixed message count. `computeSafeCutoff` still snaps to a tool pair.
+        const keepFrom = selectRetainedTailStart(
+          session.messages,
+          policy.retainTokens,
+          getDefaultTokenCounter(),
+        );
+        keepLast = Math.max(1, session.messages.length - keepFrom);
+      }
+    }
     if (!overCount && !overTokens) return;
+    if (overTokens && keepLast >= session.messages.length) {
+      // Retaining the whole transcript leaves nothing eligible. Do not churn
+      // by "compacting" to the same content on every append — unless the
+      // independent message-count cap is also tripped, in which case the
+      // normal count tail must still be enforced.
+      if (!overCount) return;
+      keepLast = countKeepLast;
+    }
 
     log.info('Auto-compacting session by safety threshold', {
       sessionId: session.id,
@@ -2265,6 +2317,8 @@ export class MemoryStore implements IMemoryStore {
       cap: MemoryStore.SESSION_MESSAGE_CAP,
       reportedTokens: reading?.tokens ?? null,
       contextWindow: window ?? null,
+      thresholdTokens: policy?.thresholdTokens ?? null,
+      retainTokens: policy?.retainTokens ?? null,
     });
     // The reading describes the pre-compaction pack; carrying it forward would
     // immediately re-trip the token valve for the same (now paged-out) prompt.

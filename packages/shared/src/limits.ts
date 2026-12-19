@@ -933,16 +933,11 @@ export const LLM_CIRCUIT_RESET_RATE_LIMIT_MS = 30 * 1000;
 export const SESSION_STORAGE_COMPACT_TRIGGER = 2_000;
 
 /**
- * Auto-compact a stored transcript when the provider-reported prompt reaches
- * this share of the model window.
- *
- * The message-count cap alone is blind to payload size: on 2026-12-19 a
- * 1,000-message transcript had 560,306 prompt tokens (1.4M chars of replayed
- * reasoning) and the count-triggered compaction left 437,227 tokens behind —
- * 78% of its input was still there, and the next call lost the whole prefix
- * cache (cacheRead 550,528 -> 27,904). Token pressure lets the safety valve
- * act on the quantity that actually matters. 0.8 is the existing WARN level;
- * compaction below it still belongs to the agent's timing signal.
+ * @deprecated Superseded by `resolveCompactionPolicy` in
+ * `packages/core/src/compaction-policy.ts`: the DSH-ported trigger is
+ * `min(W × 0.8, W − O − 65536)` with a token-selected retained tail, not a
+ * flat share of the window. Kept as an export for downstream readers that
+ * still import it.
  */
 export const SESSION_STORAGE_COMPACT_TOKEN_RATIO = 0.8;
 
@@ -1059,6 +1054,9 @@ export const CONTEXT_CRIT_RATIO = 0.95;
 export const CONTEXT_GATE_RATIO = 0.9;
 /** Max chars for a single pinned slot value (session_pin). */
 export const CONTEXT_SLOT_MAX_CHARS = 1200;
+/** Max chars of a compaction summary anchor injected into the prompt.
+ *  A model-written handoff needs more than the old 400-char heuristic line. */
+export const CONTEXT_SUMMARY_MAX_CHARS = 16_000;
 
 /**
  * ContextOS v2 — volatile tail re-delivery policy.

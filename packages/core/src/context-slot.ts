@@ -10,7 +10,7 @@
  * 与 memory_save（长期语义知识库，可被裁剪/语义检索）粒度不同：
  * pin 是本会话「不会冲掉」的工作锚点。
  */
-import { CONTEXT_SLOT_MAX_CHARS } from '@markus/shared';
+import { CONTEXT_SLOT_MAX_CHARS, CONTEXT_SUMMARY_MAX_CHARS } from '@markus/shared';
 
 export interface SlotEntry {
   key: string;
@@ -76,7 +76,7 @@ export function buildSummarySegment(summary: string, pagedOut?: number): string 
   const header = 'history paged out earlier';
   return (
     `[CONTEXT SUMMARY] (platform compaction anchor, not compacted, recoverable via session_retrieve — ${header})\n` +
-    summary.slice(0, CONTEXT_SLOT_MAX_CHARS)
+    summary.slice(0, CONTEXT_SUMMARY_MAX_CHARS)
   );
 }
 

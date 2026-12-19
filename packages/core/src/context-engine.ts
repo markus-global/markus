@@ -6,6 +6,7 @@ import {
   getTextContent,
   safeSlice,
   type LLMMessage,
+  type LLMTool,
   type RoleTemplate,
   type IdentityContext,
   SYSTEM_MY_TASKS_MAX,
@@ -49,12 +50,18 @@ import {
   MEMORY_OBSERVATIONS_MAX_CHARS,
   MEMORY_OBSERVATIONS_HARD_MAX_CHARS,
 } from '@markus/shared';
-import type { IMemoryStore } from './memory/types.js';
+import type { IMemoryStore, ReportedInputReading } from './memory/types.js';
 import type { SemanticMemorySearch } from './memory/semantic-search.js';
 import { getDefaultTokenCounter, type TokenCounter } from './token-counter.js';
 import { summarizeComposition, formatComposition } from './context-composition.js';
 import { elideForRequest } from './tool-result-elision.js';
 import { elideStaleReasoning, reasoningElisionBoundary } from './reasoning-elision.js';
+import {
+  estimateContextBreakdown,
+  fingerprintEnvelope,
+  formatContextBreakdown,
+  type ContextTokenBreakdown,
+} from './context-meter.js';
 import { findCurrentTurnStart } from './turn-boundary.js';
 import { isNoopTurnDeltaText } from './turn-delta.js';
 import { historyRewriteEpoch } from './history-window.js';
@@ -226,8 +233,20 @@ export interface ContextUsageStats {
   reasoningChars?: number;
   /** Stale reasoning blocks blanked from this request (audit only). */
   reasoningElided?: number;
+  /** Estimated token composition of this outgoing pack (system/tools/history). */
+  breakdown?: ContextTokenBreakdown;
+  /** Local estimate for this pack; never a substitute for a valid provider reading. */
+  estimatedInputTokens?: number;
+  /** Tokens the NEXT request is expected to cost (same as estimatedInputTokens for this pack). */
+  projectedTokens?: number;
+  /** Which reading the water level used. `estimated` is the real fallback when no fresh report exists. */
+  baseline?: 'reported' | 'estimated' | 'pending';
+  /** Fingerprint of the non-history half of the request (model/tools/system). */
+  envelopeFingerprint?: string;
   /** Measured fill percentage: reported prompt tokens / usable window. */
   pctReported?: number;
+  /** Estimated fill percentage; available even before the first provider response. */
+  pctEstimated?: number;
   /**
    * O2: provider-reported prompt tokens for the **most recent** call in this
    * session, when that number is still a valid proxy for the request being
@@ -312,7 +331,31 @@ function estimateMessageTokens(msg: LLMMessage, counter?: TokenCounter): number 
  * Given a list of messages, returns a concise summary string.
  * Used by ContextEngine when compacting old conversation history.
  */
-export type LLMSummarizer = (messages: LLMMessage[]) => Promise<string>;
+export interface CompactionSummarizerFrame {
+  sessionId?: string;
+  agentId?: string;
+  provider?: string;
+  model?: string;
+  contextWindow?: number;
+  outputReserve?: number;
+  systemPrompt: string;
+  systemCacheSegments?: SystemPromptSegment[];
+  toolDefinitions?: LLMTool[];
+  volatileState?: string;
+  scenario?: AgentScenario;
+  cacheHitRate?: number;
+  /** The prior durable compaction anchor, replayed for fact-preserving merges. */
+  summarySegment?: string;
+  /** The exact transformed history sent in the last request (before pinned/live tails). */
+  preparedHistory?: LLMMessage[];
+  /** Raw session message count that produced `preparedHistory`. */
+  preparedHistoryRawCount?: number;
+}
+
+export type LLMSummarizer = (
+  messages: LLMMessage[],
+  frame?: CompactionSummarizerFrame,
+) => Promise<string>;
 
 export class ContextEngine {
   private config: ContextConfig;
@@ -332,7 +375,7 @@ export class ContextEngine {
    * count describes a larger request that no longer exists and would overstate the
    * water level).
    */
-  private reportedInputBySession = new Map<string, { tokens: number; messageCount: number; contextWindow?: number; pct?: number }>();
+  private reportedInputBySession = new Map<string, ReportedInputReading & { pct?: number }>();
 
   /**
    * Per-session reading of the LAST stale-tool-result elision pass.
@@ -379,8 +422,8 @@ export class ContextEngine {
    * `[CONTEXT pending — no provider measurement for this session yet]`.
    */
   private readingStore?: {
-    load(sessionId: string): { tokens: number; messageCount: number; contextWindow?: number } | undefined;
-    save(sessionId: string, reading: { tokens: number; messageCount: number; contextWindow?: number }): void;
+    load(sessionId: string): ReportedInputReading | undefined;
+    save(sessionId: string, reading: ReportedInputReading): void;
     clear(sessionId: string): void;
   };
   /**
@@ -397,6 +440,12 @@ export class ContextEngine {
   private lastPackMessageCountBySession = new Map<string, number>();
   /** Context window of the pack the current reading measured (token-pressure trigger). */
   private lastPackContextWindowBySession = new Map<string, number>();
+  /** Output reserve of the pack the current reading measured (compaction policy). */
+  private lastPackOutputReserveBySession = new Map<string, number>();
+  /** Request-envelope fingerprint of the pack the current reading measured. */
+  private lastPackEnvelopeHashBySession = new Map<string, string>();
+  /** Last prepared request frame per session — replayed by the compaction summary call. */
+  private lastFrameBySession = new Map<string, CompactionSummarizerFrame>();
 
   constructor(config?: Partial<ContextConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -415,6 +464,8 @@ export class ContextEngine {
       tokens,
       messageCount: this.lastPackMessageCountBySession.get(sessionId) ?? 0,
       contextWindow: this.lastPackContextWindowBySession.get(sessionId),
+      outputReserve: this.lastPackOutputReserveBySession.get(sessionId),
+      envelopeHash: this.lastPackEnvelopeHashBySession.get(sessionId),
     };
     this.reportedInputBySession.set(sessionId, reading);
     // Survive a restart: the next process must be able to gate the first turn.
@@ -442,6 +493,8 @@ export class ContextEngine {
     this.reportedInputBySession.delete(sessionId);
     this.lastPackMessageCountBySession.delete(sessionId);
     this.lastPackContextWindowBySession.delete(sessionId);
+    this.lastPackOutputReserveBySession.delete(sessionId);
+    this.lastPackEnvelopeHashBySession.delete(sessionId);
     // Drop the durable copy too: a pre-compaction high reading must not survive
     // a restart and immediately gate a session that just shrank.
     try {
@@ -459,15 +512,15 @@ export class ContextEngine {
    * persistence — the engine then behaves exactly as before.
    */
   setReadingStore(store: {
-    load(sessionId: string): { tokens: number; messageCount: number; contextWindow?: number } | undefined;
-    save(sessionId: string, reading: { tokens: number; messageCount: number; contextWindow?: number }): void;
+    load(sessionId: string): ReportedInputReading | undefined;
+    save(sessionId: string, reading: ReportedInputReading): void;
     clear(sessionId: string): void;
   }): void {
     this.readingStore = store;
   }
 
   /** Persist a reading, never letting a cache failure break a turn. */
-  private persistReading(sessionId: string, reading: { tokens: number; messageCount: number; contextWindow?: number }): void {
+  private persistReading(sessionId: string, reading: ReportedInputReading): void {
     try {
       this.readingStore?.save(sessionId, reading);
     } catch {
@@ -527,6 +580,89 @@ export class ContextEngine {
 
   setLLMSummarizer(summarizer: LLMSummarizer): void {
     this.llmSummarizer = summarizer;
+  }
+
+  /**
+   * Build a handoff summary for a compaction range.
+   *
+   * The callback receives the last pack's system/tool frame so the summary
+   * request can replay the conversation prefix (DSH's cache-reusing shape).
+   * Returns undefined when no summarizer is wired; callers fall back to the
+   * heuristic anchor.
+   */
+  async summarizeCompactionFor(
+    sessionId: string,
+    messages: LLMMessage[],
+    fallback?: { provider?: string; model?: string; summarySegment?: string },
+  ): Promise<string | undefined> {
+    if (!this.llmSummarizer) return undefined;
+    const stored = this.lastFrameBySession.get(sessionId);
+    const frame: CompactionSummarizerFrame = stored
+      ? {
+          ...stored,
+          sessionId: stored.sessionId ?? sessionId,
+          provider: stored.provider ?? fallback?.provider,
+          model: stored.model ?? fallback?.model,
+          summarySegment: fallback?.summarySegment ?? stored.summarySegment,
+        }
+      : {
+          sessionId,
+          systemPrompt: '',
+          provider: fallback?.provider,
+          model: fallback?.model,
+          summarySegment: fallback?.summarySegment,
+        };
+    return this.llmSummarizer(messages, frame);
+  }
+
+  /**
+   * The messages to summarize: the exact transformed prefix from the last
+   * request when it still corresponds 1:1 to the raw session history. When a
+   * transform dropped messages (dedupe/sanitize), fall back to the raw span
+   * rather than attaching a summary of a different (partial) view.
+   */
+  getCompactionSummaryInput(
+    sessionId: string,
+    rawMessages: LLMMessage[],
+    rawTotalCount: number,
+  ): LLMMessage[] {
+    const frame = this.lastFrameBySession.get(sessionId);
+    if (
+      frame?.preparedHistory
+      && frame.preparedHistoryRawCount === rawTotalCount
+      && frame.preparedHistory.length === rawTotalCount
+      && frame.preparedHistory.length >= rawMessages.length
+    ) {
+      return frame.preparedHistory.slice(0, rawMessages.length);
+    }
+    return rawMessages;
+  }
+
+  /**
+   * Rebuild the last prepared request after an external rewrite (compaction).
+   * Used by the overflow-recovery retry: model/tools/system stay identical to
+   * the failed request, only the history shrinks.
+   */
+  async reprepareLastRequest(sessionId: string, memory: IMemoryStore): Promise<PreparedContext | null> {
+    const frame = this.lastFrameBySession.get(sessionId);
+    if (!frame || !frame.contextWindow || frame.contextWindow <= 0) return null;
+    const sessionMessages = memory.getRecentMessages(sessionId, Number.MAX_SAFE_INTEGER);
+    return this.prepareMessages({
+      systemPrompt: frame.systemPrompt,
+      sessionMessages,
+      memory,
+      sessionId,
+      agentId: frame.agentId,
+      modelContextWindow: frame.contextWindow,
+      modelMaxOutput: frame.outputReserve,
+      requestProvider: frame.provider,
+      requestModel: frame.model,
+      toolDefinitions: frame.toolDefinitions,
+      systemCacheSegments: frame.systemCacheSegments,
+      volatileState: frame.volatileState,
+      scenario: frame.scenario,
+      cacheHitRate: frame.cacheHitRate,
+    });
   }
 
   async buildSystemPrompt(opts: {
@@ -2498,6 +2634,13 @@ export class ContextEngine {
       inputSchema: Record<string, unknown>;
     }>;
     systemCacheSegments?: SystemPromptSegment[];
+    /**
+     * The provider/model this pack will be sent to (from previewRoute). Part
+     * of the context envelope fingerprint: a provider reading is only reusable
+     * while the envelope is byte-identical in model/tools/system.
+     */
+    requestProvider?: string;
+    requestModel?: string;
     /** Scheme A: per-turn volatile state (time, mailbox, status, memories, …)
      *  that must stay OUT of the system message to keep the prefix cache hitting.
      *  Injected as a standalone [SYSTEM] message pinned at the tail of history. */
@@ -2550,6 +2693,14 @@ export class ContextEngine {
     const summarySegment = opts.summarySegment ?? opts.memory?.serializeSummary?.(opts.sessionId) ?? '';
     const volatileState = opts.volatileState ?? '';
     const outputReserve = maxOutput;
+    const envelopeFingerprint = fingerprintEnvelope({
+      provider: opts.requestProvider,
+      model: opts.requestModel,
+      contextWindow,
+      systemPrompt: opts.systemPrompt,
+      systemCacheSegments: opts.systemCacheSegments,
+      toolDefinitions: opts.toolDefinitions,
+    });
 
     // ── NO PRE-FLIGHT TOKEN MATH (Owner rule, 2026-10-24) ────────────────────
     // Post-hoc only. Every response carries the exact prompt size, so "how big was
@@ -2666,14 +2817,43 @@ export class ContextEngine {
       // messages than we have now describes a history that was rewritten.
       const cached = this.readingStore?.load(opts.sessionId);
       if (cached && opts.sessionMessages.length >= cached.messageCount) {
-        remembered = { tokens: cached.tokens, messageCount: cached.messageCount };
+        // Keep the whole reading (window/outputReserve/envelopeHash), not just
+        // its two original fields — token-pressure and anchor validation need them.
+        remembered = { ...cached };
         this.reportedInputBySession.set(opts.sessionId, remembered);
+      }
+    }
+    // An auto-compaction inside MemoryStore clears the durable reading without
+    // calling back into this engine. Treat the durable copy as authoritative
+    // whenever one is wired: if it is gone or describes a different pack, the
+    // in-memory reading is stale (the retained tail may still have >= the old
+    // message count, so length alone cannot catch it).
+    if (remembered && opts.sessionId && this.readingStore) {
+      try {
+        const durable = this.readingStore.load(opts.sessionId);
+        if (durable) {
+          remembered = { ...durable };
+          this.reportedInputBySession.set(opts.sessionId, remembered);
+        } else {
+          this.reportedInputBySession.delete(opts.sessionId);
+          remembered = undefined;
+        }
+      } catch {
+        // A failed cache read must not break a turn; keep the in-memory reading.
       }
     }
     let rememberedTokens: number | undefined;
     if (remembered) {
       if (opts.sessionMessages.length < remembered.messageCount) {
-        this.reportedInputBySession.delete(opts.sessionId);
+        this.clearReportedInputTokens(opts.sessionId);
+      } else if (remembered.envelopeHash && remembered.envelopeHash !== envelopeFingerprint) {
+        // A different model/tool/system means a different prompt even when the
+        // message count looks unchanged. Do not reuse a reading for another pack.
+        // Legacy readings (written before envelope hashes existed) are accepted
+        // for backward compatibility; the next response will stamp a fresh hash.
+        // Clear the durable copy too, so MemoryStore.checkAndCompact cannot act
+        // on the old model's reading after a model/provider switch.
+        this.clearReportedInputTokens(opts.sessionId);
       } else {
         rememberedTokens = remembered.tokens;
       }
@@ -2767,6 +2947,17 @@ export class ContextEngine {
       (n, m) => n + getTextContent(m.content).length + (m.toolCalls?.length ? JSON.stringify(m.toolCalls).length : 0),
       reasoningChars,
     );
+    const breakdown = estimateContextBreakdown({
+      messages,
+      systemPrompt: opts.systemPrompt,
+      systemCacheSegments: opts.systemCacheSegments,
+      toolDefinitions: opts.toolDefinitions,
+      counter: this.tokenCounter,
+    });
+    const estimatedInputTokens = breakdown.total;
+    const pctEstimated = usableBudget > 0
+      ? Math.round((estimatedInputTokens / usableBudget) * 1000) / 10
+      : undefined;
 
     // ── NO PRE-FLIGHT ESTIMATE. Post-hoc only. ─────────────────────────────
     //
@@ -2792,7 +2983,10 @@ export class ContextEngine {
     // Measured water level only. A reading describes ONE pack, so it carries the
     // message count it measured; history is append-only, so a DECREASE can only
     // mean a rewrite (compaction) and invalidates it.
-    const metrics = `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · chars ${variableChars} · output reserve ${outputReserve}`;
+    const estimateText = pctEstimated === undefined
+      ? `est ${estimatedInputTokens} tokens`
+      : `est ${estimatedInputTokens} tokens (${pctEstimated}%)`;
+    const metrics = `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · chars ${variableChars} · ${estimateText} · ${formatContextBreakdown(breakdown)} · output reserve ${outputReserve}`;
     let hintLines = usedPct === undefined
       ? `[CONTEXT pending — no provider measurement for this session yet · ${metrics}]`
       : `[CONTEXT ${usedPct}% used — src=reported · ${metrics}]`;
@@ -2885,16 +3079,30 @@ export class ContextEngine {
     }
     const contextHint = hintLines;
 
-    log.info('Context assembled', {
-      contextWindow,
-      outputReserve,
-      messageCount: messages.length,
-      variableChars,
-      pctReported: usedPct ?? null,
-      reportedPromptTokens: reportedInputTokens ?? null,
-    });
     this.lastPackMessageCountBySession.set(opts.sessionId, opts.sessionMessages.length);
     this.lastPackContextWindowBySession.set(opts.sessionId, contextWindow);
+    this.lastPackOutputReserveBySession.set(opts.sessionId, outputReserve);
+    this.lastPackEnvelopeHashBySession.set(opts.sessionId, envelopeFingerprint);
+    this.lastFrameBySession.set(opts.sessionId, {
+      sessionId: opts.sessionId,
+      agentId: opts.agentId,
+      provider: opts.requestProvider,
+      model: opts.requestModel,
+      contextWindow,
+      outputReserve,
+      systemPrompt: opts.systemPrompt,
+      systemCacheSegments: opts.systemCacheSegments,
+      toolDefinitions: opts.toolDefinitions,
+      volatileState: opts.volatileState,
+      scenario: opts.scenario,
+      cacheHitRate: opts.cacheHitRate,
+      summarySegment: summarySegment || undefined,
+    });
+    while (this.lastFrameBySession.size > 64) {
+      const oldest = this.lastFrameBySession.keys().next().value;
+      if (oldest === undefined) break;
+      this.lastFrameBySession.delete(oldest);
+    }
 
     // `turnStart` is the one computed above, before elision: elision rewrites the
     // CONTENT of stale tool results and never inserts or removes a message, so the
@@ -3152,6 +3360,67 @@ export class ContextEngine {
       finalMessages = [...finalMessages, liveStateMsg];
     }
 
+    // The first breakdown priced only the history segment (it was needed before
+    // the [CONTEXT] line existed). Re-price the COMPLETE outgoing request now
+    // that pinned [CONTEXT SUMMARY]/[SLOTS] and the volatile [Live context] tail
+    // are known: omitting them under-counted real prompts by thousands of
+    // tokens. Repair the hint's metric line with the same final numbers.
+    const buildMetrics = (b: ContextTokenBreakdown, tokens: number, pct: number | undefined): string => {
+      const text = pct === undefined
+        ? `est ${tokens} tokens`
+        : `est ${tokens} tokens (${pct}%)`;
+      return `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · chars ${variableChars} · ${text} · ${formatContextBreakdown(b)} · output reserve ${outputReserve}`;
+    };
+    const priceFullPack = () => estimateContextBreakdown({
+      messages: finalMessages,
+      systemPrompt: opts.systemPrompt,
+      systemCacheSegments: opts.systemCacheSegments,
+      toolDefinitions: opts.toolDefinitions,
+      counter: this.tokenCounter,
+    });
+    let fullBreakdown = priceFullPack();
+    let fullEstimated = fullBreakdown.total;
+    let fullPct = usableBudget > 0
+      ? Math.round((fullEstimated / usableBudget) * 1000) / 10
+      : undefined;
+    let finalContextHint = contextHint;
+    if (liveStateMsg && contextHint) {
+      const firstLine = usedPct === undefined
+        ? `[CONTEXT pending — no provider measurement for this session yet · ${buildMetrics(fullBreakdown, fullEstimated, fullPct)}]`
+        : `[CONTEXT ${usedPct}% used — src=reported · ${buildMetrics(fullBreakdown, fullEstimated, fullPct)}]`;
+      const lines = contextHint.split('\n');
+      lines[0] = firstLine;
+      finalContextHint = lines.join('\n');
+      if (typeof liveStateMsg.content === 'string' && liveStateMsg.content.includes(contextHint)) {
+        liveStateMsg.content = liveStateMsg.content.replace(contextHint, finalContextHint);
+      }
+      // The repaired hint's own length is part of the prompt; price it once more.
+      fullBreakdown = priceFullPack();
+      fullEstimated = fullBreakdown.total;
+      fullPct = usableBudget > 0
+        ? Math.round((fullEstimated / usableBudget) * 1000) / 10
+        : undefined;
+    }
+    const storedFrame = this.lastFrameBySession.get(opts.sessionId);
+    if (storedFrame) {
+      storedFrame.preparedHistory = messages.slice();
+      storedFrame.preparedHistoryRawCount = opts.sessionMessages.length;
+    }
+
+    log.info('Context assembled', {
+      contextWindow,
+      outputReserve,
+      messageCount: messages.length,
+      variableChars,
+      estimatedInputTokens: fullEstimated,
+      breakdown: fullBreakdown,
+      pctEstimated: fullPct ?? null,
+      baseline: reportedInputTokens !== undefined ? 'reported' : 'estimated',
+      envelopeFingerprint,
+      pctReported: usedPct ?? null,
+      reportedPromptTokens: reportedInputTokens ?? null,
+    });
+
     return {
       messages: [
         // P0-1: the system string is CONSTANT for the whole session — it no
@@ -3169,6 +3438,12 @@ export class ContextEngine {
         variableChars,
         reasoningChars,
         reasoningElided: reasoningElision.elided,
+        breakdown: fullBreakdown,
+        estimatedInputTokens: fullEstimated,
+        projectedTokens: fullEstimated,
+        pctEstimated: fullPct,
+        envelopeFingerprint,
+        baseline: reportedInputTokens !== undefined ? 'reported' : 'estimated',
         pctReported: usedPct,
         reportedInputTokens,
         usageSource: reportedInputTokens !== undefined ? 'reported' : 'pending',
@@ -3179,7 +3454,7 @@ export class ContextEngine {
       // construction the key that will be read back for the same session —
       // no shared mutable field, no re-derivation at response time.
       sessionId: opts.sessionId,
-      contextHint,
+      contextHint: finalContextHint,
       slotsSegment,
       summarySegment,
     };

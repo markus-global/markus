@@ -1603,14 +1603,14 @@ export class AgentManager {
     const mem = agent.getMemory();
     const compactor: SessionCompactor = {
       compactOnDemand: (sessionId: string, keepLast: number) =>
-        mem.compactSession(sessionId, keepLast),
-      compactWithAnchor: (sessionId, keepLast, anchor) => {
+        agent.compactSessionWithSummary(sessionId, keepLast),
+      compactWithAnchor: async (sessionId, keepLast, anchor) => {
         // Pin the structured anchor into the durable [SLOTS] segment so the
         // agent keeps its position even after compaction, then compact.
         if (mem.setSlot && anchor.goal) mem.setSlot(sessionId, 'goal', anchor.goal);
         if (mem.setSlot && anchor.done) mem.setSlot(sessionId, 'done', anchor.done);
         if (mem.setSlot && anchor.next) mem.setSlot(sessionId, 'next', anchor.next);
-        const res = mem.compactSession(sessionId, keepLast);
+        const res = await agent.compactSessionWithSummary(sessionId, keepLast);
         return { ...res, anchorKey: ['goal', 'done', 'next'].filter((k) => anchor[k as keyof typeof anchor]).join(',') || 'anchor' };
       },
     };
@@ -2754,12 +2754,12 @@ export class AgentManager {
         agentId: id,
         chatSessionRepo: createMemorySessionRepo(mem2),
         compactor: {
-          compactOnDemand: (sid, keep) => mem2.compactSession(sid, keep),
-          compactWithAnchor: (sid, keep, anchor) => {
+          compactOnDemand: (sid, keep) => agent.compactSessionWithSummary(sid, keep),
+          compactWithAnchor: async (sid, keep, anchor) => {
             if (mem2.setSlot && anchor.goal) mem2.setSlot(sid, 'goal', anchor.goal);
             if (mem2.setSlot && anchor.done) mem2.setSlot(sid, 'done', anchor.done);
             if (mem2.setSlot && anchor.next) mem2.setSlot(sid, 'next', anchor.next);
-            const res = mem2.compactSession(sid, keep);
+            const res = await agent.compactSessionWithSummary(sid, keep);
             return { ...res, anchorKey: ['goal', 'done', 'next'].filter((k) => anchor[k as keyof typeof anchor]).join(',') || 'anchor' };
           },
         },
@@ -3974,12 +3974,12 @@ export class AgentManager {
         agentId: id,
         chatSessionRepo: createMemorySessionRepo(mem),
         compactor: {
-          compactOnDemand: (sid, keep) => mem.compactSession(sid, keep),
-          compactWithAnchor: (sid, keep, anchor) => {
+          compactOnDemand: (sid, keep) => agent.compactSessionWithSummary(sid, keep),
+          compactWithAnchor: async (sid, keep, anchor) => {
             if (mem.setSlot && anchor.goal) mem.setSlot(sid, 'goal', anchor.goal);
             if (mem.setSlot && anchor.done) mem.setSlot(sid, 'done', anchor.done);
             if (mem.setSlot && anchor.next) mem.setSlot(sid, 'next', anchor.next);
-            const res = mem.compactSession(sid, keep);
+            const res = await agent.compactSessionWithSummary(sid, keep);
             return { ...res, anchorKey: ['goal', 'done', 'next'].filter((k) => anchor[k as keyof typeof anchor]).join(',') || 'anchor' };
           },
         },

@@ -11,6 +11,7 @@ import {
   type LLMTool,
   type LLMToolCall,
   type LLMResponse,
+  type LLMRequest,
   type LLMStreamEvent,
   type IdentityContext,
   type PathAccessPolicy,
@@ -39,6 +40,7 @@ import {
   type UserInputAnswer,
   SESSION_REQUEST_HISTORY_MIN,
   SESSION_REQUEST_HISTORY_BLOCK,
+  CONTEXT_SUMMARY_MAX_CHARS,
   isStrictStateItem,
   isTaskExecutionItem,
   NOTEBOOK_MAX_ENTRIES,
@@ -88,10 +90,18 @@ import {
   type FocusFactsBinding,
 } from './memory/focus-facts.js';
 import type { FactService } from './facts/fact-service.js';
-import type { IMemoryStore, MemoryEntry } from './memory/types.js';
+import type { IMemoryStore, MemoryEntry, CompactResult } from './memory/types.js';
 import type { SemanticMemorySearch } from './memory/semantic-search.js';
 import { AgentMetricsCollector, type AgentMetricsSnapshot } from './agent-metrics.js';
-import { ContextEngine, type OrgContext, type LLMSummarizer, type SystemPromptSegment } from './context-engine.js';
+import { ContextEngine, type OrgContext, type LLMSummarizer, type CompactionSummarizerFrame, type SystemPromptSegment } from './context-engine.js';
+import {
+  COMPACTION_INSTRUCTION,
+  COMPACTION_SUMMARY_MAX_TOKENS,
+  formatCompactionAnchorLine,
+  frameCompactionSummary,
+  validateCompactionSummary,
+} from './compaction-summary.js';
+import { isContextOverflowError } from './llm/context-overflow.js';
 import { detectEnvironment, type EnvironmentProfile } from './environment-profile.js';
 import { ToolSelector } from './tool-selector.js';
 import {
@@ -112,6 +122,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ConcurrentHandoffLog } from './concurrent-handoff.js';
 import { createBuiltinTools } from './tools/builtin.js';
 import { resolveOutputReserve } from './context-budgets.js';
+import { DEFAULT_COMPACT_KEEP_LAST } from './context-budget.js';
+import { selectBalancedCutoff } from './compaction-policy.js';
 import { createSubagentTool, createParallelSubagentTool, type SubagentContext, type SubagentProgressCallback, type DelegationWorkUnitPort } from './tools/subagent.js';
 import { onBackgroundCompletion, drainCompletedNotifications, wasBackgroundResultConsumed, markBackgroundResultConsumed } from './tools/process-manager.js';
 import { isToolErrorResult } from './tools/result.js';
@@ -2735,14 +2747,14 @@ export class Agent {
       });
 
       let prepared = await prepare();
-      let response = await this.llmRouter.chat(
+      let response = await this.llmChat(
         {
           messages: prepared.messages,
           tools: llmTools.length > 0 ? llmTools : undefined,
           ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
         },
         this.getEffectiveProvider(),
-        { sessionId: this.currentSessionId },
+        { sessionId },
       );
 
       // B: when invoked from a streaming turn, forward the continuation text to
@@ -2820,14 +2832,14 @@ export class Agent {
         }
 
         prepared = await prepare();
-        response = await this.llmRouter.chat(
+        response = await this.llmChat(
           {
             messages: prepared.messages,
             tools: llmTools.length > 0 ? llmTools : undefined,
             ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
           },
           this.getEffectiveProvider(),
-          { sessionId: this.currentSessionId },
+          { sessionId },
         );
         if (response.content) contDelta?.emit(response.content);
       }
@@ -2903,13 +2915,13 @@ export class Agent {
         toolDefinitions: [],
         volatileState: this.volatileState,
       });
-      const response = await this.llmRouter.chat(
+      const response = await this.llmChat(
         {
           messages: prepared.messages,
           ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
         },
         this.getEffectiveProvider(),
-        { sessionId: this.currentSessionId },
+        { sessionId },
       );
       const text = (response.content ?? '').trim();
       if (text) this.memory.appendMessage(sessionId, { role: 'assistant', content: text });
@@ -4181,6 +4193,9 @@ export class Agent {
     scenario: AgentScenario | undefined;
     /** Observed cache hit rate for the compaction-timing signal (null ⇒ silent). */
     cacheHitRate: number | undefined;
+    /** Working route for this pack — part of the context envelope fingerprint. */
+    requestProvider: string | undefined;
+    requestModel: string | undefined;
   } {
     const effectiveModel = this.getEffectiveModel();
     // The window must belong to the model that will RECEIVE this prompt, not to
@@ -4235,6 +4250,8 @@ export class Agent {
       // previewRoute note above) — capability routing may pick another model
       // than the agent's configured default for the same turn.
       modelContextWindow,
+      requestProvider: route.provider ?? this.getEffectiveProvider(),
+      requestModel: route.model ?? effectiveModel,
       // RESERVE IS DERIVED, not the catalog ceiling.
       //
       // This used to be `this.getModelMaxOutputForBudget()` — the provider's
@@ -4862,35 +4879,46 @@ export class Agent {
    * to produce high-quality conversation summaries during context compaction.
    */
   private createLLMSummarizer(): LLMSummarizer {
-    return async (messages: LLMMessage[]): Promise<string> => {
-      const textParts: string[] = [];
-      for (const msg of messages) {
-        const text = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
-        if (msg.role === 'system') continue;
-        const truncated = text.slice(0, 300);
-        textParts.push(`[${msg.role}]: ${truncated}`);
-      }
-      const conversationText = textParts.join('\n').slice(0, 8000);
+    return async (messages: LLMMessage[], frame?: CompactionSummarizerFrame): Promise<string> => {
+      const sid = frame?.sessionId ?? this.currentSessionId;
+      // DSH's cache-reusing shape: replay the conversation's own system prompt,
+      // tool definitions and selected messages, then append the instruction as
+      // the FINAL user message. No separate summarizer persona is injected.
+      const requestMessages: LLMMessage[] = [];
+      if (frame?.systemPrompt) requestMessages.push({ role: 'system', content: frame.systemPrompt });
+      requestMessages.push(...messages);
+      if (frame?.summarySegment) requestMessages.push({ role: 'user', content: frame.summarySegment });
+      requestMessages.push({ role: 'user', content: COMPACTION_INSTRUCTION });
 
+      const provider = frame?.provider ?? this.getEffectiveProvider();
+      const model = frame?.model ?? (this.getEffectiveModel() || undefined);
+      const modelMax = model
+        ? this.llmRouter.getModelMaxOutput?.(provider, model)
+        : undefined;
+      const summaryMaxTokens = Math.max(
+        1024,
+        Math.min(
+          COMPACTION_SUMMARY_MAX_TOKENS,
+          modelMax && modelMax > 0 ? modelMax : COMPACTION_SUMMARY_MAX_TOKENS,
+        ),
+      );
+      const started = Date.now();
       const response = await this.llmRouter.chat({
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a conversation summarizer. Given a conversation history, produce a concise summary that preserves: (1) key decisions and their reasoning, (2) important file paths, variable names, and technical details, (3) errors encountered and how they were resolved, (4) current task progress and next steps. Keep the summary under 1500 characters. Write in the same language as the conversation.',
-          },
-          {
-            role: 'user',
-            content: `Summarize the following conversation history:\n\n${conversationText}`,
-          },
-        ],
-        // No maxTokens cap: the router fills in the model's real output limit.
-        // Reasoning models need headroom before emitting the summary, and the
-        // prompt itself bounds the output ("under 1500 characters").
-        temperature: 0.2,
-        ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
-      }, this.getEffectiveProvider(), { sessionId: this.currentSessionId });
-
-      return response.content || '';
+        messages: requestMessages,
+        tools: frame?.toolDefinitions?.length ? frame.toolDefinitions : undefined,
+        systemCacheSegments: frame?.systemCacheSegments,
+        maxTokens: summaryMaxTokens,
+        metadata: { ...this.getLLMMetadata(sid), purpose: 'compaction' },
+        ...(model ? { model } : {}),
+      }, provider, { sessionId: sid });
+      const used = (response.usage?.inputTokens ?? 0) + (response.usage?.outputTokens ?? 0);
+      if (used > 0) this.updateTokensUsed(used);
+      if (Date.now() - started > 30_000) {
+        log.warn('Compaction summary call took unusually long', {
+          agentId: this.id, sessionId: sid, durationMs: Date.now() - started,
+        });
+      }
+      return (response.content ?? '').trim();
     };
   }
 
@@ -5842,7 +5870,7 @@ export class Agent {
       let iterations = 0;
       let preparedFollowUp = await prepareFollowUpMessages();
       let response = await this.withNetworkRetry(
-        () => this.llmRouter.chat({
+        () => this.llmChat({
           messages: preparedFollowUp.messages,
           tools: browserTools,
           metadata: this.getLLMMetadata(sessionId),
@@ -5881,7 +5909,7 @@ export class Agent {
 
         preparedFollowUp = await prepareFollowUpMessages();
         response = await this.withNetworkRetry(
-          () => this.llmRouter.chat({
+          () => this.llmChat({
             messages: preparedFollowUp.messages,
             tools: browserTools,
             metadata: this.getLLMMetadata(sessionId),
@@ -6406,7 +6434,7 @@ export class Agent {
       this.lastEstimatedInputTokens = this.estimateMessagesTokens(messages);
       const llmStart = Date.now();
       let response = await this.withNetworkRetry(
-        () => this.llmRouter.chat({
+        () => this.llmChat({
           messages,
           tools: llmTools.length > 0 ? llmTools : undefined,
           metadata: this.getLLMMetadata(sessionId),
@@ -6648,7 +6676,7 @@ export class Agent {
 
         const llmStart2 = Date.now();
         response = await this.withNetworkRetry(
-          () => this.llmRouter.chat({
+          () => this.llmChat({
             messages: updatedMessages,
             tools: llmTools.length > 0 ? llmTools : undefined,
             metadata: this.getLLMMetadata(sessionId),
@@ -6696,7 +6724,7 @@ export class Agent {
         });
 
         response = await this.withNetworkRetry(
-          () => this.llmRouter.chat({
+          () => this.llmChat({
             messages: preparedReminder.messages,
             tools: llmTools.length > 0 ? llmTools : undefined,
             metadata: this.getLLMMetadata(sessionId),
@@ -6760,7 +6788,7 @@ export class Agent {
             volatileState: this.volatileState,
           });
           response = await this.withNetworkRetry(
-            () => this.llmRouter.chat({
+            () => this.llmChat({
               messages: preparedFinal.messages,
               tools: llmTools.length > 0 ? llmTools : undefined,
               metadata: this.getLLMMetadata(sessionId),
@@ -6802,7 +6830,7 @@ export class Agent {
         });
 
         response = await this.withNetworkRetry(
-          () => this.llmRouter.chat({
+          () => this.llmChat({
             messages: preparedReminder.messages,
             tools: llmTools.length > 0 ? llmTools : undefined,
             metadata: this.getLLMMetadata(sessionId),
@@ -6864,7 +6892,7 @@ export class Agent {
             volatileState: this.volatileState,
           });
           response = await this.withNetworkRetry(
-            () => this.llmRouter.chat({
+            () => this.llmChat({
               messages: preparedFinal.messages,
               tools: llmTools.length > 0 ? llmTools : undefined,
               metadata: this.getLLMMetadata(sessionId),
@@ -7173,7 +7201,7 @@ export class Agent {
       this.checkDailyTokenBudget();
       const llmStart = Date.now();
       let response = await this.withNetworkRetry(
-        () => this.llmRouter.chatStream(
+        () => this.llmChatStream(
           {
             messages,
             tools: llmTools.length > 0 ? llmTools : undefined,
@@ -7439,7 +7467,7 @@ export class Agent {
 
         const llmStart2 = Date.now();
         response = await this.withNetworkRetry(
-          () => this.llmRouter.chatStream(
+          () => this.llmChatStream(
             {
               messages: updatedMessages,
               tools: llmTools.length > 0 ? llmTools : undefined,
@@ -7983,7 +8011,7 @@ export class Agent {
 
       let taskLlmStart = Date.now();
       let response = await this.withNetworkRetry(
-        () => this.llmRouter.chatStream(
+        () => this.llmChatStream(
           { messages, tools: llmTools.length > 0 ? llmTools : undefined, metadata: this.getLLMMetadata(sessionId), compaction: useCompaction, systemCacheSegments, ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}) },
           handleStreamEvent,
           this.getEffectiveProvider(),
@@ -8226,7 +8254,7 @@ export class Agent {
         });
         taskLlmStart = Date.now();
         response = await this.withNetworkRetry(
-          () => this.llmRouter.chatStream(
+          () => this.llmChatStream(
             {
               messages: preparedTaskCont.messages,
               tools: llmTools.length > 0 ? llmTools : undefined,
@@ -8303,7 +8331,7 @@ export class Agent {
         });
         taskLlmStart = Date.now();
         response = await this.withNetworkRetry(
-          () => this.llmRouter.chatStream(
+          () => this.llmChatStream(
             {
               messages: preparedFinal.messages,
               tools: llmTools.length > 0 ? llmTools : undefined,
@@ -8600,7 +8628,7 @@ export class Agent {
 
       let risLlmStart = Date.now();
       let response = await this.withNetworkRetry(
-        () => this.llmRouter.chatStream(
+        () => this.llmChatStream(
           { messages, tools: llmTools.length > 0 ? llmTools : undefined, metadata: this.getLLMMetadata(sessionId), compaction: useCompaction, systemCacheSegments, ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}) },
           handleStreamEvent,
           this.getEffectiveProvider(),
@@ -8721,7 +8749,7 @@ export class Agent {
         });
         risLlmStart = Date.now();
         response = await this.withNetworkRetry(
-          () => this.llmRouter.chatStream(
+          () => this.llmChatStream(
             { messages: preparedCont.messages, tools: llmTools.length > 0 ? llmTools : undefined, metadata: this.getLLMMetadata(sessionId), compaction: useCompaction, systemCacheSegments, ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}) },
             handleStreamEvent,
             this.getEffectiveProvider(),
@@ -9575,6 +9603,95 @@ export class Agent {
 
   getMemory(): IMemoryStore {
     return this.memory;
+  }
+
+  /**
+   * DSH-style LLM handoff compaction with deterministic fallback.
+   *
+   * The summary call replays the last pack's system/tools/messages prefix and
+   * is shrink-validated against the exact span it replaces. If the span changes
+   * while the model call is in flight, `compactSession` rejects the stale
+   * override and falls back to its heuristic anchor.
+   */
+  async compactSessionWithSummary(
+    sessionId: string,
+    keepLast: number = DEFAULT_COMPACT_KEEP_LAST,
+  ): Promise<CompactResult> {
+    const preview = this.memory.previewCompaction?.(sessionId, keepLast);
+    if (!preview || !preview.found || preview.flushedCount === 0) {
+      return this.memory.compactSession(sessionId, keepLast);
+    }
+    let summaryOverride: string | undefined;
+    try {
+      // Replay the actual transformed prefix from the last pack when it maps
+      // 1:1 to the raw span (elision/reasoning-blanking preserve count). With a
+      // dropped-message transform we fall back to the raw span, so the summary
+      // always describes all removed content.
+      const rawTotal = preview.flushedCount + preview.remaining;
+      const summaryInput = this.contextEngine.getCompactionSummaryInput(
+        sessionId,
+        preview.older,
+        rawTotal,
+      );
+      // Even without a cached request frame (restart / LRU eviction), keep the
+      // prior anchor and the effective model so repeated compaction cannot
+      // silently drop earlier facts.
+      const priorSummary = this.memory.serializeSummary?.(sessionId);
+      const raw = await this.contextEngine.summarizeCompactionFor(sessionId, summaryInput, {
+        provider: this.getEffectiveProvider(),
+        model: this.getEffectiveModel(),
+        summarySegment: priorSummary || undefined,
+      });
+      if (raw && raw.trim()) {
+        // Validate what will actually be stored/injected (preamble + tags), not
+        // just the model's bare text — framing overhead counts against the span.
+        const framed = frameCompactionSummary(raw);
+        // The anchor line is the persisted form. Reject anything the prompt cap
+        // would truncate so validation measures exactly what survives commit.
+        const anchorSample = formatCompactionAnchorLine(framed);
+        const check = validateCompactionSummary(anchorSample, summaryInput, this.tokenCounter);
+        if (check.ok && anchorSample.length <= CONTEXT_SUMMARY_MAX_CHARS) {
+          summaryOverride = framed;
+        } else if (check.ok) {
+          log.warn('LLM compaction summary exceeds the anchor prompt cap — using heuristic', {
+            agentId: this.id,
+            sessionId,
+            anchorChars: anchorSample.length,
+            maxChars: CONTEXT_SUMMARY_MAX_CHARS,
+          });
+        } else {
+          log.warn('LLM compaction summary rejected by shrink validation — using heuristic', {
+            agentId: this.id,
+            sessionId,
+            summaryTokens: check.summaryTokens,
+            removedTokens: check.removedTokens,
+          });
+        }
+      }
+    } catch (error) {
+      log.warn('LLM compaction summary failed — using heuristic', {
+        agentId: this.id,
+        sessionId,
+        error: String(error).slice(0, 300),
+      });
+    }
+    const res = this.memory.compactSession(sessionId, keepLast, {
+      ...(summaryOverride ? { summaryOverride } : {}),
+      expectedFlushedCount: preview.flushedCount,
+    });
+    if (res.found && res.flushedCount > 0) {
+      // The old reported reading measured the pre-compaction pack. Drop it from
+      // the engine too, not only from the session record.
+      this.contextEngine.clearReportedInputTokens(sessionId);
+      log.info('Session compacted with handoff summary', {
+        agentId: this.id,
+        sessionId,
+        flushedCount: res.flushedCount,
+        remaining: res.remaining,
+        summarySource: res.summarySource ?? 'unknown',
+      });
+    }
+    return res;
   }
 
   /**
@@ -11117,6 +11234,105 @@ export class Agent {
       );
     });
   }
+
+  /**
+   * Context-overflow recovery (ported from DSH's agent/request-error flow):
+   * a confirmed window overflow triggers one maximal compaction + one retry.
+   * Only that confirmed error enters this path; network/auth failures pass
+   * through untouched. Retrying calls the router directly so it can happen at
+   * most once (no recursive recovery).
+   */
+  private async recoverFromContextOverflow(sessionId: string): Promise<Awaited<ReturnType<ContextEngine['reprepareLastRequest']>> | null> {
+    const before = this.memory.getRecentMessages(sessionId, Number.MAX_SAFE_INTEGER);
+    if (before.length === 0) return null;
+    // DSH overflow policy: selectCompactableRange(..., 0) — keep only the
+    // minimal tool-pairing-balanced tail (never the current prompt's trailing
+    // tool group is split off). If there is no balanced head, nothing is safe.
+    const rawCut = Math.max(0, before.length - 1);
+    const cut = selectBalancedCutoff(before, rawCut);
+    if (cut <= 0) return null;
+    const keepLast = Math.max(1, before.length - cut);
+    const res = this.memory.compactSession(sessionId, keepLast);
+    if (!res.found || res.flushedCount === 0) return null;
+    this.contextEngine.clearReportedInputTokens(sessionId);
+    log.warn('Context overflow — compacted session and retrying once', {
+      agentId: this.id,
+      sessionId,
+      flushedCount: res.flushedCount,
+      remaining: res.remaining,
+      summarySource: res.summarySource ?? 'heuristic',
+    });
+    return this.contextEngine.reprepareLastRequest(sessionId, this.memory);
+  }
+
+  /** Agent-side LLM chat with one overflow compaction+retry. */
+  private async llmChat(
+    request: LLMRequest,
+    providerName?: string,
+    options?: { sessionId?: string },
+  ): Promise<LLMResponse> {
+    // If withNetworkRetry re-invokes a closure whose messages array was already
+    // rebuilt after an overflow, reuse that rebuilt prompt: retrying the old
+    // oversized array would compact a second time (or overflow again).
+    const sourceMessages = request.messages;
+    const alreadyRebuilt = this.overflowRebuiltByMessages.get(sourceMessages);
+    const firstRequest = alreadyRebuilt ? { ...request, messages: alreadyRebuilt } : request;
+    try {
+      return await this.llmRouter.chat(firstRequest, providerName, options);
+    } catch (error) {
+      // The pack's own session is authoritative; `currentSessionId` can lag
+      // behind an explicit sessionId in ensureTurnCompleted/composeAnswer.
+      const sessionId = request.metadata?.sessionId ?? options?.sessionId;
+      if (!sessionId || alreadyRebuilt || !isContextOverflowError(error)) throw error;
+      const rebuilt = await this.recoverFromContextOverflow(sessionId);
+      if (!rebuilt) throw error;
+      this.overflowRebuiltByMessages.set(sourceMessages, rebuilt.messages);
+      return this.llmRouter.chat({
+        ...firstRequest,
+        messages: rebuilt.messages,
+        systemCacheSegments: rebuilt.systemCacheSegments ?? request.systemCacheSegments,
+      }, providerName, options);
+    }
+  }
+
+  /** Stream counterpart: recovery itself emits nothing; the retry re-streams. */
+  private async llmChatStream(
+    request: LLMRequest,
+    onEvent: (event: LLMStreamEvent) => void,
+    providerName?: string,
+    signal?: AbortSignal,
+    options?: { sessionId?: string },
+  ): Promise<LLMResponse> {
+    // If the provider already emitted deltas, retrying would duplicate text in
+    // the UI/persisted reply (outer stream accumulators are not reset). Recovery
+    // is only safe before any event has been emitted.
+    let emitted = false;
+    const trackedOnEvent = (event: LLMStreamEvent): void => {
+      emitted = true;
+      onEvent(event);
+    };
+    const sourceMessages = request.messages;
+    const alreadyRebuilt = this.overflowRebuiltByMessages.get(sourceMessages);
+    const firstRequest = alreadyRebuilt ? { ...request, messages: alreadyRebuilt } : request;
+    try {
+      return await this.llmRouter.chatStream(firstRequest, trackedOnEvent, providerName, signal, options);
+    } catch (error) {
+      const sessionId = request.metadata?.sessionId ?? options?.sessionId;
+      if (!sessionId || alreadyRebuilt || !isContextOverflowError(error) || signal?.aborted || emitted) throw error;
+      const rebuilt = await this.recoverFromContextOverflow(sessionId);
+      if (!rebuilt) throw error;
+      this.overflowRebuiltByMessages.set(sourceMessages, rebuilt.messages);
+      return this.llmRouter.chatStream({
+        ...firstRequest,
+        messages: rebuilt.messages,
+        systemCacheSegments: rebuilt.systemCacheSegments ?? request.systemCacheSegments,
+      }, trackedOnEvent, providerName, signal, options);
+    }
+  }
+
+  /** Original request messages → rebuilt (post-compaction) messages, kept for
+   *  outer `withNetworkRetry` closure reuse without mutating caller arrays. */
+  private overflowRebuiltByMessages = new WeakMap<LLMMessage[], LLMMessage[]>();
 
   private async withNetworkRetry<T>(fn: () => Promise<T>, label: string, signal?: AbortSignal): Promise<T> {
     let lastError: unknown;
