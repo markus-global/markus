@@ -86,6 +86,35 @@ describe('retained runtime tail', () => {
     expect(second.usage.cacheDiagnostics?.firstDiffIndex).toBe(first.messages.length - 1);
     expect(second.usage.cacheDiagnostics?.sharedPrefixTokens).toBeGreaterThan(0);
   });
+
+  it('delta-only subsequent live snapshots do not resend unchanged alwaysFresh sections', async () => {
+    const { store, session, engine } = setup();
+    const pack = () => engine.prepareMessages({
+      systemPrompt: 'SYS',
+      sessionMessages: store.getRecentMessages(session.id, 1000),
+      memory: store,
+      sessionId: session.id,
+      agentId: 'agt_cache',
+      modelContextWindow: 200_000,
+      modelMaxOutput: 8_000,
+      toolDefinitions: [],
+      volatileState: `## Current Interaction Mode\n${'MODE_TEXT '.repeat(200)}`,
+      retainLiveContext: true,
+    });
+    const first = await pack();
+    const firstLive = String(first.messages[first.messages.length - 1]!.content);
+    expect(firstLive).toContain('MODE_TEXT');
+
+    store.appendMessage(session.id, { role: 'assistant', content: 'ack' });
+    const second = await pack();
+    const secondLive = String(second.messages[second.messages.length - 1]!.content);
+    expect(secondLive).toContain('[CONTEXT');
+    expect(secondLive).not.toContain('MODE_TEXT');
+    expect(secondLive.length).toBeLessThan(firstLive.length / 3);
+    expect(secondLive).toContain('Only changed sections');
+    expect(second.messages.slice(0, first.messages.length).map((m) => m.content))
+      .toEqual(first.messages.map((m) => m.content));
+  });
 });
 
 describe('compaction summary input maps the previous transformed prefix', () => {

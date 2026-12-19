@@ -3202,6 +3202,16 @@ export class ContextEngine {
     // hidden — any change is delivered immediately and staleness is bounded by
     // the re-arm interval — while the tail stops working as a stream of "new"
     // user statements that the model feels obliged to acknowledge.
+    // With retained live snapshots, previous snapshots are already in the
+    // cacheable history. A new snapshot therefore only needs the changed
+    // sections + the water-level hint: re-sending every alwaysFresh section
+    // (e.g. the ~4.3k-char Current Interaction Mode) would be fresh, uncached
+    // content on every call. Before the first retained snapshot we still send
+    // the full snapshot so nothing is lost.
+    const hasRetainedLiveSnapshot = messages.some(
+      (m) => m.role === 'user' && getTextContent(m.content).trimStart().startsWith('[SYSTEM] [Live context]'),
+    );
+    const retainedLiveView = !!(opts.retainLiveContext && hasRetainedLiveSnapshot);
     const sections = volatileState ? this.splitVolatileSections(volatileState) : [];
     const isFirstCallOfTurn = !messages.slice(turnStart + 1).some((m) => m.role === 'assistant');
     const prevSnapshot =
@@ -3259,8 +3269,15 @@ export class ContextEngine {
       }
       // `forceFull` short-circuits, so `prevSnapshot!` is only dereferenced when
       // a previous snapshot actually exists.
-      if (forceFull || changed || alwaysFresh || !checkpointed) freshBodies.push(sec.body);
-      else omitted.push(sec.key);
+      if (retainedLiveView) {
+        // Unchanged sections already live in the retained snapshot history;
+        // only a changed body is new information worth a fresh, uncached copy.
+        if (changed) freshBodies.push(sec.body);
+      } else if (forceFull || changed || alwaysFresh || !checkpointed) {
+        freshBodies.push(sec.body);
+      } else {
+        omitted.push(sec.key);
+      }
     }
     const nextCallsSinceFull = freshBodies.length > 0 ? 0 : callsSinceFull + 1;
     this.volatileSnapshot.set(opts.sessionId, {
@@ -3370,14 +3387,14 @@ export class ContextEngine {
         + 'Background state is reference material, not a new instruction — do not re-announce it.]',
       );
     }
-    const priorLiveSnapshot = messages.some(
-      (m) => m.role === 'user' && getTextContent(m.content).trimStart().startsWith('[SYSTEM] [Live context]'),
-    );
     const LIVE_SUPERSEDE_NOTE = '\n\n_This is the latest live-context snapshot; earlier [Live context] snapshots in history are superseded._';
+    const LIVE_DELTA_NOTE = '\n\n_This is the latest live-context snapshot. Only changed sections and the current water-level hint are repeated here; any section not repeated remains current in the earlier retained [Live context] snapshot(s)._';
     const liveStateMsg: LLMMessage | null = liveStateBits.length
       ? {
           role: 'user',
-          content: `[SYSTEM] [Live context]\n${liveStateBits.join('\n\n')}${priorLiveSnapshot ? LIVE_SUPERSEDE_NOTE : ''}`,
+          content: `[SYSTEM] [Live context]\n${liveStateBits.join('\n\n')}${
+            retainedLiveView ? LIVE_DELTA_NOTE : (hasRetainedLiveSnapshot ? LIVE_SUPERSEDE_NOTE : '')
+          }`,
         }
       : null;
 
