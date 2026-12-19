@@ -1370,7 +1370,7 @@ export interface RoleUpdateStatus {
 }
 
 export interface AgentConfigInfo {
-  llmConfig: { modelMode?: 'default' | 'custom'; primary: string; defaultModel?: string; fallback?: string; maxTokensPerRequest?: number; maxTokensPerDay?: number };
+  llmConfig: { modelMode?: 'default' | 'custom'; primary: string; defaultModel?: string; fallback?: string; maxTokensPerRequest?: number; maxTokensPerDay?: number; reasoningEffort?: string };
   heartbeatIntervalMs: number;
   orgId: string;
   teamId?: string;
@@ -2312,6 +2312,8 @@ export const api = {
     updateRouting: (data: {
       capabilityRouting?: Partial<CapabilityRoutingConfigDTO>;
       routingDefaultModel?: { provider: string; model: string } | null;
+      /** Org-wide reasoning-effort default; null clears it. */
+      routingDefaultReasoningEffort?: string | null;
       defaultProvider?: string;
     }) =>
       request('/settings/llm', { method: 'POST', body: JSON.stringify(data) }),

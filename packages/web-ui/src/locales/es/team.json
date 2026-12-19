@@ -515,7 +515,10 @@
     "empty": "No hay proveedores / modelos habilitados",
     "chatOnlyHint": "Solo se listan modelos con interfaz de chat",
     "loadFailed": "No se pudieron cargar los modelos",
-    "truncated": "…+{{count}} más — busca para acotar"
+    "truncated": "…+{{count}} más — busca para acotar",
+    "reasoningTitle": "Esfuerzo de razonamiento",
+    "reasoningDefault": "Predeterminado",
+    "reasoningDefaultWithLevel": "Predeterminado ({{level}})"
   },
   "history": {
     "unreadUnknown": "Recuento de no leídos desconocido (error al cargar)",

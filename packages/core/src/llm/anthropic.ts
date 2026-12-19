@@ -1,6 +1,6 @@
 import { type LLMProviderConfig, type LLMRequest, type LLMResponse, type LLMStreamEvent, type LLMMessage, type LLMTool, type LLMContentPart, getTextContent, sanitizeForLLM, sanitizeLLMMessages, createLogger } from '@markus/shared';
 import { DEFAULT_REQUEST_MAX_TOKENS, type LLMProviderInterface } from './provider.js';
-import { safeParseJson } from './provider-helpers.js';
+import { anthropicThinkingBudget, safeParseJson } from './provider-helpers.js';
 
 const log = createLogger('llm-anthropic');
 
@@ -160,9 +160,10 @@ export class AnthropicProvider implements LLMProviderInterface {
     const messages = this.convertMessages(request.messages.filter((m) => m.role !== 'system'));
     const useCompaction = request.compaction && this.isCompactionSupported();
 
+    const maxTokens = request.maxTokens ?? this.maxTokens;
     const body: Record<string, unknown> = {
       model: this.model,
-      max_tokens: request.maxTokens ?? this.maxTokens,
+      max_tokens: maxTokens,
       messages,
     };
 
@@ -174,6 +175,12 @@ export class AnthropicProvider implements LLMProviderInterface {
     if (request.tools?.length) body['tools'] = this.convertTools(request.tools);
     if (useCompaction) {
       body['context_management'] = { edits: [{ type: 'compact_20260112' }] };
+    }
+    // Reasoning effort → extended thinking. budget_tokens is the Anthropic
+    // spelling of "how much thinking"; undefined = leave thinking off.
+    const thinkingBudget = anthropicThinkingBudget(request.reasoningEffort, maxTokens);
+    if (thinkingBudget) {
+      body['thinking'] = { type: 'enabled', budget_tokens: thinkingBudget };
     }
 
     const headers: Record<string, string> = {
@@ -219,12 +226,16 @@ export class AnthropicProvider implements LLMProviderInterface {
     const messages = this.convertMessages(request.messages.filter((m) => m.role !== 'system'));
     const useCompaction = request.compaction && this.isCompactionSupported();
 
+    const thinkingBudget = anthropicThinkingBudget(request.reasoningEffort, request.maxTokens ?? this.maxTokens);
     const body: Record<string, unknown> = {
       model: this.model,
       max_tokens: request.maxTokens ?? this.maxTokens,
       messages,
       stream: true,
     };
+    if (thinkingBudget) {
+      body['thinking'] = { type: 'enabled', budget_tokens: thinkingBudget };
+    }
     if (systemText) {
       body['system'] = this.buildSystemContent(sanitizeForLLM(systemText), request.systemCacheSegments);
     }

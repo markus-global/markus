@@ -57,6 +57,36 @@ const PROVIDER_ALIASES: Record<string, string> = {
 
 const KNOWN_LITELLM_PREFIXES = new Set(Object.keys(PROVIDER_MAP));
 
+/**
+ * Reasoning-effort levels a catalog entry advertises, in escalation order.
+ *
+ * `reasoning_effort_levels` is the authoritative list when present (it is a
+ * per-model, per-source fact: DeepSeek V4 is `none/high/max`, GLM is
+ * `low/high/max`). Older entries only carry the boolean capability flags —
+ * derive the standard escalation ladder from `supports_reasoning` plus the
+ * `supports_xhigh_/supports_max_` gates so every reasoning model has a usable
+ * level set and non-reasoning models have none (the UI hides the selector).
+ */
+export function reasoningEffortFieldsOf(entry: LiteLLMRawModelEntry): {
+  reasoningEffortLevels?: string[];
+  defaultReasoningEffort?: string;
+} {
+  if (Array.isArray(entry.reasoning_effort_levels) && entry.reasoning_effort_levels.length > 0) {
+    return {
+      reasoningEffortLevels: [...entry.reasoning_effort_levels],
+      defaultReasoningEffort: entry.default_reasoning_effort,
+    };
+  }
+  if (!entry.supports_reasoning) return {};
+  const levels = ['low', 'medium', 'high'];
+  if (entry.supports_xhigh_reasoning_effort) levels.push('xhigh');
+  if (entry.supports_max_reasoning_effort) levels.push('max');
+  return {
+    reasoningEffortLevels: levels,
+    defaultReasoningEffort: entry.default_reasoning_effort ?? 'medium',
+  };
+}
+
 export class ModelCatalogService {
   /**
    * Strip LiteLLM-style "provider/" prefix from a catalog key.
@@ -328,6 +358,7 @@ export class ModelCatalogService {
       },
       supportedEndpoints: entry.supported_endpoints,
       deprecationDate: entry.deprecation_date,
+      ...reasoningEffortFieldsOf(entry),
     };
   }
 

@@ -14,7 +14,16 @@ export interface ChatModelSelection {
 interface ProviderModels {
   provider: string;
   displayName: string;
-  models: Array<{ id: string; name?: string; mode?: string; capabilities?: string[] }>;
+  models: Array<{
+    id: string;
+    name?: string;
+    mode?: string;
+    capabilities?: string[];
+    /** Levels the model advertises (catalog truth) — empty = no effort knob. */
+    reasoningEffortLevels?: string[];
+    /** Level the model uses when the user picks the default. */
+    defaultReasoningEffort?: string;
+  }>;
 }
 
 /**
@@ -37,6 +46,10 @@ interface ChatModelMenuProps {
   /** Agent to bind a per-agent model selection to (scope 'agent'). */
   agentId?: string;
   disabled?: boolean;
+  /** The agent's own reasoning-effort level (llmConfig.reasoningEffort), if any. */
+  reasoningEffort?: string | null;
+  /** Persist a reasoning-effort pick at the chosen scope (null = clear). */
+  onSelectReasoningEffort?: (level: string | null, scope: 'global' | 'agent') => void;
 }
 
 /**
@@ -65,7 +78,14 @@ interface ChatModelMenuProps {
  * by a read. Global-routing healing against the catalog is owned by the
  * backend GET /api/settings/llm (healMarkusRoutingAgainstCatalog) — one writer.
  */
-export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelMenuProps) {
+export function ChatModelMenu({
+  value,
+  onSelect,
+  agentId,
+  disabled,
+  reasoningEffort,
+  onSelectReasoningEffort,
+}: ChatModelMenuProps) {
   const { t } = useTranslation('team');
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState<'global' | 'agent'>('agent');
@@ -75,6 +95,7 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
   // W15(RI-9)：加载失败是独立事实，不再折叠进桌面「没有模型」的空态。
   const [error, setError] = useState(false);
   const [globalDefault, setGlobalDefault] = useState<ChatModelSelection | null>(null);
+  const [globalEffort, setGlobalEffort] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const loadModels = useCallback(async () => {
@@ -87,12 +108,20 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
       const data = await fetchLlmSettings() as {
         defaultProvider?: string;
         routingDefaultModel?: { provider: string; model: string } | null;
+        routingDefaultReasoningEffort?: string | null;
         providers?: Record<string, {
           displayName?: string;
           enabled?: boolean;
           configured?: boolean;
           model?: string;
-          models?: Array<{ id: string; name?: string; mode?: string; capabilities?: string[] }>;
+          models?: Array<{
+            id: string;
+            name?: string;
+            mode?: string;
+            capabilities?: string[];
+            reasoningEffortLevels?: string[];
+            defaultReasoningEffort?: string;
+          }>;
         }>;
       };
 
@@ -121,7 +150,7 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
         // (image/speech/video) belong to capability routing, not to the composer.
         const models = (info.models ?? [])
           .filter(isChatCapableModel)
-          .map(m => ({ id: m.id, name: m.name }));
+          .map(m => ({ id: m.id, name: m.name, reasoningEffortLevels: m.reasoningEffortLevels, defaultReasoningEffort: m.defaultReasoningEffort }));
         if (models.length === 0) continue;
         list.push({
           provider: name,
@@ -150,6 +179,7 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
       }
 
       setGlobalDefault(nextGlobal);
+      setGlobalEffort(data.routingDefaultReasoningEffort ?? null);
     } catch {
       setProviders([]);
       setError(true);
@@ -212,6 +242,21 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
     ? (effective.model.includes('/') ? effective.model.split('/').pop()! : effective.model)
     : '';
   const label = shortModel || t('chatModel.title', { defaultValue: 'Model' });
+
+  // Reasoning level (only when the effective model advertises levels — catalog
+  // truth; a model without the knob gets no row rather than a no-op switch).
+  const effortLevels = useMemo(() => {
+    if (!effective) return [] as string[];
+    const p = providers.find(x => x.provider === effective.provider);
+    return p?.models.find(m => m.id === effective.model)?.reasoningEffortLevels ?? [];
+  }, [providers, effective?.provider, effective?.model]);
+  // The concrete level "default" stands for (catalog default) — never a bare "Default".
+  const defaultEffort = useMemo(() => {
+    if (!effective) return null as string | null;
+    const p = providers.find(x => x.provider === effective.provider);
+    return p?.models.find(m => m.id === effective.model)?.defaultReasoningEffort ?? null;
+  }, [providers, effective?.provider, effective?.model]);
+  const effectiveEffort = (reasoningEffort ?? globalEffort) || null;
 
   // W13/RI-10: arrow keys walk the model list (role=listbox options) — before this
   // the list was Tab/click only, i.e. effectively unreachable for keyboard users.
@@ -276,6 +321,50 @@ export function ChatModelMenu({ value, onSelect, agentId, disabled }: ChatModelM
             {!agentId && (
               <div className="px-0.5 text-[10px] text-fg-tertiary">
                 {t('chatModel.noAgent', { defaultValue: 'Select an agent to apply per-agent' })}
+              </div>
+            )}
+            {effortLevels.length > 0 && onSelectReasoningEffort && (
+              <div className="pt-1 border-t border-border-default/40">
+                <div className="px-0.5 pb-1 text-[10px] text-fg-tertiary">
+                  {t('chatModel.reasoningTitle', { defaultValue: 'Reasoning effort' })}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={effectiveEffort === null}
+                    onClick={() => {
+                      onSelectReasoningEffort(null, scope);
+                      if (scope === 'global') setGlobalEffort(null);
+                    }}
+                    className={`px-1.5 py-0.5 text-[11px] rounded border transition-colors ${
+                      effectiveEffort === null
+                        ? 'border-brand-500 text-fg-primary'
+                        : 'border-border-default text-fg-secondary hover:bg-surface-primary'
+                    }`}
+                  >
+                    {defaultEffort
+                      ? t('chatModel.reasoningDefaultWithLevel', { level: defaultEffort, defaultValue: `Default (${defaultEffort})` })
+                      : t('chatModel.reasoningDefault', { defaultValue: 'Default' })}
+                  </button>
+                  {effortLevels.map(level => (
+                    <button
+                      key={level}
+                      type="button"
+                      aria-pressed={effectiveEffort === level}
+                      onClick={() => {
+                        onSelectReasoningEffort(level, scope);
+                        if (scope === 'global') setGlobalEffort(level);
+                      }}
+                      className={`px-1.5 py-0.5 text-[11px] rounded border transition-colors ${
+                        effectiveEffort === level
+                          ? 'border-brand-500 text-fg-primary'
+                          : 'border-border-default text-fg-secondary hover:bg-surface-primary'
+                      }`}
+                    >
+                      {level}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -401,5 +490,25 @@ export async function applyChatModelSelection(
   });
   // Routing just changed on the server: the shared settings snapshot is now
   // stale, and the next menu open must not repaint the old default.
+  invalidateLlmSettings();
+}
+
+/**
+ * Persist a reasoning-effort pick at the chosen scope (null = clear → default).
+ * Same single-writer rule as the model pick: agent scope writes the agent's
+ * llmConfig.reasoningEffort, global scope writes the org-wide routing default.
+ */
+export async function applyChatReasoningEffortSelection(
+  level: string | null,
+  scope: 'global' | 'agent',
+  agentId?: string,
+): Promise<void> {
+  if (scope === 'agent') {
+    if (!agentId) return;
+    await api.agents.updateConfig(agentId, { llmConfig: { reasoningEffort: level } });
+    notifyAgentModelChanged(agentId);
+    return;
+  }
+  await api.settings.updateRouting({ routingDefaultReasoningEffort: level });
   invalidateLlmSettings();
 }

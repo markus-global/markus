@@ -1,4 +1,4 @@
-import { createLogger, getTextContent, LLM_CIRCUIT_RESET_RATE_LIMIT_MS, LLM_MAX_CONCURRENT_PER_PROVIDER, LLM_CONCURRENCY_JITTER_BASE_MS, type LLMRequest, type LLMResponse, type LLMStreamEvent, type LLMProviderConfig, type ModelDefinition, type ModelCostConfig, type EnhancedProviderSettings, type EnhancedLLMSettings, type AuthProfile, type ModelTier, type ModelCapabilityType, type CostTier, type CapabilityRoutingConfig, type CapabilityModelAssignment, type ProviderCapabilities, getProviderBootstrapModel, MODEL_CAPABILITY_TYPES } from '@markus/shared';
+import { createLogger, getTextContent, LLM_CIRCUIT_RESET_RATE_LIMIT_MS, LLM_MAX_CONCURRENT_PER_PROVIDER, LLM_CONCURRENCY_JITTER_BASE_MS, type LLMRequest, type LLMResponse, type LLMStreamEvent, type LLMProviderConfig, type ModelDefinition, type ModelCostConfig, type EnhancedProviderSettings, type EnhancedLLMSettings, type AuthProfile, type ModelTier, type ModelCapabilityType, type CostTier, type CapabilityRoutingConfig, type CapabilityModelAssignment, type ProviderCapabilities, type ReasoningEffortLevel, REASONING_EFFORT_LEVELS, getProviderBootstrapModel, MODEL_CAPABILITY_TYPES } from '@markus/shared';
 import { asActionableContextOverflow } from './context-overflow.js';
 import { startSpan } from '../tracing.js';
 import { DEFAULT_REQUEST_MAX_TOKENS, type LLMProviderInterface, type MultiModalProviderInterface } from './provider.js';
@@ -127,6 +127,22 @@ const REGIONAL_PROVIDER_ALIASES: Record<string, string> = {
   'siliconflow-intl': 'siliconflow',
 };
 
+/** Escalation order used to clamp a level the model does not advertise. */
+function closestReasoningEffort(
+  wanted: ReasoningEffortLevel,
+  levels: readonly string[],
+): ReasoningEffortLevel {
+  const order = REASONING_EFFORT_LEVELS as readonly string[];
+  const wi = order.indexOf(wanted);
+  let best = levels[0]!;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const l of levels) {
+    const d = Math.abs(order.indexOf(l) - wi);
+    if (d < bestDist) { bestDist = d; best = l; }
+  }
+  return best as ReasoningEffortLevel;
+}
+
 function maskApiKey(key: string): string | undefined {
   if (!key) return undefined;
   if (key.length <= 8) return '****';
@@ -236,6 +252,7 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
     assignments: {},
   };
   private _routingDefaultModel?: { provider: string; model: string };
+  private _routingDefaultReasoningEffort?: ReasoningEffortLevel;
   /** Hub is_default (or first catalog id) from the last Markus catalog refresh. */
   private _markusCatalogPreferredId?: string;
   /**
@@ -280,6 +297,10 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
     /** P0-3 (2026-12-15): cache reads/writes from the provider usage block. */
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
+    /** Hidden chain-of-thought chars in the outgoing prompt (diagnostic). */
+    inputReasoningChars?: number;
+    /** Chain-of-thought chars in this response (diagnostic). */
+    outputReasoningChars?: number;
     durationMs: number;
     finishReason: string;
     cuCost?: number;
@@ -629,7 +650,15 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
         .map(m => ({ ...m, provider: providerName }));
     }
     const customModels = this.customModelCatalog.get(providerName) ?? [];
-    const merged = [...builtinModels, ...customModels.filter(cm => !builtinModels.some(bm => bm.id === cm.id))];
+    const merged = [
+      ...builtinModels,
+      // User-added models carry their own provenance (`custom`): the settings
+      // "available models" list hides `builtin` (hardcoded seeds) but must keep
+      // what the user added themselves.
+      ...customModels
+        .filter(cm => !builtinModels.some(bm => bm.id === cm.id))
+        .map(cm => ({ ...cm, source: (cm.source ?? 'custom') as 'custom' })),
+    ];
     // The static table above carries only non-discoverable entries (media models
     // and OAuth-only Codex), so a chat provider whose listing has not been
     // fetched yet — no key, offline, or first run — would otherwise render an
@@ -700,6 +729,12 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
         maxOutputTokens: m.max_output_tokens,
         cost: { input: 0, output: 0 },
         reasoning: m.supports_reasoning,
+        // Hub models declare only a boolean; use the same standard escalation
+        // ladder the catalog derives for `supports_reasoning` entries so the
+        // composer's effort row appears for the Markus provider too.
+        ...(m.supports_reasoning
+          ? { reasoningEffortLevels: ['low', 'medium', 'high'], defaultReasoningEffort: 'medium' }
+          : {}),
         inputTypes: hasVision ? ['text', 'image'] as Array<'text' | 'image'> : ['text' as const],
         capabilities: caps.length > 0
           ? caps
@@ -732,6 +767,7 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
       log.info('Markus routing healed from Hub catalog', {
         activeModel: provider.model,
         routingDefaultModel: this._routingDefaultModel,
+        routingDefaultReasoningEffort: this._routingDefaultReasoningEffort,
         count: defs.length,
       });
     } else {
@@ -1078,6 +1114,8 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
       contextWindow: catalogEntry.maxInputTokens || model.contextWindow,
       maxOutputTokens: catalogEntry.maxOutputTokens || model.maxOutputTokens,
       reasoning: isChatModel ? (caps?.reasoning ?? model.reasoning) : model.reasoning,
+      reasoningEffortLevels: catalogEntry.reasoningEffortLevels ?? model.reasoningEffortLevels,
+      defaultReasoningEffort: catalogEntry.defaultReasoningEffort ?? model.defaultReasoningEffort,
       inputTypes: inputTypes ?? model.inputTypes,
       cost: hasPricing ? {
         input: catalogEntry.inputCostPer1MTokens || model.cost?.input || 0,
@@ -1299,6 +1337,20 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
     if (defaultModel) {
       log.info('Routing default model set', defaultModel);
     }
+  }
+
+  /**
+   * Org-wide default reasoning effort. The single knob that fills
+   * LLMRequest.reasoningEffort when the calling agent's llmConfig does not name
+   * one. Undefined = let the provider use the model's catalog default.
+   */
+  get routingDefaultReasoningEffort(): ReasoningEffortLevel | undefined {
+    return this._routingDefaultReasoningEffort;
+  }
+
+  setRoutingDefaultReasoningEffort(level?: ReasoningEffortLevel): void {
+    this._routingDefaultReasoningEffort = level;
+    log.info('Routing default reasoning effort set', { level: level ?? null });
   }
 
   setModelCatalogService(service: ModelCatalogService): void {
@@ -1718,6 +1770,48 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
   }
 
   /**
+   * Fill in the reasoning-effort level for one outbound request.
+   *
+   * Single writer: the caller's level (agent llmConfig / chat override) wins,
+   * then the org-wide routing default. The chosen level is CLAMPED onto what
+   * the target model's catalog entry advertises (`reasoningEffortLevels`):
+   * a model that advertises none gets the knob stripped, because an upstream
+   * that does not know `reasoning_effort` answers 400 and takes the turn down.
+   * The wire spelling per provider is the adapter's job (provider-helpers).
+   */
+  private resolveReasoningEffort(request: LLMRequest, providerName: string, model?: string): LLMRequest {
+    const wanted = request.reasoningEffort ?? this._routingDefaultReasoningEffort;
+    if (!wanted) return request;
+    const effectiveModel = model ?? request.model ?? this.providers.get(providerName)?.model;
+    const levels = this.reasoningEffortLevelsFor(providerName, effectiveModel);
+    if (!levels || levels.length === 0) {
+      if (request.reasoningEffort) {
+        const { reasoningEffort: _drop, ...rest } = request;
+        return rest;
+      }
+      return request;
+    }
+    const level = levels.includes(wanted)
+      ? wanted
+      : closestReasoningEffort(wanted, levels);
+    if (level === request.reasoningEffort) return request;
+    return { ...request, reasoningEffort: level };
+  }
+
+  /** Levels the model advertises (catalog truth), undefined when unknown. */
+  private reasoningEffortLevelsFor(providerName: string, model?: string): string[] | undefined {
+    if (!model) return undefined;
+    const svc = this._modelCatalogService;
+    const entry = svc?.getModelInfo(model) ?? svc?.getModelInfo(`${providerName}/${model}`);
+    if (entry?.reasoningEffortLevels?.length) return entry.reasoningEffortLevels;
+    const def = findCatalogEntry(providerName, model, {
+      builtin: BUILTIN_MODEL_CATALOG,
+      hub: this.customModelCatalog.get(providerName),
+    });
+    return def?.reasoningEffortLevels;
+  }
+
+  /**
    * Try a chat request on a specific provider, optionally with an alternate model.
    * Returns the response or throws on failure (after recording health).
    */
@@ -1908,6 +2002,7 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
     routedModel = this.resolveModelForProvider(primary, routedModel);
     request = this.requestForProvider(primary, request, routedModel);
     request = this.resolveMaxTokens(request, primary);
+    request = this.resolveReasoningEffort(request, primary, routedModel);
 
     log.debug(`Sending request to ${primary}`, { model: routedModel ?? provider.model, messageCount: request.messages.length });
 
@@ -1989,6 +2084,7 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
       throw new Error(`Provider "${providerName}" is disabled`);
     }
     request = this.resolveMaxTokens(request, providerName);
+    request = this.resolveReasoningEffort(request, providerName, altModel);
     // Mirror tryStream's model-switch semantics: most providers put their
     // configured model on the wire (ignoring request.model), so temporarily
     // configure the target model and restore afterward. For Markus, the
@@ -2069,6 +2165,7 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
     routedModel = this.resolveModelForProvider(primary, routedModel);
     request = this.requestForProvider(primary, request, routedModel);
     request = this.resolveMaxTokens(request, primary);
+    request = this.resolveReasoningEffort(request, primary, routedModel);
 
     const span = startSpan('llm.chatStream', { provider: primary, model: routedModel ?? provider.model });
     const startTime = Date.now();
@@ -2300,6 +2397,7 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
       defaultProvider: this.defaultProvider,
       autoFallback: this._autoFallback,
       routingDefaultModel: this._routingDefaultModel ?? null,
+      routingDefaultReasoningEffort: this._routingDefaultReasoningEffort ?? null,
       providers,
     };
   }
@@ -2535,6 +2633,10 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
   private emitLog(providerName: string, model: string, request: LLMRequest, response: LLMResponse, durationMs: number): void {
     if (!this.logCallback) return;
     try {
+      const inputReasoningChars = request.messages.reduce(
+        (n, m) => n + (m.reasoningContent?.length ?? 0),
+        0,
+      );
       this.logCallback({
         timestamp: new Date().toISOString(),
         agentId: request.metadata?.agentId,
@@ -2555,6 +2657,11 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
         // carries a number the hit rate can be computed from.
         cacheReadTokens: response.usage.cacheReadTokens ?? 0,
         cacheWriteTokens: response.usage.cacheWriteTokens ?? 0,
+        // The `messages` field above only carries role/content, so the 1.4M
+        // chars of hidden reasoning that dominated the 2026-12-19 prompt were
+        // invisible in the audit log. These two counters make it measurable.
+        inputReasoningChars,
+        outputReasoningChars: response.reasoningContent?.length ?? 0,
         durationMs,
         finishReason: response.finishReason,
         cuCost: response.cuCost,
@@ -2690,4 +2797,3 @@ export function costTierFromPrice(inputPer1M: number): CostTier {
   if (inputPer1M < 5) return '$$$';
   return '$$$$';
 }
-

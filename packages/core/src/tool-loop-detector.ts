@@ -51,6 +51,28 @@ function hashString(str: string): string {
 }
 
 /**
+ * Canonicalise arguments before hashing.
+ *
+ * The 2026-12-19 spin evaded the detector by changing only whitespace of the
+ * same polling command (`{name,status}` vs `{name, status}`, line-range / tail
+ * variants). The exact-string hash treated those as different actions, so the
+ * detector reported 3 mild warnings in 786 calls while the agent repeated
+ * `git status` 465 times. Whitespace is never semantic in these tool args.
+ */
+function normaliseArgValue(value: unknown): unknown {
+  if (typeof value === 'string') return value.replace(/\s+/g, ' ').trim();
+  if (Array.isArray(value)) return value.map(normaliseArgValue);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      out[key] = normaliseArgValue((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
  * Detects repetitive tool-call patterns that indicate no-progress loops.
  * Inspired by OpenClaw's loop-detection guardrails.
  *
@@ -75,7 +97,7 @@ export class ToolLoopDetector {
   record(name: string, args: Record<string, unknown>, result: string): void {
     this.history.push({
       name,
-      argsHash: hashString(JSON.stringify(args)),
+      argsHash: hashString(JSON.stringify(normaliseArgValue(args))),
       resultHash: hashString(result),
       timestamp: Date.now(),
     });
@@ -140,15 +162,19 @@ export class ToolLoopDetector {
   }
 
   /**
-   * Detects: same tool + same args called repeatedly.
-   * E.g., file_read("config.json") → file_read("config.json") → file_read("config.json")
+   * Detects: same tool + same (whitespace-normalised) args called repeatedly.
+   *
+   * Counts occurrences in the whole `historySize` window, not only a strictly
+   * consecutive streak: real spin interleaves a `git status` check with a
+   * different read and comes back to the same call. A pure streak counter
+   * misses exactly that expensive pattern (786 calls, 3 warnings).
    */
   private detectGenericRepeat(): LoopDetectionResult {
-    const recent = this.history.slice(-this.config.criticalThreshold);
+    const recent = this.history.slice(-this.config.historySize);
     if (recent.length < 3) return noDetection();
 
-    // Count consecutive identical calls from the end
     const last = recent[recent.length - 1]!;
+    // Consecutive identical calls (kept for its sharper, local signal).
     let streak = 1;
     for (let i = recent.length - 2; i >= 0; i--) {
       const call = recent[i]!;
@@ -158,15 +184,20 @@ export class ToolLoopDetector {
         break;
       }
     }
+    // Same call anywhere in the recent window (catches interleaved spin).
+    const sameInWindow = recent.filter(
+      (call) => call.name === last.name && call.argsHash === last.argsHash,
+    ).length;
+    const count = Math.max(streak, sameInWindow);
 
-    if (streak >= this.config.criticalThreshold) {
-      const msg = `Critical: "${last.name}" called ${streak} times with identical arguments`;
+    if (count >= this.config.criticalThreshold) {
+      const msg = `Critical: "${last.name}" called ${count} times with identical arguments within the recent ${recent.length} calls`;
       log.warn(msg);
       return { detected: true, severity: 'critical', pattern: 'genericRepeat', message: msg };
     }
 
-    if (streak >= this.config.warningThreshold) {
-      const msg = `Warning: "${last.name}" called ${streak} times with identical arguments`;
+    if (count >= this.config.warningThreshold) {
+      const msg = `Warning: "${last.name}" called ${count} times with identical arguments within the recent ${recent.length} calls`;
       log.warn(msg);
       return { detected: true, severity: 'warning', pattern: 'genericRepeat', message: msg };
     }
@@ -214,31 +245,40 @@ export class ToolLoopDetector {
 
   /**
    * Detects: tool calls producing identical results (no progress).
-   * E.g., shell_execute("npm test") returning same failure 5 times in a row.
+   * E.g., shell_execute("npm test") returning the same failure 5 times.
+   *
+   * Again window-based, not streak-only: a poll that alternates with another
+   * read is still a poll. In the 2026-12-19 transcript the same `git status`
+   * payload occurred 18 times in the last 30 calls while no two were adjacent.
    */
   private detectNoProgress(): LoopDetectionResult {
-    const recent = this.history.slice(-this.config.criticalThreshold);
+    const recent = this.history.slice(-this.config.historySize);
     if (recent.length < 3) return noDetection();
 
-    // Count identical results from the end
-    const lastResult = recent[recent.length - 1]!.resultHash;
+    const last = recent[recent.length - 1]!;
+    const lastResult = last.resultHash;
+    // Consecutive identical results from the end.
     let sameResultStreak = 1;
     for (let i = recent.length - 2; i >= 0; i--) {
-      if (recent[i]!.resultHash === lastResult && recent[i]!.name === recent[recent.length - 1]!.name) {
+      if (recent[i]!.resultHash === lastResult && recent[i]!.name === last.name) {
         sameResultStreak++;
       } else {
         break;
       }
     }
+    const sameResultInWindow = recent.filter(
+      (call) => call.name === last.name && call.resultHash === lastResult,
+    ).length;
+    const count = Math.max(sameResultStreak, sameResultInWindow);
 
-    if (sameResultStreak >= this.config.criticalThreshold) {
-      const msg = `Critical: "${recent[recent.length - 1]!.name}" returned identical results ${sameResultStreak} times — no progress`;
+    if (count >= this.config.criticalThreshold) {
+      const msg = `Critical: "${last.name}" returned identical results ${count} times within the recent ${recent.length} calls — no progress`;
       log.warn(msg);
       return { detected: true, severity: 'critical', pattern: 'noProgress', message: msg };
     }
 
-    if (sameResultStreak >= this.config.warningThreshold) {
-      const msg = `Warning: "${recent[recent.length - 1]!.name}" returned identical results ${sameResultStreak} times`;
+    if (count >= this.config.warningThreshold) {
+      const msg = `Warning: "${last.name}" returned identical results ${count} times within the recent ${recent.length} calls`;
       log.warn(msg);
       return { detected: true, severity: 'warning', pattern: 'noProgress', message: msg };
     }

@@ -21,6 +21,10 @@ export interface LLMLogEntry {
   cacheReadTokens?: number;
   /** P0-3 (2026-12-15): prefix-cache writes reported by the provider (miss = 0). */
   cacheWriteTokens?: number;
+  /** Hidden chain-of-thought chars in the outgoing prompt (diagnostic). */
+  inputReasoningChars?: number;
+  /** Chain-of-thought chars in this response (diagnostic). */
+  outputReasoningChars?: number;
   durationMs: number;
   finishReason: string;
 }

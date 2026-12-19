@@ -6,7 +6,7 @@ import { rm as rmAsync } from 'node:fs/promises';
 import { gzipSync, brotliCompressSync } from 'node:zlib';
 import { homedir } from 'node:os';
 import { execSync } from 'node:child_process';
-import { createLogger, generateId, type FactSubjectKind, userId as genUserId, resolveJwtSecret, imAddressRef, resolveInitialAdminPassword, initialAdminPasswordFile, clearInitialAdminPassword, kebab, saveConfig, loadConfig, setEnvValue, unsetEnvValue, persistProviderSecret as storeProviderSecret, markusHome, getTextContent, stripInternalBlocks, extractThinkBlocks, APP_VERSION, checkForUpdate, buildManifest, manifestFilename, CHANNEL_CONTEXT_MESSAGES, SESSION_RESTORE_MAX_MESSAGES, UPLOAD_IMAGE_MAX_BYTES, UPLOAD_FILES_PER_REQUEST_MAX, PROVIDERS, REMOTE_TUNNEL_MODES, getProviderBootstrapModel, pickOrgSecretary, checkTagsInput, type TaskStatus, type TaskPriority, type TaskSortField, type SortOrder, type PackageType, type RequirementStatus, type IntegrationConfig, type UserInputAnswer, type AgentActivity, taskIdOfWorkUnitRef, normalizeSignalStatus, isExternalIngressPolicy } from '@markus/shared';
+import { createLogger, generateId, type FactSubjectKind, userId as genUserId, resolveJwtSecret, imAddressRef, resolveInitialAdminPassword, initialAdminPasswordFile, clearInitialAdminPassword, kebab, saveConfig, loadConfig, setEnvValue, unsetEnvValue, persistProviderSecret as storeProviderSecret, markusHome, getTextContent, stripInternalBlocks, extractThinkBlocks, APP_VERSION, checkForUpdate, buildManifest, manifestFilename, CHANNEL_CONTEXT_MESSAGES, SESSION_RESTORE_MAX_MESSAGES, UPLOAD_IMAGE_MAX_BYTES, UPLOAD_FILES_PER_REQUEST_MAX, PROVIDERS, REMOTE_TUNNEL_MODES, getProviderBootstrapModel, pickOrgSecretary, checkTagsInput, type TaskStatus, type TaskPriority, type TaskSortField, type SortOrder, type PackageType, type RequirementStatus, type IntegrationConfig, type UserInputAnswer, type AgentActivity, taskIdOfWorkUnitRef, normalizeSignalStatus, isExternalIngressPolicy, REASONING_EFFORT_LEVELS } from '@markus/shared';
 import {
   GatewayError,
   createDefaultTeamTemplates,
@@ -10755,13 +10755,14 @@ EXPLANATION_END`;
         return;
       }
       const body = await this.readBody(req);
-      const { defaultProvider, autoFallback, capabilityRouting, routingDefaultModel } = body as {
+      const { defaultProvider, autoFallback, capabilityRouting, routingDefaultModel, routingDefaultReasoningEffort } = body as {
         defaultProvider?: string; autoFallback?: boolean;
         capabilityRouting?: Record<string, unknown>;
         routingDefaultModel?: { provider: string; model: string } | null;
+        routingDefaultReasoningEffort?: string | null;
       };
-      if (!defaultProvider && autoFallback === undefined && !capabilityRouting && routingDefaultModel === undefined) {
-        this.json(res, 400, { error: 'defaultProvider, autoFallback, capabilityRouting, or routingDefaultModel is required' });
+      if (!defaultProvider && autoFallback === undefined && !capabilityRouting && routingDefaultModel === undefined && routingDefaultReasoningEffort === undefined) {
+        this.json(res, 400, { error: 'defaultProvider, autoFallback, capabilityRouting, routingDefaultModel, or routingDefaultReasoningEffort is required' });
         return;
       }
       try {
@@ -10801,6 +10802,21 @@ EXPLANATION_END`;
             configUpdates.routingDefaultModel = routingDefaultModel;
           } else {
             this.json(res, 400, { error: 'routingDefaultModel must have provider and model fields' });
+            return;
+          }
+        }
+        if (routingDefaultReasoningEffort !== undefined) {
+          if (routingDefaultReasoningEffort === null) {
+            this.llmRouter.setRoutingDefaultReasoningEffort(undefined);
+            configUpdates.routingDefaultReasoningEffort = null;
+          } else if (
+            typeof routingDefaultReasoningEffort === 'string'
+            && (REASONING_EFFORT_LEVELS as readonly string[]).includes(routingDefaultReasoningEffort)
+          ) {
+            this.llmRouter.setRoutingDefaultReasoningEffort(routingDefaultReasoningEffort as never);
+            configUpdates.routingDefaultReasoningEffort = routingDefaultReasoningEffort;
+          } else {
+            this.json(res, 400, { error: `routingDefaultReasoningEffort must be one of: ${REASONING_EFFORT_LEVELS.join(', ')}` });
             return;
           }
         }
@@ -12348,6 +12364,40 @@ EXPLANATION_END`;
           success: true,
           metadata: { providerName, modelId: id },
         });
+        this.json(res, 200, this.llmRouter.getEnhancedSettings());
+      } catch (err) {
+        this.json(res, 400, { error: String(err) });
+      }
+      return;
+    }
+
+    // Settings — Fetch the provider's own model list ("获取可用模型").
+    // Explicit and user-triggered: nothing is hardcoded as an available model —
+    // this is the one path that asks the provider what it actually serves.
+    if (path.match(/^\/api\/settings\/llm\/providers\/[^/]+\/models\/refresh$/) && req.method === 'POST') {
+      const auth = await this.requireAuth(req, res);
+      if (!auth) return;
+      if (!this.llmRouter) {
+        this.json(res, 503, { error: 'LLM router not available' });
+        return;
+      }
+      const providerName = path.split('/')[5]!;
+      try {
+        if (providerName === 'markus') {
+          await this.llmRouter.refreshMarkusCatalog();
+          this.persistHealedMarkusRouting();
+        } else if (providerName === 'ollama') {
+          await this.llmRouter.refreshOllamaLocalModels?.();
+        } else {
+          const provider = this.llmRouter.getProvider(providerName);
+          await this.llmRouter.refreshProviderLiveModels(
+            providerName,
+            (provider as any)?.baseUrl,
+            (provider as any)?.apiKey,
+            { force: true },
+          );
+        }
+        this.invalidateRoutingCache();
         this.json(res, 200, this.llmRouter.getEnhancedSettings());
       } catch (err) {
         this.json(res, 400, { error: String(err) });
@@ -16467,6 +16517,7 @@ EXPLANATION_END`;
       exact('/api/settings/llm/providers', 'POST'),
       regex(/^\/api\/settings\/llm\/providers\/[^/]+\/models$/, 'POST'),
       regex(/^\/api\/settings\/llm\/providers\/[^/]+\/models\/[^/]+$/, 'DELETE'),
+      regex(/^\/api\/settings\/llm\/providers\/[^/]+\/models\/refresh$/, 'POST'),
       regex(/^\/api\/settings\/llm\/providers\/[^/]+\/model$/, 'POST'),
       regex(/^\/api\/settings\/llm\/providers\/[^/]+\/toggle$/, 'POST'),
       regex(/^\/api\/settings\/llm\/providers\/[^/]+\/test$/, 'POST'),

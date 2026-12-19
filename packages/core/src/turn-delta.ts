@@ -215,3 +215,16 @@ export function buildTurnDeltaSegment(input: {
 export function turnDeltaMessage(segment: TurnDeltaSegment): LLMMessage {
   return { role: 'user', content: segment.text };
 }
+
+/**
+ * The "nothing happened" turn-delta segment: `count: 0` and `none`.
+ *
+ * It is emitted after every tool round by design (stable byte shape, criterion
+ * 4). At 34 chars each it is individually cheap, but 331 of them sat in one
+ * 1,000-message transcript and helped push it into count-based compaction.
+ * ContextEngine keeps only the first copy in the REQUEST view (the store keeps
+ * every emitted message; history stays append-only).
+ */
+export function isNoopTurnDeltaText(text: string): boolean {
+  return /^\[LIVE UPDATE @seq=\d+\]\ncount: 0\nnone$/.test(text.trim());
+}

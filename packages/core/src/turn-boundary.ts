@@ -35,7 +35,12 @@ export function isSyntheticMessage(m: LLMMessage): boolean {
     t.startsWith('[SYSTEM] [Conversation history summary') ||
     t.startsWith('[SYSTEM] Loop detected:') ||
     t.startsWith('[Continue from where you left off') ||
-    t.startsWith('[CONTEXT SUMMARY]')
+    t.startsWith('[CONTEXT SUMMARY]') ||
+    // C8-B empty turn-delta segment, appended after EVERY tool round.
+    // It is a harness message, not something the human said.
+    t.startsWith('[LIVE UPDATE @seq=') ||
+    // Agent-pinned working anchors are injected as a user-role message too.
+    t.startsWith('[SLOTS]')
   );
 }
 

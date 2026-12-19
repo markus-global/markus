@@ -39,7 +39,7 @@ import { errorMessage } from '../lib/resourceState.ts';
 import { ReadErrorNotice } from '../components/ListState.tsx';
 
 interface ModelCost { input: number; output: number; cacheRead?: number; cacheWrite?: number }
-interface ModelDef { id: string; name: string; provider: string; contextWindow: number; maxOutputTokens: number; cost: ModelCost; reasoning?: boolean; inputTypes?: string[]; tier?: string }
+interface ModelDef { id: string; name: string; provider: string; contextWindow: number; maxOutputTokens: number; cost: ModelCost; reasoning?: boolean; inputTypes?: string[]; tier?: string; source?: 'custom' | 'live' | 'builtin' }
 interface ProviderInfo {
   name: string; displayName?: string; model: string; baseUrl?: string; configured: boolean; enabled: boolean;
   apiKeyPreview?: string; apiKeySource?: 'config' | 'env' | 'oauth';
@@ -317,6 +317,7 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
   const [providerCatalogModels, setProviderCatalogModels] = useState<Record<string, CatalogModel[]>>({});
   const [providerCatalogLoading, setProviderCatalogLoading] = useState<string | null>(null);
   const [markusCatalogError, setMarkusCatalogError] = useState<string | null>(null);
+  const [fetchingModels, setFetchingModels] = useState<string | null>(null);
 
   // Environment variable model detection state
   const [envModels, setEnvModels] = useState<EnvModelsResponse | null>(null);
@@ -687,36 +688,22 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
     return () => window.removeEventListener('markus:data-changed', handler);
   }, [loadStorage]);
 
-  useEffect(() => {
-    if (!expandedProvider || providerCatalogModels[expandedProvider]) return;
-    setProviderCatalogLoading(expandedProvider);
-    if (expandedProvider === 'markus') setMarkusCatalogError(null);
-    // Markus: Hub catalog via modelsUrl (config.hub.url). Others: provider /v1/models.
-    api.modelCatalog.getLive(expandedProvider)
-      .then(result => {
-        setProviderCatalogModels(prev => ({ ...prev, [expandedProvider]: result.models }));
-        if (expandedProvider === 'markus') {
-          if ((result as { error?: string }).error) {
-            setMarkusCatalogError(String((result as { error?: string }).error));
-          }
-          // Refresh LLM settings so Markus "可用模型" picks up Hub catalog ids
-          loadLlmSettings();
-        }
-      })
-      .catch((e) => {
-        if (expandedProvider === 'markus') {
-          setMarkusCatalogError(e instanceof Error ? e.message : String(e));
-        }
-        // Fallback to static catalog
-        api.modelCatalog.getByProvider(expandedProvider)
-          .then(result => {
-            setProviderCatalogModels(prev => ({ ...prev, [expandedProvider]: result.models }));
-          })
-          .catch(() => {});
-      })
-      .finally(() => setProviderCatalogLoading(null));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expandedProvider]);
+  // 「获取可用模型」: explicit, user-triggered. No listing is shown (and none is
+  // fetched) until the user asks the provider what it actually serves — a
+  // hardcoded bootstrap seed is never presented as an available model.
+  const fetchAvailableModels = async (providerName: string) => {
+    setFetchingModels(providerName);
+    try {
+      const res = await fetch(`/api/settings/llm/providers/${providerName}/models/refresh`, {
+        method: 'POST', headers: authHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json() as LLMSettings;
+        setLlm(data);
+      }
+    } catch { /* ignore */ }
+    finally { setFetchingModels(null); }
+  };
 
   const detectEnvModels = useCallback(async () => {
     setEnvLoading(true); setEnvMsg(null); setEnvModels(null); setEnvSelected({});
@@ -1591,15 +1578,12 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
                     {t('modelProviders.groupConfigured', { count: configuredEntries.length })}
                   </div>
                 )}
-                {allProviderEntries.map(([name, info], idx) => {
-                  const isFirstUnconfigured = !info.configured && (idx === 0 || allProviderEntries[idx - 1][1].configured);
+                {allProviderEntries.map(([name, info]) => {
+                  // Unconfigured providers are collapsed into the one dropdown below:
+                  // only the provider just picked there renders its setup card.
+                  if (!info.configured && expandedProvider !== name) return null;
                   return (
                     <div key={name} data-provider-id={name}>
-                      {isFirstUnconfigured && hasConfigured && (
-                        <div className="text-[10px] font-semibold text-fg-tertiary uppercase tracking-wider px-1 mt-4 mb-2">
-                          {t('modelProviders.groupUnconfigured')}
-                        </div>
-                      )}
                       <div className={`bg-surface-secondary border rounded-xl overflow-hidden transition-colors ${info.configured ? 'border-border-default hover:border-gray-600' : 'border-border-default/50 hover:border-brand-500/30'}`}>
                 <div className="flex items-center justify-between gap-3 px-4 py-4 md:px-5 cursor-pointer" onClick={() => { setExpandedProvider(expandedProvider === name ? null : name); setQuickSetupKey(''); setQuickSetupMsg(null); setAddProviderCatalogModels([]); setAddProviderForm(f => ({ ...f, name: '', model: '' })); }}>
                   <div className="flex items-center gap-3 min-w-0">
@@ -1642,6 +1626,17 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
                         title={info.enabled ? t('modelProviders.clickToDisable') : t('modelProviders.clickToEnable')}
                       >
                         <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${info.enabled ? 'translate-x-4' : 'translate-x-1'}`} />
+                      </button>
+                    )}
+                    {info.configured && name !== 'markus' && (
+                      <button
+                        onClick={e => { e.stopPropagation(); setProviderDeleteTarget({ name, label: info.displayName ?? name }); }}
+                        disabled={deletingProvider === name}
+                        title={t('common:delete')}
+                        aria-label={t('common:delete')}
+                        className="text-fg-tertiary hover:text-red-400 transition-colors disabled:opacity-40"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3M4 7h16" /></svg>
                       </button>
                     )}
                     <span className="text-fg-tertiary text-xs">{expandedProvider === name ? '▲' : '▼'}</span>
@@ -1825,12 +1820,20 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
                     <div>
                       <div className="flex items-center justify-between mb-2">
                         <div className="text-[10px] text-fg-tertiary uppercase tracking-wider">{t('modelProviders.availableModels')}</div>
-                        {info.configured && name !== 'markus' && addingModelProvider !== name && (
-                          <button onClick={() => { setAddingModelProvider(name); setAddModelForm({ id: '', name: '', contextWindow: 128000, maxOutputTokens: 16384, costInput: 1, costOutput: 5, reasoning: false, vision: false }); }}
-                            className="text-[10px] text-brand-500 hover:text-brand-400 transition-colors">
-                            {t('modelProviders.addModel')}
-                          </button>
-                        )}
+                        <div className="flex items-center gap-3">
+                          {info.configured && (
+                            <button onClick={() => void fetchAvailableModels(name)} disabled={fetchingModels === name}
+                              className="text-[10px] text-brand-500 hover:text-brand-400 transition-colors disabled:opacity-40">
+                              {fetchingModels === name ? t('modelProviders.fetchingModels') : t('modelProviders.fetchModels')}
+                            </button>
+                          )}
+                          {info.configured && name !== 'markus' && addingModelProvider !== name && (
+                            <button onClick={() => { setAddingModelProvider(name); setAddModelForm({ id: '', name: '', contextWindow: 128000, maxOutputTokens: 16384, costInput: 1, costOutput: 5, reasoning: false, vision: false }); }}
+                              className="text-[10px] text-brand-500 hover:text-brand-400 transition-colors">
+                              {t('modelProviders.addModel')}
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {/* Add model form */}
@@ -1863,15 +1866,25 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
                         )
                       )}
 
-                      {info.models && info.models.length > 0 && (
-                        <CollapsibleAvailableModels
-                          models={info.models}
-                          providerName={name}
-                          activeModelId={info.model}
-                          t={t}
-                          onDeleteCustom={(modelId) => void deleteCustomModel(name, modelId)}
-                        />
-                      )}
+                      {(() => {
+                        // Only a real listing counts as "available models": the
+                        // builtin bootstrap seed is a hardcoded guess.
+                        const availableModels = (info.models ?? []).filter(m => m.source !== 'builtin');
+                        if (availableModels.length === 0) {
+                          return info.configured ? (
+                            <div className="text-xs text-fg-tertiary px-1">{t('modelProviders.noModelsYet')}</div>
+                          ) : null;
+                        }
+                        return (
+                          <CollapsibleAvailableModels
+                            models={availableModels}
+                            providerName={name}
+                            activeModelId={info.model}
+                            t={t}
+                            onDeleteCustom={(modelId) => void deleteCustomModel(name, modelId)}
+                          />
+                        );
+                      })()}
 
                       {info.configured && providerCatalogLoading === name && (
                         <div className="flex items-center gap-2 mt-2 text-xs text-fg-tertiary">
@@ -2010,6 +2023,42 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
                     </div>
                   );
                 })}
+                {unconfiguredEntries.length > 0 && (() => {
+                  const picked = expandedProvider && unconfiguredEntries.some(([n]) => n === expandedProvider)
+                    ? expandedProvider
+                    : '';
+                  return (
+                    <div className="pt-3">
+                      <label className="text-[10px] font-semibold text-fg-tertiary uppercase tracking-wider px-1 block mb-1.5">
+                        {t('modelProviders.groupUnconfigured')} ({unconfiguredEntries.length})
+                      </label>
+                      <select
+                        aria-label={t('modelProviders.selectProvider')}
+                        value={picked}
+                        onChange={e => {
+                          const name = e.target.value;
+                          setExpandedProvider(name || null);
+                          setQuickSetupKey('');
+                          setQuickSetupMsg(null);
+                          setAddProviderCatalogModels([]);
+                          setAddProviderForm(f => ({ ...f, name: '', model: '' }));
+                          if (name) {
+                            setTimeout(() => {
+                              const el = document.querySelector(`[data-provider-id="${name}"]`);
+                              el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            }, 80);
+                          }
+                        }}
+                        className="w-full px-3 py-2 text-xs bg-surface-secondary border border-border-default rounded-xl text-fg-primary focus:border-brand-500 outline-none"
+                      >
+                        <option value="">{t('modelProviders.selectProvider')}</option>
+                        {unconfiguredEntries.map(([name, info]) => (
+                          <option key={name} value={name}>{info.displayName ?? name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Custom Provider (OpenAI-compatible) */}

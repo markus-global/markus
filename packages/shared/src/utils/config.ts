@@ -68,6 +68,8 @@ export interface MarkusConfig {
     capabilityRouting?: CapabilityRoutingConfig;
     /** Global routing default model — used as fallback when routing can't find a tier match */
     routingDefaultModel?: { provider: string; model: string };
+    /** Global reasoning-effort default (applies only to models that advertise levels) */
+    routingDefaultReasoningEffort?: string;
     /** Mirror URL for model catalog updates (default: GitHub raw + CDN mirrors). Set this if raw.githubusercontent.com is unreachable. */
     catalogMirrorUrl?: string;
   };
