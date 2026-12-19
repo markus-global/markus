@@ -7,7 +7,7 @@
 > Flow, trade-offs and "which of these do I want" live in `docs/api/guides/`,
 > which is hand-written on purpose — the code cannot answer those questions.
 
-Routes: **412** · with a description: **34** · groups: **41**
+Routes: **413** · with a description: **34** · groups: **41**
 
 Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or `Authorization: Bearer <token>`.
 `min role` is the lowest org role that may call the route (`member` < `admin` < `owner`).
@@ -38,7 +38,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 - [Message](#message) — 1
 - [Skills](#skills) — 9
 - [Model Catalog](#model-catalog) — 5
-- [Settings](#settings) — 57
+- [Settings](#settings) — 58
 - [Integrations](#integrations) — 21
 - [Approvals](#approvals) — 3
 - [Usage](#usage) — 2
@@ -426,6 +426,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 | POST | `/api/settings/llm/providers` | owner |  |
 | POST | `/api/settings/llm/providers/:id/models` | owner |  |
 | DELETE | `/api/settings/llm/providers/:id/models/:id` | owner |  |
+| POST | `/api/settings/llm/providers/:id/models/refresh` | owner |  |
 | POST | `/api/settings/llm/providers/:id/model` | owner |  |
 | POST | `/api/settings/llm/providers/:id/toggle` | owner |  |
 | POST | `/api/settings/llm/providers/:id/test` | owner |  |
