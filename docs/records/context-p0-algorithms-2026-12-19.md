@@ -63,7 +63,7 @@ This pass ports the four DSH context algorithms as standalone, dependency-free m
 - `npm run typecheck` — pass
 - `npm run lint` — pass (0 errors)
 - `npm run guard` / `npm run security:guard` — pass
-- `vitest run --project node packages/core/test` — 347 files, 4084 passed, 14 skipped
+- `vitest run --project node packages/core/test` — 347 files, 4085 passed, 14 skipped
 - `vitest run --project web-ui` — 217 files, 2362 passed, 3 skipped
 - Full `vitest run --project node` — 702/704 files pass; environment-only failures:
   `desktop/menu-i18n.test.ts` (Electron binary not installed because postinstall cache is

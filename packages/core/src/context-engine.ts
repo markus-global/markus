@@ -3392,7 +3392,8 @@ export class ContextEngine {
       lines[0] = firstLine;
       finalContextHint = lines.join('\n');
       if (typeof liveStateMsg.content === 'string' && liveStateMsg.content.includes(contextHint)) {
-        liveStateMsg.content = liveStateMsg.content.replace(contextHint, finalContextHint);
+        // Function replacement avoids `$&`-style expansion from cost text in the hint.
+        liveStateMsg.content = liveStateMsg.content.replace(contextHint, () => finalContextHint);
       }
       // The repaired hint's own length is part of the prompt; price it once more.
       fullBreakdown = priceFullPack();

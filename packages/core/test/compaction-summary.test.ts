@@ -91,6 +91,22 @@ describe('MemoryStore commit gate for an LLM summary', () => {
     expect(res.summary).not.toContain('STALE');
     expect(store.serializeSummary(id)).not.toContain('STALE');
   });
+
+  it('persists an LLM handoff with its markdown/newlines intact and within the prompt cap', () => {
+    const store = freshStore();
+    const id = seed(store);
+    const preview = store.previewCompaction(id, 4);
+    const markdown = `HANDOFF\n- decision: keep the cache stable\n- next: verify the retry\n${'detail '.repeat(300)}`;
+    const res = store.compactSession(id, 4, {
+      summaryOverride: markdown,
+      expectedFlushedCount: preview.flushedCount,
+    });
+    expect(res.summarySource).toBe('llm');
+    const segment = store.serializeSummary(id);
+    expect(segment).toContain('HANDOFF\n- decision: keep the cache stable');
+    expect(segment).toContain('- next: verify the retry');
+    expect(segment).toContain('detail detail');
+  });
 });
 
 describe('Agent.compactSessionWithSummary — warm-prefix request shape', () => {
