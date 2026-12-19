@@ -574,39 +574,6 @@ html {
   }
 }
 
-/* ─── 过程折叠行（ProcessRun）的「运行中」动效 ────────────────────────────────
-   一道很淡的品牌色扫光横穿整行，外加一个呼吸的点。两者都只碰 transform /
-   opacity，走合成层，不触发布局；窗口失焦时由上面 data-anim-paused 那条规则
-   统一暂停（agents 常常在后台跑几个钟头，这正是那条规则要省的电）。 */
-
-@keyframes process-run-sweep {
-  0%   { transform: translateX(-120%); }
-  100% { transform: translateX(120%); }
-}
-
-.process-run-sweep {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--color-brand-400) 50%,
-    transparent 100%
-  );
-  opacity: 0.22;
-  animation: process-run-sweep 1.9s linear infinite;
-}
-
-@keyframes process-run-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50%      { opacity: 0.3; transform: scale(0.7); }
-}
-
-.process-run-pulse {
-  animation: process-run-pulse 1.4s ease-in-out infinite;
-}
-
 /* Short-lived row motion (borrowed from DSH's flow-motion idea): new process
    rows ease in while streaming; a process detail panel reveals on open.
    These are one-shot, so they stay off the always-on animation budget. */
@@ -623,6 +590,29 @@ html {
 }
 .chat-row-reveal {
   animation: chat-row-reveal 140ms ease-out both;
+}
+
+/* Opened process groups (and the full worked-history panel) are bounded like
+   DSH's ChatGroupSeat: min(400px, 50vh). A turn with hundreds of tool rows
+   must not push the final answer off screen. Fades mark the scrollable edges. */
+.chat-process-scroll {
+  max-height: min(400px, 50vh);
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+.chat-process-scroll[data-scroll-up='true'] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 100%);
+}
+.chat-process-scroll[data-scroll-down='true'] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 24px), transparent 100%);
+}
+.chat-process-scroll[data-scroll-up='true'][data-scroll-down='true'] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
 }
 
 /* ─── Animation budget ──────────────────────────────────────────────────────

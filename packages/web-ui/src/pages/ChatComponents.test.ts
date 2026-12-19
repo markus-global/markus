@@ -565,6 +565,25 @@ describe('AgentMessageBody — 顶部一行的展开 / 收起', () => {
     expect(container.textContent).not.toContain('先说说思路');
   });
 
+  it('展开顶部行后，过程历史进入有界滚动区，最终结论留在滚动区外', async () => {
+    const { container } = await renderBody(finishedTurn);
+    const { fireEvent } = await import('@testing-library/react');
+    const btn = () => container.querySelector('[data-worked-summary]')!;
+
+    fireEvent.click(btn());
+    const scroller = container.querySelector('.chat-process-scroll');
+    expect(scroller).toBeTruthy();
+    expect(scroller!.textContent).toContain('先说说思路');
+    expect(scroller!.textContent).toContain('1 个失败');
+    expect(scroller!.textContent).not.toContain('最终结论');
+    expect(container.textContent).toContain('最终结论');
+
+    // 过程行自己的展开内容走同一个有界滚动壳（不是把整条气泡拉长）。
+    const process = container.querySelector('[data-process-state]') as HTMLElement;
+    fireEvent.click(process);
+    expect(process.nextElementSibling?.classList.contains('chat-process-scroll')).toBe(true);
+  });
+
   it('流式进行中不折叠 —— 不把用户正盯着的内容收走', async () => {
     const { container } = await renderBody(finishedTurn, true);
     expect(container.querySelector('[data-worked-summary]')).toBeNull();
