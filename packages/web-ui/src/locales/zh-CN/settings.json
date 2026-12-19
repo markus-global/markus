@@ -198,7 +198,7 @@
     "addProvider": "+ 添加提供商",
     "addNewProvider": "添加新提供商",
     "providerName": "提供商",
-    "selectProvider": "选择提供商...",
+    "selectProvider": "选择一个提供商进行配置…",
     "customProvider": "自定义 (OpenAI 兼容)",
     "customName": "自定义提供商名称",
     "validatingKey": "正在验证密钥并加载模型...",

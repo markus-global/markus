@@ -198,7 +198,7 @@
     "addProvider": "+ Ajouter un fournisseur",
     "addNewProvider": "Ajouter un nouveau fournisseur",
     "providerName": "Fournisseur",
-    "selectProvider": "Sélectionnez un fournisseur...",
+    "selectProvider": "Sélectionnez un fournisseur à configurer…",
     "customProvider": "Personnalisé (compatible OpenAI)",
     "customName": "Nom du fournisseur personnalisé",
     "validatingKey": "Validation de la clé et chargement des modèles...",

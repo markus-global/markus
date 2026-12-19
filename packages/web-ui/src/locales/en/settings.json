@@ -198,7 +198,7 @@
     "addProvider": "+ Add Provider",
     "addNewProvider": "Add New Provider",
     "providerName": "Provider",
-    "selectProvider": "Select a provider...",
+    "selectProvider": "Select a provider to configure…",
     "customProvider": "Custom (OpenAI-compatible)",
     "customName": "Custom Provider Name",
     "validatingKey": "Validating key & loading models...",

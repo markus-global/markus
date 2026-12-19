@@ -198,7 +198,7 @@
     "addProvider": "+ 제공자 추가",
     "addNewProvider": "새 제공자 추가",
     "providerName": "제공자",
-    "selectProvider": "제공자 선택...",
+    "selectProvider": "설정할 공급자를 선택…",
     "customProvider": "사용자 지정 (OpenAI 호환)",
     "customName": "사용자 지정 제공자 이름",
     "validatingKey": "키를 검증하고 모델을 불러오는 중...",

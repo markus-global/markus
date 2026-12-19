@@ -198,7 +198,7 @@
     "addProvider": "+ Anbieter hinzufügen",
     "addNewProvider": "Neuen Anbieter hinzufügen",
     "providerName": "Anbieter",
-    "selectProvider": "Anbieter auswählen...",
+    "selectProvider": "Anbieter zum Konfigurieren auswählen…",
     "customProvider": "Benutzerdefiniert (OpenAI-kompatibel)",
     "customName": "Name des benutzerdefinierten Anbieters",
     "validatingKey": "Schlüssel wird geprüft und Modelle werden geladen...",

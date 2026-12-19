@@ -1591,15 +1591,12 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
                     {t('modelProviders.groupConfigured', { count: configuredEntries.length })}
                   </div>
                 )}
-                {allProviderEntries.map(([name, info], idx) => {
-                  const isFirstUnconfigured = !info.configured && (idx === 0 || allProviderEntries[idx - 1][1].configured);
+                {allProviderEntries.map(([name, info]) => {
+                  // Unconfigured providers are collapsed into the one dropdown below:
+                  // only the provider just picked there renders its setup card.
+                  if (!info.configured && expandedProvider !== name) return null;
                   return (
                     <div key={name} data-provider-id={name}>
-                      {isFirstUnconfigured && hasConfigured && (
-                        <div className="text-[10px] font-semibold text-fg-tertiary uppercase tracking-wider px-1 mt-4 mb-2">
-                          {t('modelProviders.groupUnconfigured')}
-                        </div>
-                      )}
                       <div className={`bg-surface-secondary border rounded-xl overflow-hidden transition-colors ${info.configured ? 'border-border-default hover:border-gray-600' : 'border-border-default/50 hover:border-brand-500/30'}`}>
                 <div className="flex items-center justify-between gap-3 px-4 py-4 md:px-5 cursor-pointer" onClick={() => { setExpandedProvider(expandedProvider === name ? null : name); setQuickSetupKey(''); setQuickSetupMsg(null); setAddProviderCatalogModels([]); setAddProviderForm(f => ({ ...f, name: '', model: '' })); }}>
                   <div className="flex items-center gap-3 min-w-0">
@@ -2010,6 +2007,42 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
                     </div>
                   );
                 })}
+                {unconfiguredEntries.length > 0 && (() => {
+                  const picked = expandedProvider && unconfiguredEntries.some(([n]) => n === expandedProvider)
+                    ? expandedProvider
+                    : '';
+                  return (
+                    <div className="pt-3">
+                      <label className="text-[10px] font-semibold text-fg-tertiary uppercase tracking-wider px-1 block mb-1.5">
+                        {t('modelProviders.groupUnconfigured')} ({unconfiguredEntries.length})
+                      </label>
+                      <select
+                        aria-label={t('modelProviders.selectProvider')}
+                        value={picked}
+                        onChange={e => {
+                          const name = e.target.value;
+                          setExpandedProvider(name || null);
+                          setQuickSetupKey('');
+                          setQuickSetupMsg(null);
+                          setAddProviderCatalogModels([]);
+                          setAddProviderForm(f => ({ ...f, name: '', model: '' }));
+                          if (name) {
+                            setTimeout(() => {
+                              const el = document.querySelector(`[data-provider-id="${name}"]`);
+                              el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            }, 80);
+                          }
+                        }}
+                        className="w-full px-3 py-2 text-xs bg-surface-secondary border border-border-default rounded-xl text-fg-primary focus:border-brand-500 outline-none"
+                      >
+                        <option value="">{t('modelProviders.selectProvider')}</option>
+                        {unconfiguredEntries.map(([name, info]) => (
+                          <option key={name} value={name}>{info.displayName ?? name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Custom Provider (OpenAI-compatible) */}
