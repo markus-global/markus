@@ -13,6 +13,35 @@ export interface StreamingMarkdownChunks {
   tail: string;
 }
 
+/** Whether the second blank-line-delimited chunk continues the first one. */
+function continuesBlock(previous: string, next: string): boolean {
+  const prevFirst = previous.split('\n', 1)[0] ?? '';
+  const nextFirst = next.split('\n', 1)[0] ?? '';
+  const list = /^ {0,3}(?:[-+*]|\d{1,9}[.)])\s+/;
+  const quote = /^\s{0,3}>/;
+  const indented = /^(?: {2,}|\t)\S/;
+  const indentedCode = /^(?: {4}|\t)\S/;
+
+  // A loose list (blank line between items) and a blockquote are single
+  // top-level Markdown blocks. Splitting them into two ReactMarkdown calls
+  // would show two lists / two quotes while streaming.
+  if (quote.test(prevFirst) && quote.test(nextFirst)) return true;
+  if (list.test(prevFirst) && (list.test(nextFirst) || indented.test(nextFirst))) return true;
+  // An indented code block may contain blank lines.
+  if (indentedCode.test(prevFirst) && indentedCode.test(nextFirst)) return true;
+  return false;
+}
+
+function joinContinuationBlocks(blocks: string[]): string[] {
+  const out: string[] = [];
+  for (const block of blocks) {
+    const previous = out[out.length - 1];
+    if (previous && continuesBlock(previous, block)) out[out.length - 1] = `${previous}\n\n${block}`;
+    else out.push(block);
+  }
+  return out;
+}
+
 /** Split source at top-level blank lines, ignoring blanks inside a code fence. */
 export function splitStreamingMarkdownBlocks(source: string): string[] {
   if (!source) return [];
@@ -49,7 +78,7 @@ export function splitStreamingMarkdownBlocks(source: string): string[] {
     buf.push(line);
   }
   flush();
-  return blocks;
+  return joinContinuationBlocks(blocks);
 }
 
 /**
@@ -61,6 +90,12 @@ export function streamingMarkdownChunks(
   source: string,
   tailBlocks = 2,
 ): StreamingMarkdownChunks {
+  // Cross-block references need the whole document to resolve. Rather than
+  // showing a literal `[^1]` / `[label][ref]` in a frozen chunk while its
+  // definition sits in the live tail, skip freezing for these rare documents.
+  if (/\[\^[^\]]+\]|^\s*\[[^\]]+\]:\s*\S|\[[^\]]+\]\[[^\]]*\]/m.test(source)) {
+    return { frozen: [], tail: source };
+  }
   const blocks = splitStreamingMarkdownBlocks(source);
   if (blocks.length <= tailBlocks) return { frozen: [], tail: source };
   return {
