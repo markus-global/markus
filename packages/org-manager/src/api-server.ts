@@ -3011,13 +3011,19 @@ export class APIServer {
       const round = Math.floor(priorMessages / 2) + 1;
       const title = !session.title ? deriveSessionTitle(undefined, userMessage) : undefined;
       await this.storage.chatSessionRepo.appendMessage(session.id, agentId, 'user', userMessage, 0);
+      const assistantMeta = turnWorkUnitRef
+        ? {
+            ...(metadata && typeof metadata === 'object' ? metadata as Record<string, unknown> : {}),
+            workUnitRef: turnWorkUnitRef,
+          }
+        : metadata;
       await this.storage.chatSessionRepo.appendMessage(
         session.id,
         agentId,
         'assistant',
         reply,
         tokensUsed,
-        metadata
+        assistantMeta
       );
       if (title) await this.storage.chatSessionRepo.updateLastMessage(session.id, title);
 

@@ -6173,7 +6173,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       )}
                     </div>
                     {showActions && !previewMode && (
-                      <div className={`transition-opacity ${msg.isStopped || msg.isError || msg.emptyReply || isMobile ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100'}`}>
+                      <div className={`transition-opacity ${msg.isStopped || msg.isError || msg.emptyReply || isMobile || msg.id === lastAgentMsgId ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100'}`}>
                         <MessageActions
                           msg={msg}
                           onCopy={handleCopy}

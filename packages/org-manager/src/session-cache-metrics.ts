@@ -225,12 +225,43 @@ const SELECT_MESSAGE_LLM_ROWS = `
     JOIN agent_activities a ON a.id = l.activity_id
     JOIN work_units w ON w.ref = a.work_unit_ref
    WHERE l.type = 'llm_request'
+     AND w.address_ref = ?1
+     AND w.ref IN (
+       SELECT json_extract(m.metadata, '$.workUnitRef')
+         FROM chat_messages m
+        WHERE m.id = ?2
+          AND json_extract(m.metadata, '$.workUnitRef') IS NOT NULL
+       UNION
+       SELECT work_unit_ref
+         FROM execution_stream_logs
+        WHERE source_type = 'chat'
+          AND source_id = ?2
+          AND work_unit_ref IS NOT NULL
+     )
+   ORDER BY l.id`;
+
+/**
+ * Legacy fallback: old assistant rows (and plain replies persisted before
+ * `metadata.workUnitRef` was recorded) have no execution-stream segments to
+ * link. Their turn is still the `session:<id>:r<round>` work unit; the round is
+ * derived from the assistant message's chronological position in the session.
+ */
+const SELECT_MESSAGE_LLM_ROWS_BY_REF = `
+  SELECT json_extract(l.metadata, '$.promptTokens')       AS prompt,
+         json_extract(l.metadata, '$.outputTokens')       AS output,
+         json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
+         json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
+         json_extract(l.metadata, '$.provider')           AS provider,
+         json_extract(l.metadata, '$.contextWindow')      AS context_window,
+         json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
+         json_extract(l.metadata, '$.durationMs')         AS duration_ms,
+         l.created_at                                     AS created_at
+    FROM agent_activity_logs l
+    JOIN agent_activities a ON a.id = l.activity_id
+    JOIN work_units w ON w.ref = a.work_unit_ref
+   WHERE l.type = 'llm_request'
      AND w.address_ref = ?
-     AND w.ref IN (SELECT DISTINCT work_unit_ref
-                     FROM execution_stream_logs
-                    WHERE source_type = 'chat'
-                      AND source_id = ?
-                      AND work_unit_ref IS NOT NULL)
+     AND w.ref = ?
    ORDER BY l.id`;
 
 /** 建只读 repo。任何 SQL 失败都降级为「空读数」——读指标不该让会话页 500。 */
@@ -255,6 +286,20 @@ export function createSessionCacheRepo(db: SessionCacheDb): SessionCachePort {
     forMessage(sessionId: string, messageId: string): SessionCacheMetrics {
       try {
         const rows = db.prepare(SELECT_MESSAGE_LLM_ROWS).all(sessionId, messageId) as LlmRow[];
+        if (rows && rows.length > 0) return aggregateSessionCache(sessionId, rows);
+        // No structural link (plain reply before workUnitRef metadata, or old
+        // rows). Fall back to the round-derived work-unit ref for assistant
+        // messages only — user bubbles must not inherit a turn's usage.
+        const allMessages = db.prepare(
+          'SELECT id, role FROM chat_messages WHERE session_id = ? ORDER BY created_at, rowid',
+        ).all(sessionId) as Array<{ id?: string; role?: string }>;
+        const idx = Array.isArray(allMessages) ? allMessages.findIndex(m => m.id === messageId) : -1;
+        if (idx >= 0 && allMessages[idx]?.role === 'assistant') {
+          const round = Math.floor(idx / 2) + 1;
+          const ref = `session:${sessionId}:r${round}`;
+          const fallbackRows = db.prepare(SELECT_MESSAGE_LLM_ROWS_BY_REF).all(sessionId, ref) as LlmRow[];
+          return aggregateSessionCache(sessionId, fallbackRows ?? []);
+        }
         return aggregateSessionCache(sessionId, rows ?? []);
       } catch (err) {
         log.warn('Failed to read per-message cache metrics', { sessionId, messageId, error: String(err) });

@@ -174,4 +174,35 @@ describe('createSessionCacheRepo', () => {
     expect(m.llmCalls).toBe(0);
     expect(m.cacheHitRate).toBeNull();
   });
+
+  it('forMessage：老的无 execution-stream 链接的纯文本回复按回合 rN 回退归属；用户消息不继承', () => {
+    const prepared: string[] = [];
+    const repo = createSessionCacheRepo({
+      prepare: (sql: string) => ({
+        all: () => {
+          prepared.push(sql);
+          if (sql.includes('SELECT id, role FROM chat_messages')) {
+            return [
+              { id: 'cm_u', role: 'user' },
+              { id: 'cm_a', role: 'assistant' },
+            ];
+          }
+          if (sql.includes('w.ref = ?')) {
+            return [{
+              ...row({ prompt: 1000, cache_read: 500 }),
+              output: 10, duration_ms: 1000,
+            }];
+          }
+          return []; // structural message-link query finds nothing
+        },
+      }),
+    });
+    const m = repo.forMessage('cs_abc', 'cm_a');
+    expect(m.llmCalls).toBe(1);
+    expect(m.totalTokens).toBe(1010);
+    expect(m.tokensPerSec).toBe(10);
+    expect(prepared.filter(s => s.includes('w.ref = ?')).length).toBe(1);
+    const user = repo.forMessage('cs_abc', 'cm_u');
+    expect(user.llmCalls).toBe(0);
+  });
 });

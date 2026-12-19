@@ -403,6 +403,9 @@ export class SSEHandler {
           isStreaming: false,
           streamId: this.streamId,
         };
+        // Structural message → turn link for per-bubble usage attribution even
+        // when a plain reply produced no execution-stream segments.
+        if (this.options.workUnitRef) msgMeta.workUnitRef = this.options.workUnitRef;
         if (this.msgSegments.length > 0) msgMeta.segments = this.msgSegments;
         if (treatAsStopped) msgMeta.isStopped = true;
         if (isEmptyTerminal && !treatAsStopped) msgMeta.isError = true;
@@ -471,7 +474,10 @@ export class SSEHandler {
         .map(s => (s as { content: string }).content)
         .join('');
       const errReply = partialText || errSuffix.trim();
-      const errMeta = { isError: true, isStreaming: false, streamId: this.streamId, segments: this.msgSegments };
+      const errMeta = {
+        isError: true, isStreaming: false, streamId: this.streamId, segments: this.msgSegments,
+        ...(this.options.workUnitRef ? { workUnitRef: this.options.workUnitRef } : {}),
+      };
 
       if (this.options.persistAssistantMessage && this.sessionId) {
         try {
@@ -649,6 +655,7 @@ export class SSEHandler {
       streamId: this.streamId,
       interrupted: true,
       isStreaming: false,
+      ...(this.options.workUnitRef ? { workUnitRef: this.options.workUnitRef } : {}),
     };
     if (segments.length > 0) meta.segments = segments;
 

@@ -34,6 +34,11 @@ Modelled on DSH 0.3.0-rc.4's chat UI (read-only source inspection):
     trailing number), and returns the child descriptor;
   - ownership follows the existing session-access rule (owner/admin or same user).
 - `SqliteChatSessionRepo.appendMessage` gained an optional `createdAt` for copied branch rows.
+- Per-bubble attribution no longer depends on execution-stream segments existing: assistant
+  messages now persist `metadata.workUnitRef` (SSE success/error/partial and non-stream
+  `persistChatTurn`), and `forMessage` first checks that structural link. For old plain-text
+  assistant replies with no link it falls back to the round-derived `session:<id>:r<round>`
+  work unit; user messages are excluded from that fallback.
 
 ### Frontend
 
@@ -44,6 +49,8 @@ Modelled on DSH 0.3.0-rc.4's chat UI (read-only source inspection):
   for a completed, non-error/empty/stopped **last** assistant reply in a direct chat.
   `Team.tsx` calls `api.sessions.fork`, inserts the child session, and switches to it via the
   existing `switchSession` (which loads the inherited message history; the parent stays intact).
+  The latest assistant action row is always visible (like DSH `data-actions-reveal`); older
+  rows stay hover-revealed as before.
 - `SessionUsageFooter` below the composer displays:
   - `{turnCount} 轮 {stepCount} 步 · {tokensPerSec} tok/s`
   - `{formatCompactTokens(totalTokens)} tok · 缓存命中 {pct}%`
@@ -75,6 +82,9 @@ Modelled on DSH 0.3.0-rc.4's chat UI (read-only source inspection):
   history preserved), and its cache metrics returned turnCount/stepCount/durationMs/tokensPerSec/
   totalTokens. Full node suite: 704/705 files passed; one unrelated CLI `quickInit` integration
   test times out in this environment (fails in isolation too).
+- Per-bubble checks after the attribution fix: old plain reply `cm_f797a9acdceb4a9f` returns
+  1 call / 40,510 tokens (previously 0); branch-child reply returns 1 call / 43,593 tokens;
+  user messages remain 0. `session-cache-metrics.test.ts` is now 14 tests passing.
 
 ## DSH source anchors (inside app.asar)
 
