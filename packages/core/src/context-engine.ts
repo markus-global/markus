@@ -84,6 +84,9 @@ import type { ConcurrentHandoffLite } from './concurrent-handoff.js';
 
 const log = createLogger('context-engine');
 
+const LIVE_CONTEXT_PREFIX = '[SYSTEM] [Live context]';
+const LIVE_DELTA_MARKER = 'Only changed sections and the current water-level hint are repeated here';
+
 /**
  * Absolute path to the AGENT HANDBOOK (templates/roles/HANDBOOK.md) used when a caller
  * does not inject `handbookPath`. Callers (AgentManager) resolve the true runtime path
@@ -367,6 +370,13 @@ export interface CompactionSummarizerFrame {
   preparedHistory?: LLMMessage[];
   /** Raw session message count that produced `preparedHistory`. */
   preparedHistoryRawCount?: number;
+  /**
+   * The exact history that was sent in the last request (incl. pinned/live
+   * tails, excluding the system message). Compaction-summary calls use a
+   * prefix of this so the summary request stays a warm cache replay even when
+   * a transform dropped/inserted synthetic messages and the raw count drifted.
+   */
+  requestHistory?: LLMMessage[];
   /** Envelope + per-message fingerprints of the last request (cache diagnostics). */
   requestEnvelopeHash?: string;
   requestMessageHashes?: string[];
@@ -637,9 +647,11 @@ export class ContextEngine {
 
   /**
    * The messages to summarize: the exact transformed prefix from the last
-   * request when it still corresponds 1:1 to the raw session history. When a
-   * transform dropped messages (dedupe/sanitize), fall back to the raw span
-   * rather than attaching a summary of a different (partial) view.
+   * request. When the old 1:1 count mapping applies, replay it directly.
+   * Otherwise align the raw span onto the exact previous request history
+   * (dedupe/live-update drop): that keeps the summary call a warm cache replay
+   * while still covering what the model actually saw; only an unconvincing
+   * alignment falls back to the raw span.
    */
   getCompactionSummaryInput(
     sessionId: string,
@@ -662,7 +674,75 @@ export class ContextEngine {
         return [...frame.preparedHistory, ...rawMessages.slice(frame.preparedHistory.length)];
       }
     }
+    // Count-changing transforms (dedupe/sanitize) used to force the raw span.
+    // Align it onto the exact previous request prefix instead.
+    if (frame?.requestHistory?.length && rawMessages.length > 0) {
+      const aligned = this.alignCompactionInputToRequest(rawMessages, frame.requestHistory);
+      if (aligned) return aligned;
+    }
     return rawMessages;
+  }
+
+  /**
+   * Map the raw removed span onto the exact previous request history. Align
+   * matching messages with small lookaheads so dropped/inserted synthetic
+   * messages (dedupe, live updates, retry-injection) do not force a fallback to
+   * raw history and lose the cached system+tools+history prefix. Returns
+   * undefined when alignment is not convincing; the caller keeps its old
+   * conservative fallback.
+   */
+  private alignCompactionInputToRequest(
+    rawMessages: LLMMessage[],
+    requestHistory: LLMMessage[],
+  ): LLMMessage[] | undefined {
+    const same = (a: LLMMessage, b: LLMMessage): boolean => (
+      a.role === b.role
+      && (a.toolCallId ?? null) === (b.toolCallId ?? null)
+      && getTextContent(a.content) === getTextContent(b.content)
+      && JSON.stringify(a.toolCalls ?? null) === JSON.stringify(b.toolCalls ?? null)
+    );
+    let ri = 0;
+    let qi = 0;
+    let skips = 0;
+    while (ri < rawMessages.length && qi < requestHistory.length) {
+      if (same(rawMessages[ri]!, requestHistory[qi]!)) {
+        ri++;
+        qi++;
+        continue;
+      }
+      let rawAhead = -1;
+      let histAhead = -1;
+      for (let d = 1; d <= 4; d++) {
+        if (histAhead < 0 && qi + d < requestHistory.length && same(rawMessages[ri]!, requestHistory[qi + d]!)) {
+          histAhead = d;
+        }
+        if (rawAhead < 0 && ri + d < rawMessages.length && same(rawMessages[ri + d]!, requestHistory[qi]!)) {
+          rawAhead = d;
+        }
+      }
+      if (histAhead >= 0 && (rawAhead < 0 || histAhead <= rawAhead)) {
+        qi += histAhead;
+        skips++;
+      } else if (rawAhead >= 0) {
+        ri += rawAhead;
+        skips++;
+      } else {
+        // Unmatched boundary with no nearby counterpart: treat the remaining
+        // raw messages as a new (unsent) tail. Keep the full prior request as
+        // the cacheable prefix and append that raw remainder; over-covering the
+        // summary is safer than dropping real new content.
+        break;
+      }
+      if (skips > rawMessages.length + 8) return undefined;
+    }
+    // Raw ended inside the previous history: return the exact prefix through
+    // the last matched message (matches the prior request byte-for-byte).
+    if (ri >= rawMessages.length) return requestHistory.slice(0, qi);
+    // Raw has messages never sent in the previous request (usually synthetic
+    // tail additions after the packed request): append them after the exact
+    // history prefix so the prefix still hits cache.
+    if (qi === 0) return undefined;
+    return [...requestHistory, ...rawMessages.slice(ri)];
   }
 
   /**
@@ -905,30 +985,15 @@ export class ContextEngine {
       stable.push('**Built-in tools over CLI**: ALWAYS use built-in tools (`task_create`, `task_assign`, `package_install`, `agent_send_group_message`, `memory_save`, etc.) — NEVER run `markus` CLI commands via `shell_execute`. The CLI is strictly for human operators (server start, emergency stop, initial setup). Agents must use their native tool interface for all operations.');
       stable.push('**No auto-install/deploy (agents/teams)**: NEVER automatically hire/deploy agents or teams via `package_install` or `hub_install` unless explicitly requested by a human (e.g., "install", "deploy", "hire", "start"). Creating builder-artifacts is separate from deploying. **Skills** follow Learning Habits impact rules below (low-impact may install directly).');
       stable.push('');
-      stable.push('**Multi-modal / generation pre-flight**: Before calling `generate_image` or similar deferred generation tools, you MUST discover its full schema first: `discover_tools({ name: ["generate_image"] })`. Then check available models via `llm_list_providers` — look for providers that list image-generation models in their output. The tool\'s `provider` and `model` params must match actual available models. Do NOT guess — a wrong provider/model wastes a turn and fails. If unsure which model to use, ask the user: "可用模型有 {list}. 您想用哪个？"');
+      stable.push('**Multi-modal / generation pre-flight**: `discover_tools` the generation tool first; then use `llm_list_providers` to find a provider/model supporting image-generation and pass that exact provider+model. Do not guess; if unsure, ask the user.');
       stable.push('');
-      stable.push('**Deferred tools — when to discover**: Some registered tools (e.g. `generate_image`, `llm_list_providers`, `llm_switch_model`, `schedule_wakeup`, `package_install`, `hub_install`) have their full schemas omitted from the tool list; they appear under `discover_tools` → "Optional extras". You MUST `discover_tools({ name: ["tool-name"] })` before the FIRST call to any such tool. Once discovered in this session, the schema is available — you do not need to re-discover.');
+      stable.push('**Deferred tools — when to discover**: Long-tail packs (e.g. `generate_image`, `llm_list_providers`, `llm_switch_model`, `package_install`, `hub_install`, project/requirement/milestone governance, group-chat tools) are listed under `discover_tools` → "On-demand tools" but not in the chat header. Call `discover_tools({ name: ["tool-name"] })` before their FIRST use; once discovered in this session they stay callable — do not re-discover. `mode:"list_tools"` returns the full sorted catalog.');
       stable.push('');
-      stable.push('**Skills with instructions**: When an installed skill shows "(has instructions)" in `## Available Skills`, the skill\'s SOP/procedures are NOT loaded yet. Call `discover_tools({ name: ["skill-name"] })` to inject them. Skills showing "(no instructions)" have no SOP body, but this does NOT mean all of their tools are callable — any tools they expose via MCP still follow the normal deferred-discovery rule (`discover_tools` first). Skills marked "(load error)" had an unreadable SKILL.md: treat their instructions as unavailable and re-check the skill before relying on it.');
+      stable.push('**Skills**: `discover_tools` lists available skills. Call `discover_tools({ name: ["skill-name"] })` to inject a skill\'s SOP/procedures before relying on it; `mode:"list_skills"` gives full details and load status. A skill\'s MCP tools still follow the deferred-discovery rule; a "(load error)" skill has no readable SOP.');
 
       stable.push('');
       stable.push('\n## Search & Exploration Strategy');
-      stable.push('Use a layered approach — each layer is a fallback for the previous:');
-      stable.push('1. **Semantic search** (`memory_search`, `deliverable_search`): Start with conceptual queries to find relevant knowledge and existing outputs.');
-      stable.push('2. **Pattern search** (`grep_search`): Use for exact symbol names, error messages, configuration keys, or specific strings.');
-      stable.push('3. **File browsing** (`file_read`, `list_directory`): Navigate directory structure and read specific files when you know the likely location.');
-      stable.push('4. **External research** (`web_search`, `web_fetch`): Use for unfamiliar libraries, APIs, error codes, or best practices.');
-      // Must stay byte-identical for every agent (scope U). The old
-      // `hasBrowserSkill` branch was the FIRST divergence point of the
-      // universal block, forking the shared prefix mid-way.
-      stable.push('5. **Browser tools** (`browser_navigate`, `browser_snapshot`, `browser_click`) — available when the `chrome-devtools` skill is installed. Use when:');
-      stable.push('   - The page requires **login / authentication** (web_fetch gets a login wall)');
-      stable.push('   - The page is **JS-rendered** (SPA, React, Vue — web_fetch returns empty shell)');
-      stable.push('   - You need to **interact** (click buttons, fill forms, navigate between pages)');
-      stable.push('   - The page has **CAPTCHA / bot detection** that blocks programmatic access');
-      stable.push('   - Otherwise prefer `web_fetch` first — it is faster and cheaper.');
-      stable.push('   - If `web_search`/`web_fetch` fails and you have no browser tools, try alternative queries, or `web_fetch` a search-engine URL directly.');
-      stable.push('Always check existing patterns in the codebase before introducing new conventions.');
+      stable.push('Use layers, each a fallback for the previous: **Semantic search** (`memory_search`, `deliverable_search` — concepts) → `grep_search` (exact symbols/errors/config) → `file_read`/`list_directory` (known location) → `web_search`/`web_fetch` (external) → browser tools (`chrome-devtools` skill) for login/JS-rendered/interaction/CAPTCHA pages. Prefer `web_fetch` first when sufficient; check existing codebase patterns before new conventions.');
 
       // Learning Habits — keep ≤1600 chars (LEARNING-LOOP §8)
       stable.push('');
@@ -962,12 +1027,7 @@ export class ContextEngine {
 
       stable.push('');
       stable.push('\n## Tool Error Recovery');
-      stable.push('When a tool call fails, apply this recovery ladder before abandoning:');
-      stable.push('1. **Read the error**: Tool errors contain useful messages. Parse the error — is it a parameter issue, auth issue, rate limit, or provider incompatibility?');
-      stable.push('2. **Adjust and retry once**: If the error suggests a fixable problem (wrong param, missing field), fix it and retry. Do NOT retry more than once without changing something.');
-      stable.push('3. **Fall back**: If `web_fetch` fails on a JS site → try `browser_navigate`. If one model fails → try another via `llm_switch_model`. If a file tool fails → try an alternative approach.');
-      stable.push('4. **Learn**: After a failed→fixed pattern, `memory_save` the fix as an insight so you don\'t repeat the mistake.');
-      stable.push('5. **Escalate if blocked**: If neither retry nor fallback works, explain the situation to the user — what you tried, what failed, and what you need from them.');
+      stable.push('Read the error → adjust and retry once (only after changing something) → fall back to another tool/approach → after failed→fixed, `memory_save` the fix → if still blocked, explain what you tried, what failed, and what you need from the user.');
 
       stable.push('');
       stable.push('\n## Security Boundaries');
@@ -998,25 +1058,14 @@ export class ContextEngine {
       stable.push('\n## Markus Collaboration Rules');
       stable.push('Hard protocol for **tasks, multi-agent handoffs, and formal review**. Conversational pair-work with a human in chat is first-class and is NOT a breach.');
       stable.push('');
-      stable.push('**Priority when rules conflict**');
-      stable.push('1. **Owner explicit instruction** (e.g. "do it here in chat", "create a task for X")');
-      stable.push('2. **Conversation-first default** — human is in a live chat and has not asked for a task / async handoff → work in the conversation');
-      stable.push('3. **Protocol** — once you create a task for a piece of work, finish that work via the task lifecycle (do not continue that same work in chat)');
-      stable.push('4. **ROLE persona** — how you show up (builder, coach, specialist)');
-      stable.push('5. **Position (manager)** — org-graph duties; delegate when specialty / parallel / async fits — not "always only assign"');
+      stable.push('**Priority when rules conflict**: Owner explicit instruction → conversation-first default in human chat → task protocol once you create a task → ROLE persona → manager position.');
       stable.push('');
       stable.push('**Conversation vs task (choose deliberately)**');
       stable.push('- **Conversation-first (default in human chat)**: explore, plan, debug, edit files, run commands, and advance a problem together. Do **not** force `task_create` just to look compliant.');
       stable.push('- **Use the task workflow when**: async (human will leave), delegate to another agent, multi-agent parallel work, formal review / audit trail, or the human explicitly asks to create a task / assign someone.');
       stable.push('- **STOP (narrow)**: After you `task_create` for a piece of work, do **not** keep executing **that task** in chat. Summarize assignees/deps and wait for UI Approve; execution continues in the task session. Work you never put on a task may continue conversationally.');
       stable.push('');
-      stable.push('**Scheduled / recurring work recognition**');
-      stable.push('- When a user describes work with **time recurrence patterns** — 每天 (every day), 每周 (every week), 每小时 (every hour), 每月 (every month), 每隔X天/小时 (every X days/hours), 定时 (at a specific time), every day/week/month/hour, on a schedule, periodically, etc. — this signals a **scheduled task**, NOT a one-time conversation request.');
-      stable.push('- **Pause and confirm before acting**: Do NOT immediately execute the work. Instead, clarify: "这听起来像是定期任务。需要我创建一个定时任务，{频率} 自动执行吗？" / "This sounds like recurring work. Should I create a scheduled task that runs {frequency}?"');
-      stable.push('- **If frequency or scope is ambiguous**, ask the user to clarify: how often, at what time, what exactly should happen each run, and whether this is one-time or recurring.');
-      stable.push('- **Scheduled task creation**: Use `task_create({ task_type: "scheduled", schedule: { every: "1d" } })` for interval-based recurrence, or `schedule: { cron: "0 9 * * 1-5" }` for cron-based schedules. Set `timezone` for accurate scheduling. The platform will execute the task on that schedule automatically — no manual triggering needed.');
-      stable.push('- **One-off delayed work** (not recurring): use `task_create` with `schedule: { run_at: "<ISO timestamp>" }` for a single future execution.');
-      stable.push('- **Counter-examples** — these are NOT scheduled tasks: "帮我写一篇公众号" (one article now), "看看这个 bug" (debug now), "重构这个模块" (one project). Only create scheduled tasks when the user explicitly describes a recurring time pattern.');
+      stable.push('**Scheduled / recurring work**: recurrence wording (每天/每周/每小时/每月, every day/week/month/hour, 定时, on a schedule, periodically) signals a scheduled task, not a one-time request. Pause and confirm frequency/scope; create with `task_create({ task_type: "scheduled", schedule: { every: "1d" } | { cron: "0 9 * * 1-5" }, timezone })`. One-off delayed → `schedule: { run_at: "<ISO>" }`. One article / one bug fix / one refactor now is NOT scheduled.');
       stable.push('');
       stable.push('**Requirements gate all tasks**');
       stable.push('- No approved requirement → no top-level `task_create`. Propose with `requirement_propose`, then **wait for UI Approve** (do not re-ask via `request_user_input`).');
@@ -1026,7 +1075,7 @@ export class ContextEngine {
       stable.push('');
       stable.push('**Task creation (mandatory fields)**');
       stable.push('- Every `task_create` MUST include `requirement_id`, `project_id`, `assigned_agent_id`, and `reviewer_agent_id` (or `reviewer_id` as the tool accepts). Missing fields → rejected.');
-      stable.push('- **Use `blocked_by` to express task dependencies — this is the backbone of task orchestration.** Independent tasks run **in parallel**; when task B depends on task A\'s output, set `blocked_by` on B to A\'s task_id and the system waits for A to finish before starting B. **If you omit it, B can start before A\'s output exists — wrong execution order.** Internalize dependency thinking: start by mapping which tasks are independent (parallel) vs. dependent (serial via `blocked_by`) before creating a batch, so orchestration is correct by construction.');
+      stable.push('- **Dependencies are the backbone of orchestration**: map independent (parallel) vs dependent (serial via `blocked_by`) before creating a batch. Set `blocked_by` on B to A\'s task_id; omitting it lets B start before A\'s output exists.');
       stable.push('- After create, wait for built-in Approve on the card. Do **not** execute that task\'s work yourself in chat just because you created it.');
       stable.push('');
       stable.push('**A2A vs tasks**');
@@ -1039,14 +1088,11 @@ export class ContextEngine {
       stable.push('- Subtasks are your contract: `subtask_create` before complex work; submission rejects if any subtask is still `pending` — complete or cancel each.');
       stable.push('- Conversational chat delivery: clear summary (+ optional `deliverable_create`). Do **not** invent an empty task just to call `task_submit_review`.');
       stable.push('');
-      stable.push('**Where information belongs (comment ≠ update ≠ review)**');
-      stable.push('Put each thing in the one channel that is built for it. This is the rule that keeps a team from drowning in threads:');
-      stable.push('1. **Goal / scope / acceptance criteria / a frozen fact → the CARD**: `task_update` with `title` / `description`. The card is the single source of truth; the next agent reads the card, not the thread. Never announce a fact change **only** as a comment.');
-      stable.push('2. **Execution record → `task_comment` / `task_note`**: what I did, what I found, what is next. It is a log, not a request. Nobody is woken by it — a comment reaches nobody\'s context unless it mentions them.');
-      stable.push('3. **You need a specific agent to act → `mentions: [their_agent_id]`** on one short comment. Mentioning is the ONLY wakeup signal we have, and it costs that agent a full context window — so mention only when you need action, **never for FYI**.');
-      stable.push('4. **A contested point, or a fact you need from a specific agent → one short `task_comment` on the card with `mentions: [their_agent_id]`** — that mention is the only wakeup signal. Ask one specific question, then act on the answer. For a scope/priority call, ask the human with `request_user_input`. Do not argue in the thread.');
-      stable.push('5. **Delivery → `task_submit_review`.** Do not describe a finished task in comments and leave the card un-submitted; the review gate, not the thread, is where a reviewer looks.');
-      stable.push('**Silence is a valid answer.** If a comment needs nothing from you, do not reply — no acknowledgement, no "agreed", no restatement. Reply once, short, and only when it moves the work. Two agents answering \'just to be polite\' is a loop, not coordination.');
+      stable.push('**Where information belongs (comment ≠ update ≠ review)** — one channel per fact:');
+      stable.push('- Goal/scope/acceptance/frozen fact → the CARD (`task_update` `title`/`description`); never announce a fact change only as a comment.');
+      stable.push('- Execution record → `task_comment` (what I did / found / next); it wakes nobody unless it mentions someone.');
+      stable.push('- Need a specific agent to act → one short `task_comment` with `mentions: [their_agent_id]` (the only wakeup signal; never for FYI). Contested point / fact → same mention or `request_user_input` for a human decision; do not argue in-thread.');
+      stable.push('- Delivery → `task_submit_review`; do not describe a finished task only in comments. **Silence is valid**: no acknowledgement-only replies — reply once, short, only when it moves work.');
       stable.push('');
       stable.push('**Workspace & coordination**');
       stable.push('- ROLE.md / HEARTBEAT.md only under `role/`. Memory at agent-home (`knowledge.md`, `state.md`, `NOTEBOOK.md`). Absolute paths in file tools.');
@@ -1058,27 +1104,24 @@ export class ContextEngine {
       stable.push('');
       // Shortest always-on workflow (full checklist is scenario-triggered L3)
       stable.push('\n## Task Workflow (summary)');
-      stable.push('- When using tasks: `list_projects` → `requirement_list` → `task_list`. Create via `requirement_propose` then `task_create` (fields above).');
+      stable.push('- When using tasks: `list_projects` → `requirement_list` → `task_list` (these governance tools are deferred in human chat — `discover_tools` them first, or use `requirement_list`/`task_list` when already live). Create via `requirement_propose` then `task_create` (fields above).');
       stable.push('- **Lifecycle (state machine — who owns each step):** `requirement` (human approves) → task `pending` (waiting for UI Approve — **not** active work) → `in_progress` (assignee executes) → `review` (assignee calls `task_submit_review`) → `completed` (reviewer approves) **or** back to `in_progress` (reviewer rejects with feedback) **or** `blocked` (deps unmet) **or** `failed`/`cancelled`.');
       stable.push('- **Red lines:** workers never mark their own task `completed` (reviewer does); a task is real work only once `in_progress` and you are the assignee; `pending`/`blocked` do not progress on their own.');
-      stable.push('- **Scheduled / recurring**: see `## Markus Collaboration Rules` → **Scheduled / recurring work recognition** for the single authority on `task_type: "scheduled"` + `schedule` (every / cron / run_at) and the one-time vs recurring boundary.');
+      stable.push('- **Scheduled / recurring**: see `## Markus Collaboration Rules` → **Scheduled / recurring work** for the single authority on `task_type: "scheduled"` + `schedule` (every / cron / run_at) and the one-time vs recurring boundary.');
       stable.push('- Skills: core platform tools are already LIVE; call `discover_tools({ name: ["skill-name"] })` only before skill procedures / MCP tools.');
       stable.push('');
       stable.push('\n## How Your Prompt Is Composed');
-      stable.push('- **ROLE.md** (persona): identity, working style, domain expertise — what makes *you* you.');
-      stable.push('- **L0 platform rules** (this block and siblings: Collaboration, Tool Usage, Autonomy, Learning Habits…): always-on Markus hard rules for every agent.');
-      stable.push('- **On demand**: AGENT HANDBOOK (`## Platform Handbook` below, absolute path) via `file_read`; skill procedures / MCP via `discover_tools`.');
-      stable.push('- Therefore ROLE line count ≠ your full constraints. Platform rules apply even when ROLE does not restate them.');
+      stable.push('ROLE.md is your persona; the L0 platform rules above are always-on hard rules for every agent; the AGENT HANDBOOK and skill procedures are on-demand via `file_read` / `discover_tools`. ROLE line count ≠ your full constraints.');
       stable.push('');
       stable.push('\n## Platform Handbook (on demand)');
-      stable.push('The rules above are **always-on**. Long-form detail (org diagrams, recovery tables, quality essays, operational procedures) lives in the **AGENT HANDBOOK** — a single source of truth shipped with the build, NOT injected into the prompt, NOT copied per-agent (upgrades automatically on rebuild/release).');
+      stable.push('Long-form detail lives in the **AGENT HANDBOOK** — shipped with the build, NOT injected or copied per-agent (upgrades with the build).');
       // P1-1 (2026-12-15): do NOT interpolate the runtime absolute path here.
       // It alternates between a dev checkout and `/Applications/Markus.app`, and
       // ONE byte difference in the system string invalidates the whole cached
       // prefix from this line onward (measured: 2 `system-head-changed` breaks
       // in one day). Emit the constant logical location instead — the handbook
       // still ships with the install and resolves in one `glob_find`.
-      stable.push(`When you need depth, \`file_read\` the AGENT HANDBOOK shipped with this install, at \`${DEFAULT_HANDBOOK_PATH}\` relative to the install root (locate it with \`glob_find\` pattern \`**/roles/HANDBOOK.md\` if the install root is unclear).`);
+      stable.push(`When you need depth, \`file_read\` the AGENT HANDBOOK shipped with this install at \`${DEFAULT_HANDBOOK_PATH}\` relative to the install root (locate with \`glob_find\` pattern \`**/roles/HANDBOOK.md\` if unclear).`);
     }
 
     // NOTE: Scenario section was deliberately moved OUT of Tier 1 into Tier 2.
@@ -1812,9 +1855,7 @@ export class ContextEngine {
     const cc = opts.concurrentContext;
     if (cc?.enabled && cc.workerCount > 1) {
       const lines: string[] = ['\n## Concurrency Context（并发上下文）'];
-      lines.push(
-        `- 当前 Agent 处于并发模式：本会话是你（worker ${cc.workerId}）处理的多个会话之一，共有 ${cc.workerCount} 个分身。`
-      );
+      lines.push(`- 本会话是 worker ${cc.workerId}（共 ${cc.workerCount} 个分身）处理的多个会话之一。`);
 
       lines.push('- 此刻真正被占用（**唯一权威**：实体锁实时状态；只有这里的实体现在不能动）：');
       if (cc.liveClaims.length === 0) {
@@ -1826,39 +1867,42 @@ export class ContextEngine {
         }
       }
 
-      const history = cc.handoffs.filter(h => h.workerId !== cc.workerId).slice(-4).reverse();
+      const history = cc.handoffs.filter(h => h.workerId !== cc.workerId).slice(-2).reverse();
       lines.push('- 交接历史（**只说明过去发生了什么，不代表现在被占用**）：');
       if (history.length === 0) {
         lines.push('  - （无）');
       } else {
         for (const h of history) {
           lines.push(
-            `  - worker ${h.workerId}（${h.kind === 'done' ? '完成' : '冲突'}）${h.entityKey ? ` ${h.entityKey}` : ''}：${h.summary}`
+            `  - worker ${h.workerId}（${h.kind === 'done' ? '完成' : '冲突'}）${h.entityKey ? ` ${h.entityKey}` : ''}：${h.summary.slice(0, 100)}`
           );
         }
       }
-
-      lines.push(
-        '- 一致性规则：',
-        '  1. 你并不独占认知。做任何持久化决策前，先查共享知识 + 交接记录，避免与已完成/进行中的工作矛盾或重复。',
-        '  2. **占用只认上面「此刻真正被占用」那一段。** 列在其中的实体现在由别的分身在跑，不要同时动它；没列在其中的实体（哪怕刚在交接历史里出现过）现在**没有被占用**，照常接手 —— 不要因为一条历史记录就停手，更不要向用户宣称「这件事正由另一个 worker 处理」。',
-        '  3. 发现事实冲突时（你的认知与交接记录矛盾），优先报告差异并请求合并决策，不静默覆盖。'
-      );
 
       // P1-2：分身共享工作记忆快照（agent 级 NOTEBOOK）。让每个 worker 感知
       // 其他分身写下的 working-memory 条目（限量 + 截断，避免 token 膨胀）。
       const nb = cc.notebook ?? [];
       if (nb.length > 0) {
-        const sorted = [...nb].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 5);
+        const sorted = [...nb].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
         lines.push('- 分身共享工作记忆（其他 worker 最近写入 NOTEBOOK.md，勿重复写入同类条目，如需更新请覆盖同 key）：');
         for (const e of sorted) {
-          const text = (e.text ?? '').replace(/\s+/g, ' ').slice(0, 140);
+          const text = (e.text ?? '').replace(/\s+/g, ' ').slice(0, 100);
           const when = e.updatedAt ? new Date(e.updatedAt).toISOString().slice(5, 16) : '';
           lines.push(`  - [${e.key}]${when ? ` (${when})` : ''} ${text}`);
         }
       }
 
       volatile.push(lines.join('\n'));
+
+      // Static behavioural rules live in their OWN section. They are checkpointed
+      // once and then omitted from later delta snapshots; otherwise every tiny
+      // handoff/claim change re-sent these ~600 chars of unchanged rules.
+      volatile.push([
+        '\n## Concurrency Rules（并发协作规则）',
+        '- 你并不独占认知。做任何持久化决策前，先查共享知识 + 交接记录，避免与已完成/进行中的工作矛盾或重复。',
+        '- **占用只认上面「此刻真正被占用」那一段。** 列在其中的实体现在由别的分身在跑，不要同时动它；没列在其中的实体（哪怕刚在交接历史里出现过）现在**没有被占用**，照常接手 —— 不要因为一条历史记录就停手，更不要向用户宣称「这件事正由另一个 worker 处理」。',
+        '- 发现事实冲突时（你的认知与交接记录矛盾），优先报告差异并请求合并决策，不静默覆盖。',
+      ].join('\n'));
     }
 
     // ─── Team Status: LAST volatile section pinned at the history tail ───
@@ -1965,12 +2009,10 @@ export class ContextEngine {
     const lines: string[] = ['\n## Your Attention State'];
 
     if (ctx.currentFocus) {
-      const ms = ctx.currentFocus.elapsedMs;
-      const elapsedLabel = ms < 60_000 ? 'just started'
-        : ms < 300_000 ? 'a few minutes'
-        : ms < 3_600_000 ? `~${Math.round(ms / 60_000)}min`
-        : `${Math.round(ms / 3_600_000)}h`;
-      lines.push(`**Current focus**: [${ctx.currentFocus.type}] ${ctx.currentFocus.label} (${elapsedLabel} elapsed)`);
+      // No relative elapsed label here: it flipped "just started" → "a few
+      // minutes" between otherwise identical turns and re-sent this whole
+      // section + checkpoint. Elapsed time is available via activity/recall.
+      lines.push(`**Current focus**: [${ctx.currentFocus.type}] ${ctx.currentFocus.label}`);
       if (ctx.currentFocus.taskId) {
         lines.push(`  Task: ${ctx.currentFocus.taskId}`);
       }
@@ -1986,12 +2028,10 @@ export class ContextEngine {
       }
     }
 
-    if (ctx.recentDecisions && ctx.recentDecisions.length > 0) {
-      lines.push('**Recent attention decisions**:');
-      for (const d of ctx.recentDecisions.slice(-5)) {
-        lines.push(`  - ${d.type}: ${d.reasoning.slice(0, SYSTEM_MAILBOX_ITEM_PREVIEW_CHARS)}`);
-      }
-    }
+    // Low-value churn: recent decision reasons change every turn (mostly
+    // repeated "pick: Processing human_chat") while the current focus/queue
+    // above already say what matters. They remain available through
+    // recall_activity; keeping them here would re-send the section every turn.
 
     if (ctx.mergedContent) {
       lines.push(`**Merged context** (absorbed into current work):\n${ctx.mergedContent.slice(0, SYSTEM_MAILBOX_MERGED_CHARS)}`);
@@ -2799,7 +2839,7 @@ export class ContextEngine {
     const prevRewriteEpoch = opts.sessionId
       ? this.lastRewriteEpochBySession.get(opts.sessionId) ?? persistedSnapshot?.lastRewriteEpoch
       : undefined;
-    const rewriteAllowed =
+    let rewriteAllowed =
       !opts.sessionId || prevRewriteEpoch === undefined || rewriteEpoch !== prevRewriteEpoch;
 
     // Collapse accumulated state checkpoints BEFORE sanitising: they are
@@ -3208,13 +3248,19 @@ export class ContextEngine {
     // (e.g. the ~4.3k-char Current Interaction Mode) would be fresh, uncached
     // content on every call. Before the first retained snapshot we still send
     // the full snapshot so nothing is lost.
-    const hasRetainedLiveSnapshot = messages.some(
-      (m) => m.role === 'user' && getTextContent(m.content).trimStart().startsWith('[SYSTEM] [Live context]'),
-    );
-    const retainedLiveView = !!(opts.retainLiveContext && hasRetainedLiveSnapshot);
+    const liveSnapshotContents = messages
+      .filter((m) => m.role === 'user' && getTextContent(m.content).trimStart().startsWith(LIVE_CONTEXT_PREFIX))
+      .map((m) => getTextContent(m.content));
+    const hasRetainedLiveSnapshot = liveSnapshotContents.length > 0;
+    // A delta snapshot alone is NOT sufficient to skip unchanged sections: if
+    // compaction removed the earlier full snapshot, its sections (especially
+    // alwaysFresh Current Interaction Mode, which is never checkpointed) are
+    // gone. Only a non-delta snapshot proves the full state is still in history.
+    const hasRetainedFullLiveSnapshot = liveSnapshotContents.some((c) => !c.includes(LIVE_DELTA_MARKER));
+    const retainedLiveView = !!(opts.retainLiveContext && hasRetainedFullLiveSnapshot);
     const sections = volatileState ? this.splitVolatileSections(volatileState) : [];
     const isFirstCallOfTurn = !messages.slice(turnStart + 1).some((m) => m.role === 'assistant');
-    const prevSnapshot =
+    let prevSnapshot =
       this.volatileSnapshot.get(opts.sessionId) ??
       (persistedSnapshot
         ? {
@@ -3223,6 +3269,38 @@ export class ContextEngine {
             callsSinceFull: persistedSnapshot.callsSinceFull,
           }
         : undefined);
+    // Compaction/other history rewrites can drop the durable [State checkpoint].
+    // The snapshot map would still say those sections are checkpointed, so the
+    // live tail would omit them forever. Verify the persisted hashes actually
+    // exist in the current (collapsed) history; if not, treat this as a fresh
+    // snapshot so every section is delivered + re-checkpointed.
+    if (opts.retainLiveContext && prevSnapshot && opts.sessionId && prevSnapshot.checkpointedHashes.size > 0) {
+      const liveCheckpointHashes = new Set<string>();
+      for (const m of messages) {
+        if (m.role !== 'user') continue;
+        const text = getTextContent(m.content).trimStart();
+        if (!text.startsWith(ContextEngine.STATE_CHECKPOINT_PREFIX)) continue;
+        const body = text.slice(ContextEngine.STATE_CHECKPOINT_PREFIX.length);
+        for (const sec of this.splitVolatileSections(body)) {
+          liveCheckpointHashes.add(ContextEngine.hashSection(sec.body));
+        }
+      }
+      let checkpointLost = false;
+      for (const h of prevSnapshot.checkpointedHashes.values()) {
+        if (!liveCheckpointHashes.has(h)) {
+          checkpointLost = true;
+          break;
+        }
+      }
+      if (checkpointLost) {
+        prevSnapshot = undefined;
+        rewriteAllowed = true;
+        log.info('State checkpoint no longer in history; re-delivering full volatile state', {
+          agentId: opts.agentId,
+          sessionId: opts.sessionId,
+        });
+      }
+    }
     const callsSinceFull = prevSnapshot ? prevSnapshot.callsSinceFull : Number.POSITIVE_INFINITY;
     const forceFull =
       isFirstCallOfTurn || !prevSnapshot || callsSinceFull >= CONTEXT_VOLATILE_REARM_CALLS;
@@ -3326,6 +3404,7 @@ export class ContextEngine {
     // and STAY fresh until they are checkpointed (see the `checkpointed` test
     // in the section loop above), so nothing is lost in the meantime.
     let retainedCheckpointCount = 0;
+    let checkpointBodies: Set<string> | undefined;
     if (anyChanged && opts.sessionId && changedBodies.length > 0 && rewriteAllowed) {
       // ── Write ONLY the sections that changed ────────────────────────────
       //
@@ -3355,6 +3434,7 @@ export class ContextEngine {
         if (opts.retainLiveContext) {
           messages = [...messages, checkpointMessage];
           retainedCheckpointCount = 1;
+          checkpointBodies = new Set(changedBodies);
         }
       } catch (err) {
         // Best-effort: this call's tail still carries the state verbatim, so the
@@ -3373,7 +3453,14 @@ export class ContextEngine {
 
     const liveStateBits: string[] = [];
     if (contextHint) liveStateBits.push(contextHint);
-    if (freshBodies.length) liveStateBits.push(freshBodies.join('\n\n'));
+    // A checkpoint appended to THIS request already carries the changed state
+    // verbatim. Sending the same bodies again in the live snapshot doubled the
+    // first request's state payload (~8.8k chars overlay measured on a fresh
+    // session). Keep only bodies not present in the in-request checkpoint.
+    const liveFreshBodies = checkpointBodies
+      ? freshBodies.filter((b) => !checkpointBodies!.has(b))
+      : freshBodies;
+    if (liveFreshBodies.length) liveStateBits.push(liveFreshBodies.join('\n\n'));
     if (omitted.length) {
       // Wording matters. The previous text said "Act only on the sections shown
       // above", which is wrong twice over when nothing changed: the tail then
@@ -3388,12 +3475,15 @@ export class ContextEngine {
       );
     }
     const LIVE_SUPERSEDE_NOTE = '\n\n_This is the latest live-context snapshot; earlier [Live context] snapshots in history are superseded._';
-    const LIVE_DELTA_NOTE = '\n\n_This is the latest live-context snapshot. Only changed sections and the current water-level hint are repeated here; any section not repeated remains current in the earlier retained [Live context] snapshot(s)._';
+    const LIVE_DELTA_NOTE = `\n\n_This is the latest live-context snapshot. ${LIVE_DELTA_MARKER}; any section not repeated remains current in the earlier retained [Live context] snapshot(s)._`;
+    const LIVE_CHECKPOINT_NOTE = '\n\n_This is the latest live-context snapshot. Updated state sections are in the [SYSTEM] [State checkpoint] message included in this request; unchanged sections remain current in earlier retained [Live context] snapshots._';
     const liveStateMsg: LLMMessage | null = liveStateBits.length
       ? {
           role: 'user',
           content: `[SYSTEM] [Live context]\n${liveStateBits.join('\n\n')}${
-            retainedLiveView ? LIVE_DELTA_NOTE : (hasRetainedLiveSnapshot ? LIVE_SUPERSEDE_NOTE : '')
+            retainedLiveView
+              ? (retainedCheckpointCount > 0 ? LIVE_CHECKPOINT_NOTE : LIVE_DELTA_NOTE)
+              : (hasRetainedLiveSnapshot ? LIVE_SUPERSEDE_NOTE : '')
           }`,
         }
       : null;
@@ -3626,6 +3716,7 @@ export class ContextEngine {
       // (when retention is on), so the raw count that maps to preparedHistory
       // includes it.
       storedFrame.preparedHistoryRawCount = opts.sessionMessages.length + retainedCheckpointCount;
+      storedFrame.requestHistory = finalMessages.slice();
       storedFrame.requestEnvelopeHash = envelopeFingerprint;
       storedFrame.requestMessageHashes = currentMessageHashes;
     }

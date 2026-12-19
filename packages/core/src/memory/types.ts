@@ -184,6 +184,13 @@ export interface ConversationSession {
    * still the current session id.
    */
   toolSchemas?: Record<string, LLMTool[]>;
+  /**
+   * Version of the frozen `toolSchemas` snapshot. Bump when a release changes
+   * the baseline tool definitions (e.g. chat deferral / deprecated alias
+   * removal): old sessions then rebuild once on their next turn instead of
+   * staying on a stale 76-tool header forever.
+   */
+  toolSchemaVersion?: number;
 }
 
 /** Persisted shape of the ContextOS volatile snapshot (see `contextSnapshot`). */
@@ -384,6 +391,8 @@ export interface IMemoryStore {
   getToolSchemas?(sessionId: string, scope: string): LLMTool[] | undefined;
   /** Persist that ordered schema (survives a process restart). */
   setToolSchemas?(sessionId: string, scope: string, tools: LLMTool[]): void;
+  getToolSchemaVersion?(sessionId: string): number | undefined;
+  setToolSchemaVersion?(sessionId: string, version: number): void;
   getRecentMessages(sessionId: string, limit: number): LLMMessage[];
   compactSession(sessionId: string, keepLast?: number, options?: CompactOptions): CompactResult;
   /** Read-only preview of the span compaction would remove (for the summary call). */

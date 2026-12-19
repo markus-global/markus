@@ -253,6 +253,13 @@ const TASK_MUTATING_TOOLS = new Set([
 const log = createLogger('agent');
 
 /**
+ * Bump when baseline chat tool definitions change (deferral packs, deprecated
+ * aliases, schema wording). Sessions with an older frozen `toolSchemas` snapshot
+ * rebuild once on their next turn instead of staying on a stale 76-tool header.
+ */
+const TOOL_SURFACE_VERSION = 2;
+
+/**
  * C8-C: which path may produce a dream.
  *
  * · `clock` (default) — the named clock source only; a persisted `memory_consolidation`
@@ -9975,7 +9982,10 @@ export class Agent {
       const surfaceKey = `${visibleScope}|${toolSurfaceSessionId ?? '__root__'}`;
       surface = this.toolSurfaceBySession.get(surfaceKey);
       if (!surface || surface.scope !== visibleScope) {
-        const persisted = toolSurfaceSessionId
+        const persistedVersion = toolSurfaceSessionId
+          ? this.memory.getToolSchemaVersion?.(toolSurfaceSessionId)
+          : undefined;
+        const persisted = persistedVersion === TOOL_SURFACE_VERSION && toolSurfaceSessionId
           ? this.memory.getToolSchemas?.(toolSurfaceSessionId, visibleScope)
           : undefined;
         surface = {
@@ -10059,6 +10069,7 @@ export class Agent {
       if (newSchemas.length > 0) surface.schemas.push(...newSchemas);
       if (toolSurfaceSessionId && (!toolSurfaceRestored || newSchemas.length > 0)) {
         this.memory.setToolSchemas?.(toolSurfaceSessionId, visibleScope, surface.schemas);
+        this.memory.setToolSchemaVersion?.(toolSurfaceSessionId, TOOL_SURFACE_VERSION);
       }
     }
     if (visibleBefore === 0 || tools.length !== visibleBefore) {
@@ -10116,12 +10127,31 @@ export class Agent {
 
   /**
    * Handle the discover_tools meta-tool. Supports:
+   * - mode="list_tools": all registered tools as a visible, name-sorted catalog
    * - mode="list_skills": list all available skills (prompt-based instruction packages, optionally with MCP tools)
    * - name with skill names: activate skill by injecting its instructions and connecting its MCP servers
    * - name with tool names: activate individual tools already registered on the agent
    */
   private async handleDiscoverTools(args: Record<string, unknown>): Promise<string> {
     const mode = (args.mode as string) ?? 'activate';
+
+    if (mode === 'list_tools') {
+      // Visible catalog for progressive disclosure: names + one-line summaries,
+      // sorted by name, so activation never requires guessing hidden names.
+      const catalog = [...this.tools.values()]
+        .map((h) => {
+          const raw = h.getDescription?.() ?? h.description ?? '';
+          const oneLine = String(raw).split('\n')[0]!.trim().slice(0, 160);
+          return { name: h.name, description: oneLine };
+        })
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return JSON.stringify({
+        status: 'ok',
+        count: catalog.length,
+        tools: catalog,
+        note: 'All registered tools. Pass names in "name" to activate any that are not currently live in your tool header; activated tools stay callable and are appended in stable order.',
+      });
+    }
 
     if (mode === 'list_skills') {
       const skills = this.skillRegistry?.list() ?? [];

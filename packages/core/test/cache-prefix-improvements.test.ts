@@ -115,6 +115,93 @@ describe('retained runtime tail', () => {
     expect(second.messages.slice(0, first.messages.length).map((m) => m.content))
       .toEqual(first.messages.map((m) => m.content));
   });
+
+  it('does not trust a delta-only live snapshot after the full snapshot was compacted away', async () => {
+    const { store, session, engine } = setup();
+    const pack = () => engine.prepareMessages({
+      systemPrompt: 'SYS',
+      sessionMessages: store.getRecentMessages(session.id, 1000),
+      memory: store,
+      sessionId: session.id,
+      agentId: 'agt_cache',
+      modelContextWindow: 200_000,
+      modelMaxOutput: 8_000,
+      toolDefinitions: [],
+      volatileState: '## Current Interaction Mode\nMODE_ONLY\n\n## State\nSTATE_ONLY',
+      retainLiveContext: true,
+    });
+    await pack();
+    store.appendMessage(session.id, { role: 'assistant', content: 'ack' });
+    await pack();
+    // Simulate compaction that removes the full snapshot but keeps a later
+    // delta snapshot (and the checkpoint).
+    const live = store.getSession(session.id)!;
+    const fullIdx = live.messages.findIndex((m) => {
+      const c = String(m.content);
+      return c.startsWith('[SYSTEM] [Live context]') && !c.includes('Only changed sections');
+    });
+    expect(fullIdx).toBeGreaterThanOrEqual(0);
+    live.messages.splice(fullIdx, 1);
+
+    const third = await pack();
+    const lastLive = String(third.messages[third.messages.length - 1]!.content);
+    expect(lastLive).toContain('MODE_ONLY');
+  });
+
+  it('re-delivers and re-checkpoints state if its durable checkpoint was compacted away', async () => {
+    const { store, session, engine } = setup();
+    const pack = () => engine.prepareMessages({
+      systemPrompt: 'SYS',
+      sessionMessages: store.getRecentMessages(session.id, 1000),
+      memory: store,
+      sessionId: session.id,
+      agentId: 'agt_cache',
+      modelContextWindow: 200_000,
+      modelMaxOutput: 8_000,
+      toolDefinitions: [],
+      volatileState: '## Current Interaction Mode\nMODE_ONLY\n\n## State\nSTATE_ONLY',
+      retainLiveContext: true,
+    });
+    await pack();
+    store.appendMessage(session.id, { role: 'assistant', content: 'ack' });
+    const raw = store.getSession(session.id)!;
+    for (let i = raw.messages.length - 1; i >= 0; i--) {
+      if (String(raw.messages[i]!.content).startsWith('[SYSTEM] [State checkpoint]')) {
+        raw.messages.splice(i, 1);
+      }
+    }
+    const second = await pack();
+    const after = store.getRecentMessages(session.id, 1000);
+    expect(after.some((m) => String(m.content).startsWith('[SYSTEM] [State checkpoint]'))).toBe(true);
+    const checkpointInRequest = second.messages.find((m) =>
+      String(m.content).startsWith('[SYSTEM] [State checkpoint]'));
+    expect(String(checkpointInRequest?.content)).toContain('STATE_ONLY');
+    const lastLive = String(second.messages[second.messages.length - 1]!.content);
+    expect(lastLive).toContain('MODE_ONLY');
+  });
+
+  it('does not duplicate checkpointed state bodies in the same request live snapshot', async () => {
+    const { store, session, engine } = setup();
+    const first = await engine.prepareMessages({
+      systemPrompt: 'SYS',
+      sessionMessages: store.getRecentMessages(session.id, 1000),
+      memory: store,
+      sessionId: session.id,
+      agentId: 'agt_cache',
+      modelContextWindow: 200_000,
+      modelMaxOutput: 8_000,
+      toolDefinitions: [],
+      volatileState: '## Current Interaction Mode\nMODE_ONLY\n\n## State\nSTATE_ONLY',
+      retainLiveContext: true,
+    });
+    const checkpoint = first.messages.find((m) =>
+      String(m.content).startsWith('[SYSTEM] [State checkpoint]'));
+    const live = first.messages[first.messages.length - 1]!;
+    expect(String(checkpoint?.content)).toContain('STATE_ONLY');
+    expect(String(live.content)).not.toContain('STATE_ONLY');
+    expect(String(live.content)).toContain('MODE_ONLY');
+    expect(first.messages.filter((m) => String(m.content).includes('STATE_ONLY'))).toHaveLength(1);
+  });
 });
 
 describe('compaction summary input maps the previous transformed prefix', () => {
@@ -138,6 +225,34 @@ describe('compaction summary input maps the previous transformed prefix', () => 
     expect(input).toHaveLength(rawNow.length);
     expect(input[before.length]!.content).toBe('[LIVE UPDATE @seq=2] count: 0 none');
     expect(input.slice(0, before.length)).toEqual(prepared.messages.slice(1, 1 + before.length));
+  });
+
+  it('aligns the raw removed span to the exact previous request when a duplicate synthetic was dropped', async () => {
+    const { store, session, engine } = setup();
+    store.appendMessage(session.id, { role: 'assistant', content: 'a' });
+    store.appendMessage(session.id, { role: 'user', content: '[Continue from where you left off — first]' });
+    store.appendMessage(session.id, { role: 'assistant', content: 'b' });
+    store.appendMessage(session.id, { role: 'user', content: '[Continue from where you left off — second]' });
+    store.appendMessage(session.id, { role: 'assistant', content: 'after the duplicate' });
+    const prepared = await engine.prepareMessages({
+      systemPrompt: 'SYS',
+      sessionMessages: store.getRecentMessages(session.id, 1000),
+      memory: store,
+      sessionId: session.id,
+      agentId: 'agt_cache',
+      modelContextWindow: 200_000,
+      modelMaxOutput: 8_000,
+      toolDefinitions: [],
+    });
+    const rawNow = store.getRecentMessages(session.id, 1000);
+    expect(rawNow).toHaveLength(6);
+    const input = engine.getCompactionSummaryInput(session.id, rawNow, rawNow.length);
+    // The earlier duplicate continuation was dropped by dedupe; summary input is
+    // now the exact previous request history prefix (5 messages), not the raw
+    // 6-message span.
+    expect(input).toHaveLength(5);
+    expect(input.map((m) => m.content))
+      .toEqual(prepared.messages.slice(1, 1 + input.length).map((m) => m.content));
   });
 });
 
@@ -174,7 +289,7 @@ describe('session tool surface is monotonic within a scope', () => {
       role, llmRouter: router, dataDir: mkdtempSync(join(tmpdir(), 'tool-surface-')),
     });
     for (const name of [
-      'milestone_list', 'requirement_list', 'task_create', 'shell_execute', 'file_read',
+      'web_extract', 'milestone_list', 'llm_switch_model', 'task_create', 'shell_execute', 'file_read',
       // These are also appended by pushUnique when not selected. Passing the
       // previous surface as sticky "recent" must not move them into allTools
       // order (that changes the tool header bytes while the name set is equal).
@@ -196,12 +311,78 @@ describe('session tool surface is monotonic within a scope', () => {
     // Simulate the real concurrent-worker case: the same session's next turn
     // may run on another worker, so a worker-scoped union is not enough.
     const first = sessionWorkspaceStore.run(ws1, () =>
-      defs({ ...opts, userMessage: '帮我看下里程碑进度' }).map((t) => t.name));
+      defs({ ...opts, userMessage: '请抓取这个项目网页的 URL，并总结模型信息' }).map((t) => t.name));
     const second = sessionWorkspaceStore.run(ws2, () =>
       defs({ ...opts, userMessage: 'hello there' }).map((t) => t.name));
-    expect(first).toContain('milestone_list');
-    expect(second).toContain('milestone_list');
+    expect(first).toContain('web_extract');
+    // Long-tail packs stay visible in the catalog but do not inflate the chat
+    // header merely because "项目"/"模型" appeared in the message.
+    expect(first).not.toContain('milestone_list');
+    expect(first).not.toContain('llm_switch_model');
     expect(second).toEqual(first);
+  });
+
+  it('appends an explicitly introduced tool after the stable baseline without reordering it', () => {
+    const agent = new Agent({
+      config: {
+        id: 'agt_tool_surface_append', name: 'Tool Surface Append Agent', roleId: 'test-role',
+        llmConfig: { modelMode: 'custom', primary: 'test' }, createdAt: new Date().toISOString(),
+      } as never,
+      role, llmRouter: router, dataDir: mkdtempSync(join(tmpdir(), 'tool-surface-append-')),
+    });
+    for (const name of ['task_create', 'shell_execute', 'web_extract', 'llm_switch_model', 'milestone_list']) {
+      agent.registerTool({
+        name, description: name, inputSchema: { type: 'object', properties: {} },
+        execute: async () => '{"status":"success"}',
+      });
+    }
+    const defs = (agent as unknown as {
+      buildToolDefinitions: (ctx: Record<string, unknown>) => LLMTool[];
+    }).buildToolDefinitions.bind(agent);
+    const opts = { scenario: 'chat', isChat: true, humanFacing: true };
+    const ws = createSessionWorkspace(1);
+    ws.currentSessionId = 'sess_tool_surface_append';
+    const firstDefs = sessionWorkspaceStore.run(ws, () =>
+      defs({ ...opts, userMessage: '项目 模型 里程碑' }));
+    const first = firstDefs.map((t) => t.name);
+    expect(first).not.toContain('llm_switch_model');
+    expect(first).not.toContain('milestone_list');
+    // Deferred tools stay VISIBLE in the discover_tools catalog description.
+    const discover = firstDefs.find((t) => t.name === 'discover_tools')!;
+    expect(discover.description).toContain('On-demand tools');
+    expect(discover.description).toContain('llm_switch_model');
+    expect(discover.description).toContain('milestone_list');
+    const second = sessionWorkspaceStore.run(ws, () =>
+      defs({ ...opts, userMessage: 'hello', extraRecentToolNames: ['llm_switch_model'] }).map((t) => t.name));
+    expect(second.slice(0, first.length)).toEqual(first);
+    expect(second).toContain('llm_switch_model');
+    expect(second.indexOf('llm_switch_model')).toBeGreaterThanOrEqual(first.length);
+  });
+
+  it('exposes the full registered catalog via discover_tools mode=list_tools, sorted by name', async () => {
+    const agent = new Agent({
+      config: {
+        id: 'agt_tool_catalog', name: 'Tool Catalog Agent', roleId: 'test-role',
+        llmConfig: { modelMode: 'custom', primary: 'test' }, createdAt: new Date().toISOString(),
+      } as never,
+      role, llmRouter: router, dataDir: mkdtempSync(join(tmpdir(), 'tool-catalog-')),
+    });
+    for (const name of ['zeta_tool', 'alpha_tool', 'middle_tool']) {
+      agent.registerTool({
+        name, description: name + ' description', inputSchema: { type: 'object', properties: {} },
+        execute: async () => '{"status":"success"}',
+      });
+    }
+    const raw = await (agent as unknown as {
+      handleDiscoverTools: (args: Record<string, unknown>) => Promise<string>;
+    }).handleDiscoverTools({ mode: 'list_tools' });
+    const parsed = JSON.parse(raw) as { count: number; tools: Array<{ name: string; description: string }> };
+    expect(parsed.count).toBeGreaterThanOrEqual(3);
+    const names = parsed.tools.map((t) => t.name);
+    expect([...names].sort()).toEqual(names);
+    expect(names).toContain('alpha_tool');
+    expect(names).toContain('middle_tool');
+    expect(names).toContain('zeta_tool');
   });
 
   it('restores the ordered chat tool surface after a process restart without being overwritten by another scope', () => {
@@ -209,7 +390,7 @@ describe('session tool surface is monotonic within a scope', () => {
     const agentId = 'agt_tool_surface_restart';
     const sessionId = 'sess_tool_surface_restart';
     const names = [
-      'milestone_list', 'requirement_list', 'task_create', 'shell_execute', 'file_read',
+      'web_extract', 'milestone_list', 'requirement_list', 'task_create', 'shell_execute', 'file_read',
       'notebook_upsert', 'notebook_clear', 'recall_activity',
     ];
     const makeAgent = (memory: MemoryStore, descriptionSuffix = '') => {
@@ -239,7 +420,7 @@ describe('session tool surface is monotonic within a scope', () => {
     const ws1 = createSessionWorkspace(1);
     ws1.currentSessionId = sessionId;
     const firstDefs = sessionWorkspaceStore.run(ws1, () =>
-      defsFor(agent1)({ ...chatOpts, userMessage: '帮我看下里程碑进度' }));
+      defsFor(agent1)({ ...chatOpts, userMessage: '请抓取这个网页 URL' }));
     // A background/loop face for the same session must be stored under its own
     // scope and never replace the chat face.
     sessionWorkspaceStore.run(ws1, () =>
@@ -259,8 +440,8 @@ describe('session tool surface is monotonic within a scope', () => {
     const first = firstDefs.map((t) => t.name);
     const second = secondDefs.map((t) => t.name);
 
-    expect(first).toContain('milestone_list');
-    expect(second).toContain('milestone_list');
+    expect(first).toContain('web_extract');
+    expect(second).toContain('web_extract');
     expect(second).toEqual(first);
     expect(secondDefs).toEqual(firstDefs);
   });

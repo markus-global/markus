@@ -1540,6 +1540,18 @@ export class MemoryStore implements IMemoryStore {
     this.debouncedSaveSession(session);
   }
 
+  getToolSchemaVersion(sessionId: string): number | undefined {
+    const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
+    return session?.toolSchemaVersion;
+  }
+
+  setToolSchemaVersion(sessionId: string, version: number): void {
+    const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
+    if (!session) return;
+    session.toolSchemaVersion = version;
+    this.debouncedSaveSession(session);
+  }
+
   getRecentMessages(sessionId: string, limit: number): LLMMessage[] {
     if (!sessionId) {
       log.warn('getRecentMessages called without a session id — returning empty history');
