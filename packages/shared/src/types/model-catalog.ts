@@ -95,6 +95,10 @@ export interface CatalogModel {
   cacheReadCostPer1MTokens?: number;
   cacheWriteCostPer1MTokens?: number;
   capabilities: CatalogModelCapabilities;
+  /** Reasoning-effort levels the model accepts, in escalation order (catalog truth). */
+  reasoningEffortLevels?: string[];
+  /** Catalog default reasoning effort, when the source names one. */
+  defaultReasoningEffort?: string;
   supportedEndpoints?: string[];
   deprecationDate?: string;
 }
@@ -137,6 +141,11 @@ export interface LiteLLMRawModelEntry {
   supports_vision?: boolean;
   supports_function_calling?: boolean;
   supports_reasoning?: boolean;
+  /** Per-model reasoning-effort levels advertised by the catalog source. */
+  reasoning_effort_levels?: string[];
+  supports_xhigh_reasoning_effort?: boolean;
+  supports_max_reasoning_effort?: boolean;
+  default_reasoning_effort?: string;
   supports_prompt_caching?: boolean;
   supports_web_search?: boolean;
   supports_audio_input?: boolean;

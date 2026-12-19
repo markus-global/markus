@@ -137,6 +137,8 @@ export interface LLMAssignment {
    * global default.
    */
   defaultModel?: string;
+  /** Per-agent reasoning-effort override (maps to the provider's own knob). */
+  reasoningEffort?: string;
   maxTokensPerRequest?: number;
   maxTokensPerDay?: number;
 }

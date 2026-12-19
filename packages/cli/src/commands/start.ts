@@ -27,6 +27,7 @@ import {
   type LLMProviderConfig,
   type DecisionType,
   type MarkusConfig,
+  type ReasoningEffortLevel,
   pickOrgSecretary,
   setEnvValue,
   resolveActionSecret,
@@ -713,6 +714,11 @@ export async function createServices(config: ReturnType<typeof loadConfig>) {
   }
   if (config.llm.routingDefaultModel) {
     llmRouter.setRoutingDefaultModel(config.llm.routingDefaultModel);
+  }
+  if (config.llm.routingDefaultReasoningEffort) {
+    llmRouter.setRoutingDefaultReasoningEffort(
+      config.llm.routingDefaultReasoningEffort as ReasoningEffortLevel,
+    );
   }
 
   // Load custom models from config

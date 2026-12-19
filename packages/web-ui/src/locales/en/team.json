@@ -523,7 +523,9 @@
     "empty": "No enabled providers / models",
     "chatOnlyHint": "Only models with a chat interface are listed",
     "loadFailed": "Failed to load models",
-    "truncated": "…+{{count}} more — search to narrow"
+    "truncated": "…+{{count}} more — search to narrow",
+    "reasoningTitle": "Reasoning effort",
+    "reasoningDefault": "Default"
   },
   "history": {
     "unreadUnknown": "Unread count unknown (load failed)",

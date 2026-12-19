@@ -523,7 +523,9 @@
     "empty": "Keine aktivierten Anbieter / Modelle",
     "chatOnlyHint": "Es werden nur Modelle mit Chat-Oberfläche angezeigt",
     "loadFailed": "Modelle konnten nicht geladen werden",
-    "truncated": "…+{{count}} weitere — suchen zum Eingrenzen"
+    "truncated": "…+{{count}} weitere — suchen zum Eingrenzen",
+    "reasoningTitle": "Reasoning-Aufwand",
+    "reasoningDefault": "Standard"
   },
   "history": {
     "unreadUnknown": "Anzahl ungelesener Einträge unbekannt (Laden fehlgeschlagen)",

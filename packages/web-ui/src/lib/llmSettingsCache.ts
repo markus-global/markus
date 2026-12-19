@@ -24,12 +24,13 @@
 export interface LlmSettingsPayload {
   defaultProvider?: string;
   routingDefaultModel?: { provider: string; model: string } | null;
+  routingDefaultReasoningEffort?: string | null;
   providers?: Record<string, {
     displayName?: string;
     enabled?: boolean;
     configured?: boolean;
     model?: string;
-    models?: Array<{ id: string; name?: string; mode?: string; capabilities?: string[] }>;
+    models?: Array<{ id: string; name?: string; mode?: string; capabilities?: string[]; reasoningEffortLevels?: string[]; defaultReasoningEffort?: string }>;
   }>;
   [key: string]: unknown;
 }

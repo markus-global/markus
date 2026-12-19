@@ -19,8 +19,10 @@ import {
 } from './provider.js';
 import {
   buildOpenAICompatEndpoint,
+  buildOpenRouterReasoning,
   convertMessagesOpenAI,
   convertToolsOpenAI,
+  openAIReasoningEffort,
   parseOpenAICompatResponse,
   createSSEAccumulator,
   isOpenRouterReasoningModel,
@@ -222,9 +224,14 @@ export class OpenAIProvider implements MultiModalProviderInterface {
     if (isOpenRouter) {
       body['usage'] = { include: true };
       const modelId = request.model ?? this.model;
-      if (isOpenRouterReasoningModel(modelId)) {
-        body['reasoning'] = { enabled: true, effort: 'high' };
-      }
+      // An explicitly chosen effort wins; otherwise keep the historical
+      // 'enable reasoning for known reasoning models' behaviour.
+      const reasoning = buildOpenRouterReasoning(request.reasoningEffort)
+        ?? (isOpenRouterReasoningModel(modelId) ? { enabled: true, effort: 'high' } : null);
+      if (reasoning) body['reasoning'] = reasoning;
+    } else if (this.isNativeOpenAI && request.reasoningEffort) {
+      // Native OpenAI spelling: top-level `reasoning_effort`.
+      body['reasoning_effort'] = openAIReasoningEffort(request.reasoningEffort);
     }
 
     const controller = new AbortController();
@@ -292,13 +299,16 @@ export class OpenAIProvider implements MultiModalProviderInterface {
     if (isOpenRouter) {
       body['usage'] = { include: true };
       body['stream_options'] = { include_usage: true };
-      if (isOpenRouterReasoningModel(modelId)) {
-        body['reasoning'] = { enabled: true, effort: 'high' };
-      }
+      const reasoning = buildOpenRouterReasoning(request.reasoningEffort)
+        ?? (isOpenRouterReasoningModel(modelId) ? { enabled: true, effort: 'high' } : null);
+      if (reasoning) body['reasoning'] = reasoning;
     } else if (this.isNativeOpenAI) {
       // Native OpenAI needs `stream_options.include_usage`; without it the final
       // chunk carries no usage and the turn would be recorded as 0 tokens.
       body['stream_options'] = { include_usage: true };
+      if (request.reasoningEffort) {
+        body['reasoning_effort'] = openAIReasoningEffort(request.reasoningEffort);
+      }
     }
 
     const endpoint = this.buildEndpoint('/chat/completions');

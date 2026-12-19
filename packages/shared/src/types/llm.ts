@@ -4,6 +4,18 @@ export type LLMProvider = 'anthropic' | 'openai' | 'openai-codex' | 'siliconflow
 
 export type LLMAuthType = 'api-key' | 'oauth' | 'setup-token';
 
+/**
+ * Reasoning effort levels, in escalation order. One vocabulary shared by the
+ * settings UI, the per-agent config and every provider adapter: each adapter
+ * maps these to its own wire spelling (`reasoning_effort`, `reasoning.effort`,
+ * `thinking.budget_tokens`, `thinkingConfig.thinkingBudget`).
+ *
+ * Not every model offers all of them — the supported subset comes from the
+ * model catalog (`ModelDefinition.reasoningEffortLevels`).
+ */
+export const REASONING_EFFORT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type ReasoningEffortLevel = (typeof REASONING_EFFORT_LEVELS)[number];
+
 export interface OAuthTokens {
   accessToken: string;
   refreshToken?: string;
@@ -110,6 +122,15 @@ export interface ModelDefinition {
   maxOutputTokens: number;
   cost: ModelCostConfig;
   reasoning?: boolean;
+  /**
+   * Reasoning-effort levels this model accepts, in escalation order (e.g.
+   * `['none','high','max']` for DeepSeek V4). Empty/absent = the model has no
+   * reasoning-effort control, so the UI hides the selector and requests carry
+   * no effort field. Single source: the model catalog.
+   */
+  reasoningEffortLevels?: string[];
+  /** Level to use when the user has not picked one (catalog default). */
+  defaultReasoningEffort?: string;
   inputTypes?: Array<'text' | 'image'>;
   description?: string;
   /** Model quality tier for routing decisions */
@@ -157,6 +178,8 @@ export interface EnhancedLLMSettings {
   autoFallback?: boolean;
   /** Global text routing default (provider + model). Used by Chat model picker label. */
   routingDefaultModel?: { provider: string; model: string } | null;
+  /** Global reasoning-effort default (applies when the chosen model supports it). */
+  routingDefaultReasoningEffort?: ReasoningEffortLevel | null;
   providers: Record<string, EnhancedProviderSettings>;
 }
 
@@ -167,6 +190,8 @@ export interface LLMRequest {
   model?: string;
   maxTokens?: number;
   temperature?: number;
+  /** Reasoning-effort level for this request (maps to each provider's own knob). */
+  reasoningEffort?: ReasoningEffortLevel;
   stopSequences?: string[];
   metadata?: {
     agentId?: string;

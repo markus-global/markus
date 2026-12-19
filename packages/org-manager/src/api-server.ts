@@ -6,7 +6,7 @@ import { rm as rmAsync } from 'node:fs/promises';
 import { gzipSync, brotliCompressSync } from 'node:zlib';
 import { homedir } from 'node:os';
 import { execSync } from 'node:child_process';
-import { createLogger, generateId, type FactSubjectKind, userId as genUserId, resolveJwtSecret, imAddressRef, resolveInitialAdminPassword, initialAdminPasswordFile, clearInitialAdminPassword, kebab, saveConfig, loadConfig, setEnvValue, unsetEnvValue, persistProviderSecret as storeProviderSecret, markusHome, getTextContent, stripInternalBlocks, extractThinkBlocks, APP_VERSION, checkForUpdate, buildManifest, manifestFilename, CHANNEL_CONTEXT_MESSAGES, SESSION_RESTORE_MAX_MESSAGES, UPLOAD_IMAGE_MAX_BYTES, UPLOAD_FILES_PER_REQUEST_MAX, PROVIDERS, REMOTE_TUNNEL_MODES, getProviderBootstrapModel, pickOrgSecretary, checkTagsInput, type TaskStatus, type TaskPriority, type TaskSortField, type SortOrder, type PackageType, type RequirementStatus, type IntegrationConfig, type UserInputAnswer, type AgentActivity, taskIdOfWorkUnitRef, normalizeSignalStatus, isExternalIngressPolicy } from '@markus/shared';
+import { createLogger, generateId, type FactSubjectKind, userId as genUserId, resolveJwtSecret, imAddressRef, resolveInitialAdminPassword, initialAdminPasswordFile, clearInitialAdminPassword, kebab, saveConfig, loadConfig, setEnvValue, unsetEnvValue, persistProviderSecret as storeProviderSecret, markusHome, getTextContent, stripInternalBlocks, extractThinkBlocks, APP_VERSION, checkForUpdate, buildManifest, manifestFilename, CHANNEL_CONTEXT_MESSAGES, SESSION_RESTORE_MAX_MESSAGES, UPLOAD_IMAGE_MAX_BYTES, UPLOAD_FILES_PER_REQUEST_MAX, PROVIDERS, REMOTE_TUNNEL_MODES, getProviderBootstrapModel, pickOrgSecretary, checkTagsInput, type TaskStatus, type TaskPriority, type TaskSortField, type SortOrder, type PackageType, type RequirementStatus, type IntegrationConfig, type UserInputAnswer, type AgentActivity, taskIdOfWorkUnitRef, normalizeSignalStatus, isExternalIngressPolicy, REASONING_EFFORT_LEVELS } from '@markus/shared';
 import {
   GatewayError,
   createDefaultTeamTemplates,
@@ -10755,13 +10755,14 @@ EXPLANATION_END`;
         return;
       }
       const body = await this.readBody(req);
-      const { defaultProvider, autoFallback, capabilityRouting, routingDefaultModel } = body as {
+      const { defaultProvider, autoFallback, capabilityRouting, routingDefaultModel, routingDefaultReasoningEffort } = body as {
         defaultProvider?: string; autoFallback?: boolean;
         capabilityRouting?: Record<string, unknown>;
         routingDefaultModel?: { provider: string; model: string } | null;
+        routingDefaultReasoningEffort?: string | null;
       };
-      if (!defaultProvider && autoFallback === undefined && !capabilityRouting && routingDefaultModel === undefined) {
-        this.json(res, 400, { error: 'defaultProvider, autoFallback, capabilityRouting, or routingDefaultModel is required' });
+      if (!defaultProvider && autoFallback === undefined && !capabilityRouting && routingDefaultModel === undefined && routingDefaultReasoningEffort === undefined) {
+        this.json(res, 400, { error: 'defaultProvider, autoFallback, capabilityRouting, routingDefaultModel, or routingDefaultReasoningEffort is required' });
         return;
       }
       try {
@@ -10801,6 +10802,21 @@ EXPLANATION_END`;
             configUpdates.routingDefaultModel = routingDefaultModel;
           } else {
             this.json(res, 400, { error: 'routingDefaultModel must have provider and model fields' });
+            return;
+          }
+        }
+        if (routingDefaultReasoningEffort !== undefined) {
+          if (routingDefaultReasoningEffort === null) {
+            this.llmRouter.setRoutingDefaultReasoningEffort(undefined);
+            configUpdates.routingDefaultReasoningEffort = null;
+          } else if (
+            typeof routingDefaultReasoningEffort === 'string'
+            && (REASONING_EFFORT_LEVELS as readonly string[]).includes(routingDefaultReasoningEffort)
+          ) {
+            this.llmRouter.setRoutingDefaultReasoningEffort(routingDefaultReasoningEffort as never);
+            configUpdates.routingDefaultReasoningEffort = routingDefaultReasoningEffort;
+          } else {
+            this.json(res, 400, { error: `routingDefaultReasoningEffort must be one of: ${REASONING_EFFORT_LEVELS.join(', ')}` });
             return;
           }
         }

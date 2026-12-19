@@ -62,7 +62,8 @@
     "clickToEditName": "点击编辑名称",
     "clickToEditTitle": "点击编辑标题"
   },
-  "teamProfile": {    "overview": "概览",
+  "teamProfile": {
+    "overview": "概览",
     "announcements": "公告",
     "norms": "规范",
     "settings": "设置",
@@ -522,7 +523,9 @@
     "empty": "没有已启用的 Provider / 模型",
     "chatOnlyHint": "仅列出支持对话的模型",
     "loadFailed": "模型加载失败",
-    "truncated": "…还有 {{count}} 个，搜索以缩小范围"
+    "truncated": "…还有 {{count}} 个，搜索以缩小范围",
+    "reasoningTitle": "推理等级",
+    "reasoningDefault": "默认"
   },
   "history": {
     "unreadUnknown": "未读数未知（读取失败）",

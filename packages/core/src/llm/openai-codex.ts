@@ -2,6 +2,7 @@ import { type LLMProviderConfig, type LLMRequest, type LLMResponse, type LLMStre
 import type { LLMProviderInterface } from './provider.js';
 import type { TokenResolver } from './openai.js';
 import { proxyFetch } from './proxy-fetch.js';
+import { responsesReasoningEffort } from './provider-helpers.js';
 
 const CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex';
 
@@ -75,7 +76,12 @@ export class CodexResponsesProvider implements LLMProviderInterface {
       body['parallel_tool_calls'] = false;
     }
 
-    body['reasoning'] = { effort: 'medium', summary: 'auto' };
+    // Effort comes from the request when set; otherwise keep the historical
+    // 'medium' default so callers that never pick a level don't change.
+    body['reasoning'] = {
+      effort: responsesReasoningEffort(request.reasoningEffort ?? 'medium'),
+      summary: 'auto',
+    };
 
     const endpoint = `${this.baseUrl.replace(/\/+$/, '')}/responses`;
     const controller = new AbortController();

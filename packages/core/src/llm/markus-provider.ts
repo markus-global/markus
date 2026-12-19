@@ -49,6 +49,7 @@ import {
 } from './provider.js';
 import {
   buildOpenAICompatEndpoint,
+  buildOpenRouterReasoning,
   convertMessagesOpenAI,
   convertToolsOpenAI,
   parseOpenAICompatResponse,
@@ -1282,9 +1283,11 @@ export class MarkusProvider implements MultiModalProviderInterface {
       if (stream) body['stream_options'] = { include_usage: true };
       // DeepSeek V4 / other reasoning models need an explicit request, otherwise
       // OpenRouter returns only the final answer (no thinking_delta / UI block).
-      if (enableReasoning) {
-        body['reasoning'] = { enabled: true, effort: 'high' };
-      }
+      // An explicitly chosen level wins; otherwise keep the name-heuristic
+      // 'high' default so nothing regresses for callers that never set one.
+      const reasoning = buildOpenRouterReasoning(request.reasoningEffort)
+        ?? (enableReasoning ? { enabled: true, effort: 'high' } : null);
+      if (reasoning) body['reasoning'] = reasoning;
     }
     return body;
   }

@@ -523,7 +523,9 @@
     "empty": "Aucun fournisseur / modèle activé",
     "chatOnlyHint": "Seuls les modèles disposant d'une interface de chat sont listés",
     "loadFailed": "Impossible de charger les modèles",
-    "truncated": "…+{{count}} de plus — affinez la recherche"
+    "truncated": "…+{{count}} de plus — affinez la recherche",
+    "reasoningTitle": "Effort de raisonnement",
+    "reasoningDefault": "Par défaut"
   },
   "history": {
     "unreadUnknown": "Nombre de non-lus inconnu (échec du chargement)",

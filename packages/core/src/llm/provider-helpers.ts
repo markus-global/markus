@@ -18,6 +18,7 @@ import {
   type LLMMessage,
   type LLMResponse,
   type LLMTool,
+  type ReasoningEffortLevel,
 } from '@markus/shared';
 
 // ---------------------------------------------------------------------------
@@ -109,6 +110,108 @@ export function isOpenRouterReasoningModel(modelId: string | undefined | null): 
   const id = (modelId ?? '').trim().toLowerCase();
   // DeepSeek V4 thinking is opt-in on OpenRouter; without `reasoning`, traces are omitted.
   return /deepseek-v4|deepseek-r1|(^|\/)(o1|o3|o4)([-/.]|$)|gpt-5|reasoner|thinking/.test(id);
+}
+
+// ---------------------------------------------------------------------------
+// Reasoning-effort wire mapping
+// ---------------------------------------------------------------------------
+//
+// ONE input vocabulary — `ReasoningEffortLevel` (none/minimal/low/medium/high/
+// xhigh/max), whose supported subset per model comes from the model catalog —
+// and one outbound spelling per upstream API. Each mapper CLAMPS a level its
+// upstream does not accept onto the nearest one it does, so an over-optimistic
+// level degrades instead of failing the whole request with a 400.
+//
+// Nothing here decides WHICH level to use: that is resolved once, in the
+// router (`LLMRouter.resolveReasoningEffort`), from the agent's llmConfig, the
+// global default and the model's catalog levels. The adapters only translate.
+
+/** OpenRouter `reasoning.effort` value, or null when the level means "no reasoning". */
+export function openRouterReasoningEffort(level: ReasoningEffortLevel): string | null {
+  switch (level) {
+    case 'none': return null;
+    case 'minimal':
+    case 'low': return 'low';
+    case 'medium': return 'medium';
+    case 'high':
+    case 'xhigh':
+    case 'max': return 'high';
+  }
+}
+
+/** OpenRouter `reasoning` block for a level (null = omit the block). */
+export function buildOpenRouterReasoning(level: ReasoningEffortLevel | undefined): Record<string, unknown> | null {
+  if (!level) return null;
+  const effort = openRouterReasoningEffort(level);
+  return effort ? { enabled: true, effort } : null;
+}
+
+/** Native OpenAI `/chat/completions` `reasoning_effort` value (o-series cannot disable thinking). */
+export function openAIReasoningEffort(level: ReasoningEffortLevel): string {
+  switch (level) {
+    case 'none':
+    case 'minimal': return 'minimal';
+    case 'low': return 'low';
+    case 'medium': return 'medium';
+    case 'high':
+    case 'xhigh':
+    case 'max': return 'high';
+  }
+}
+
+/** OpenAI Responses API (Codex) `reasoning.effort` value. */
+export function responsesReasoningEffort(level: ReasoningEffortLevel): string {
+  switch (level) {
+    case 'none': return 'none';
+    case 'minimal': return 'minimal';
+    case 'low': return 'low';
+    case 'medium': return 'medium';
+    case 'high':
+    case 'xhigh':
+    case 'max': return 'high';
+  }
+}
+
+const ANTHROPIC_THINKING_BUDGET: Record<ReasoningEffortLevel, number> = {
+  none: 0,
+  minimal: 1024,
+  low: 2048,
+  medium: 8192,
+  high: 16384,
+  xhigh: 24576,
+  max: 32768,
+};
+
+/**
+ * Anthropic `thinking.budget_tokens` for a level, clamped below the request's
+ * `max_tokens` (the API rejects budget >= max_tokens) and floored at its
+ * 1024-token minimum. Returns undefined when thinking must not be requested.
+ */
+export function anthropicThinkingBudget(
+  level: ReasoningEffortLevel | undefined,
+  maxTokens: number,
+): number | undefined {
+  if (!level || level === 'none') return undefined;
+  const wanted = ANTHROPIC_THINKING_BUDGET[level];
+  const cap = maxTokens - 1024;
+  if (cap < 1024) return undefined;
+  return Math.min(wanted, cap);
+}
+
+const GOOGLE_THINKING_BUDGET: Record<ReasoningEffortLevel, number> = {
+  none: 0,
+  minimal: 512,
+  low: 1024,
+  medium: 4096,
+  high: 8192,
+  xhigh: 16384,
+  max: 24576,
+};
+
+/** Gemini `generationConfig.thinkingConfig.thinkingBudget` for a level (0 = off). */
+export function googleThinkingBudget(level: ReasoningEffortLevel | undefined): number | undefined {
+  if (!level) return undefined;
+  return GOOGLE_THINKING_BUDGET[level];
 }
 
 // ---------------------------------------------------------------------------

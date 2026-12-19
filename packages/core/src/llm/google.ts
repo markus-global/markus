@@ -1,5 +1,6 @@
 import { type LLMProviderConfig, type LLMRequest, type LLMResponse, type LLMStreamEvent, type LLMMessage, type LLMTool, type LLMContentPart, type ProviderCapabilities, getTextContent, sanitizeForLLM, sanitizeLLMMessages } from '@markus/shared';
 import { DEFAULT_REQUEST_MAX_TOKENS, type MultiModalProviderInterface, type MultiModalToolSchemas, type ImageGenOptions, type ImageResult } from './provider.js';
+import { googleThinkingBudget } from './provider-helpers.js';
 
 type GeminiPart =
   | { text: string }
@@ -73,12 +74,14 @@ export class GoogleProvider implements MultiModalProviderInterface {
   async chat(request: LLMRequest): Promise<LLMResponse> {
     const { contents, systemInstruction } = this.convertMessages(request.messages);
 
+    const thinkingBudget = googleThinkingBudget(request.reasoningEffort);
     const body: Record<string, unknown> = {
       contents,
       generationConfig: {
         maxOutputTokens: request.maxTokens ?? this.maxTokens,
         ...(request.temperature !== undefined && { temperature: request.temperature }),
         ...(request.stopSequences?.length && { stopSequences: request.stopSequences }),
+        ...(thinkingBudget !== undefined && { thinkingConfig: { thinkingBudget, includeThoughts: thinkingBudget > 0 } }),
       },
     };
 
@@ -117,11 +120,13 @@ export class GoogleProvider implements MultiModalProviderInterface {
   async chatStream(request: LLMRequest, onEvent: (event: LLMStreamEvent) => void, signal?: AbortSignal): Promise<LLMResponse> {
     const { contents, systemInstruction } = this.convertMessages(request.messages);
 
+    const thinkingBudget = googleThinkingBudget(request.reasoningEffort);
     const body: Record<string, unknown> = {
       contents,
       generationConfig: {
         maxOutputTokens: request.maxTokens ?? this.maxTokens,
         ...(request.temperature !== undefined && { temperature: request.temperature }),
+        ...(thinkingBudget !== undefined && { thinkingConfig: { thinkingBudget, includeThoughts: thinkingBudget > 0 } }),
       },
     };
 

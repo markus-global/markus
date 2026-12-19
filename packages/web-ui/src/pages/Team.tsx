@@ -143,7 +143,7 @@ import { buildPanelChatContext } from '../lib/panelChatContext.ts';
 // (chatStore 的客户端 agent-busy 近似已整体删除 —— 见 lib/sessionStreamState.ts)
 import { Avatar, AvatarUpload } from '../components/Avatar.tsx';
 import { Icon, type IconName } from '../components/Icon.tsx';
-import { ChatModelMenu, applyChatModelSelection, type ChatModelSelection } from '../components/ChatModelMenu.tsx';
+import { ChatModelMenu, applyChatModelSelection, applyChatReasoningEffortSelection, type ChatModelSelection } from '../components/ChatModelMenu.tsx';
 import { ConfirmModal } from '../components/ConfirmModal.tsx';
 // 实体图标唯一权威：EntityCard 导出的 ENTITY_TYPE_ICON。
 // 本文件曾自己又写一份（requirement: '📋' / task: '✅'），与统一后的 🎯/☑️ 墨守不一致 ——
@@ -941,6 +941,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    * stale model name.
    */
   const [agentBoundModel, setAgentBoundModel] = useState<ChatModelSelection | null>(null);
+  /** The agent's own reasoning-effort override (llmConfig.reasoningEffort), if any. */
+  const [agentReasoningEffort, setAgentReasoningEffort] = useState<string | null>(null);
   /**
    * Bumped whenever the binding may have changed under us, so the hydration
    * effect below re-reads it. Switching agents is not the only way the value
@@ -968,7 +970,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // per-session override *after* an awaited history fetch, which is why the name
   // only refreshed on a second visit / full reload).
   useEffect(() => {
-    if (!selectedAgent) { setAgentBoundModel(null); return; }
+    if (!selectedAgent) { setAgentBoundModel(null); setAgentReasoningEffort(null); return; }
     let cancelled = false;
     api.agents.get(selectedAgent)
       .then(d => {
@@ -977,8 +979,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         setAgentBoundModel(
           em?.provider && em?.model ? { provider: em.provider, model: em.model } : null,
         );
+        setAgentReasoningEffort(d.config?.llmConfig?.reasoningEffort ?? null);
       })
-      .catch(() => { if (!cancelled) setAgentBoundModel(null); });
+      .catch(() => {
+        if (!cancelled) {
+          setAgentBoundModel(null);
+          setAgentReasoningEffort(null);
+        }
+      });
     return () => { cancelled = true; };
   }, [selectedAgent, modelRevision]);
 
@@ -6617,6 +6625,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   value={agentBoundModel}
                   agentId={selectedAgent}
                   disabled={!selectedAgent || isAgentOffline}
+                  reasoningEffort={agentReasoningEffort}
+                  onSelectReasoningEffort={(level, scope) => {
+                    if (scope === 'agent') setAgentReasoningEffort(level);
+                    void applyChatReasoningEffortSelection(level, scope, selectedAgent).catch(() => { /* ignore */ });
+                  }}
                   onSelect={(sel, scope) => {
                     if (scope === 'agent') {
                       // Bind the model to the AGENT: every session of this agent
