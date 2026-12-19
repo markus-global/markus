@@ -5006,6 +5006,131 @@ export class APIServer {
       return;
     }
 
+    // Branch a conversation from its latest completed assistant reply. Copies
+    // the visible chat prefix and (best-effort) the rich memory session so the
+    // child can continue with the same context in a separate conversation.
+    if (path.match(/^\/api\/sessions\/[^/]+\/fork$/) && req.method === 'POST') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      if (!this.storage) {
+        this.json(res, 503, { error: 'Storage unavailable' });
+        return;
+      }
+      const parentSessionId = decodeURIComponent(path.split('/')[3] ?? '');
+      const parent = this.storage.chatSessionRepo.getSession(parentSessionId);
+      if (!parent) {
+        this.json(res, 404, { error: 'Session not found' });
+        return;
+      }
+      const isAdminOrOwner = authUser.role === 'owner' || authUser.role === 'admin';
+      if (parent.userId && parent.userId !== authUser.userId && !isAdminOrOwner) {
+        this.json(res, 403, { error: 'Access denied: this session belongs to another user' });
+        return;
+      }
+      const body = (await this.readBody(req).catch(() => ({}))) as Record<string, unknown>;
+      const messageId = typeof body['messageId'] === 'string' ? body['messageId'].trim() : undefined;
+      const all = await this.storage.chatSessionRepo.getMessages(parentSessionId, 100_000);
+      const messages = all.messages as Array<{
+        id: string; role: string; content: string; tokensUsed?: number;
+        metadata?: Record<string, unknown> | null; createdAt?: Date | string;
+      }>;
+      let idx = -1;
+      if (messageId) {
+        idx = messages.findIndex(m => m.id === messageId);
+      } else {
+        for (let i = messages.length - 1; i >= 0; i--) {
+          if (messages[i]!.role === 'assistant') { idx = i; break; }
+        }
+      }
+      if (idx < 0) {
+        this.json(res, 404, { error: 'Source message not found in this session' });
+        return;
+      }
+      const source = messages[idx]!;
+      if (source.role !== 'assistant') {
+        this.json(res, 400, { error: 'A branch can only start from an assistant reply' });
+        return;
+      }
+      if (idx !== messages.length - 1) {
+        this.json(res, 409, { error: 'Only the latest completed assistant reply can be branched' });
+        return;
+      }
+      const sourceMeta = source.metadata ?? {};
+      if (sourceMeta['isStreaming'] === true) {
+        this.json(res, 409, { error: 'Reply is still streaming' });
+        return;
+      }
+      if (sourceMeta['isError'] === true || sourceMeta['emptyReply'] === true) {
+        this.json(res, 409, { error: 'An error/empty reply cannot be branched' });
+        return;
+      }
+      let agent: { forkMemorySessionForBranch?: (parent: string, child: string) => { copied: boolean; messageCount: number } } | undefined;
+      try {
+        agent = this.orgService.getAgentManager().getAgent(parent.agentId) as unknown as typeof agent;
+      } catch { /* DB-only branch is still valid */ }
+      // Title: mirror DSH's `Title (1)` increment; skip taken names.
+      const siblings: Array<{ title?: string | null }> = this.storage.chatSessionRepo.getSessionsByAgent(
+        parent.agentId, 200, parent.userId ?? authUser.userId,
+      );
+      const taken = new Set(siblings.map(s => (s.title ?? '').trim()).filter(Boolean));
+      const parentTitle = (parent.title ?? '').trim() || 'Chat';
+      const numbered = /^(.*)\s+\((\d+)\)$/.exec(parentTitle);
+      const baseTitle = numbered ? numbered[1]! : parentTitle;
+      let n = numbered ? Number(numbered[2]) + 1 : 1;
+      while (taken.has(`${baseTitle} (${n})`)) n += 1;
+      const title = `${baseTitle} (${n})`;
+
+      const child = this.storage.chatSessionRepo.createSession(
+        parent.agentId, parent.userId ?? authUser.userId,
+      );
+      try {
+        const prefix = messages.slice(0, idx + 1);
+        for (const m of prefix) {
+          const copiedMeta = m.metadata ? { ...m.metadata } : undefined;
+          if (copiedMeta) {
+            delete copiedMeta['isStreaming'];
+            delete copiedMeta['streamId'];
+          }
+          const createdAt = m.createdAt instanceof Date ? m.createdAt.toISOString() : String(m.createdAt ?? '');
+          this.storage.chatSessionRepo.appendMessage(
+            child.id, parent.agentId, m.role, m.content, m.tokensUsed ?? 0,
+            copiedMeta, undefined, createdAt || undefined,
+          );
+        }
+        let memory: { copied: boolean; messageCount: number } = { copied: false, messageCount: 0 };
+        if (agent?.forkMemorySessionForBranch) {
+          try { memory = agent.forkMemorySessionForBranch(parentSessionId, child.id); } catch { /* optional */ }
+        }
+        const childMeta: Record<string, unknown> = {
+          kind: 'branch',
+          parentSessionId,
+          sourceMessageId: source.id,
+          sourceAgentId: parent.agentId,
+          sourceExcerpt: String(source.content ?? '').slice(0, 240),
+          createdFrom: 'branch_button',
+          inheritedMessageCount: prefix.length,
+          ...(memory.copied ? { memorySessionId: child.id, memoryMessageCount: memory.messageCount } : {}),
+        };
+        this.storage.chatSessionRepo.updateSessionMetadata(child.id, childMeta);
+        this.storage.chatSessionRepo.updateTitle(child.id, title);
+        this.storage.chatSessionRepo.updateLastMessage(child.id);
+        this.json(res, 200, {
+          sessionId: child.id,
+          agentId: parent.agentId,
+          title,
+          metadata: childMeta,
+          parentSessionId,
+          sourceMessageId: source.id,
+          inheritedMessageCount: prefix.length,
+        });
+      } catch (err) {
+        try { this.storage.chatSessionRepo.deleteSession(child.id); } catch { /* best-effort */ }
+        log.warn('Failed to fork chat session', { parentSessionId, error: String(err) });
+        this.json(res, 500, { error: 'Failed to create branch session' });
+      }
+      return;
+    }
+
     // Per-session prefix-cache hit rate. `/api/usage` answers "how much did this
     // AGENT cache"; this answers "did THIS conversation cache" — session grain,
     // same invariant (Σ cacheRead / Σ provider-aware prompt side). Medium: the

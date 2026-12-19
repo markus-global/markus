@@ -19,6 +19,7 @@ import { MarkdownMessage, ImagePreviewModal } from '../components/MarkdownMessag
 import { LinkifiedText } from '../components/LinkifiedText.tsx';
 import { AgentWaitBadge } from '../components/AgentWaitBadge.tsx';
 import { SessionCacheBadgeHost } from '../components/SessionCacheBadgeHost.tsx';
+import { SessionUsageFooter } from '../components/SessionUsageFooter.tsx';
 import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
 import { UserInputModal } from '../components/UserInputModal.tsx';
 import { ToolApprovalModal } from '../components/ToolApprovalModal.tsx';
@@ -3827,6 +3828,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   const [rememberTarget, setRememberTarget] = useState<ChatMsg | null>(null);
   const [rememberBusy, setRememberBusy] = useState(false);
+  const [branchingMsgId, setBranchingMsgId] = useState<string | null>(null);
 
 
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
@@ -4084,6 +4086,40 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // 拦住，于是「标记还在、但没有传输」的会话切回来只会显示一个永不更新的气泡。
     if (selectedAgent) {
       void tryReattachActiveStream(selectedAgent, s.id, key);
+    }
+  };
+
+  /**
+   * Branch from the latest completed assistant reply: the backend copies the
+   * visible message prefix + the rich memory session into a new chat session.
+   * On success switchSession loads the inherited history and makes the child
+   * the active conversation; the parent view/stream is left untouched.
+   */
+  const handleBranchFromMessage = async (msg: ChatMsg) => {
+    if (
+      chatMode !== 'direct' || !selectedAgent || !activeSessionId
+      || activeSessionId === NEW_CHAT_PLACEHOLDER_ID || branchingMsgId
+    ) return;
+    setBranchingMsgId(msg.id);
+    try {
+      const res = await api.sessions.fork(activeSessionId, msg.id);
+      const nowIso = new Date().toISOString();
+      const child: ChatSessionInfo = {
+        id: res.sessionId,
+        agentId: res.agentId,
+        userId: authUser?.id ?? null,
+        title: res.title,
+        isMain: false,
+        metadata: res.metadata,
+        createdAt: nowIso,
+        lastMessageAt: nowIso,
+      };
+      setSessions(prev => [child, ...prev.filter(s => s.id !== child.id)]);
+      await switchSession(child);
+    } catch (err) {
+      console.error('branch session failed', err);
+    } finally {
+      setBranchingMsgId(null);
     }
   };
 
@@ -6145,6 +6181,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                           onResume={handleResume}
                           onReply={handleReplyMsg}
                           onRemember={chatMode === 'direct' ? setRememberTarget : undefined}
+                          onBranch={
+                            chatMode === 'direct' && isLastMsg && msg.sender === 'agent'
+                            && !isStreamingMsg && !msg.isError && !msg.emptyReply && !msg.isStopped
+                            && activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID
+                              ? handleBranchFromMessage
+                              : undefined
+                          }
+                          branching={branchingMsgId === msg.id}
                           showRemember={chatMode === 'direct'}
                           isCopied={copiedMsgId === msg.id}
                           isLastAgentMsg={msg.id === lastAgentMsgId}
@@ -6671,6 +6715,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             </div>
           </div>
           </div>
+          <SessionUsageFooter
+            sessionId={activeSessionId}
+            placeholderId={NEW_CHAT_PLACEHOLDER_ID}
+            busy={sending}
+            refreshKey={`${visibleMessages.length}:${sending ? 1 : 0}:${lastAgentMsgId ?? ''}`}
+          />
           {/* Shift+Enter hint — only while the user is typing (any composer mode).
               Shares the composer box's `max-w-3xl mx-auto` wrapper so it lines up
               with the input's right edge, not the chat column's (which is far
@@ -6773,4 +6823,3 @@ function AgentStatusDot({ agent }: { agent: AgentInfo }) {
     />
   );
 }
-

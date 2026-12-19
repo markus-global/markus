@@ -362,7 +362,9 @@
       "rememberConfirm": "進化を開始",
       "rememberCancel": "キャンセル",
       "evolvedFrom": "進化セッション — 以前の会話をレビュー中",
-      "aiGeneratedDisclaimer": "AI が生成した内容です — 必ず確認してください"
+      "aiGeneratedDisclaimer": "AI が生成した内容です — 必ず確認してください",
+      "branchTitle": "Branch conversation",
+      "branching": "Creating branch…"
     },
     "stopped": "停止",
     "endedEarly": "途中で終了",

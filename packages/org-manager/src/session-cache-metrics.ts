@@ -62,6 +62,16 @@ export interface SessionCacheMetrics {
   contextWindow: number | null;
   /** 最近一次调用的上下文窗口水位（0..100，= prompt ÷ (window − reserve)）；null ⇒ 没有记录。 */
   contextUsedPct: number | null;
+  /** Number of user turns persisted for the session (chat_messages role=user). */
+  turnCount: number;
+  /** LLM requests — one "step" in DSH terms. Mirrors llmCalls. */
+  stepCount: number;
+  /** Summed wall duration of llm_request rows (ms) — for the session tok/s pill. */
+  durationMs: number;
+  /** outputTokens / (durationMs/1000); null when no duration was reported. */
+  tokensPerSec: number | null;
+  /** Prompt-side tokens (provider-aware) + output tokens for the session. */
+  totalTokens: number;
 }
 
 /** 只读端口：只用到 `prepare().all()`，不依赖 DatabaseSync 类型。 */
@@ -90,6 +100,7 @@ interface LlmRow {
   cache_write: number;
   provider: string | null;
   created_at: string | null;
+  duration_ms?: number | null;
 }
 
 function num(v: unknown): number {
@@ -116,7 +127,11 @@ export function promptSide(
 }
 
 /** 纯聚合：把一批 `llm_request` 行折成一个会话读数（无副作用，便于单测）。 */
-export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): SessionCacheMetrics {
+export function aggregateSessionCache(
+  sessionId: string,
+  rows: LlmRow[],
+  turnCount = 0,
+): SessionCacheMetrics {
   let llmCalls = 0;
   let inputTokens = 0;
   let outputTokens = 0;
@@ -128,6 +143,7 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
   let lastLlmAt: string | null = null;
   let contextWindow: number | null = null;
   let contextUsedPct: number | null = null;
+  let durationMs = 0;
 
   for (const r of rows) {
     llmCalls += 1;
@@ -141,6 +157,7 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
     if (r.created_at && (!lastLlmAt || r.created_at > lastLlmAt)) lastLlmAt = r.created_at;
     if (r.context_window !== null && r.context_window !== undefined) contextWindow = num(r.context_window);
     if (r.context_used_pct !== null && r.context_used_pct !== undefined) contextUsedPct = num(r.context_used_pct);
+    durationMs += num(r.duration_ms);
     // provider 真的报了 promptTokens 才算一个样本 —— 与 agent-metrics.ts 的
     // `reported` 判定同源（那边是 `event.inputTokens !== undefined`）。
     if (r.prompt === null || r.prompt === undefined) continue;
@@ -151,6 +168,9 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
 
   const cacheHitRate = cacheHitSamples > 0 && promptTokensTotal > 0
     ? Math.min(1, cacheReadReported / promptTokensTotal)
+    : null;
+  const tokensPerSec = durationMs > 0
+    ? Math.round((outputTokens / (durationMs / 1000)) * 10) / 10
     : null;
 
   return {
@@ -166,6 +186,11 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
     lastLlmAt,
     contextWindow,
     contextUsedPct,
+    turnCount,
+    stepCount: llmCalls,
+    durationMs,
+    tokensPerSec,
+    totalTokens: promptTokensTotal + outputTokens,
   };
 }
 
@@ -177,6 +202,7 @@ const SELECT_SESSION_LLM_ROWS = `
          json_extract(l.metadata, '$.provider')           AS provider,
          json_extract(l.metadata, '$.contextWindow')      AS context_window,
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
+         json_extract(l.metadata, '$.durationMs')         AS duration_ms,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id
@@ -193,6 +219,7 @@ const SELECT_MESSAGE_LLM_ROWS = `
          json_extract(l.metadata, '$.provider')           AS provider,
          json_extract(l.metadata, '$.contextWindow')      AS context_window,
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
+         json_extract(l.metadata, '$.durationMs')         AS duration_ms,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id
@@ -212,7 +239,14 @@ export function createSessionCacheRepo(db: SessionCacheDb): SessionCachePort {
     forSession(sessionId: string): SessionCacheMetrics {
       try {
         const rows = db.prepare(SELECT_SESSION_LLM_ROWS).all(sessionId) as LlmRow[];
-        return aggregateSessionCache(sessionId, rows ?? []);
+        let turnCount = 0;
+        try {
+          const countRows = db.prepare(
+            "SELECT COUNT(*) AS cnt FROM chat_messages WHERE session_id = ? AND role = 'user'",
+          ).all(sessionId) as Array<{ cnt?: number }>;
+          turnCount = num(countRows?.[0]?.cnt);
+        } catch { /* turn count is an enhancement; token metrics must still load */ }
+        return aggregateSessionCache(sessionId, rows ?? [], turnCount);
       } catch (err) {
         log.warn('Failed to read per-session cache metrics', { sessionId, error: String(err) });
         return aggregateSessionCache(sessionId, []);

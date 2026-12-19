@@ -960,5 +960,18 @@
     "badge": "缓存命中 {{pct}}% · 输入 {{input}} tokens · 输出 {{output}} tokens · 上下文 {{context}}%",
     "badgeNoContext": "缓存命中 {{pct}}% · 输入 {{input}} tokens · 输出 {{output}} tokens",
     "badgeUnknown": "缓存命中 ?"
+  },
+  "sessionUsage": {
+    "turnUsage": "用量 {{total}} tok",
+    "turnUsageTitle": "本轮用量 {{total}} tokens · {{calls}} 次调用 · 输入 {{input}} · 输出 {{output}} · 缓存读 {{cacheRead}}",
+    "turnsSteps": "{{turns}} 轮 {{steps}} 步",
+    "statsTitle": "{{turns}} 轮对话 · {{steps}} 次 LLM 调用",
+    "tokPerSec": "{{tps}} tok/s",
+    "speedTitle": "输出速度：总输出 tokens ÷ LLM 请求总时长",
+    "totalTok": "{{total}} tok",
+    "usageTitle": "本会话累计 token 用量（输入 + 输出）",
+    "cacheHit": "缓存命中 {{pct}}%",
+    "context": "上下文 {{pct}}%",
+    "contextTitle": "上下文已用 {{pct}}% · {{used}} / {{window}} tokens"
   }
 }

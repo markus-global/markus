@@ -551,7 +551,10 @@
   },
   "commentInput": {
     "mentionHeading": "Agent erwähnen",
-    "mentionType": { "agent": "Agent", "human": "Person" },
+    "mentionType": {
+      "agent": "Agent",
+      "human": "Person"
+    },
     "placeholder": "Kommentar hinzufügen… (@ tippen, um einen Agenten zu erwähnen)",
     "sendFailed": "Kommentar konnte nicht gesendet werden",
     "retry": "Erneut versuchen",
@@ -960,5 +963,18 @@
     "badge": "Cache-Treffer {{pct}} % · Eingabe {{input}} Tokens · Ausgabe {{output}} Tokens · Kontext {{context}} %",
     "badgeNoContext": "Cache-Treffer {{pct}} % · Eingabe {{input}} Tokens · Ausgabe {{output}} Tokens",
     "badgeUnknown": "Cache-Treffer ?"
+  },
+  "sessionUsage": {
+    "turnUsage": "Usage {{total}} tok",
+    "turnUsageTitle": "This turn: {{total}} tokens · {{calls}} calls · input {{input}} · output {{output}} · cache read {{cacheRead}}",
+    "turnsSteps": "{{turns}} turns {{steps}} steps",
+    "statsTitle": "{{turns}} turns · {{steps}} LLM calls",
+    "tokPerSec": "{{tps}} tok/s",
+    "speedTitle": "Output speed: total output tokens ÷ total LLM request duration",
+    "totalTok": "{{total}} tok",
+    "usageTitle": "This session: total tokens (input + output)",
+    "cacheHit": "Cache hit {{pct}}%",
+    "context": "Context {{pct}}%",
+    "contextTitle": "Context used {{pct}}% · {{used}} / {{window}} tokens"
   }
 }

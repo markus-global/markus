@@ -102,6 +102,18 @@ describe('aggregateSessionCache', () => {
     ]);
     expect(m.lastLlmAt).toBe('2026-12-15T09:00:00.000Z');
   });
+
+  it('aggregates turn count, step count, duration-based tok/s and total tokens for the footer', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row({ prompt: 1000, cache_read: 900 }), output: 200, duration_ms: 1000 } as never,
+      { ...row({ prompt: 3000, cache_read: 3000 }), output: 400, duration_ms: 2000 } as never,
+    ], 4);
+    expect(m.turnCount).toBe(4);
+    expect(m.stepCount).toBe(2);
+    expect(m.durationMs).toBe(3000);
+    expect(m.tokensPerSec).toBeCloseTo(200); // 600 output / 3s
+    expect(m.totalTokens).toBe(m.promptTokensTotal + m.outputTokens);
+  });
 });
 
 describe('createSessionCacheRepo', () => {

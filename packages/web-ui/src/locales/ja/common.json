@@ -551,7 +551,10 @@
   },
   "commentInput": {
     "mentionHeading": "エージェントをメンション",
-    "mentionType": { "agent": "エージェント", "human": "担当者" },
+    "mentionType": {
+      "agent": "エージェント",
+      "human": "担当者"
+    },
     "placeholder": "コメントを追加…（@ でエージェントをメンション）",
     "sendFailed": "コメントの送信に失敗しました",
     "retry": "再試行",
@@ -960,5 +963,18 @@
     "badge": "キャッシュヒット {{pct}}% · 入力 {{input}} トークン · 出力 {{output}} トークン · コンテキスト {{context}}%",
     "badgeNoContext": "キャッシュヒット {{pct}}% · 入力 {{input}} トークン · 出力 {{output}} トークン",
     "badgeUnknown": "キャッシュヒット ?"
+  },
+  "sessionUsage": {
+    "turnUsage": "Usage {{total}} tok",
+    "turnUsageTitle": "This turn: {{total}} tokens · {{calls}} calls · input {{input}} · output {{output}} · cache read {{cacheRead}}",
+    "turnsSteps": "{{turns}} turns {{steps}} steps",
+    "statsTitle": "{{turns}} turns · {{steps}} LLM calls",
+    "tokPerSec": "{{tps}} tok/s",
+    "speedTitle": "Output speed: total output tokens ÷ total LLM request duration",
+    "totalTok": "{{total}} tok",
+    "usageTitle": "This session: total tokens (input + output)",
+    "cacheHit": "Cache hit {{pct}}%",
+    "context": "Context {{pct}}%",
+    "contextTitle": "Context used {{pct}}% · {{used}} / {{window}} tokens"
   }
 }

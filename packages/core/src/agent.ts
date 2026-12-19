@@ -4314,6 +4314,50 @@ export class Agent {
     return this.resolveBoundMemorySession(dbSessionId) ?? null;
   }
 
+  /**
+   * Clone a chat session's rich in-memory context into a new DB session id for
+   * "branch conversation". Copies the full message log (including tool calls /
+   * results / state messages), plus pinned slots and a compaction summary, so
+   * the next turn on the child restores the same context instead of rebuilding
+   * a thin user/assistant history from chat_messages.
+   *
+   * Best-effort: returns copied=false when the source has no live/bound memory
+   * session; the caller can still create a DB-level branch.
+   */
+  forkMemorySessionForBranch(
+    parentDbSessionId: string,
+    childDbSessionId: string,
+  ): { copied: boolean; messageCount: number } {
+    try {
+      const fromId = this.resolveBoundMemorySession(parentDbSessionId);
+      if (!fromId) return { copied: false, messageCount: 0 };
+      const src = this.memory.getSession(fromId);
+      if (!src || src.messages.length === 0) return { copied: false, messageCount: 0 };
+      const child = this.memory.createSession(this.id, childDbSessionId);
+      const cloned = JSON.parse(JSON.stringify(src.messages)) as LLMMessage[];
+      for (const msg of cloned) this.memory.appendMessage(child.id, msg);
+      const childSession = this.memory.getSession(child.id);
+      if (childSession) {
+        if (src.slots && Object.keys(src.slots).length > 0) {
+          childSession.slots = JSON.parse(JSON.stringify(src.slots)) as typeof childSession.slots;
+        }
+        if (src.summary) {
+          childSession.summary = src.summary;
+          childSession.summaryPagedOut = src.summaryPagedOut;
+        }
+        this.memory.flushSession?.(child.id);
+      }
+      return { copied: true, messageCount: cloned.length };
+    } catch (err) {
+      log.warn('forkMemorySessionForBranch failed — branch will rebuild from DB messages', {
+        agentId: this.id,
+        parentDbSessionId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return { copied: false, messageCount: 0 };
+    }
+  }
+
   /** Returns the DB session ID currently bound to the active memory session, if any. */
   getDbSessionId(): string | null {
     if (!this.currentSessionId) return null;

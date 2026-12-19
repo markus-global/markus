@@ -3798,9 +3798,11 @@ export class SqliteChatSessionRepo {
      * 不传则完全走旧行为（本层自己铸 `cm_*`）—— 所以这是向后兼容的可选参数。
      */
     messageId?: string,
+    /** Optional preserved timestamp for copied branch messages (defaults to now). */
+    createdAt?: string,
   ) {
     const id = messageId ?? generateId('cm');
-    const ts = now();
+    const ts = createdAt ?? now();
     this.db
       .prepare(
         'INSERT INTO chat_messages (id, session_id, agent_id, role, content, metadata, tokens_used, created_at) VALUES (?,?,?,?,?,?,?,?)'

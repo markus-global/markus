@@ -551,7 +551,10 @@
   },
   "commentInput": {
     "mentionHeading": "에이전트 멘션",
-    "mentionType": { "agent": "에이전트", "human": "사람" },
+    "mentionType": {
+      "agent": "에이전트",
+      "human": "사람"
+    },
     "placeholder": "댓글 추가… (@를 입력하여 에이전트 멘션)",
     "sendFailed": "댓글 전송 실패",
     "retry": "다시 시도",
@@ -960,5 +963,18 @@
     "badge": "캐시 적중 {{pct}}% · 입력 {{input}} 토큰 · 출력 {{output}} 토큰 · 컨텍스트 {{context}}%",
     "badgeNoContext": "캐시 적중 {{pct}}% · 입력 {{input}} 토큰 · 출력 {{output}} 토큰",
     "badgeUnknown": "캐시 적중 ?"
+  },
+  "sessionUsage": {
+    "turnUsage": "Usage {{total}} tok",
+    "turnUsageTitle": "This turn: {{total}} tokens · {{calls}} calls · input {{input}} · output {{output}} · cache read {{cacheRead}}",
+    "turnsSteps": "{{turns}} turns {{steps}} steps",
+    "statsTitle": "{{turns}} turns · {{steps}} LLM calls",
+    "tokPerSec": "{{tps}} tok/s",
+    "speedTitle": "Output speed: total output tokens ÷ total LLM request duration",
+    "totalTok": "{{total}} tok",
+    "usageTitle": "This session: total tokens (input + output)",
+    "cacheHit": "Cache hit {{pct}}%",
+    "context": "Context {{pct}}%",
+    "contextTitle": "Context used {{pct}}% · {{used}} / {{window}} tokens"
   }
 }

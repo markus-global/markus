@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react';
 import { api, type SessionCacheMetrics } from '../api.ts';
 import { SessionCacheBadge } from './SessionCacheBadge.tsx';
+import { TurnUsageBadge } from './TurnUsageBadge.tsx';
 
 export interface SessionCacheBadgeHostProps {
   sessionId: string | null | undefined;
@@ -34,5 +35,10 @@ export function SessionCacheBadgeHost({ sessionId, messageId, placeholderId }: S
     return () => { cancelled = true; };
   }, [sessionId, messageId, placeholderId]);
 
-  return <SessionCacheBadge metrics={metrics} />;
+  return (
+    <>
+      <TurnUsageBadge metrics={metrics} />
+      <SessionCacheBadge metrics={metrics} />
+    </>
+  );
 }

@@ -960,5 +960,18 @@
     "badge": "Cache hit {{pct}}% · input {{input}} tokens · output {{output}} tokens · context {{context}}%",
     "badgeNoContext": "Cache hit {{pct}}% · input {{input}} tokens · output {{output}} tokens",
     "badgeUnknown": "Cache hit ?"
+  },
+  "sessionUsage": {
+    "turnUsage": "Usage {{total}} tok",
+    "turnUsageTitle": "This turn: {{total}} tokens · {{calls}} calls · input {{input}} · output {{output}} · cache read {{cacheRead}}",
+    "turnsSteps": "{{turns}} turns {{steps}} steps",
+    "statsTitle": "{{turns}} turns · {{steps}} LLM calls",
+    "tokPerSec": "{{tps}} tok/s",
+    "speedTitle": "Output speed: total output tokens ÷ total LLM request duration",
+    "totalTok": "{{total}} tok",
+    "usageTitle": "This session: total tokens (input + output)",
+    "cacheHit": "Cache hit {{pct}}%",
+    "context": "Context {{pct}}%",
+    "contextTitle": "Context used {{pct}}% · {{used}} / {{window}} tokens"
   }
 }
