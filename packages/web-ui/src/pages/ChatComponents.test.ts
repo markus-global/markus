@@ -114,7 +114,7 @@ describe('AgentMessageBody live streaming bubble', () => {
       { text: '', segments: [{ type: 'text', content: '', thinking: '内心独白内容' }] },
       true,
     );
-    expect(html).toContain('activity-text-shimmer');
+    expect(html).toContain('text-shimmer-active');
     // Reasoning is never rendered as the answer body while streaming.
     expect(html).not.toContain('内心独白内容');
   });

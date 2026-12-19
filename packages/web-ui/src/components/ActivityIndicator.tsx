@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getToolMeta } from './execution-utils.ts';
 import { NamedIcon } from '../lib/namedIcons.tsx';
+import { TextShimmer } from './TextShimmer.tsx';
 
 export interface ActivityStep {
   tool: string;
@@ -147,7 +148,7 @@ export function ActivityIndicator({ activities, isActive, persistent }: Props) {
   if (!hasAny) {
     return (
       <div className="flex items-center gap-1.5 text-xs py-0.5">
-        <span className="mr-0.5 activity-text-shimmer">{t('activity.thinking')}</span>
+        <span className="mr-0.5"><TextShimmer active>{t('activity.thinking')}</TextShimmer></span>
         <PulsingDots />
       </div>
     );
@@ -181,7 +182,11 @@ export function ActivityIndicator({ activities, isActive, persistent }: Props) {
         className="flex items-center gap-1.5 text-xs w-full min-w-0 select-none text-fg-tertiary hover:text-fg-secondary transition-colors"
       >
         <span className={`shrink-0 transition-transform duration-150 ${expanded ? 'rotate-90' : ''}`}>▶</span>
-        <span className={`truncate font-medium ${spinning ? 'activity-text-shimmer' : 'text-fg-secondary'}`}>{headLabel}</span>
+        <span className="min-w-0 truncate font-medium">
+          {spinning
+            ? <TextShimmer active contentClassName="truncate">{headLabel}</TextShimmer>
+            : <span className="text-fg-secondary">{headLabel}</span>}
+        </span>
         <span className="shrink-0">· {t('activity.step', { count: timeline.length })}</span>
         {errorCount > 0 && <span className="text-red-500 shrink-0">· {t('activity.failed', { count: errorCount })}</span>}
         {spinning && <Spinner />}

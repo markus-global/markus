@@ -6,6 +6,8 @@ import { api, isAuthExpiredError, type AgentInfo } from '../api.ts';
 import { MarkdownMessage } from '../components/MarkdownMessage.tsx';
 import { LinkifiedText } from '../components/LinkifiedText.tsx';
 import { ActivityIndicator, type ActivityStep } from '../components/ActivityIndicator.tsx';
+import { TextShimmer } from '../components/TextShimmer.tsx';
+import { latestThinkingPreview } from '../lib/reasoningPreview.ts';
 import {
   MemoExecEntryRow,
   TaskApprovalCard, RequirementApprovalCard,
@@ -967,9 +969,13 @@ const running = !!(isStreaming && (isLastBlock || summary.running)) || !!reconne
     ? (liveLabel ?? t('execution.thinkingEllipsis'))
     : (parts.join(' · ') || t('execution.processRun.label'));
   const stateLabel = t(`execution.processRun.state.${state}`);
+  const thinkingPreview = useMemo(
+    () => (running && !liveLabel ? latestThinkingPreview(entries) : ''),
+    [running, liveLabel, entries],
+  );
 
   return (
-    <div className="min-w-0">
+    <div className={`min-w-0${isStreaming ? ' chat-row-enter' : ''}`}>
       <button
         type="button"
         onClick={() => { setOpen(!open); if (!open) onExpand?.(); }}
@@ -988,8 +994,22 @@ const running = !!(isStreaming && (isLastBlock || summary.running)) || !!reconne
           <ProcessRunIcon state={state} />
         </span>
         <span className="sr-only">{stateLabel}</span>
-        <span className={`relative min-w-0 truncate ${running && !liveLabel ? 'activity-text-shimmer' : ''}`}>
-          {running ? labelText : (parts.length === 0
+        <span className="relative min-w-0 truncate">
+          {running ? (
+            liveLabel ? (
+              <span className="activity-text-shimmer">{liveLabel}</span>
+            ) : thinkingPreview ? (
+              <span className="inline-flex max-w-full items-center gap-1 align-bottom">
+                <span className="shrink-0">{t('execution.thinkingEllipsis')}</span>
+                <span className="shrink-0 opacity-40">·</span>
+                <TextShimmer active className="min-w-0 align-bottom" contentClassName="truncate">
+                  {thinkingPreview}
+                </TextShimmer>
+              </span>
+            ) : (
+              <TextShimmer active>{t('execution.thinkingEllipsis')}</TextShimmer>
+            )
+          ) : (parts.length === 0
             ? labelText
             : parts.map((p, i) => (
                 <span key={p + i}>
@@ -1005,7 +1025,7 @@ const running = !!(isStreaming && (isLastBlock || summary.running)) || !!reconne
         </svg>
       </button>
       {open && (
-        <div className="mt-1 ml-[7px] pl-3 border-l-2 border-border-default/50 space-y-2 min-w-0 overflow-hidden">
+        <div className="chat-row-reveal mt-1 ml-[7px] pl-3 border-l-2 border-border-default/50 space-y-2 min-w-0 overflow-hidden">
           {rows.length > 0 ? rows.map((row, i) => (
             <MemoExecEntryRow key={i} entry={row} showTime={false} hideApprovalCards={hideApprovalCards} />
           )) : (

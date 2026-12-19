@@ -1,4 +1,4 @@
-import { useMemo, useState, useRef, useEffect, useCallback, memo } from 'react';
+import { useMemo, useState, useRef, useEffect, useCallback, memo, type ComponentProps } from 'react';
 import { Icon } from './Icon.tsx';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
@@ -28,6 +28,7 @@ import { ErrorBoundary } from './ErrorBoundary.tsx';
 import {
   useMarkdownComponents, ImagePreviewModal,
 } from './MarkdownComponents.tsx';
+import { streamingMarkdownChunks } from '../lib/streamingMarkdown.ts';
 
 // Re-export for external consumers (e.g. Team.tsx)
 export { ImagePreviewModal };
@@ -62,6 +63,33 @@ export function chatUrlTransform(url: string): string {
   if (isLocalFilesystemPath(decoded)) return decoded;
   return defaultUrlTransform(url);
 }
+
+type ReactMarkdownProps = ComponentProps<typeof ReactMarkdown>;
+
+/**
+ * A completed Markdown block. Memoized on its source text (and the stable
+ * plugin/component references) so a streaming append re-parses only the tail.
+ */
+const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
+  text, remarkPlugins, rehypePlugins, components, urlTransform,
+}: {
+  text: string;
+  remarkPlugins: ReactMarkdownProps['remarkPlugins'];
+  rehypePlugins: ReactMarkdownProps['rehypePlugins'];
+  components: ReactMarkdownProps['components'];
+  urlTransform: ReactMarkdownProps['urlTransform'];
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      components={components}
+      urlTransform={urlTransform}
+    >
+      {text}
+    </ReactMarkdown>
+  );
+});
 
 interface Props {
   content: string;
@@ -374,6 +402,13 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
     openRightPanel: layout?.openRightPanel,
     streaming,
   });
+  // Streaming Markdown: freeze completed blocks and re-parse only the newest
+  // two. On settle this becomes the normal one-shot full render (accurate
+  // CommonMark parse, math/highlight enabled) so any transient split heals.
+  const streamingChunks = useMemo(
+    () => (streaming ? streamingMarkdownChunks(processedRest) : null),
+    [streaming, processedRest],
+  );
 
   return (
     <div className="relative group/md">
@@ -383,7 +418,10 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
           resetKeys={[processedRest]}
           fallback={<div className={`prose prose-sm max-w-none msg-break-anywhere whitespace-pre-wrap ${contentPadding} text-fg-secondary ${className}`}>{rest}</div>}
         >
-        <div className={`prose prose-sm max-w-none msg-break-anywhere ${contentPadding} text-fg-secondary ${className}`}>
+        <div
+          className={`prose prose-sm max-w-none msg-break-anywhere ${contentPadding} text-fg-secondary ${className}`}
+          data-streaming-chunks={streamingChunks && streamingChunks.frozen.length > 0 ? streamingChunks.frozen.length : undefined}
+        >
           {thinking.length > 0 && (() => {
             const full = thinkingFull;
             const firstLine = full.split('\n')[0] ?? '';
@@ -407,9 +445,27 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
               </details>
             );
           })()}
-          <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={chatUrlTransform}>
-            {processedRest}
-          </ReactMarkdown>
+          {streamingChunks && streamingChunks.frozen.length > 0 ? (
+            <>
+              {streamingChunks.frozen.map((chunk, i) => (
+                <MemoMarkdownBlock
+                  key={i}
+                  text={chunk}
+                  remarkPlugins={remarkPlugins}
+                  rehypePlugins={rehypePlugins}
+                  components={components}
+                  urlTransform={chatUrlTransform}
+                />
+              ))}
+              <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={chatUrlTransform}>
+                {streamingChunks.tail}
+              </ReactMarkdown>
+            </>
+          ) : (
+            <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={chatUrlTransform}>
+              {processedRest}
+            </ReactMarkdown>
+          )}
         </div>
         </ErrorBoundary>
       </div>

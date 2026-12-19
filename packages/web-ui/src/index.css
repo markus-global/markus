@@ -532,6 +532,48 @@ html {
   animation: activity-text-shimmer 1.6s ease-in-out infinite;
 }
 
+/* DSH-style TextShimmer: the real text stays selectable; a decorative copy is
+   clipped by a moving diagonal mask, driven by the shared 4 Hz animation tick
+   (never its own always-on CSS animation). */
+.text-shimmer {
+  position: relative;
+  display: inline-grid;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: top;
+  color: inherit;
+}
+.text-shimmer-content {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.text-shimmer-decoration {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  user-select: none;
+  color: var(--color-brand-400);
+  -webkit-mask-image: linear-gradient(105deg, transparent 0%, #000 40% 60%, transparent 100%);
+  mask-image: linear-gradient(105deg, transparent 0%, #000 40% 60%, transparent 100%);
+  -webkit-mask-size: 400% 100%;
+  mask-size: 400% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: var(--shimmer-x, 100%) center;
+  mask-position: var(--shimmer-x, 100%) center;
+}
+.text-shimmer-active {
+  --shimmer-x: calc(100% - var(--anim-shimmer, 100%));
+}
+@media (prefers-reduced-motion: reduce) {
+  .text-shimmer-decoration {
+    display: none;
+  }
+}
+
 /* ─── 过程折叠行（ProcessRun）的「运行中」动效 ────────────────────────────────
    一道很淡的品牌色扫光横穿整行，外加一个呼吸的点。两者都只碰 transform /
    opacity，走合成层，不触发布局；窗口失焦时由上面 data-anim-paused 那条规则
@@ -563,6 +605,24 @@ html {
 
 .process-run-pulse {
   animation: process-run-pulse 1.4s ease-in-out infinite;
+}
+
+/* Short-lived row motion (borrowed from DSH's flow-motion idea): new process
+   rows ease in while streaming; a process detail panel reveals on open.
+   These are one-shot, so they stay off the always-on animation budget. */
+@keyframes chat-row-enter {
+  from { opacity: 0; transform: translateY(3px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.chat-row-enter {
+  animation: chat-row-enter 160ms ease-out both;
+}
+@keyframes chat-row-reveal {
+  from { opacity: 0; transform: translateY(-2px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.chat-row-reveal {
+  animation: chat-row-reveal 140ms ease-out both;
 }
 
 /* ─── Animation budget ──────────────────────────────────────────────────────
@@ -655,6 +715,9 @@ html[data-anim-paused='true'] *::after {
 .activity-text-shimmer {
   animation: none !important;
   background-position: var(--anim-shimmer, 100%) center;
+}
+.text-shimmer-active {
+  animation: none !important;
 }
 /* Active execution card: the rotating conic-gradient border used to animate a
    registered custom property, which forces a style recalc + repaint every frame
