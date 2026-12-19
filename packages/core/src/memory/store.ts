@@ -50,6 +50,7 @@ import {
   NOTEBOOK_TTL_MS_AGENT,
   NOTEBOOK_TTL_MS_SYSTEM,
   SESSION_STORAGE_COMPACT_TRIGGER,
+  SESSION_STORAGE_COMPACT_TOKEN_RATIO,
   CONTEXT_SLOT_MAX_CHARS,
   DEFAULT_KNOWLEDGE_INJECTION_CAP_CHARS,
 } from '@markus/shared';
@@ -72,6 +73,7 @@ import {
 } from './knowledge-facts.js';
 import { indexArchiveBodies, healStubLines, accumulateResidue } from './residue-repair.js';
 import { writeFileAtomic } from '../atomic-write.js';
+import { isSyntheticMessage } from '../turn-boundary.js';
 import { buildSlotSegment, buildSummarySegment, sanitizeSlotKey, type SlotEntry } from '../context-slot.js';
 import { DEFAULT_COMPACT_KEEP_LAST } from '../context-budget.js';
 // DR5 — the injection measurement must be the injector's own, so the store imports the
@@ -1472,14 +1474,14 @@ export class MemoryStore implements IMemoryStore {
    * Stored on the session record (which this store already owns and persists),
    * not in a store of its own: one fact, one home, one writer.
    */
-  recordReportedInputTokens(sessionId: string, reading: { tokens: number; messageCount: number }): void {
+  recordReportedInputTokens(sessionId: string, reading: { tokens: number; messageCount: number; contextWindow?: number }): void {
     const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
     if (!session) return;
     session.lastReportedInput = reading;
     this.debouncedSaveSession(session);
   }
 
-  getReportedInputTokens(sessionId: string): { tokens: number; messageCount: number } | undefined {
+  getReportedInputTokens(sessionId: string): { tokens: number; messageCount: number; contextWindow?: number } | undefined {
     const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
     const reading = session?.lastReportedInput;
     if (!reading || !Number.isFinite(reading.tokens) || reading.tokens <= 0) return undefined;
@@ -1950,7 +1952,14 @@ export class MemoryStore implements IMemoryStore {
       });
     }
 
-    const retained = session.messages.slice(safeCut);
+    // Compacted-away history is gone; the retained reasoning was about that
+    // gone history. Carrying it forward is what left the 2026-12-19 transcript
+    // at 437k tokens after a 1000→500 compaction. Blank it to the placeholder
+    // DeepSeek's thinking+tools contract expects (the field stays present; the
+    // visible content + toolCalls are kept).
+    const retained = session.messages.slice(safeCut).map((m) =>
+      m.reasoningContent ? { ...m, reasoningContent: '' } : m,
+    );
 
     // ContextOS: the summary anchor lives in the durable `session.summary` and
     // is injected into the [SYSTEM] fixed segment ([CONTEXT SUMMARY]) every
@@ -2005,6 +2014,14 @@ export class MemoryStore implements IMemoryStore {
       if (!text) continue;
 
       if (msg.role === 'user') {
+        // Only a real human/platform instruction counts as user intent. The
+        // harness's own injections are also role:'user' (`[LIVE UPDATE @seq=N]
+        // count: 0 none` after every tool round, `[SLOTS]`, live context,
+        // checkpoints, loop warnings). Before this guard the 2026-12-19
+        // compaction summary said "Latest user intent: [LIVE UPDATE @seq=5]
+        // count: 0 none Tool tool: …" for all four generations — the owner's
+        // actual four questions were lost.
+        if (isSyntheticMessage(msg)) continue;
         // Keep the latest user intent verbatim (short), older ones collapsed.
         const line = text.replace(/\s+/g, ' ').trim();
         lastUserIntent = line.slice(0, 300);
@@ -2212,19 +2229,46 @@ export class MemoryStore implements IMemoryStore {
     //
     // A stored transcript shrinks ONLY by compaction, once it outgrew the cap.
     //
-    // ── Compaction (lossy, deliberate): a transcript that outgrew the cap ──
-    if (session.messages.length <= MemoryStore.SESSION_MESSAGE_CAP) return;
+    // ── Compaction (lossy, deliberate): the safety valve ─────────────────
+    //
+    // Two independent pressures can trip it:
+    //   1. count — the storage-capacity backstop (1000 messages);
+    //   2. provider-reported tokens — 80% of the model window. The count cap
+    //      alone let the 2026-12-19 transcript hit 560k tokens and still kept
+    //      500 message objects (=437k tokens) after compaction.
+    const reading = session.lastReportedInput;
+    const window = reading?.contextWindow;
+    // Keep a small tail, not half the cap. `DEFAULT_COMPACT_KEEP_LAST` is the
+    // same 40 used by explicit `session compact`; 500 kept messages can still
+    // carry hundreds of thousands of reasoning/tool tokens and make the
+    // "compaction" a no-op for the next call.
+    const keepLast = Math.min(
+      Math.floor(MemoryStore.SESSION_MESSAGE_CAP / 2),
+      DEFAULT_COMPACT_KEEP_LAST,
+    );
+    const overCount = session.messages.length > MemoryStore.SESSION_MESSAGE_CAP;
+    const overTokens =
+      !!reading
+      && typeof window === 'number'
+      && window > 0
+      && reading.tokens >= window * SESSION_STORAGE_COMPACT_TOKEN_RATIO
+      // Do not re-compact a short tail that is *itself* over 80%: a 40-message
+      // pack that is still huge would otherwise trip on every append forever.
+      && reading.messageCount >= keepLast * 2;
+    if (!overCount && !overTokens) return;
 
-    // Keep half the cap, DERIVED rather than a second constant: two independent
-    // numbers made it possible to set keep >= cap, which would compact forever
-    // without shrinking. One number cannot disagree with itself.
-    const keepLast = Math.floor(MemoryStore.SESSION_MESSAGE_CAP / 2);
-    log.info('Auto-compacting session by safety count threshold', {
+    log.info('Auto-compacting session by safety threshold', {
       sessionId: session.id,
+      reason: overTokens ? 'token-pressure' : 'message-count',
       messageCount: session.messages.length,
       keepLast,
       cap: MemoryStore.SESSION_MESSAGE_CAP,
+      reportedTokens: reading?.tokens ?? null,
+      contextWindow: window ?? null,
     });
+    // The reading describes the pre-compaction pack; carrying it forward would
+    // immediately re-trip the token valve for the same (now paged-out) prompt.
+    delete session.lastReportedInput;
     this.compactSession(session.id, keepLast);
   }
 
@@ -2232,9 +2276,9 @@ export class MemoryStore implements IMemoryStore {
    * Message-count ceiling for ONE stored session.
    *
    * Derived from the platform's single shared ceiling instead of a second number:
-   * `SESSION_STORAGE_COMPACT_TRIGGER` (2 000) is the absolute trigger, the cap is
-   * half of it (1 000) and `keepLast` half of the cap (500). Editing one constant
-   * can therefore never produce keep >= cap >= trigger.
+   * `SESSION_STORAGE_COMPACT_TRIGGER` (2 000) is the absolute trigger and the
+   * cap is half of it (1 000). `keepLast` is capped by the shared
+   * `DEFAULT_COMPACT_KEEP_LAST` (40), so keep < cap < trigger still holds.
    */
   private static readonly SESSION_MESSAGE_CAP = Math.floor(SESSION_STORAGE_COMPACT_TRIGGER / 2);
 

@@ -148,4 +148,51 @@ describe('ToolLoopDetector', () => {
     expect(result.pattern).toBe('discoverToolsSpin');
     expect(result.severity).toBe('warning');
   });
+
+  it('normalises whitespace in arguments — formatting variants are the same call', () => {
+    const d = new ToolLoopDetector();
+    for (let i = 0; i < 10; i++) {
+      // Same `gh pr view` call; only spaces differ (exactly how the
+      // 2026-12-19 poll evaded the old exact-string hash).
+      d.record(
+        'shell_execute',
+        { command: i % 2 === 0 ? 'gh pr view 566 --jq \'{state, mergeable}\'' : 'gh pr view  566 --jq  \'{state, mergeable}\'' },
+        '{"state":"OPEN"}',
+      );
+    }
+    const result = d.check();
+    expect(result.detected).toBe(true);
+    expect(result.pattern).toBe('genericRepeat');
+    expect(result.severity).toBe('critical');
+  });
+
+  it('catches the same call repeated in a window even when interleaved', () => {
+    const d = new ToolLoopDetector();
+    for (let i = 0; i < 10; i++) {
+      d.record('file_read', { path: `different-${i}.ts` }, `different-result-${i}`);
+      d.record('shell_execute', { command: 'git status --short | wc -l' }, '16');
+    }
+    const result = d.check();
+    expect(result.detected).toBe(true);
+    expect(result.pattern).toBe('genericRepeat');
+    expect(result.severity).toBe('critical');
+  });
+
+  it('catches identical results repeated in a window even when commands differ', () => {
+    const d = new ToolLoopDetector({
+      enabled: true,
+      historySize: 30,
+      warningThreshold: 5,
+      criticalThreshold: 10,
+      detectors: { genericRepeat: false, pingPong: false, noProgress: true },
+    });
+    for (let i = 0; i < 10; i++) {
+      d.record('file_read', { path: `different-${i}.ts` }, `different-result-${i}`);
+      d.record('shell_execute', { command: `npm test -- attempt_${i}` }, 'Error: test failed at line 42');
+    }
+    const result = d.check();
+    expect(result.detected).toBe(true);
+    expect(result.pattern).toBe('noProgress');
+    expect(result.severity).toBe('critical');
+  });
 });

@@ -280,6 +280,10 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
     /** P0-3 (2026-12-15): cache reads/writes from the provider usage block. */
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
+    /** Hidden chain-of-thought chars in the outgoing prompt (diagnostic). */
+    inputReasoningChars?: number;
+    /** Chain-of-thought chars in this response (diagnostic). */
+    outputReasoningChars?: number;
     durationMs: number;
     finishReason: string;
     cuCost?: number;
@@ -2535,6 +2539,10 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
   private emitLog(providerName: string, model: string, request: LLMRequest, response: LLMResponse, durationMs: number): void {
     if (!this.logCallback) return;
     try {
+      const inputReasoningChars = request.messages.reduce(
+        (n, m) => n + (m.reasoningContent?.length ?? 0),
+        0,
+      );
       this.logCallback({
         timestamp: new Date().toISOString(),
         agentId: request.metadata?.agentId,
@@ -2555,6 +2563,11 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
         // carries a number the hit rate can be computed from.
         cacheReadTokens: response.usage.cacheReadTokens ?? 0,
         cacheWriteTokens: response.usage.cacheWriteTokens ?? 0,
+        // The `messages` field above only carries role/content, so the 1.4M
+        // chars of hidden reasoning that dominated the 2026-12-19 prompt were
+        // invisible in the audit log. These two counters make it measurable.
+        inputReasoningChars,
+        outputReasoningChars: response.reasoningContent?.length ?? 0,
         durationMs,
         finishReason: response.finishReason,
         cuCost: response.cuCost,
@@ -2690,4 +2703,3 @@ export function costTierFromPrice(inputPer1M: number): CostTier {
   if (inputPer1M < 5) return '$$$';
   return '$$$$';
 }
-

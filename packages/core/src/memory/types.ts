@@ -143,7 +143,7 @@ export interface ConversationSession {
    * describes. A separate store for it would be a second place for one fact,
    * free to drift from the history it measures.
    */
-  lastReportedInput?: { tokens: number; messageCount: number };
+  lastReportedInput?: { tokens: number; messageCount: number; contextWindow?: number };
 
   /**
    * ContextOS v2 volatile snapshot, persisted on the session record.
@@ -329,9 +329,9 @@ export interface IMemoryStore {
   renameSession?(sessionId: string, title: string): void;
   appendMessage(sessionId: string, message: LLMMessage): void;
   /** Persist the provider's last prompt measurement onto the session record. */
-  recordReportedInputTokens?(sessionId: string, reading: { tokens: number; messageCount: number }): void;
+  recordReportedInputTokens?(sessionId: string, reading: { tokens: number; messageCount: number; contextWindow?: number }): void;
   /** Read that measurement back (lazily loading the session from disk). */
-  getReportedInputTokens?(sessionId: string): { tokens: number; messageCount: number } | undefined;
+  getReportedInputTokens?(sessionId: string): { tokens: number; messageCount: number; contextWindow?: number } | undefined;
   /** Drop it — compaction shrank the history, so the old reading describes nothing. */
   clearReportedInputTokens?(sessionId: string): void;
   /** ContextOS v2 snapshot persisted on the session record (survives a restart). */

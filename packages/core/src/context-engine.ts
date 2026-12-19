@@ -54,7 +54,9 @@ import type { SemanticMemorySearch } from './memory/semantic-search.js';
 import { getDefaultTokenCounter, type TokenCounter } from './token-counter.js';
 import { summarizeComposition, formatComposition } from './context-composition.js';
 import { elideForRequest } from './tool-result-elision.js';
+import { elideStaleReasoning, reasoningElisionBoundary } from './reasoning-elision.js';
 import { findCurrentTurnStart } from './turn-boundary.js';
+import { isNoopTurnDeltaText } from './turn-delta.js';
 import { historyRewriteEpoch } from './history-window.js';
 import { normalizeHistoryContent } from './llm/message-content.js';
 import { omittedNotice, isPlausibleReported, truncateWithNotice } from './context-budgets.js';
@@ -220,6 +222,10 @@ export interface ContextUsageStats {
   messageCount: number;
   /** Exact character volume of the history segment (a fact, not an estimate). */
   variableChars: number;
+  /** Reasoning characters still in the outgoing request after the block window. */
+  reasoningChars?: number;
+  /** Stale reasoning blocks blanked from this request (audit only). */
+  reasoningElided?: number;
   /** Measured fill percentage: reported prompt tokens / usable window. */
   pctReported?: number;
   /**
@@ -326,7 +332,7 @@ export class ContextEngine {
    * count describes a larger request that no longer exists and would overstate the
    * water level).
    */
-  private reportedInputBySession = new Map<string, { tokens: number; messageCount: number; pct?: number }>();
+  private reportedInputBySession = new Map<string, { tokens: number; messageCount: number; contextWindow?: number; pct?: number }>();
 
   /**
    * Per-session reading of the LAST stale-tool-result elision pass.
@@ -373,8 +379,8 @@ export class ContextEngine {
    * `[CONTEXT pending — no provider measurement for this session yet]`.
    */
   private readingStore?: {
-    load(sessionId: string): { tokens: number; messageCount: number } | undefined;
-    save(sessionId: string, reading: { tokens: number; messageCount: number }): void;
+    load(sessionId: string): { tokens: number; messageCount: number; contextWindow?: number } | undefined;
+    save(sessionId: string, reading: { tokens: number; messageCount: number; contextWindow?: number }): void;
     clear(sessionId: string): void;
   };
   /**
@@ -389,6 +395,8 @@ export class ContextEngine {
   /** Message count of the pack the current reading measured. History is
    *  append-only, so a DECREASE means the history was rewritten (compaction). */
   private lastPackMessageCountBySession = new Map<string, number>();
+  /** Context window of the pack the current reading measured (token-pressure trigger). */
+  private lastPackContextWindowBySession = new Map<string, number>();
 
   constructor(config?: Partial<ContextConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -406,6 +414,7 @@ export class ContextEngine {
     const reading = {
       tokens,
       messageCount: this.lastPackMessageCountBySession.get(sessionId) ?? 0,
+      contextWindow: this.lastPackContextWindowBySession.get(sessionId),
     };
     this.reportedInputBySession.set(sessionId, reading);
     // Survive a restart: the next process must be able to gate the first turn.
@@ -432,6 +441,7 @@ export class ContextEngine {
     if (!sessionId) return;
     this.reportedInputBySession.delete(sessionId);
     this.lastPackMessageCountBySession.delete(sessionId);
+    this.lastPackContextWindowBySession.delete(sessionId);
     // Drop the durable copy too: a pre-compaction high reading must not survive
     // a restart and immediately gate a session that just shrank.
     try {
@@ -449,15 +459,15 @@ export class ContextEngine {
    * persistence — the engine then behaves exactly as before.
    */
   setReadingStore(store: {
-    load(sessionId: string): { tokens: number; messageCount: number } | undefined;
-    save(sessionId: string, reading: { tokens: number; messageCount: number }): void;
+    load(sessionId: string): { tokens: number; messageCount: number; contextWindow?: number } | undefined;
+    save(sessionId: string, reading: { tokens: number; messageCount: number; contextWindow?: number }): void;
     clear(sessionId: string): void;
   }): void {
     this.readingStore = store;
   }
 
   /** Persist a reading, never letting a cache failure break a turn. */
-  private persistReading(sessionId: string, reading: { tokens: number; messageCount: number }): void {
+  private persistReading(sessionId: string, reading: { tokens: number; messageCount: number; contextWindow?: number }): void {
     try {
       this.readingStore?.save(sessionId, reading);
     } catch {
@@ -2620,6 +2630,30 @@ export class ContextEngine {
     // (see dedupeTransientPrompts).
     messages = this.dedupeTransientPrompts(messages);
 
+    // ── Reasoning replay window (2026-12-19 incident) ─────────────────────
+    //
+    // Only the current 100-message block keeps its `reasoningContent`; older
+    // assistant thinking is blanked to the empty placeholder required by
+    // DeepSeek's thinking+tools contract (the field stays present). Like the
+    // tool-result pass below this is a deterministic, request-local view: the
+    // boundary is on the shared block grid, so the payload is byte-stable
+    // within a block and rewrites at most once per block (never per call).
+    // The stored history is untouched and the full text remains in the session
+    // JSON for the UI / debugging.
+    const reasoningBoundary = reasoningElisionBoundary(messages.length);
+    const reasoningElision = elideStaleReasoning(messages, reasoningBoundary);
+    if (reasoningElision.elided > 0) {
+      messages = reasoningElision.messages;
+      log.info('Stale reasoning content elided', {
+        agentId: opts.agentId,
+        sessionId: opts.sessionId,
+        elided: reasoningElision.elided,
+        freedChars: reasoningElision.freedChars,
+        boundary: reasoningBoundary,
+        messageCount: messages.length,
+      });
+    }
+
     // ── Water level (reading) BEFORE Stage 2: the elision gate needs it ──
     // Measured water level only. A reading describes ONE pack, so it carries the
     // message count it measured; history is append-only, so a DECREASE can only
@@ -2721,10 +2755,17 @@ export class ContextEngine {
       this.lastRewriteEpochBySession.set(opts.sessionId, rewriteEpoch);
     }
 
-    // Facts, not estimates.
+    // Facts, not estimates. Reasoning is part of the prompt the provider is
+    // billed for; leaving it out made `[CONTEXT … chars N]` understate a
+    // 560k-token request as 476k chars (the 1.4M hidden reasoning chars were
+    // invisible in both the banner and the LLM log until this fix).
+    const reasoningChars = messages.reduce(
+      (n, m) => n + (m.reasoningContent?.length ?? 0),
+      0,
+    );
     const variableChars = messages.reduce(
       (n, m) => n + getTextContent(m.content).length + (m.toolCalls?.length ? JSON.stringify(m.toolCalls).length : 0),
-      0,
+      reasoningChars,
     );
 
     // ── NO PRE-FLIGHT ESTIMATE. Post-hoc only. ─────────────────────────────
@@ -2853,6 +2894,7 @@ export class ContextEngine {
       reportedPromptTokens: reportedInputTokens ?? null,
     });
     this.lastPackMessageCountBySession.set(opts.sessionId, opts.sessionMessages.length);
+    this.lastPackContextWindowBySession.set(opts.sessionId, contextWindow);
 
     // `turnStart` is the one computed above, before elision: elision rewrites the
     // CONTENT of stale tool results and never inserts or removes a message, so the
@@ -3125,6 +3167,8 @@ export class ContextEngine {
         outputReserve,
         messageCount: messages.length,
         variableChars,
+        reasoningChars,
+        reasoningElided: reasoningElision.elided,
         pctReported: usedPct,
         reportedInputTokens,
         usageSource: reportedInputTokens !== undefined ? 'reported' : 'pending',
@@ -3414,18 +3458,27 @@ export class ContextEngine {
   private dedupeTransientPrompts(messages: LLMMessage[]): LLMMessage[] {
     let lastContinuation = -1;
     let lastLoopWarn = -1;
+    const firstNoopLiveUpdate = new Map<string, number>();
     messages.forEach((m, i) => {
       if (m.role !== 'user') return;
       const t = getTextContent(m.content).trim();
       if (t.startsWith('[Continue from where you left off')) lastContinuation = i;
       else if (t.startsWith('[SYSTEM] Loop detected:')) lastLoopWarn = i;
+      else if (isNoopTurnDeltaText(t) && !firstNoopLiveUpdate.has(t)) {
+        // Keep the FIRST identical no-op, not the last: keeping the last would
+        // remove an earlier message and re-add it at the tail on every round,
+        // which is a prefix break per call. Keeping the first makes the many
+        // later copies disappear without ever moving an earlier byte.
+        firstNoopLiveUpdate.set(t, i);
+      }
     });
-    if (lastContinuation < 0 && lastLoopWarn < 0) return messages;
+    if (lastContinuation < 0 && lastLoopWarn < 0 && firstNoopLiveUpdate.size === 0) return messages;
     return messages.filter((m, i) => {
       if (m.role !== 'user') return true;
       const t = getTextContent(m.content).trim();
       if (t.startsWith('[Continue from where you left off')) return i === lastContinuation;
       if (t.startsWith('[SYSTEM] Loop detected:')) return i === lastLoopWarn;
+      if (isNoopTurnDeltaText(t)) return firstNoopLiveUpdate.get(t) === i;
       return true;
     });
   }

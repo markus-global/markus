@@ -932,6 +932,20 @@ export const LLM_CIRCUIT_RESET_RATE_LIMIT_MS = 30 * 1000;
  *  full transcript on disk. Token packing is handled per LLM call. */
 export const SESSION_STORAGE_COMPACT_TRIGGER = 2_000;
 
+/**
+ * Auto-compact a stored transcript when the provider-reported prompt reaches
+ * this share of the model window.
+ *
+ * The message-count cap alone is blind to payload size: on 2026-12-19 a
+ * 1,000-message transcript had 560,306 prompt tokens (1.4M chars of replayed
+ * reasoning) and the count-triggered compaction left 437,227 tokens behind —
+ * 78% of its input was still there, and the next call lost the whole prefix
+ * cache (cacheRead 550,528 -> 27,904). Token pressure lets the safety valve
+ * act on the quantity that actually matters. 0.8 is the existing WARN level;
+ * compaction below it still belongs to the agent's timing signal.
+ */
+export const SESSION_STORAGE_COMPACT_TOKEN_RATIO = 0.8;
+
 /** How many recent messages to keep after a storage-time safety compact. */
 export const SESSION_STORAGE_COMPACT_KEEP = 1_000;
 
