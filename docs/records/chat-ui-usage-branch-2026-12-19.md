@@ -107,6 +107,11 @@ Modelled on DSH 0.3.0-rc.4's chat UI (read-only source inspection):
   even after the permission grant; the visual verification above used an isolated headless
   Chrome via CDP instead of the desktop window.
 
+Screenshots from the headless walkthrough:
+
+- [Usage badge + composer footer](assets/chat-ui-usage-2026-12-19.png)
+- [After branch click: inherited footer preserved](assets/chat-ui-branch-2026-12-19.png)
+
 ## DSH source anchors (inside app.asar)
 
 - `dsh-client-ui-chat/src/client/chat/{TurnTailNodeView,MessageIconActions,TurnUsagePanel,StatsPills}.tsx`
