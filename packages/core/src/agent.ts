@@ -727,7 +727,7 @@ export class Agent {
    * only grow within a scope. Tool schemas precede messages on every provider,
    * so a shrink would invalidate the entire prompt prefix.
    */
-  private toolSurfaceBySession = new Map<string, { scope: string; names: Set<string>; tools: LLMTool[] }>();
+  private toolSurfaceBySession = new Map<string, { scope: string; schemas: LLMTool[] }>();
 
   /** 当前分身工作区：ALS 上下文内是当前 worker 的，否则是根工作区。 */
   private workspace(): SessionWorkspace {
@@ -9962,17 +9962,29 @@ export class Agent {
     ]);
     let visibleTools = new Set<string>();
     let visibleBefore = 0;
-    let surface: { scope: string; names: Set<string>; tools: LLMTool[] } | undefined;
+    let surface: { scope: string; schemas: LLMTool[] } | undefined;
+    let toolSurfaceSessionId: string | undefined;
+    let toolSurfaceRestored = false;
     if (!context?.ignoreSticky) {
       // A loop/background turn can call buildToolDefinitions while
       // `currentSessionId` still points at the previous chat session (the
       // session id is resolved after tool selection). Include the capability
       // scope in the key so a loop's 44-tool surface cannot reset the chat
       // session's 76-tool surface; same-scope chat turns still share by session.
-      const surfaceKey = `${visibleScope}|${this.currentSessionId ?? sticky.sessionId ?? '__root__'}`;
+      toolSurfaceSessionId = this.currentSessionId ?? sticky.sessionId ?? undefined;
+      const surfaceKey = `${visibleScope}|${toolSurfaceSessionId ?? '__root__'}`;
       surface = this.toolSurfaceBySession.get(surfaceKey);
       if (!surface || surface.scope !== visibleScope) {
-        surface = { scope: visibleScope, names: new Set<string>(), tools: [] };
+        const persisted = toolSurfaceSessionId
+          ? this.memory.getToolSchemas?.(toolSurfaceSessionId, visibleScope)
+          : undefined;
+        surface = {
+          scope: visibleScope,
+          schemas: persisted
+            ? persisted.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }))
+            : [],
+        };
+        toolSurfaceRestored = !!persisted;
         this.toolSurfaceBySession.set(surfaceKey, surface);
         while (this.toolSurfaceBySession.size > 256) {
           const oldest = this.toolSurfaceBySession.keys().next().value;
@@ -9980,7 +9992,7 @@ export class Agent {
           this.toolSurfaceBySession.delete(oldest);
         }
       }
-      visibleTools = surface.names;
+      visibleTools = new Set(surface.schemas.map((t) => t.name));
       visibleBefore = visibleTools.size;
     }
     // Include tools the agent explicitly requested via discover_tools and the
@@ -10020,13 +10032,34 @@ export class Agent {
       // previous surface as sticky "recent" caused those to move from the
       // append block into allTools order, changing the tool-header bytes while
       // the set stayed identical. Restore the exact previous order; append only
-      // genuinely new schemas.
-      const previous = surface.tools;
-      if (previous.length > 0) tools = stabilizeToolOrder(previous, tools);
+      // genuinely new schemas. The ordered definitions are persisted per
+      // session/scope and frozen for the session's lifetime: a process restart
+      // reopens the same tool-header bytes, not a keyword-selected smaller face,
+      // and a late dynamic description change cannot rewrite the cached header.
+      if (surface.schemas.length > 0) {
+        const selected = new Map(tools.map((t) => [t.name, t]));
+        const ordered: LLMTool[] = [];
+        for (const schema of surface.schemas) {
+          if (selected.has(schema.name)) {
+            ordered.push(schema);
+            selected.delete(schema.name);
+          }
+        }
+        for (const t of tools) {
+          if (selected.has(t.name)) {
+            ordered.push(t);
+            selected.delete(t.name);
+          }
+        }
+        tools = ordered;
+      }
       for (const t of tools) visibleTools.add(t.name);
-      const known = new Set(previous.map((t) => t.name));
-      const newTools = tools.filter((t) => !known.has(t.name));
-      surface.tools = [...previous, ...newTools];
+      const known = new Set(surface.schemas.map((t) => t.name));
+      const newSchemas = tools.filter((t) => !known.has(t.name));
+      if (newSchemas.length > 0) surface.schemas.push(...newSchemas);
+      if (toolSurfaceSessionId && (!toolSurfaceRestored || newSchemas.length > 0)) {
+        this.memory.setToolSchemas?.(toolSurfaceSessionId, visibleScope, surface.schemas);
+      }
     }
     if (visibleBefore === 0 || tools.length !== visibleBefore) {
       log.info('LLM tool surface resolved', {

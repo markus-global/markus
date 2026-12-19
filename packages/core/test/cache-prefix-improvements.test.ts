@@ -203,4 +203,65 @@ describe('session tool surface is monotonic within a scope', () => {
     expect(second).toContain('milestone_list');
     expect(second).toEqual(first);
   });
+
+  it('restores the ordered chat tool surface after a process restart without being overwritten by another scope', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'tool-surface-restart-'));
+    const agentId = 'agt_tool_surface_restart';
+    const sessionId = 'sess_tool_surface_restart';
+    const names = [
+      'milestone_list', 'requirement_list', 'task_create', 'shell_execute', 'file_read',
+      'notebook_upsert', 'notebook_clear', 'recall_activity',
+    ];
+    const makeAgent = (memory: MemoryStore, descriptionSuffix = '') => {
+      const agent = new Agent({
+        config: {
+          id: agentId, name: 'Tool Surface Restart Agent', roleId: 'test-role',
+          llmConfig: { modelMode: 'custom', primary: 'test' }, createdAt: new Date().toISOString(),
+        } as never,
+        role, llmRouter: router, dataDir, memory,
+      });
+      for (const name of names) {
+        agent.registerTool({
+          name, description: name + descriptionSuffix, inputSchema: { type: 'object', properties: {} },
+          execute: async () => '{"status":"success"}',
+        });
+      }
+      return agent;
+    };
+    const defsFor = (agent: Agent) => (agent as unknown as {
+      buildToolDefinitions: (ctx: Record<string, unknown>) => LLMTool[];
+    }).buildToolDefinitions.bind(agent);
+    const chatOpts = { scenario: 'chat', isChat: true, humanFacing: true };
+
+    const memory1 = new MemoryStore(dataDir);
+    memory1.createSession(agentId, sessionId);
+    const agent1 = makeAgent(memory1);
+    const ws1 = createSessionWorkspace(1);
+    ws1.currentSessionId = sessionId;
+    const firstDefs = sessionWorkspaceStore.run(ws1, () =>
+      defsFor(agent1)({ ...chatOpts, userMessage: '帮我看下里程碑进度' }));
+    // A background/loop face for the same session must be stored under its own
+    // scope and never replace the chat face.
+    sessionWorkspaceStore.run(ws1, () =>
+      defsFor(agent1)({ scenario: 'loop', userMessage: 'rest' }));
+    memory1.flushSession?.(sessionId);
+
+    // New MemoryStore + new Agent == process restart.
+    const memory2 = new MemoryStore(dataDir);
+    // Current tool descriptions are deliberately different after the restart:
+    // the session must keep its frozen cached schema bytes, not rebuild a new
+    // header from a late/mutated catalog.
+    const agent2 = makeAgent(memory2, ' (changed after restart)');
+    const ws2 = createSessionWorkspace(2);
+    ws2.currentSessionId = sessionId;
+    const secondDefs = sessionWorkspaceStore.run(ws2, () =>
+      defsFor(agent2)({ ...chatOpts, userMessage: 'hello there' }));
+    const first = firstDefs.map((t) => t.name);
+    const second = secondDefs.map((t) => t.name);
+
+    expect(first).toContain('milestone_list');
+    expect(second).toContain('milestone_list');
+    expect(second).toEqual(first);
+    expect(secondDefs).toEqual(firstDefs);
+  });
 });

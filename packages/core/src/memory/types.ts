@@ -6,7 +6,7 @@
  * - Episodic: conversation sessions (sessions/*.json)
  * - Procedural: identity & skills (managed by RoleLoader, not here)
  */
-import type { LLMMessage } from '@markus/shared';
+import type { LLMMessage, LLMTool } from '@markus/shared';
 import type { KnowledgeFactsBinding, KnowledgeMigrationReadings } from './knowledge-facts.js';
 
 export interface MemoryEntry {
@@ -170,6 +170,20 @@ export interface ConversationSession {
    * adjacent-call pairs right after a restart).
    */
   contextSnapshot?: SessionContextSnapshot;
+  /**
+   * Capability-scope → ordered, frozen tool definitions last offered to this session.
+   *
+   * Tool schemas precede every message, so after a process restart the session
+   * must reopen with the exact same ordered bytes; otherwise the first call
+   * invalidates the whole prefix (measured: 76→44 tools, hit 45% after a
+   * restart; separately a dynamic description drift changed ~267 estimated
+   * tokens and still broke the prefix). Definitions are frozen per session so
+   * late catalog loads cannot rewrite the tool header under a cached history;
+   * new tools activated later are appended. Kept per scope because a
+   * loop/background turn can briefly select tools while the chat session is
+   * still the current session id.
+   */
+  toolSchemas?: Record<string, LLMTool[]>;
 }
 
 /** Persisted shape of the ContextOS volatile snapshot (see `contextSnapshot`). */
@@ -366,6 +380,10 @@ export interface IMemoryStore {
   getContextSnapshot?(sessionId: string): SessionContextSnapshot | undefined;
   /** Write it back (saved with the session record, same debounce as messages). */
   setContextSnapshot?(sessionId: string, snapshot: SessionContextSnapshot): void;
+  /** Ordered, frozen tool schemas previously offered for this session + scope. */
+  getToolSchemas?(sessionId: string, scope: string): LLMTool[] | undefined;
+  /** Persist that ordered schema (survives a process restart). */
+  setToolSchemas?(sessionId: string, scope: string, tools: LLMTool[]): void;
   getRecentMessages(sessionId: string, limit: number): LLMMessage[];
   compactSession(sessionId: string, keepLast?: number, options?: CompactOptions): CompactResult;
   /** Read-only preview of the span compaction would remove (for the summary call). */

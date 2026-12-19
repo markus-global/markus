@@ -35,6 +35,7 @@ import {
   tokenizeSearchQuery,
   scoreKeywordHaystack,
   type LLMMessage,
+  type LLMTool,
   MEMORY_MD_SECTION_MAX_CHARS,
   MEMORY_MD_CURATED_MAX_CHARS,
   MEMORY_MD_CURATED_HARD_MAX_CHARS,
@@ -1512,6 +1513,30 @@ export class MemoryStore implements IMemoryStore {
     const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
     if (!session) return;
     session.contextSnapshot = snapshot;
+    this.debouncedSaveSession(session);
+  }
+
+  /**
+   * Ordered, frozen tool schemas persisted per session + capability scope. The
+   * tool header precedes all messages on every provider; losing this on restart
+   * made the first call reselect a smaller keyword face and invalidate the whole
+   * cached prefix. Storing the definitions (not just names) also keeps the bytes
+   * stable when a dynamic tool description finishes loading after the session
+   * already started using the cached header.
+   */
+  getToolSchemas(sessionId: string, scope: string): LLMTool[] | undefined {
+    const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
+    return session?.toolSchemas?.[scope];
+  }
+
+  setToolSchemas(sessionId: string, scope: string, tools: LLMTool[]): void {
+    const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
+    if (!session) return;
+    (session.toolSchemas ??= {})[scope] = tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema,
+    }));
     this.debouncedSaveSession(session);
   }
 

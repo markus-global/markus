@@ -104,12 +104,47 @@ Measured on the delta-only build, agent `agt_c1b112d2b1a5d7256866a3dc`, DB sessi
   envelope break); the first call of a truly new session pays system+tools+first
   message; large tool results / user attachments are uncacheable on first appearance.
 
+## 6. Persisted, frozen tool schema across restarts
+
+- `ConversationSession.toolSchemas` now stores the **ordered full `LLMTool[]`**
+  (name/description/inputSchema) for each capability scope on the session record;
+  `MemoryStore.getToolSchemas/setToolSchemas` reads/writes it (debounced with the
+  session file).
+- `Agent.buildToolDefinitions()` restores the ordered definitions from the session
+  and reuses them for the lifetime of that session. New tools activated later are
+  appended and persisted; existing tool bytes are not rewritten by a late dynamic
+  description change. First calls after compaction/restart with no entry fall back
+  to the normal selector.
+- Why full definitions, not only names: persisting names alone restored the 76-tool
+  order after restart, but a dynamic tool-description change (estimated tools
+  22,162→22,429 tokens) still changed the envelope, so the first post-restart call
+  hit only 46–51% and the second had to warm again. The frozen schema keeps
+  `envelopeFingerprint` and `toolsEst` byte-for-byte stable across the restart.
+- Cost: full schemas add ~166 KB to the measured session JSON (76 chat + 44 loop
+  tools; 307 KB file total). A future storage optimization can externalize/compress
+  the schema blob, but correctness comes first.
+
+### Restart verification
+
+- Session `cs_08344d413ea64b31` / `sess_1797689147073_c5fxw6`: before restart 13
+  calls, 76 tools, `toolsEst 22162`, env `dcc4d31d`; the last four pre-restart calls
+  were 99.63–99.69%.
+- After process restart: first call still 76 tools, `toolsEst 22162`, env
+  `dcc4d31d`; **57,985 input / 57,088 cacheRead = 98.45%** (897 miss), then 58,755 /
+  57,984 = **98.69%**. No envelope break.
+- Before this change, a restart on the same workload restored 76 tool names but
+  changed the schema (22,162→22,429), first call 51.22%; with only the old in-memory
+  map it fell to 44 tools and 45% hit. Both failure modes are now covered.
+- Test added: after a new `MemoryStore` + new `Agent` (process-restart simulation),
+  a session with deliberately changed current tool descriptions still produces the
+  exact first ordered `LLMTool[]`.
+
 ## Verification
 
-- Core: 348 files, 4090 passed, 14 skipped (new `cache-prefix-improvements.test.ts`
+- Core: 348 files, 4091 passed, 14 skipped (new `cache-prefix-improvements.test.ts`
   covers retained-prefix identity, replaced-tail diagnostics, compaction-summary
   prefix mapping, cross-worker scope-qualified 76-tool surface, order stability, and
-  delta-only subsequent snapshots).
+  delta-only subsequent snapshots, plus restart schema persistence).
 - `npm run typecheck` — pass; `npm run lint` — 0 errors; `npm run guard` /
   `npm run security:guard` — pass.
 - Rebuilt CLI bundle + desktop `.app`.
