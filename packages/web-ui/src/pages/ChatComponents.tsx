@@ -916,6 +916,38 @@ function ProcessScrollBody({ children, className = '' }: { children: ReactNode; 
 }
 
 /**
+ * DSH RunningStatus-like footer for the live turn. It replaces the old conic
+ * ring around the whole bubble with one quiet, timer-updated line, so the
+ * streaming state reads as the normal conversation rhythm rather than a
+ * separate "active card" UI. The clock lives in this leaf, so its 1s interval
+ * never re-renders the transcript.
+ */
+function StreamingElapsedStatus({ since }: { since?: string }) {
+  const { t } = useTranslation('common');
+  const startedAt = useMemo(() => {
+    const parsed = since ? Date.parse(since) : NaN;
+    return Number.isFinite(parsed) ? parsed : Date.now();
+  }, [since]);
+  const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - startedAt));
+  useEffect(() => {
+    const tick = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+
+  return (
+    <div data-streaming-status="true" className="border-t border-border-default/50 pt-1.5">
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{t('status.working')}</span>
+      <div className="flex items-center gap-1.5 text-[12px] leading-5 text-fg-tertiary">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-400 animate-pulse" aria-hidden="true" />
+        <TextShimmer active>{formatWorkedFor(elapsedMs, t)}</TextShimmer>
+      </div>
+    </div>
+  );
+}
+
+/**
  * 一段「过程」默认收成一行，点开才展开这段过程里的思考/工具明细；
  * 再点其中某一条，才是那一条的详情（复用 ExecEntryRow 既有行为）。
  *
@@ -1604,6 +1636,8 @@ export const AgentMessageBody = memo(function AgentMessageBody({
           <ErrorFeedbackButton msg={msg} />
         )}
 
+        {isStreaming && <StreamingElapsedStatus since={msg.rawCreatedAt} />}
+
         {isStopped && (
           <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-fg-tertiary">
             <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>
@@ -1637,6 +1671,7 @@ export const AgentMessageBody = memo(function AgentMessageBody({
           <span>{t('page.emptyReply')}</span>
         </div>
       )}
+      {isStreaming && <StreamingElapsedStatus since={msg.rawCreatedAt} />}
       {isStopped && (
         <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-fg-tertiary">
           <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2" /></svg>

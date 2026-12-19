@@ -109,6 +109,16 @@ describe('AgentMessageBody live streaming bubble', () => {
     expect(html).not.toContain('activity-text-shimmer');
   });
 
+  it('shows the DSH-style elapsed footer only while streaming', async () => {
+    const msg = { text: '正在流式输出的回答', segments: [{ type: 'text', content: '正在流式输出的回答' }] };
+    const streaming = await render(msg, true);
+    expect(streaming).toContain('data-streaming-status="true"');
+    expect(streaming).toContain('text-shimmer-active');
+
+    const settled = await render(msg, false);
+    expect(settled).not.toContain('data-streaming-status');
+  });
+
   it('shows the thinking indicator (not a blank bubble) when only reasoning arrived', async () => {
     const html = await render(
       { text: '', segments: [{ type: 'text', content: '', thinking: '内心独白内容' }] },

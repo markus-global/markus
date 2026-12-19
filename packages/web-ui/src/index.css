@@ -871,9 +871,10 @@ html.electron-darwin .electron-mac-top-safe {
   left: 100%;
 }
 
-/* Streaming chat bubble: a living conic "sweep" ring while the turn is being
-   produced. Team.tsx applies `.streaming-bubble` only while the stream is live
-   and drops it the instant the turn ends, so the effect stops by itself.
+/* Streaming chat bubble: reserve the live-turn slot so an empty first frame
+   does not jump. The live bubble's own status is the DSH-style elapsed footer
+   (StreamingElapsedStatus); the conic ring below is only used on the header
+   avatar as a compact agent-level "working" cue.
    Drawn as a masked ring rather than a border-image: border-image ignores
    border-radius and would square off the bubble's corners.
 
