@@ -820,7 +820,11 @@ export function visibleTimelineBlocks(
  * 混在正文里很突兀。
  */
 export function formatWorkedFor(ms: number, t: TFunction): string {
-  const total = Math.max(0, Math.round(ms / 1000));
+  // A live turn starts at 0ms and a fast completed turn can round to 0s.
+  // "已工作 0 秒" reads as a glitch (and contradicts a visible turn). Clamp
+  // the displayed minimum to one second, matching DSH's RunningStatus /
+  // TurnProcessNodeView (Math.max(1000, elapsed) before formatting).
+  const total = Math.max(1, Math.floor(ms / 1000));
   // 显式写死 `common:` 前缀。这里的 `t` 由调用方传入，而调用方（AgentMessageBody）
   // 用的是 useTranslation(['team','common']) —— react-i18next 会把 t 绑到
   // namespaces[0]（即 'team'），于是 `execution.*` 这类只存在于 common 的 key

@@ -512,6 +512,16 @@ describe('formatWorkedFor — 「已工作」文案', () => {
     expect(out).toContain('"minutes":2');
     expect(out).toContain('"seconds":13');
   });
+
+  it('0 秒 / 不足 1 秒也显示为 1 秒（DSH 同款下限，绝不出现「已工作 0 秒」）', async () => {
+    const { formatWorkedFor } = await import('./ChatComponents.tsx');
+    for (const ms of [0, 1, 249, 999]) {
+      const out = formatWorkedFor(ms, t);
+      expect(out).toContain('common:execution.workedForSeconds');
+      expect(out).toContain('"seconds":1');
+      expect(out).not.toContain('"seconds":0');
+    }
+  });
 });
 
 describe('AgentMessageBody — 顶部一行的展开 / 收起', () => {
