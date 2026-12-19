@@ -22,6 +22,7 @@ import { RoleLoader } from '../src/role-loader.js';
 import { AgentManager } from '../src/agent-manager.js';
 import { getTextContent, type LLMRequest } from '@markus/shared';
 import type { LLMRouter } from '../src/llm/router.js';
+import { isSyntheticMessage } from '../src/turn-boundary.js';
 
 let dataDir: string;
 let rolesDir: string;
@@ -77,8 +78,10 @@ function makeProbeRouter(): RouterProbe {
     // 兄弟分身的进度摘要带进 prompt，于是心跳/兄弟会话的调用也会被误判成「正在服务
     // 那个会话」：一个心跳回合同时「服务 了 A 和 B」-> 伪重叠。那是夹具缺陷，会把真正的
     // 并发违规淹死在假红里（实测：两例 e2e 在未改动的 HEAD 上也恒红）。
+    // Retained runtime snapshots (live context, state checkpoint, summary/slots)
+    // are synthetic user-role messages too; only genuine user text carries TOKEN.
     const realUserMsgs = messages.filter(
-      m => m.role === 'user' && !m.text.startsWith('[SYSTEM] [Live context]'),
+      m => m.role === 'user' && !isSyntheticMessage({ role: 'user', content: m.text } as never),
     );
     const ownText = realUserMsgs.length > 0 ? realUserMsgs[realUserMsgs.length - 1]!.text : '';
     const token = extractToken(ownText);
@@ -204,7 +207,7 @@ describe('端到端并发：两个独立会话被两个分身同时服务（A �
           // 2b. 会话隔离：最后一条「真实」user message（即当前提问，排除 volatile
           //     快照）必须只有本会话自己的内容 —— 别的会话的消息绝不能混进会话历史。
           const realUserMsgs = call.messages.filter(
-            m => m.role === 'user' && !m.text.startsWith('[SYSTEM] [Live context]'),
+            m => m.role === 'user' && !isSyntheticMessage({ role: 'user', content: m.text } as never),
           );
           const current = realUserMsgs[realUserMsgs.length - 1]!;
           expect(current.text, `${call.sessionId} 当前消息应是自己发的`).toContain(own);

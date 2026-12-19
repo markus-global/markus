@@ -461,7 +461,7 @@ export interface AgentOptions {
   handbookPath?: string;
 }
 
-import { createSessionWorkspace, sessionWorkspaceStore, asAgentScenario, SCENARIO_ACTIVITY_TYPE, SCENARIO_ACTIVITY_LABEL, type AgentScenario, type SessionWorkspace } from './session-workspace.js';
+import { createSessionWorkspace, sessionWorkspaceStore, asAgentScenario, SCENARIO_ACTIVITY_TYPE, SCENARIO_ACTIVITY_LABEL, type AgentScenario, type SessionWorkspace, type StickyToolState } from './session-workspace.js';
 // re-export 保持 agent.js 的既有导出契约（attention.ts 等从 agent.js 引用类型的地方无需改动）。
 export { createSessionWorkspace, sessionWorkspaceStore, type AgentScenario, type SessionWorkspace } from './session-workspace.js';
 import { resolveTarget, loopSessionId, isLoopSession, type SignalTargetInput, type SessionTarget } from './session-target.js';
@@ -716,6 +716,18 @@ export class Agent {
   private tools: Map<string, AgentToolHandler>;
   /** 根工作区：并发 worker=1 时所有处理共享；ALS 上下文之外 fallback 到它。 */
   private rootWorkspace: SessionWorkspace = createSessionWorkspace(1);
+  /**
+   * Session-keyed visible tool surface for the current capability scope.
+   *
+   * Deliberately on the Agent instance (NOT the worker-scoped SessionWorkspace):
+   * consecutive turns of one chat can be serviced by different concurrent
+   * workers, and a worker-scoped union was lost there (measured live: 76 tools
+   * on turn 1, 46 on turn 2). A Map keyed by session does not leak across
+   * sessions and does not get wiped when the worker changes; the surface may
+   * only grow within a scope. Tool schemas precede messages on every provider,
+   * so a shrink would invalidate the entire prompt prefix.
+   */
+  private toolSurfaceBySession = new Map<string, { scope: string; names: Set<string>; tools: LLMTool[] }>();
 
   /** 当前分身工作区：ALS 上下文内是当前 worker 的，否则是根工作区。 */
   private workspace(): SessionWorkspace {
@@ -786,7 +798,7 @@ export class Agent {
    */
   private static readonly STICKY_RECENT_TOOLS_MAX = 24;
 
-  private stickyTools(sessionId?: string | null): { recent: string[]; activated: Set<string> } {
+  private stickyTools(sessionId?: string | null): StickyToolState {
     const ws = this.workspace();
     const sid = sessionId ?? this.currentSessionId ?? null;
     if (!ws.toolSticky || ws.toolSticky.sessionId !== sid) {
@@ -4196,6 +4208,8 @@ export class Agent {
     /** Working route for this pack — part of the context envelope fingerprint. */
     requestProvider: string | undefined;
     requestModel: string | undefined;
+    /** DSH-style append-only runtime tail: retain changed summary/slots/live snapshots. */
+    retainLiveContext: boolean;
   } {
     const effectiveModel = this.getEffectiveModel();
     // The window must belong to the model that will RECEIVE this prompt, not to
@@ -4252,6 +4266,7 @@ export class Agent {
       modelContextWindow,
       requestProvider: route.provider ?? this.getEffectiveProvider(),
       requestModel: route.model ?? effectiveModel,
+      retainLiveContext: true,
       // RESERVE IS DERIVED, not the catalog ceiling.
       //
       // This used to be `this.getModelMaxOutputForBudget()` — the provider's
@@ -9926,21 +9941,60 @@ export class Agent {
     const isSecretary = this.role.name.toLowerCase() === 'secretary';
 
     const sticky = this.stickyTools();
-    // Include tools the agent explicitly requested via discover_tools
+    const effectiveTools = taskAsyncContext.getStore()?.tools ?? this.tools;
+    const pack = context?.pack
+      ?? (context?.scenario ? scenarioToPack(context.scenario) : undefined)
+      ?? (context?.isTaskExecution ? 'execute' as const : context?.isReview ? 'govern' as const : 'converse' as const);
+    const surfaceScenario = context?.scenario
+      ?? (context?.isTaskExecution ? 'task_execution' : context?.isReview ? 'review' : undefined);
+    // The tool header precedes all messages on every supported provider. A
+    // keyword-driven selection that removes a tool on the next user turn
+    // invalidates the whole prefix cache (measured: 76→44 tools, 96.6%→21.1%
+    // hit). Keep the session's offered surface monotonic within one scope;
+    // reset only when the capability scope itself changes.
+    const visibleScope = JSON.stringify([
+      pack,
+      surfaceScenario ?? '',
+      context?.isChat ? 1 : 0,
+      context?.humanFacing ? 1 : 0,
+      isManager ? 1 : 0,
+      isSecretary ? 1 : 0,
+    ]);
+    let visibleTools = new Set<string>();
+    let visibleBefore = 0;
+    let surface: { scope: string; names: Set<string>; tools: LLMTool[] } | undefined;
+    if (!context?.ignoreSticky) {
+      // A loop/background turn can call buildToolDefinitions while
+      // `currentSessionId` still points at the previous chat session (the
+      // session id is resolved after tool selection). Include the capability
+      // scope in the key so a loop's 44-tool surface cannot reset the chat
+      // session's 76-tool surface; same-scope chat turns still share by session.
+      const surfaceKey = `${visibleScope}|${this.currentSessionId ?? sticky.sessionId ?? '__root__'}`;
+      surface = this.toolSurfaceBySession.get(surfaceKey);
+      if (!surface || surface.scope !== visibleScope) {
+        surface = { scope: visibleScope, names: new Set<string>(), tools: [] };
+        this.toolSurfaceBySession.set(surfaceKey, surface);
+        while (this.toolSurfaceBySession.size > 256) {
+          const oldest = this.toolSurfaceBySession.keys().next().value;
+          if (oldest === undefined || oldest === surfaceKey) break;
+          this.toolSurfaceBySession.delete(oldest);
+        }
+      }
+      visibleTools = surface.names;
+      visibleBefore = visibleTools.size;
+    }
+    // Include tools the agent explicitly requested via discover_tools and the
+    // tool surface already warmed this session.
     const recentPlusActivated = context?.ignoreSticky
       ? [...(context?.extraRecentToolNames ?? [])]
       : [
+          ...visibleTools,
           ...sticky.recent,
           ...sticky.activated,
           ...(context?.extraRecentToolNames ?? []),
         ];
 
-    const effectiveTools = taskAsyncContext.getStore()?.tools ?? this.tools;
-    const pack = context?.pack
-      ?? (context?.scenario ? scenarioToPack(context.scenario) : undefined)
-      ?? (context?.isTaskExecution ? 'execute' as const : context?.isReview ? 'govern' as const : 'converse' as const);
-
-    const tools = this.toolSelector.selectTools({
+    let tools = this.toolSelector.selectTools({
       allTools: effectiveTools,
       // Hard context gate input: the provider's own reading for this session, so
       // the offered surface and the boundary refusal share one knowledge source.
@@ -9960,6 +10014,29 @@ export class Agent {
       activatedToolNames: context?.ignoreSticky ? undefined : sticky.activated,
     });
 
+    if (!context?.ignoreSticky && surface) {
+      // A stable SET is not enough: the selector additionally appends
+      // `pushUnique` tools (notebook, recall_activity, ...). Passing the whole
+      // previous surface as sticky "recent" caused those to move from the
+      // append block into allTools order, changing the tool-header bytes while
+      // the set stayed identical. Restore the exact previous order; append only
+      // genuinely new schemas.
+      const previous = surface.tools;
+      if (previous.length > 0) tools = stabilizeToolOrder(previous, tools);
+      for (const t of tools) visibleTools.add(t.name);
+      const known = new Set(previous.map((t) => t.name));
+      const newTools = tools.filter((t) => !known.has(t.name));
+      surface.tools = [...previous, ...newTools];
+    }
+    if (visibleBefore === 0 || tools.length !== visibleBefore) {
+      log.info('LLM tool surface resolved', {
+        agentId: this.id,
+        sessionKey: this.currentSessionId ?? sticky.sessionId ?? '__root__',
+        scope: visibleScope,
+        visibleBefore,
+        toolCount: tools.length,
+      });
+    }
     return tools;
   }
 

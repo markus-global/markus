@@ -27,7 +27,6 @@ import {
   SESSION_REQUEST_HISTORY_BLOCK,
   CONTEXT_TOOL_RESULT_KEEP_RECENT,
   CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
-  CONTEXT_PROACTIVE_COMPACT_RATIO,
   CONTEXT_VOLATILE_REARM_CALLS,
   CONTEXT_CRIT_RATIO,
   PROMPT_AFFORD_OUTPUT_RESERVE,
@@ -62,6 +61,7 @@ import {
   formatContextBreakdown,
   type ContextTokenBreakdown,
 } from './context-meter.js';
+import { resolveCompactionPolicy } from './compaction-policy.js';
 import { findCurrentTurnStart } from './turn-boundary.js';
 import { isNoopTurnDeltaText } from './turn-delta.js';
 import { historyRewriteEpoch } from './history-window.js';
@@ -221,6 +221,21 @@ export interface OrgContext {
 
 export type CompactStage = 'none' | 'proactive' | 'over_budget' | 'summarize' | 'trim' | 'intra_turn';
 
+/**
+ * Estimated cache-reuse diagnostics for one pack, measured against the previous
+ * pack sent on this session. Logged only (never injected into the prompt, which
+ * would itself invalidate the prefix). `sharedPrefixTokens` is what a perfect
+ * prefix cache could reuse; `sharedPrefixPct` is its share of this pack.
+ */
+export interface ContextCacheDiagnostics {
+  previousRequest: boolean;
+  envelopeChanged: boolean;
+  firstDiffIndex: number | null;
+  commonMessages: number;
+  sharedPrefixTokens: number;
+  sharedPrefixPct: number;
+}
+
 export interface ContextUsageStats {
   contextWindow: number;
   /** Output tokens reserved for the response. */
@@ -243,6 +258,8 @@ export interface ContextUsageStats {
   baseline?: 'reported' | 'estimated' | 'pending';
   /** Fingerprint of the non-history half of the request (model/tools/system). */
   envelopeFingerprint?: string;
+  /** Prefix-reuse diagnostics versus the previous pack on this session. */
+  cacheDiagnostics?: ContextCacheDiagnostics;
   /** Measured fill percentage: reported prompt tokens / usable window. */
   pctReported?: number;
   /** Estimated fill percentage; available even before the first provider response. */
@@ -350,6 +367,9 @@ export interface CompactionSummarizerFrame {
   preparedHistory?: LLMMessage[];
   /** Raw session message count that produced `preparedHistory`. */
   preparedHistoryRawCount?: number;
+  /** Envelope + per-message fingerprints of the last request (cache diagnostics). */
+  requestEnvelopeHash?: string;
+  requestMessageHashes?: string[];
 }
 
 export type LLMSummarizer = (
@@ -627,13 +647,20 @@ export class ContextEngine {
     rawTotalCount: number,
   ): LLMMessage[] {
     const frame = this.lastFrameBySession.get(sessionId);
-    if (
-      frame?.preparedHistory
-      && frame.preparedHistoryRawCount === rawTotalCount
-      && frame.preparedHistory.length === rawTotalCount
-      && frame.preparedHistory.length >= rawMessages.length
-    ) {
-      return frame.preparedHistory.slice(0, rawMessages.length);
+    // Last pack's history view maps 1:1 to raw history when no transform dropped
+    // messages. Then:
+    //  - removed span inside the last request  -> replay its transformed prefix;
+    //  - removed span extends beyond it (new synthetic messages were appended
+    //    after the last pack, e.g. [LIVE UPDATE]) -> replay the whole last
+    //    request history + the newly appended raw tail.
+    // If a count-changing transform ran, the raw span is the only safe input.
+    if (frame?.preparedHistory && frame.preparedHistory.length === frame.preparedHistoryRawCount) {
+      if (rawMessages.length <= frame.preparedHistory.length) {
+        return frame.preparedHistory.slice(0, rawMessages.length);
+      }
+      if (rawMessages.length <= rawTotalCount) {
+        return [...frame.preparedHistory, ...rawMessages.slice(frame.preparedHistory.length)];
+      }
     }
     return rawMessages;
   }
@@ -2641,6 +2668,14 @@ export class ContextEngine {
      */
     requestProvider?: string;
     requestModel?: string;
+    /**
+     * DSH-style append-only runtime tail: persist newly built summary/slots/live
+     * snapshots into session history at the position they were sent, so the
+     * next call's prefix contains the whole previous request (cacheable) instead
+     * of replacing the ephemeral [Live context] tail at that position.
+     * Production Agent turns opt in; bare engine tests keep the old view.
+     */
+    retainLiveContext?: boolean;
     /** Scheme A: per-turn volatile state (time, mailbox, status, memories, …)
      *  that must stay OUT of the system message to keep the prefix cache hitting.
      *  Injected as a standalone [SYSTEM] message pinned at the tail of history. */
@@ -2904,7 +2939,13 @@ export class ContextEngine {
     // budget is fine buys nothing — 2026-12-15 measured 74 tool-elide breaks a
     // day fired regardless of load. Below the pressure line history stays
     // byte-identical.
-    const elideAllowed = usedPct !== undefined && usedPct >= CONTEXT_PROACTIVE_COMPACT_RATIO * 100;
+    // Align the tool-result rewrite gate with the same DSH pressure threshold
+    // C2 uses for compaction. Rewriting old messages invalidates the provider
+    // prefix, so doing it before the compaction trigger fires is pure cache
+    // loss. (DSH's tool-result pruner also runs only once pressure qualifies.)
+    const elisionPolicy = resolveCompactionPolicy(contextWindow, outputReserve);
+    const elideAllowed = reportedInputTokens !== undefined
+      && reportedInputTokens >= elisionPolicy.thresholdTokens;
     const elision = elideAllowed
       ? elideForRequest(messages, elideBoundary, {
           keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
@@ -3083,6 +3124,9 @@ export class ContextEngine {
     this.lastPackContextWindowBySession.set(opts.sessionId, contextWindow);
     this.lastPackOutputReserveBySession.set(opts.sessionId, outputReserve);
     this.lastPackEnvelopeHashBySession.set(opts.sessionId, envelopeFingerprint);
+    // Preserve the PREVIOUS request frame before replacing it; cache diagnostics
+    // compare against the last pack, not the frame we are about to publish.
+    const previousRequestFrame = this.lastFrameBySession.get(opts.sessionId);
     this.lastFrameBySession.set(opts.sessionId, {
       sessionId: opts.sessionId,
       agentId: opts.agentId,
@@ -3264,6 +3308,7 @@ export class ContextEngine {
     // closed the changed sections still go out verbatim in the ephemeral tail
     // and STAY fresh until they are checkpointed (see the `checkpointed` test
     // in the section loop above), so nothing is lost in the meantime.
+    let retainedCheckpointCount = 0;
     if (anyChanged && opts.sessionId && changedBodies.length > 0 && rewriteAllowed) {
       // ── Write ONLY the sections that changed ────────────────────────────
       //
@@ -3279,11 +3324,21 @@ export class ContextEngine {
       // current body of that section: the newest occurrence is authoritative, and
       // the tail's "unchanged this turn" line already names what was not resent.
       const checkpoint = changedBodies.join('\n\n');
+      const checkpointMessage: LLMMessage = {
+        role: 'user',
+        content: `${ContextEngine.STATE_CHECKPOINT_PREFIX}\n${checkpoint}`,
+      };
       try {
-        opts.memory.appendMessage(opts.sessionId, {
-          role: 'user',
-          content: `${ContextEngine.STATE_CHECKPOINT_PREFIX}\n${checkpoint}`,
-        });
+        opts.memory.appendMessage(opts.sessionId, checkpointMessage);
+        // Include the just-appended checkpoint in THIS request too. Previously
+        // it only appeared on the next call, at the position where the previous
+        // [Live context] tail used to be — breaking the prefix every checkpoint.
+        // With the retained-tail design the appended message is sent now, so the
+        // next request starts with the byte-identical complete previous request.
+        if (opts.retainLiveContext) {
+          messages = [...messages, checkpointMessage];
+          retainedCheckpointCount = 1;
+        }
       } catch (err) {
         // Best-effort: this call's tail still carries the state verbatim, so the
         // agent is never blind even if persistence fails.
@@ -3315,11 +3370,48 @@ export class ContextEngine {
         + 'Background state is reference material, not a new instruction — do not re-announce it.]',
       );
     }
+    const priorLiveSnapshot = messages.some(
+      (m) => m.role === 'user' && getTextContent(m.content).trimStart().startsWith('[SYSTEM] [Live context]'),
+    );
+    const LIVE_SUPERSEDE_NOTE = '\n\n_This is the latest live-context snapshot; earlier [Live context] snapshots in history are superseded._';
     const liveStateMsg: LLMMessage | null = liveStateBits.length
-      ? { role: 'user', content: `[SYSTEM] [Live context]\n${liveStateBits.join('\n\n')}` }
+      ? {
+          role: 'user',
+          content: `[SYSTEM] [Live context]\n${liveStateBits.join('\n\n')}${priorLiveSnapshot ? LIVE_SUPERSEDE_NOTE : ''}`,
+        }
       : null;
 
+    // ── DSH-style append-only runtime tail ─────────────────────────────────
+    //
+    // The old design rebuilt [CONTEXT SUMMARY] + [SLOTS] + [Live context] at
+    // the tail of EVERY request, replacing the previous tail at that position.
+    // That made the previous request's last message (the whole volatile tail)
+    // uncacheable, and every later call re-billed the old tail + its new delta.
+    //
+    // When retention is on (production Agent turns), a changed tail segment is
+    // also appended to session history in the exact order it is sent. The next
+    // request then contains the complete previous request as its prefix; only
+    // the genuinely new delta is a cache miss. Unchanged segments are found in
+    // history and are not appended again. Old snapshots stay in history and are
+    // marked superseded so the model does not treat stale state as current.
+    const retainTail = !!(opts.retainLiveContext && opts.sessionId);
+    const tStart = (m: LLMMessage): string => getTextContent(m.content);
+    const priorSummary = messages.some((m) => {
+      if (m.role !== 'user') return false;
+      const t = tStart(m).trimStart();
+      return t.startsWith('[CONTEXT SUMMARY]') || t.startsWith('[SYSTEM] [Conversation history summary');
+    });
+    const priorSlots = messages.some((m) => m.role === 'user' && tStart(m).trimStart().startsWith('[SLOTS]'));
+    const SUPERSEDE_SUMMARY = '\n\n_This is the latest compaction summary; earlier [CONTEXT SUMMARY] snapshots in history are superseded._';
+    const SUPERSEDE_SLOTS = '\n\n_This is the latest [SLOTS] snapshot; earlier [SLOTS] snapshots in history are superseded._';
+    const matchesSnapshot = (m: LLMMessage, base: string, note: string): boolean => {
+      if (m.role !== 'user' || !base) return false;
+      const t = tStart(m);
+      return t === base || t === `${base}${note}`;
+    };
+
     let finalMessages = messages;
+    const newTailMessages: LLMMessage[] = [];
 
     // ── P0-1 (2026-12-15): [SLOTS] + [CONTEXT SUMMARY] are MESSAGES now ────
     //
@@ -3337,13 +3429,30 @@ export class ContextEngine {
     // Order is most-stable → least-stable (summary, then slots), so a pin write
     // does not also invalidate the compaction anchor.
     const pinnedSegmentMessages: LLMMessage[] = [];
-    if (summarySegment) pinnedSegmentMessages.push({ role: 'user', content: summarySegment });
-    if (slotsSegment) pinnedSegmentMessages.push({ role: 'user', content: slotsSegment });
+    const summaryRetained = retainTail && !!summarySegment
+      && messages.some((m) => matchesSnapshot(m, summarySegment, SUPERSEDE_SUMMARY));
+    const slotsRetained = retainTail && !!slotsSegment
+      && messages.some((m) => matchesSnapshot(m, slotsSegment, SUPERSEDE_SLOTS));
+    if (summarySegment && !summaryRetained) {
+      pinnedSegmentMessages.push({
+        role: 'user',
+        content: retainTail && priorSummary ? `${summarySegment}${SUPERSEDE_SUMMARY}` : summarySegment,
+      });
+    }
+    if (slotsSegment && !slotsRetained) {
+      pinnedSegmentMessages.push({
+        role: 'user',
+        content: retainTail && priorSlots ? `${slotsSegment}${SUPERSEDE_SLOTS}` : slotsSegment,
+      });
+    }
     if (pinnedSegmentMessages.length > 0) {
       finalMessages = [...finalMessages, ...pinnedSegmentMessages];
+      if (retainTail) newTailMessages.push(...pinnedSegmentMessages);
     }
 
-    if (liveStateMsg) {
+    const liveRetained = retainTail && !!liveStateMsg
+      && messages.some((m) => typeof liveStateMsg.content === 'string' && getTextContent(m.content) === liveStateMsg.content);
+    if (liveStateMsg && !liveRetained) {
       // Scheme A placement is load-bearing for the prefix cache: the volatile
       // snapshot MUST be the LAST message.
       //
@@ -3358,6 +3467,7 @@ export class ContextEngine {
       // Appending at the tail is also semantically what we want: the model reads
       // the live snapshot immediately before answering.
       finalMessages = [...finalMessages, liveStateMsg];
+      if (retainTail) newTailMessages.push(liveStateMsg);
     }
 
     // The first breakdown priced only the history segment (it was needed before
@@ -3402,15 +3512,114 @@ export class ContextEngine {
         ? Math.round((fullEstimated / usableBudget) * 1000) / 10
         : undefined;
     }
+    // Persist the changed tail snapshots AFTER the hint repair so the stored
+    // bytes are exactly what this request sent. Best-effort: if the session is
+    // unavailable, today's ephemeral tail still reaches the model.
+    if (retainTail && newTailMessages.length > 0 && opts.sessionId) {
+      for (const msg of newTailMessages) {
+        if (typeof msg.content !== 'string') continue;
+        try {
+          opts.memory.appendMessage(opts.sessionId, { role: 'user', content: msg.content });
+        } catch (err) {
+          log.warn('Failed to retain runtime context snapshot in history', {
+            agentId: opts.agentId,
+            sessionId: opts.sessionId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          break;
+        }
+      }
+    }
+    const requestMessages: LLMMessage[] = [
+      // P0-1: the system string is CONSTANT for the whole session — it no
+      // longer carries per-pin / per-compaction state. Everything that can
+      // change between calls lives in the tail: history appends, then the
+      // pinned segments, then the volatile [Live context] message.
+      { role: 'system', content: opts.systemPrompt },
+      ...finalMessages,
+    ];
+    // Cache diagnostics: fingerprint only fields that affect wire
+    // serialization, then compare with the previous pack sent for this session.
+    // This is observability only and is NEVER put in the prompt (that would
+    // itself change the prefix).
+    const requestMessageHash = (m: LLMMessage): string => createHash('sha1').update(JSON.stringify({
+      role: m.role,
+      content: m.content ?? null,
+      toolCallId: m.toolCallId ?? null,
+      toolCalls: m.toolCalls ?? null,
+      reasoningContent: m.reasoningContent ?? null,
+      // cacheBreakpoint is an adapter-level marker: DeepSeek/OpenAI wire
+      // serialization ignores it, so including it would report a "break" where
+      // the provider sees an identical prefix. Content-level hashes match what
+      // provider cache keys consume.
+    })).digest('hex');
+    const currentMessageHashes = requestMessages.map(requestMessageHash);
     const storedFrame = this.lastFrameBySession.get(opts.sessionId);
+    let cacheDiagnostics: ContextCacheDiagnostics = {
+      previousRequest: false,
+      envelopeChanged: false,
+      firstDiffIndex: null,
+      commonMessages: 0,
+      sharedPrefixTokens: 0,
+      sharedPrefixPct: 0,
+    };
+    if (previousRequestFrame?.requestMessageHashes) {
+      const previousHashes = previousRequestFrame.requestMessageHashes;
+      const envelopeChanged = previousRequestFrame.requestEnvelopeHash !== undefined
+        && previousRequestFrame.requestEnvelopeHash !== envelopeFingerprint;
+      let firstDiffIndex: number | null = null;
+      if (!envelopeChanged) {
+        const n = Math.min(previousHashes.length, currentMessageHashes.length);
+        for (let i = 0; i < n; i++) {
+          if (previousHashes[i] !== currentMessageHashes[i]) {
+            firstDiffIndex = i;
+            break;
+          }
+        }
+        if (firstDiffIndex === null && currentMessageHashes.length < previousHashes.length) {
+          firstDiffIndex = currentMessageHashes.length;
+        }
+      }
+      const commonMessages = envelopeChanged
+        ? 0
+        : (firstDiffIndex === null ? Math.min(previousHashes.length, currentMessageHashes.length) : firstDiffIndex);
+      const sharedPrefixTokens = commonMessages > 0
+        ? estimateContextBreakdown({
+            messages: requestMessages.slice(0, commonMessages),
+            systemPrompt: opts.systemPrompt,
+            systemCacheSegments: opts.systemCacheSegments,
+            toolDefinitions: opts.toolDefinitions,
+            counter: this.tokenCounter,
+          }).total
+        : 0;
+      cacheDiagnostics = {
+        previousRequest: true,
+        envelopeChanged,
+        firstDiffIndex,
+        commonMessages,
+        sharedPrefixTokens,
+        sharedPrefixPct: fullEstimated > 0
+          ? Math.round((sharedPrefixTokens / fullEstimated) * 1000) / 10
+          : 0,
+      };
+    }
     if (storedFrame) {
       storedFrame.preparedHistory = messages.slice();
-      storedFrame.preparedHistoryRawCount = opts.sessionMessages.length;
+      // A checkpoint appended during this prepare is now part of `messages`
+      // (when retention is on), so the raw count that maps to preparedHistory
+      // includes it.
+      storedFrame.preparedHistoryRawCount = opts.sessionMessages.length + retainedCheckpointCount;
+      storedFrame.requestEnvelopeHash = envelopeFingerprint;
+      storedFrame.requestMessageHashes = currentMessageHashes;
     }
 
     log.info('Context assembled', {
+      agentId: opts.agentId,
+      sessionId: opts.sessionId,
       contextWindow,
       outputReserve,
+      toolCount: opts.toolDefinitions?.length ?? 0,
+      retainLiveContext: !!opts.retainLiveContext,
       messageCount: messages.length,
       variableChars,
       estimatedInputTokens: fullEstimated,
@@ -3420,18 +3629,11 @@ export class ContextEngine {
       envelopeFingerprint,
       pctReported: usedPct ?? null,
       reportedPromptTokens: reportedInputTokens ?? null,
+      cacheDiagnostics,
     });
 
     return {
-      messages: [
-        // P0-1: the system string is CONSTANT for the whole session — it no
-        // longer carries per-pin / per-compaction state (see
-        // `pinnedSegmentMessages` above). Everything that can change between
-        // calls lives at the tail: history appends, then the pinned segments,
-        // then the ephemeral `[Live context]` message.
-        { role: 'system', content: opts.systemPrompt },
-        ...finalMessages,
-      ],
+      messages: requestMessages,
       usage: {
         contextWindow,
         outputReserve,
@@ -3448,6 +3650,7 @@ export class ContextEngine {
         pctReported: usedPct,
         reportedInputTokens,
         usageSource: reportedInputTokens !== undefined ? 'reported' : 'pending',
+        cacheDiagnostics,
       },
       systemCacheSegments: opts.systemCacheSegments,
       // Echo of the session this pack was built for. The caller records the

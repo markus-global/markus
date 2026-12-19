@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { startSettled } from './helpers/agent-start.js';
+import { isSyntheticMessage } from '../src/turn-boundary.js';
 
 let tempDir: string;
 
@@ -1174,14 +1175,15 @@ describe('vision and channel key sessions', () => {
     });
 
     const chatCall = router.chat.mock.calls[0]?.[0] as { messages: Array<{ role: string; content: unknown }> };
-    // Scheme A pins the synthetic [SYSTEM] live-context block at the TAIL of the
-    // history (prefix-cache safety: it changes every turn, so anything after it
-    // would be un-cacheable). The actual query is therefore the last user message
-    // that is NOT that block.
+    // The current [Live context] snapshot stays at the tail. Older retained
+    // snapshots / state checkpoints also have user role, so skip ALL synthetic
+    // harness messages when locating the genuine multimodal query.
     const isLiveContext = (m: { content: unknown }) =>
       typeof m.content === 'string' && m.content.startsWith('[SYSTEM] [Live context]');
     expect(isLiveContext(chatCall.messages[chatCall.messages.length - 1]!)).toBe(true);
-    const userMsgs = chatCall.messages.filter(m => m.role === 'user' && !isLiveContext(m));
+    const userMsgs = chatCall.messages.filter(
+      m => m.role === 'user' && !isSyntheticMessage(m as never),
+    );
     const userMsg = userMsgs[userMsgs.length - 1]!;
     expect(Array.isArray(userMsg?.content)).toBe(true);
   });
@@ -1312,5 +1314,4 @@ describe('loop detection and escalation', () => {
     expect(callIndex).toBeGreaterThan(1);
   });
 });
-
 
