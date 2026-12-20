@@ -624,19 +624,21 @@ function buildInitialRightPanelState(): RightPanelState {
     ? saved.terminalActiveId
     : (hydratedTerminalTabs[0]?.id ?? null);
 
-  const browserCollapsed = !!saved.browserCollapsed && hydratedBrowserTabs.length > 0;
-  const terminalCollapsed = !!saved.terminalCollapsed && hydratedTerminalTabs.length > 0;
-
-  const browser: PanelPool = browserCollapsed
-    ? { tabs: [], activeId: null, stashTabs: hydratedBrowserTabs, stashActiveId: browserActiveId }
-    : { tabs: hydratedBrowserTabs, activeId: browserActiveId, stashTabs: hydratedBrowserTabs, stashActiveId: browserActiveId };
-  const terminal: PanelPool = terminalCollapsed
-    ? { tabs: [], activeId: null, stashTabs: hydratedTerminalTabs, stashActiveId: terminalActiveId }
-    : { tabs: hydratedTerminalTabs, activeId: terminalActiveId, stashTabs: hydratedTerminalTabs, stashActiveId: terminalActiveId };
+  // Owner 2026-12-19：每次启动右侧栏**默认不显示**。上一次退出前开着的 tab 仍保留
+  // 在 stash 里（Cmd+L / Cmd+J 一次即可恢复），但可见池为空 ⇒ rightPanelOpen=false、
+  // rails 不被 spacePressure 压折 ⇒ 落地画面就是 L1 + 聊天区。
+  // 旧实现照 `browserCollapsed`/`terminalCollapsed` 原样还原可见池 —— 上次关窗时
+  // 面板开着，下次启动就顶着右栏、还把 L1 压没了。
+  const browser: PanelPool = {
+    tabs: [], activeId: null, stashTabs: hydratedBrowserTabs, stashActiveId: browserActiveId,
+  };
+  const terminal: PanelPool = {
+    tabs: [], activeId: null, stashTabs: hydratedTerminalTabs, stashActiveId: terminalActiveId,
+  };
 
   let mode: RightPanelMode = saved.mode;
-  if (mode === 'terminal' && terminal.tabs.length === 0 && !terminalCollapsed) mode = 'browser';
-  if (mode === 'browser' && browser.tabs.length === 0 && terminal.tabs.length > 0) mode = 'terminal';
+  if (mode === 'terminal' && terminal.stashTabs.length === 0) mode = 'browser';
+  if (mode === 'browser' && browser.stashTabs.length === 0 && terminal.stashTabs.length > 0) mode = 'terminal';
 
   return { mode, fullscreen: false, browser, terminal };
 }
