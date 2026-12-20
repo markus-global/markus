@@ -555,24 +555,28 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
   useEffect(() => {
     if (!teams.length || !isActive) return;
     let cancelled = false;
-    const entries: Array<[string, AgentLastMsg]> = [];
     const need = teams.map(t => teamChannelKey(t.id)).filter(k => !_teamLastMsgCache.has(k));
     if (!need.length) return;
-    void Promise.allSettled(need.map(async (chKey) => {
-      try {
-        const { messages } = await api.channels.getMessages(chKey, 1);
-        const m = messages[messages.length - 1];
-        if (m?.text) entries.push([chKey, { text: stripMarkdownForPreview(m.text), at: m.createdAt }]);
-      } catch { /* 无权限/空频道：不写好过写错 */ }
-    })).then(() => {
-      if (cancelled || !entries.length) return;
-      setTeamLastMsg(prev => {
-        const next = new Map(prev);
-        for (const [k, v] of entries) next.set(k, v);
-        _teamLastMsgCache = next;
-        return next;
+    // One batch request instead of one channels.getMessages per team.
+    void api.sessions.sidebarPreviews({ agentIds: [], channels: need })
+      .then((res) => {
+        if (cancelled) return;
+        const entries: Array<[string, AgentLastMsg]> = [];
+        for (const chKey of need) {
+          const p = res.channels?.[chKey];
+          if (p?.text) entries.push([chKey, { text: stripMarkdownForPreview(p.text), at: p.at }]);
+        }
+        if (!entries.length) return;
+        setTeamLastMsg(prev => {
+          const next = new Map(prev);
+          for (const [k, v] of entries) next.set(k, v);
+          _teamLastMsgCache = next;
+          return next;
+        });
+      })
+      .catch(() => {
+        /* 无权限/空频道：不写好过写错，下次挂载重试 */
       });
-    });
     return () => { cancelled = true; };
   }, [teams, isActive]);
 
@@ -593,42 +597,28 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
 
     // One-shot initial load: batch all agents, no periodic polling
     const fetchInitial = async () => {
+      // W41：早退条件必须两个缓存都命中，否则拿不到创建时间。
+      const need = agents
+        .filter(a => !(_lastMsgCache.has(a.id) && _agentCreatedCache.has(a.id)))
+        .map(a => a.id);
+      if (!need.length) return;
       const entries: Array<[string, AgentLastMsg]> = [];
       const createdEntries: Array<[string, string]> = [];
-      await Promise.allSettled(
-        agents.map(async (a) => {
-          // W41：早退条件必须两个缓存都命中，否则拿不到创建时间。
-          if (_lastMsgCache.has(a.id) && _agentCreatedCache.has(a.id)) return;
-          try {
-            // W41（Owner 2026-12-07）：一次取 50 个会话 —— ss[0] 是最新会话（消息预览用），
-            // 其中最早的 createdAt = 该 agent 的创建时间近似，是「团队创建时间」的唯一来源。
-            // 旧实现只在「没有消息」时才拉 50 个会话，导致有消息的成员拿不到创建时间，
-            // 团队时间戳只能借用成员的最新消息时间（Owner 指的错）。
-            const { sessions: ss } = await api.sessions.listByAgent(a.id, 50);
-            if (!ss.length) return;
-            const earliestCreated = ss.reduce((min, s) => (s.createdAt < min ? s.createdAt : min), ss[0]!.createdAt);
-            createdEntries.push([a.id, earliestCreated]);
-            const { messages } = await api.sessions.getMessages(ss[0].id, 1);
-            if (messages.length) {
-              const msg = messages[0];
-              const segs = msg.metadata?.segments;
-              let raw = msg.content;
-              if (segs && segs.length > 0) {
-                const last = [...segs].reverse().find(s => s.type === 'text');
-                if (last && last.type === 'text') raw = last.content;
-              }
-              const txt = raw
-                .replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
-                .replace(/<(invoke|function_calls|antml:\w+)\b[\s\S]*?(<\/\1>|$)/g, '')
-                .replace(/\n+/g, ' ').trim().slice(0, 80);
-              if (txt) entries.push([a.id, { text: txt, at: ss[0].lastMessageAt }]);
-            }
-            if (!entries.some(([id]) => id === a.id)) {
-              // 没有消息 → 行内预览留空，时间戳兜底走 createdEntries（W41）。
-            }
-          } catch { /* ignore */ }
-        }),
-      );
+      try {
+        // One batch request replaces sessions.listByAgent + getMessages(..., 1)
+        // per agent (was ~88×2 HTTP calls on every cold Team page load).
+        const res = await api.sessions.sidebarPreviews({ agentIds: need, channels: [] });
+        if (cancelled) return;
+        for (const id of need) {
+          // W41（Owner 2026-12-07）：每 agent 取最近 50 个会话，ss[0] 是最新会话（消息预览用），
+          // 其中最早的 createdAt = 该 agent 的创建时间近似，是「团队创建时间」的唯一来源。
+          const p = res.agents?.[id];
+          if (!p) continue;
+          if (p.earliestCreatedAt) createdEntries.push([id, p.earliestCreatedAt]);
+          if (p.text) entries.push([id, { text: p.text, at: p.at ?? '' }]);
+          // 没有消息 → 行内预览留空，时间戳兜底走 createdEntries（W41）。
+        }
+      } catch { /* ignore; next mount retries */ }
       if (!cancelled && entries.length) {
         setAgentLastMsg(prev => {
           const next = new Map(prev);
@@ -2282,4 +2272,3 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     </>
   );
 });
-

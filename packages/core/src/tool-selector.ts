@@ -185,6 +185,39 @@ const BASE_TOOL_NAMES = new Set([
   'session',
 ]);
 
+/**
+ * Large, situational tool packs that stay VISIBLE in the catalog but do not
+ * join a human chat's tool header merely because a word matched. Keyword
+ * selection previously surfaced 32 extra tools from words like "task",
+ * "project", "model", "document" — 76 tools / ~22k tokens for a read-only
+ * session that used 3. They remain listed in discover_tools and activate
+ * through it (then stay appended in stable order for the session).
+ *
+ * Task-creation tools, kb reads, deliverable_search and requirement_comment
+ * are core and stay in the baseline; only the governance/settings long tail is
+ * deferred here.
+ */
+export const CHAT_DEFERRED_TOOL_NAMES = new Set<string>([
+  // Project / milestone / requirement governance (task_* is core)
+  'list_projects', 'get_project', 'create_project', 'update_project', 'delete_project', 'project_stats',
+  'requirement_propose', 'requirement_list', 'requirement_get', 'requirement_update',
+  'requirement_update_status', 'requirement_resubmit',
+  'milestone_list', 'milestone_create', 'milestone_update', 'milestone_delete', 'milestone_assign',
+  // LLM/provider settings
+  'llm_list_providers', 'llm_switch_model', 'llm_switch_default_provider', 'llm_add_provider',
+  'llm_edit_provider', 'llm_add_model', 'llm_set_capability_routing',
+  'agent_model_get', 'agent_model_reset_default', 'agent_model_set_default', 'agent_model_test',
+  // Package / hub installs
+  'package_list', 'package_install', 'hub_search', 'hub_install',
+  // Group-chat / recall extras
+  'agent_send_group_message', 'agent_create_group_chat', 'agent_list_group_chats', 'recall_context',
+  // Deliverable write/list extras (deliverable_search is core)
+  'deliverable_create', 'deliverable_list', 'deliverable_update',
+  // Optional media/office/coding/decision capabilities
+  'office_generate', 'generate_image', 'text_to_speech', 'speech_to_text', 'generate_video',
+  'decide', 'invoke_coding_tool', 'coding_tool_apply',
+]);
+
 export class ToolSelector {
   private groups: ToolGroup[];
   private baseToolNames: Set<string>;
@@ -337,6 +370,8 @@ export class ToolSelector {
     // Keyword / recent are accelerators — skipped for reflex (slim patrol pack).
     if (pack !== 'reflex') {
       const contextLower = (opts.userMessage ?? '').toLowerCase();
+      const deferChatExtras =
+        opts.scenario === 'chat' && opts.humanFacing && !opts.isManager && !opts.isSecretary;
       for (const group of this.groups) {
         // Only skip keyword activation when the WHOLE group is already in — a
         // partially-present group must still be able to add the rest (e.g.
@@ -346,7 +381,10 @@ export class ToolSelector {
         const matched = group.keywords.some(kw => contextLower.includes(kw));
         if (matched) {
           for (const name of group.toolNames) {
-            if (opts.allTools.has(name)) selected.add(name);
+            if (!opts.allTools.has(name)) continue;
+            // Explicit activation or a previously-sticky recent tool always wins.
+            if (deferChatExtras && CHAT_DEFERRED_TOOL_NAMES.has(name) && !activated.has(name)) continue;
+            selected.add(name);
           }
           log.debug('Tool group activated by keyword', { group: group.name });
         }
@@ -565,12 +603,10 @@ export class ToolSelector {
       inputSchema: userInputSchema,
     });
 
-    // Deprecated alias — kept so existing prompts/flows referring to the old name keep working.
-    pushUnique({
-      name: 'request_user_approval',
-      description: 'DEPRECATED alias of request_user_input. Prefer request_user_input. Same rules: do NOT use for requirement/task approval (built-in buttons exist).',
-      inputSchema: userInputSchema,
-    });
+    // Deprecated alias `request_user_approval` remains dispatch-compatible
+    // (old prompts/tests can still call it) but is no longer advertised: its
+    // duplicated schema cost 3.5k chars (~0.9k tokens) on EVERY request for a
+    // name the system prompt never instructs the model to use.
 
     pushUnique({
       name: 'schedule_wakeup',
@@ -737,15 +773,24 @@ export class ToolSelector {
       const shown = skillCatalog.slice(0, maxSkills);
       parts.push(`\nSkills available (activate by name to load instructions into your context):`);
       for (const skill of shown) {
-        const desc = skill.description.slice(0, 80);
-        const tag = skill.instructionsLoadError
-          ? 'load error'
-          : skill.instructions ? 'has instructions' : 'no instructions';
-        parts.push(`  [${skill.name}] ${desc} (${tag})`);
+        // Keep the catalog visible without spending ~100 chars per skill on
+        // repeated "(has instructions)" status + a full description. Details
+        // remain available through mode="list_skills".
+        const desc = skill.description.slice(0, 48);
+        parts.push(`  [${skill.name}] ${desc}${skill.instructionsLoadError ? ' (load error)' : ''}`);
       }
       if (skillCatalog.length > maxSkills) {
         parts.push(`  ... and ${skillCatalog.length - maxSkills} more (use mode="list_skills" to see all)`);
       }
+    }
+
+    // The deferred chat packs stay VISIBLE here even though their full schemas
+    // are not in the chat header. No hidden capability: names are listed, and
+    // mode="list_tools" returns the complete registered catalog.
+    const deferredPresent = [...CHAT_DEFERRED_TOOL_NAMES].filter((n) => allTools.has(n)).sort();
+    if (deferredPresent.length > 0) {
+      parts.push('\nOn-demand tools (visible; not in this chat header until activated — pass names in "name"):');
+      parts.push(`  ${deferredPresent.join(', ')}`);
     }
 
     // Progressive disclosure: aggregate skill/MCP namespaces; list lone tools.
@@ -755,6 +800,7 @@ export class ToolSelector {
     const singles: string[] = [];
     for (const name of allTools.keys()) {
       if (TOOL_DEF_CORE_KEEP.has(name)) continue;
+      if (CHAT_DEFERRED_TOOL_NAMES.has(name)) continue;
       if (name.includes('__')) {
         const ns = name.split('__')[0] + '__*';
         const list = groups.get(ns) ?? [];
@@ -786,6 +832,7 @@ export class ToolSelector {
 
     parts.push('\nUsage: pass skill/tool names in "name" to activate them. Works in all modes.');
     parts.push('Skills inject instructions into your context; tools become callable.');
+    parts.push('Use mode="list_tools" for the complete registered tool catalog (name + one-line description), sorted by name.');
     parts.push('Use mode="list_skills" to get full skill details.');
     parts.push('Use mode="search_registry" with query to search remote skill registries (SkillHub, skills.sh) for uninstalled skills.');
     parts.push('Use mode="install" with name to install a skill from a remote registry.');
@@ -803,8 +850,8 @@ export class ToolSelector {
           },
           mode: {
             type: 'string',
-            enum: ['activate', 'list_skills', 'search_registry', 'install'],
-            description: 'Mode: "activate" (default) activates tools/skills, "list_skills" browses installed skills, "search_registry" searches remote registries, "install" installs from registry',
+            enum: ['activate', 'list_tools', 'list_skills', 'search_registry', 'install'],
+            description: 'Mode: "activate" (default) activates tools/skills, "list_tools" lists all registered tools, "list_skills" browses installed skills, "search_registry" searches remote registries, "install" installs from registry',
           },
           query: {
             type: 'string',

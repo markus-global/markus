@@ -15,8 +15,15 @@ import type { SessionCacheMetrics } from '../api.ts';
 export function formatCompactTokens(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '0';
   if (n < 1000) return String(Math.round(n));
-  if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`;
-  return `${(n / 1_000_000).toFixed(1)}M`;
+  const oneDecimal = (value: number): string => {
+    try {
+      return new Intl.NumberFormat(i18n.language || 'en', { maximumFractionDigits: 1 }).format(value);
+    } catch {
+      return String(Math.round(value * 10) / 10);
+    }
+  };
+  if (n < 1_000_000) return `${oneDecimal(n / 1000)}k`;
+  return `${oneDecimal(n / 1_000_000)}M`;
 }
 
 export interface SessionCacheBadgeProps {

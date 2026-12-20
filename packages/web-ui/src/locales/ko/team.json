@@ -362,7 +362,9 @@
       "rememberConfirm": "진화 시작",
       "rememberCancel": "취소",
       "evolvedFrom": "진화 세션 — 이전 대화를 검토 중",
-      "aiGeneratedDisclaimer": "AI 생성 콘텐츠 — 신중하게 확인하세요"
+      "aiGeneratedDisclaimer": "AI 생성 콘텐츠 — 신중하게 확인하세요",
+      "branchTitle": "대화 분기",
+      "branching": "분기 생성 중…"
     },
     "stopped": "중지됨",
     "endedEarly": "조기 종료됨",

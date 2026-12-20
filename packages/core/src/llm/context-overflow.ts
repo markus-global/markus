@@ -59,10 +59,10 @@ export function isContextOverflowError(err: unknown): boolean {
  * guessed away, so the agent does not go looking for a phantom auto-trim.
  */
 export const CONTEXT_OVERFLOW_REMEDY =
-  '[CONTEXT OVERFLOW] This prompt does not fit the model\'s context window. ' +
-  'Nothing was trimmed automatically — the platform no longer predicts token counts. ' +
-  'Recover by calling the `session` tool with operation:\'compact\' (optionally ' +
-  'goal/done/next to keep your position), then retry. If you are mid-task, ' +
+  '[CONTEXT OVERFLOW] This prompt still does not fit the model\'s context window, even after one automatic compaction-and-retry. ' +
+  'The platform compacted the oldest history once and retried; no silent trim happened. ' +
+  'Recover by calling the `session` tool with operation:\'compact\' with a smaller keep_last ' +
+  '(optionally goal/done/next to keep your position), then retry. If you are mid-task, ' +
   "operation:'pin' the one fact you must not lose before compacting.";
 
 /**

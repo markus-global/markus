@@ -1835,6 +1835,12 @@ export function openSqlite(dbPath: string): DatabaseSync {
 
     // Indexes that depend on migrated columns (must run AFTER column migrations)
     _db.exec('CREATE INDEX IF NOT EXISTS idx_agent_activities_mailbox ON agent_activities(mailbox_item_id)');
+    // Session metrics join work_units.address_ref (chat session id) → agent_activities →
+    // agent_activity_logs. Without this index SQLite scans the multi-million-row logs
+    // table for every cache-metrics request; with it the planner starts from the few
+    // work units and follows indexed joins. Idempotent DDL: old and fresh DBs both get
+    // it on startup without touching any rows (no one-time user_version bump needed).
+    _db.exec('CREATE INDEX IF NOT EXISTS idx_work_units_address ON work_units(address_ref)');
     // 里程碑归属：按里程碑查需求（进度派生、里程碑筛选都走它）。列是迁移加上的，
     // 所以索引必须在这里建，不能写进 SCHEMA_SQL。
     _db.exec('CREATE INDEX IF NOT EXISTS idx_requirements_milestone ON requirements(milestone_id)');
@@ -3798,9 +3804,11 @@ export class SqliteChatSessionRepo {
      * 不传则完全走旧行为（本层自己铸 `cm_*`）—— 所以这是向后兼容的可选参数。
      */
     messageId?: string,
+    /** Optional preserved timestamp for copied branch messages (defaults to now). */
+    createdAt?: string,
   ) {
     const id = messageId ?? generateId('cm');
-    const ts = now();
+    const ts = createdAt ?? now();
     this.db
       .prepare(
         'INSERT INTO chat_messages (id, session_id, agent_id, role, content, metadata, tokens_used, created_at) VALUES (?,?,?,?,?,?,?,?)'

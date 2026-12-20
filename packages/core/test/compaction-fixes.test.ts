@@ -75,11 +75,13 @@ describe('compaction actually frees the replayed context', () => {
     engine.noteReportedInputTokens(session.id, 4_321);
 
     const reading = store.getReportedInputTokens(session.id);
-    expect(reading).toEqual({
+    expect(reading).toMatchObject({
       tokens: 4_321,
       messageCount: 2,
       contextWindow: 123_456,
     });
+    expect(reading?.outputReserve).toBe(4_096);
+    expect(reading?.envelopeHash).toMatch(/^[0-9a-f]{40}$/);
   });
 
   it('blanks reasoningContent of retained assistant messages (field stays present)', () => {
@@ -109,9 +111,12 @@ describe('compaction actually frees the replayed context', () => {
 
   it('token pressure at 80% of the reported window triggers compaction', () => {
     const session = store.createSession('agt_t');
+    // The retain budget is now token-selected (16% of W−O), so the fixture has
+    // to be genuinely large enough for a tail to exceed that budget.
+    const big = 'x'.repeat(12_000);
     for (let i = 0; i < 50; i++) {
-      store.appendMessage(session.id, { role: 'user', content: `u-${i}` });
-      store.appendMessage(session.id, { role: 'assistant', content: `a-${i}` });
+      store.appendMessage(session.id, { role: 'user', content: `u-${i} ${big}` });
+      store.appendMessage(session.id, { role: 'assistant', content: `a-${i} ${big}` });
     }
     expect(store.getRecentMessages(session.id, 1000)).toHaveLength(100);
 

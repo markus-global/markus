@@ -6,7 +6,7 @@
  * - Episodic: conversation sessions (sessions/*.json)
  * - Procedural: identity & skills (managed by RoleLoader, not here)
  */
-import type { LLMMessage } from '@markus/shared';
+import type { LLMMessage, LLMTool } from '@markus/shared';
 import type { KnowledgeFactsBinding, KnowledgeMigrationReadings } from './knowledge-facts.js';
 
 export interface MemoryEntry {
@@ -118,6 +118,19 @@ export interface MemoryHealth {
   lastConsolidatedAt: string | null;
 }
 
+/**
+ * One provider-reported prompt measurement, plus the identity of the pack it
+ * measured. `envelopeHash` covers model/tools/system; `messageCount` covers
+ * the append-only history prefix. A reading is reusable only while both match.
+ */
+export interface ReportedInputReading {
+  tokens: number;
+  messageCount: number;
+  contextWindow?: number;
+  outputReserve?: number;
+  envelopeHash?: string;
+}
+
 export interface ConversationSession {
   id: string;
   agentId: string;
@@ -143,7 +156,7 @@ export interface ConversationSession {
    * describes. A separate store for it would be a second place for one fact,
    * free to drift from the history it measures.
    */
-  lastReportedInput?: { tokens: number; messageCount: number; contextWindow?: number };
+  lastReportedInput?: ReportedInputReading;
 
   /**
    * ContextOS v2 volatile snapshot, persisted on the session record.
@@ -157,6 +170,27 @@ export interface ConversationSession {
    * adjacent-call pairs right after a restart).
    */
   contextSnapshot?: SessionContextSnapshot;
+  /**
+   * Capability-scope → ordered, frozen tool definitions last offered to this session.
+   *
+   * Tool schemas precede every message, so after a process restart the session
+   * must reopen with the exact same ordered bytes; otherwise the first call
+   * invalidates the whole prefix (measured: 76→44 tools, hit 45% after a
+   * restart; separately a dynamic description drift changed ~267 estimated
+   * tokens and still broke the prefix). Definitions are frozen per session so
+   * late catalog loads cannot rewrite the tool header under a cached history;
+   * new tools activated later are appended. Kept per scope because a
+   * loop/background turn can briefly select tools while the chat session is
+   * still the current session id.
+   */
+  toolSchemas?: Record<string, LLMTool[]>;
+  /**
+   * Version of the frozen `toolSchemas` snapshot. Bump when a release changes
+   * the baseline tool definitions (e.g. chat deferral / deprecated alias
+   * removal): old sessions then rebuild once on their next turn instead of
+   * staying on a stale 76-tool header forever.
+   */
+  toolSchemaVersion?: number;
 }
 
 /** Persisted shape of the ContextOS volatile snapshot (see `contextSnapshot`). */
@@ -188,6 +222,21 @@ export interface CompactResult {
   remaining: number;
   /** false when the session does not exist (in memory or on disk). */
   found: boolean;
+  /** How the summary was produced. LLM is DSH-style handoff; heuristic is fallback. */
+  summarySource?: 'llm' | 'heuristic';
+}
+
+export interface CompactionPreview {
+  found: boolean;
+  older: LLMMessage[];
+  flushedCount: number;
+  remaining: number;
+}
+
+export interface CompactOptions {
+  /** LLM handoff summary. Used only when expectedFlushedCount still matches. */
+  summaryOverride?: string;
+  expectedFlushedCount?: number;
 }
 
 import type { MemoryReadEntry, MemoryReadQuery, MemoryReadSource } from './read-source.js';
@@ -329,17 +378,25 @@ export interface IMemoryStore {
   renameSession?(sessionId: string, title: string): void;
   appendMessage(sessionId: string, message: LLMMessage): void;
   /** Persist the provider's last prompt measurement onto the session record. */
-  recordReportedInputTokens?(sessionId: string, reading: { tokens: number; messageCount: number; contextWindow?: number }): void;
+  recordReportedInputTokens?(sessionId: string, reading: ReportedInputReading): void;
   /** Read that measurement back (lazily loading the session from disk). */
-  getReportedInputTokens?(sessionId: string): { tokens: number; messageCount: number; contextWindow?: number } | undefined;
+  getReportedInputTokens?(sessionId: string): ReportedInputReading | undefined;
   /** Drop it — compaction shrank the history, so the old reading describes nothing. */
   clearReportedInputTokens?(sessionId: string): void;
   /** ContextOS v2 snapshot persisted on the session record (survives a restart). */
   getContextSnapshot?(sessionId: string): SessionContextSnapshot | undefined;
   /** Write it back (saved with the session record, same debounce as messages). */
   setContextSnapshot?(sessionId: string, snapshot: SessionContextSnapshot): void;
+  /** Ordered, frozen tool schemas previously offered for this session + scope. */
+  getToolSchemas?(sessionId: string, scope: string): LLMTool[] | undefined;
+  /** Persist that ordered schema (survives a process restart). */
+  setToolSchemas?(sessionId: string, scope: string, tools: LLMTool[]): void;
+  getToolSchemaVersion?(sessionId: string): number | undefined;
+  setToolSchemaVersion?(sessionId: string, version: number): void;
   getRecentMessages(sessionId: string, limit: number): LLMMessage[];
-  compactSession(sessionId: string, keepLast?: number): CompactResult;
+  compactSession(sessionId: string, keepLast?: number, options?: CompactOptions): CompactResult;
+  /** Read-only preview of the span compaction would remove (for the summary call). */
+  previewCompaction?(sessionId: string, keepLast?: number): CompactionPreview;
   summarizeAndTruncate(sessionId: string, keepLast: number): LLMMessage[];
 
   // -- ContextOS: session slots (agent-managed fixed段) + fragment archive --

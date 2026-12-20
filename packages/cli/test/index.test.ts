@@ -28,7 +28,12 @@ describe('cli index entry', () => {
     });
 
     await import('../src/index.js');
-    await new Promise(r => setTimeout(r, 100));
+    // `checkForUpdate()` resolves through the real event loop; under parallel
+    // CI load the fixed sleep could finish first, afterEach would restore the
+    // real process.exit, and the pending `.then(() => process.exit(0))` would
+    // kill the Vitest worker ("process.exit unexpectedly called"). Wait for
+    // the mocked exit instead of guessing a delay.
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0), { timeout: 5000, interval: 10 });
 
     const output = logSpy.mock.calls.map(c => String(c[0])).join('\n');
     expect(output).toMatch(/v0\.8\.3|Update available/);
@@ -58,7 +63,7 @@ describe('cli index entry', () => {
 
       vi.resetModules();
       await import('../src/index.js');
-      await new Promise(r => setTimeout(r, 50));
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0), { timeout: 5000, interval: 10 });
 
       expect(process.env[envKey]).toBe('loaded-from-dotenv');
     } finally {

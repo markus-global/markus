@@ -65,7 +65,12 @@ export interface SessionCompactor {
     remaining?: number;
     /** false when the session does not exist (memory + disk). Optional — mocks may omit. */
     found?: boolean;
-  };
+  } | Promise<{
+    summary: string;
+    flushedCount: number;
+    remaining?: number;
+    found?: boolean;
+  }>;
   /** ContextOS: compact with an explicit structured anchor (goal/done/next). */
   compactWithAnchor?(
     sessionId: string,
@@ -77,7 +82,13 @@ export interface SessionCompactor {
     remaining?: number;
     found?: boolean;
     anchorKey: string;
-  };
+  } | Promise<{
+    summary: string;
+    flushedCount: number;
+    remaining?: number;
+    found?: boolean;
+    anchorKey: string;
+  }>;
 }
 
 /** ContextOS: agent-managed slot store — pin/unpin facts that survive compaction. */
@@ -454,11 +465,11 @@ export function createSessionTool(ctx: SessionToolContext): AgentToolHandler {
       const hasAnchor = n.goal || n.done || n.next;
       let res: { summary: string; flushedCount: number; remaining?: number; found?: boolean; anchorKey?: string };
       if (hasAnchor && ctx.compactor.compactWithAnchor) {
-        res = ctx.compactor.compactWithAnchor(n.sessionId, keepLast, {
+        res = await ctx.compactor.compactWithAnchor(n.sessionId, keepLast, {
           goal: n.goal, done: n.done, next: n.next,
         });
       } else {
-        res = ctx.compactor.compactOnDemand(n.sessionId, keepLast);
+        res = await ctx.compactor.compactOnDemand(n.sessionId, keepLast);
       }
       // Distinguish a genuine failure from a valid no-op. The 2026-09-30 刘利
       // P0 report: a session evicted from the in-memory LRU made compact() a

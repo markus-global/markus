@@ -46,8 +46,12 @@ const t = ((key: string, opts?: Record<string, unknown>) => {
 
 /** The real production payload, verbatim from runtime-2026-10-26.log. */
 const CONTEXT_OVERFLOW_400 =
-  'ContextOverflowError: [CONTEXT OVERFLOW] This prompt does not fit the model\'s context window. ' +
-  'Nothing was trimmed automatically — the platform no longer predicts token counts. ' +
+  'ContextOverflowError: [CONTEXT OVERFLOW] This prompt still does not fit the model\'s context window, ' +
+  'even after one automatic compaction-and-retry. ' +
+  'The platform compacted the oldest history once and retried; no silent trim happened. ' +
+  'Recover by calling the `session` tool with operation:\'compact\' with a smaller keep_last ' +
+  '(optionally goal/done/next to keep your position), then retry. If you are mid-task, ' +
+  'operation:\'pin\' the one fact you must not lose before compacting. ' +
   'Provider said: [deepseek:deepseek-v4-flash] OpenAI API error 400: ' +
   '{"error":{"message":"This model\'s maximum context length is 1048576 tokens. However, you requested 1072931 tokens (1040163 in the messages, 32768 in the completion). Please reduce the length of the messages or completion. (request_id: 8c9e6090-a26e-41f6-9dad-80d1d7855a00)","type":"invalid_request_error","param":null,"code":"invalid_request_error"}}';
 

@@ -62,6 +62,190 @@ export interface SessionCacheMetrics {
   contextWindow: number | null;
   /** 最近一次调用的上下文窗口水位（0..100，= prompt ÷ (window − reserve)）；null ⇒ 没有记录。 */
   contextUsedPct: number | null;
+  /** Prompt tokens of the latest request (for the context dialog figures). */
+  contextUsedTokens: number | null;
+  /** Number of user turns persisted for the session (chat_messages role=user). */
+  turnCount: number;
+  /** LLM requests — one "step" in DSH terms. Mirrors llmCalls. */
+  stepCount: number;
+  /** Summed wall duration of llm_request rows (ms) — for the session tok/s pill. */
+  durationMs: number;
+  /** Summed tool_end duration (ms) for the activity dialog's tool-time row. */
+  toolMs: number;
+  /** outputTokens / (durationMs/1000); null when no duration was reported. */
+  tokensPerSec: number | null;
+  /** Prompt-side tokens (provider-aware) + output tokens for the session. */
+  totalTokens: number;
+  /** Distinct resolved provider/model route labels for this course of calls. */
+  routes: string[];
+}
+
+/**
+ * A compact, copyable usage snapshot for branch children. It carries only
+ * provider-reported totals (no sessionId / turnCount, which are child-owned),
+ * and is stored in `chat_sessions.metadata.inheritedUsage` so the child's
+ * footer matches DSH's fork behavior (inherited history counts in the total).
+ */
+export interface InheritedUsage {
+  llmCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  promptTokensTotal: number;
+  /** cache reads from rows that reported promptTokens (the honest numerator). */
+  cacheReadReported: number;
+  cacheHitSamples: number;
+  durationMs: number;
+  toolMs: number;
+  lastLlmAt: string | null;
+  contextWindow: number | null;
+  contextUsedPct: number | null;
+  contextUsedTokens: number | null;
+  routes: string[];
+}
+
+export function snapshotInheritedUsage(m: SessionCacheMetrics): InheritedUsage {
+  return {
+    llmCalls: m.llmCalls,
+    inputTokens: m.inputTokens,
+    outputTokens: m.outputTokens,
+    cacheReadTokens: m.cacheReadTokens,
+    cacheWriteTokens: m.cacheWriteTokens,
+    promptTokensTotal: m.promptTokensTotal,
+    cacheReadReported: m.cacheHitRate !== null && m.promptTokensTotal > 0
+      ? Math.round(m.cacheHitRate * m.promptTokensTotal)
+      : 0,
+    cacheHitSamples: m.cacheHitSamples,
+    durationMs: m.durationMs ?? 0,
+    toolMs: m.toolMs ?? 0,
+    lastLlmAt: m.lastLlmAt,
+    contextWindow: m.contextWindow ?? null,
+    contextUsedPct: m.contextUsedPct ?? null,
+    contextUsedTokens: m.contextUsedTokens ?? null,
+    routes: [...(m.routes ?? [])],
+  };
+}
+
+export function metricsFromInheritedUsage(
+  sessionId: string,
+  s: InheritedUsage,
+  turnCount = 0,
+): SessionCacheMetrics {
+  const cacheHitRate = s.cacheHitSamples > 0 && s.promptTokensTotal > 0
+    ? Math.min(1, s.cacheReadReported / s.promptTokensTotal)
+    : null;
+  const tokensPerSec = s.durationMs > 0
+    ? Math.round((s.outputTokens / (s.durationMs / 1000)) * 10) / 10
+    : null;
+  return {
+    sessionId,
+    llmCalls: s.llmCalls,
+    inputTokens: s.inputTokens,
+    outputTokens: s.outputTokens,
+    cacheReadTokens: s.cacheReadTokens,
+    cacheWriteTokens: s.cacheWriteTokens,
+    promptTokensTotal: s.promptTokensTotal,
+    cacheHitRate,
+    cacheHitSamples: s.cacheHitSamples,
+    lastLlmAt: s.lastLlmAt,
+    contextWindow: s.contextWindow,
+    contextUsedPct: s.contextUsedPct,
+    contextUsedTokens: s.contextUsedTokens,
+    routes: [...(s.routes ?? [])],
+    turnCount,
+    stepCount: s.llmCalls,
+    durationMs: s.durationMs,
+    toolMs: s.toolMs,
+    tokensPerSec,
+    totalTokens: s.promptTokensTotal + s.outputTokens,
+  };
+}
+
+/** Read the inherited snapshot persisted on a branch child's session metadata. */
+export function inheritedUsageOf(metadata: unknown): InheritedUsage | null {
+  if (!metadata || typeof metadata !== 'object') return null;
+  const raw = (metadata as Record<string, unknown>)['inheritedUsage'];
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const num = (k: string): number => {
+    const v = Number(r[k]);
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  };
+  const llmCalls = num('llmCalls');
+  if (llmCalls <= 0) return null;
+  return {
+    llmCalls,
+    inputTokens: num('inputTokens'),
+    outputTokens: num('outputTokens'),
+    cacheReadTokens: num('cacheReadTokens'),
+    cacheWriteTokens: num('cacheWriteTokens'),
+    promptTokensTotal: num('promptTokensTotal'),
+    cacheReadReported: num('cacheReadReported'),
+    cacheHitSamples: num('cacheHitSamples'),
+    durationMs: num('durationMs'),
+    toolMs: num('toolMs'),
+    lastLlmAt: typeof r['lastLlmAt'] === 'string' ? r['lastLlmAt'] : null,
+    contextWindow: typeof r['contextWindow'] === 'number' && Number.isFinite(r['contextWindow']) ? r['contextWindow'] : null,
+    contextUsedPct: typeof r['contextUsedPct'] === 'number' && Number.isFinite(r['contextUsedPct']) ? r['contextUsedPct'] : null,
+    contextUsedTokens: typeof r['contextUsedTokens'] === 'number' && Number.isFinite(r['contextUsedTokens']) ? r['contextUsedTokens'] : null,
+    routes: Array.isArray(r['routes'])
+      ? r['routes'].filter((v): v is string => typeof v === 'string' && v.length > 0)
+      : [],
+  };
+}
+
+/**
+ * Merge inherited branch usage into a child's own aggregate. `turnCount` is
+ * intentionally NOT added: the child already copied the parent's user messages
+ * and counts them from chat_messages.
+ */
+export function mergeInheritedUsage(
+  base: SessionCacheMetrics,
+  inherited: InheritedUsage | null | undefined,
+): SessionCacheMetrics {
+  if (!inherited || inherited.llmCalls <= 0) return base;
+  const llmCalls = base.llmCalls + inherited.llmCalls;
+  const inputTokens = base.inputTokens + inherited.inputTokens;
+  const outputTokens = base.outputTokens + inherited.outputTokens;
+  const cacheReadTokens = base.cacheReadTokens + inherited.cacheReadTokens;
+  const cacheWriteTokens = base.cacheWriteTokens + inherited.cacheWriteTokens;
+  const promptTokensTotal = base.promptTokensTotal + inherited.promptTokensTotal;
+  const cacheHitSamples = base.cacheHitSamples + inherited.cacheHitSamples;
+  const baseReadReported = base.cacheHitRate !== null && base.promptTokensTotal > 0
+    ? Math.round(base.cacheHitRate * base.promptTokensTotal)
+    : 0;
+  const cacheReadReported = baseReadReported + inherited.cacheReadReported;
+  const cacheHitRate = cacheHitSamples > 0 && promptTokensTotal > 0
+    ? Math.min(1, cacheReadReported / promptTokensTotal)
+    : null;
+  const durationMs = (base.durationMs ?? 0) + inherited.durationMs;
+  const toolMs = (base.toolMs ?? 0) + inherited.toolMs;
+  const routes = [...new Set([...(base.routes ?? []), ...(inherited.routes ?? [])])];
+  const tokensPerSec = durationMs > 0
+    ? Math.round((outputTokens / (durationMs / 1000)) * 10) / 10
+    : null;
+  return {
+    ...base,
+    llmCalls,
+    stepCount: llmCalls,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    promptTokensTotal,
+    cacheHitRate,
+    cacheHitSamples,
+    lastLlmAt: base.lastLlmAt ?? inherited.lastLlmAt,
+    contextWindow: base.contextWindow ?? inherited.contextWindow,
+    contextUsedPct: base.contextUsedPct ?? inherited.contextUsedPct,
+    contextUsedTokens: base.contextUsedTokens ?? inherited.contextUsedTokens,
+    durationMs,
+    toolMs,
+    routes,
+    tokensPerSec,
+    totalTokens: promptTokensTotal + outputTokens,
+  };
 }
 
 /** 只读端口：只用到 `prepare().all()`，不依赖 DatabaseSync 类型。 */
@@ -89,7 +273,10 @@ interface LlmRow {
   cache_read: number;
   cache_write: number;
   provider: string | null;
+  model?: string | null;
+  route_label?: string | null;
   created_at: string | null;
+  duration_ms?: number | null;
 }
 
 function num(v: unknown): number {
@@ -116,7 +303,12 @@ export function promptSide(
 }
 
 /** 纯聚合：把一批 `llm_request` 行折成一个会话读数（无副作用，便于单测）。 */
-export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): SessionCacheMetrics {
+export function aggregateSessionCache(
+  sessionId: string,
+  rows: LlmRow[],
+  turnCount = 0,
+  toolMs = 0,
+): SessionCacheMetrics {
   let llmCalls = 0;
   let inputTokens = 0;
   let outputTokens = 0;
@@ -128,6 +320,9 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
   let lastLlmAt: string | null = null;
   let contextWindow: number | null = null;
   let contextUsedPct: number | null = null;
+  let lastPromptTokens: number | null = null;
+  let durationMs = 0;
+  const routes = new Set<string>();
 
   for (const r of rows) {
     llmCalls += 1;
@@ -141,6 +336,11 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
     if (r.created_at && (!lastLlmAt || r.created_at > lastLlmAt)) lastLlmAt = r.created_at;
     if (r.context_window !== null && r.context_window !== undefined) contextWindow = num(r.context_window);
     if (r.context_used_pct !== null && r.context_used_pct !== undefined) contextUsedPct = num(r.context_used_pct);
+    if (r.prompt !== null && r.prompt !== undefined) lastPromptTokens = num(r.prompt);
+    durationMs += num(r.duration_ms);
+    const routeLabel = (r.route_label ?? '').trim()
+      || (r.provider && r.model ? `${r.provider}/${r.model}` : (r.provider ?? ''));
+    if (routeLabel) routes.add(routeLabel);
     // provider 真的报了 promptTokens 才算一个样本 —— 与 agent-metrics.ts 的
     // `reported` 判定同源（那边是 `event.inputTokens !== undefined`）。
     if (r.prompt === null || r.prompt === undefined) continue;
@@ -151,6 +351,9 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
 
   const cacheHitRate = cacheHitSamples > 0 && promptTokensTotal > 0
     ? Math.min(1, cacheReadReported / promptTokensTotal)
+    : null;
+  const tokensPerSec = durationMs > 0
+    ? Math.round((outputTokens / (durationMs / 1000)) * 10) / 10
     : null;
 
   return {
@@ -166,6 +369,14 @@ export function aggregateSessionCache(sessionId: string, rows: LlmRow[]): Sessio
     lastLlmAt,
     contextWindow,
     contextUsedPct,
+    contextUsedTokens: contextUsedPct !== null ? lastPromptTokens : null,
+    routes: [...routes],
+    turnCount,
+    stepCount: llmCalls,
+    durationMs,
+    toolMs,
+    tokensPerSec,
+    totalTokens: promptTokensTotal + outputTokens,
   };
 }
 
@@ -175,8 +386,11 @@ const SELECT_SESSION_LLM_ROWS = `
          json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
          json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
          json_extract(l.metadata, '$.provider')           AS provider,
+         json_extract(l.metadata, '$.model')              AS model,
+         json_extract(l.metadata, '$.routeLabel')         AS route_label,
          json_extract(l.metadata, '$.contextWindow')      AS context_window,
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
+         json_extract(l.metadata, '$.durationMs')         AS duration_ms,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id
@@ -191,19 +405,55 @@ const SELECT_MESSAGE_LLM_ROWS = `
          json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
          json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
          json_extract(l.metadata, '$.provider')           AS provider,
+         json_extract(l.metadata, '$.model')              AS model,
+         json_extract(l.metadata, '$.routeLabel')         AS route_label,
          json_extract(l.metadata, '$.contextWindow')      AS context_window,
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
+         json_extract(l.metadata, '$.durationMs')         AS duration_ms,
+         l.created_at                                     AS created_at
+    FROM agent_activity_logs l
+    JOIN agent_activities a ON a.id = l.activity_id
+    JOIN work_units w ON w.ref = a.work_unit_ref
+   WHERE l.type = 'llm_request'
+     AND w.address_ref = ?1
+     AND w.ref IN (
+       SELECT json_extract(m.metadata, '$.workUnitRef')
+         FROM chat_messages m
+        WHERE m.id = ?2
+          AND json_extract(m.metadata, '$.workUnitRef') IS NOT NULL
+       UNION
+       SELECT work_unit_ref
+         FROM execution_stream_logs
+        WHERE source_type = 'chat'
+          AND source_id = ?2
+          AND work_unit_ref IS NOT NULL
+     )
+   ORDER BY l.id`;
+
+/**
+ * Legacy fallback: old assistant rows (and plain replies persisted before
+ * `metadata.workUnitRef` was recorded) have no execution-stream segments to
+ * link. Their turn is still the `session:<id>:r<round>` work unit; the round is
+ * derived from the assistant message's chronological position in the session.
+ */
+const SELECT_MESSAGE_LLM_ROWS_BY_REF = `
+  SELECT json_extract(l.metadata, '$.promptTokens')       AS prompt,
+         json_extract(l.metadata, '$.outputTokens')       AS output,
+         json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
+         json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
+         json_extract(l.metadata, '$.provider')           AS provider,
+         json_extract(l.metadata, '$.model')              AS model,
+         json_extract(l.metadata, '$.routeLabel')         AS route_label,
+         json_extract(l.metadata, '$.contextWindow')      AS context_window,
+         json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
+         json_extract(l.metadata, '$.durationMs')         AS duration_ms,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id
     JOIN work_units w ON w.ref = a.work_unit_ref
    WHERE l.type = 'llm_request'
      AND w.address_ref = ?
-     AND w.ref IN (SELECT DISTINCT work_unit_ref
-                     FROM execution_stream_logs
-                    WHERE source_type = 'chat'
-                      AND source_id = ?
-                      AND work_unit_ref IS NOT NULL)
+     AND w.ref = ?
    ORDER BY l.id`;
 
 /** 建只读 repo。任何 SQL 失败都降级为「空读数」——读指标不该让会话页 500。 */
@@ -212,7 +462,26 @@ export function createSessionCacheRepo(db: SessionCacheDb): SessionCachePort {
     forSession(sessionId: string): SessionCacheMetrics {
       try {
         const rows = db.prepare(SELECT_SESSION_LLM_ROWS).all(sessionId) as LlmRow[];
-        return aggregateSessionCache(sessionId, rows ?? []);
+        let turnCount = 0;
+        try {
+          const countRows = db.prepare(
+            "SELECT COUNT(*) AS cnt FROM chat_messages WHERE session_id = ? AND role = 'user'",
+          ).all(sessionId) as Array<{ cnt?: number }>;
+          turnCount = num(countRows?.[0]?.cnt);
+        } catch { /* turn count is an enhancement; token metrics must still load */ }
+        let toolMs = 0;
+        try {
+          const toolRows = db.prepare(
+            `SELECT COALESCE(SUM(json_extract(l.metadata, '$.durationMs')), 0) AS total
+               FROM agent_activity_logs l
+               JOIN agent_activities a ON a.id = l.activity_id
+               JOIN work_units w ON w.ref = a.work_unit_ref
+              WHERE l.type = 'tool_end'
+                AND w.address_ref = ?`,
+          ).all(sessionId) as Array<{ total?: number }>;
+          toolMs = num(toolRows?.[0]?.total);
+        } catch { /* tool time is an enhancement; the dialog simply omits it */ }
+        return aggregateSessionCache(sessionId, rows ?? [], turnCount, toolMs);
       } catch (err) {
         log.warn('Failed to read per-session cache metrics', { sessionId, error: String(err) });
         return aggregateSessionCache(sessionId, []);
@@ -221,6 +490,30 @@ export function createSessionCacheRepo(db: SessionCacheDb): SessionCachePort {
     forMessage(sessionId: string, messageId: string): SessionCacheMetrics {
       try {
         const rows = db.prepare(SELECT_MESSAGE_LLM_ROWS).all(sessionId, messageId) as LlmRow[];
+        if (rows && rows.length > 0) return aggregateSessionCache(sessionId, rows);
+        // No structural link (plain reply before workUnitRef metadata, or old
+        // rows). Fall back to the round-derived work-unit ref for assistant
+        // messages only — user bubbles must not inherit a turn's usage.
+        const allMessages = db.prepare(
+          'SELECT id, role, metadata FROM chat_messages WHERE session_id = ? ORDER BY created_at, rowid',
+        ).all(sessionId) as Array<{ id?: string; role?: string; metadata?: unknown }>;
+        const idx = Array.isArray(allMessages) ? allMessages.findIndex(m => m.id === messageId) : -1;
+        if (idx >= 0 && allMessages[idx]?.role === 'assistant') {
+          // Inherited branch bubbles carry the parent turn's usage snapshot
+          // (their parent work unit is not addressable under the child id).
+          try {
+            let meta = allMessages[idx]?.metadata;
+            if (typeof meta === 'string') meta = JSON.parse(meta);
+            if (meta && typeof meta === 'object') {
+              const snap = inheritedUsageOf({ inheritedUsage: (meta as Record<string, unknown>)['usageSnapshot'] });
+              if (snap) return metricsFromInheritedUsage(sessionId, snap);
+            }
+          } catch { /* malformed metadata → fall through to round lookup */ }
+          const round = Math.floor(idx / 2) + 1;
+          const ref = `session:${sessionId}:r${round}`;
+          const fallbackRows = db.prepare(SELECT_MESSAGE_LLM_ROWS_BY_REF).all(sessionId, ref) as LlmRow[];
+          return aggregateSessionCache(sessionId, fallbackRows ?? []);
+        }
         return aggregateSessionCache(sessionId, rows ?? []);
       } catch (err) {
         log.warn('Failed to read per-message cache metrics', { sessionId, messageId, error: String(err) });

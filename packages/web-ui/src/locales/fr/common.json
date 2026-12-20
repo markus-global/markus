@@ -551,7 +551,10 @@
   },
   "commentInput": {
     "mentionHeading": "Mentionner un agent",
-    "mentionType": { "agent": "Agent", "human": "Personne" },
+    "mentionType": {
+      "agent": "Agent",
+      "human": "Personne"
+    },
     "placeholder": "Ajouter un commentaire… (tapez @ pour mentionner un agent)",
     "sendFailed": "Impossible d'envoyer le commentaire",
     "retry": "Réessayer",
@@ -960,5 +963,37 @@
     "badge": "Réussite du cache {{pct}} % · entrée {{input}} jetons · sortie {{output}} jetons · contexte {{context}} %",
     "badgeNoContext": "Réussite du cache {{pct}} % · entrée {{input}} jetons · sortie {{output}} jetons",
     "badgeUnknown": "Réussite du cache ?"
+  },
+  "sessionUsage": {
+    "turnUsage": "Utilisation {{total}} tok",
+    "turnUsageTitle": "Ce tour : {{total}} jetons · {{calls}} appels · entrée {{input}} · sortie {{output}} · lectures du cache {{cacheRead}}",
+    "turnsSteps": "{{turns}} tours {{steps}} étapes",
+    "statsTitle": "{{turns}} tours de conversation · {{steps}} appels LLM",
+    "tokPerSec": "{{tps}} tok/s",
+    "speedTitle": "Vitesse de sortie : jetons de sortie totaux ÷ durée totale des requêtes LLM",
+    "totalTok": "{{total}} tok",
+    "usageTitle": "Total des jetons de cette session (entrée + sortie)",
+    "cacheHit": "Réussite du cache {{pct}} %",
+    "context": "Contexte {{pct}} %",
+    "contextTitle": "Contexte utilisé {{pct}} % · {{used}} / {{window}} jetons",
+    "durationSeconds": "{{s}} s",
+    "durationMinutes": "{{m}} min {{s}} s",
+    "statsDialogTitle": "Statistiques de session",
+    "usageDialogTitle": "Utilisation des jetons",
+    "llmTime": "Temps du modèle",
+    "toolTime": "Temps des appels d’outils",
+    "speed": "Vitesse de sortie (TPS)",
+    "cacheHitLabel": "Réussite du cache",
+    "uncachedInput": "Entrée non mise en cache",
+    "cacheRead": "Lectures du cache",
+    "cacheWrite": "Écritures du cache",
+    "output": "Sortie",
+    "tokenCount": "{{count}} jetons",
+    "contextUsed": "Contexte utilisé {{pct}} %",
+    "contextRecentPrompt": "Dernière requête",
+    "contextWindow": "Fenêtre de contexte",
+    "contextFree": "Restant",
+    "turnUsageDialogTitle": "Utilisation de ce tour",
+    "modelRoute": "Fournisseur / modèle"
   }
 }

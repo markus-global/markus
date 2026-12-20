@@ -551,7 +551,10 @@
   },
   "commentInput": {
     "mentionHeading": "Agent erwähnen",
-    "mentionType": { "agent": "Agent", "human": "Person" },
+    "mentionType": {
+      "agent": "Agent",
+      "human": "Person"
+    },
     "placeholder": "Kommentar hinzufügen… (@ tippen, um einen Agenten zu erwähnen)",
     "sendFailed": "Kommentar konnte nicht gesendet werden",
     "retry": "Erneut versuchen",
@@ -960,5 +963,37 @@
     "badge": "Cache-Treffer {{pct}} % · Eingabe {{input}} Tokens · Ausgabe {{output}} Tokens · Kontext {{context}} %",
     "badgeNoContext": "Cache-Treffer {{pct}} % · Eingabe {{input}} Tokens · Ausgabe {{output}} Tokens",
     "badgeUnknown": "Cache-Treffer ?"
+  },
+  "sessionUsage": {
+    "turnUsage": "Verbrauch {{total}} tok",
+    "turnUsageTitle": "Dieser Durchlauf: {{total}} Tokens · {{calls}} Aufrufe · Eingabe {{input}} · Ausgabe {{output}} · Cache-Lesungen {{cacheRead}}",
+    "turnsSteps": "{{turns}} Runden {{steps}} Schritte",
+    "statsTitle": "{{turns}} Gesprächsrunden · {{steps}} LLM-Aufrufe",
+    "tokPerSec": "{{tps}} tok/s",
+    "speedTitle": "Ausgabegeschwindigkeit: Ausgabe-Tokens gesamt ÷ Gesamtdauer der LLM-Anfragen",
+    "totalTok": "{{total}} tok",
+    "usageTitle": "Gesamte Tokens dieser Sitzung (Eingabe + Ausgabe)",
+    "cacheHit": "Cache-Treffer {{pct}} %",
+    "context": "Kontext {{pct}} %",
+    "contextTitle": "Kontext verwendet {{pct}} % · {{used}} / {{window}} Tokens",
+    "durationSeconds": "{{s}} s",
+    "durationMinutes": "{{m}} min {{s}} s",
+    "statsDialogTitle": "Sitzungsstatistik",
+    "usageDialogTitle": "Token-Nutzung",
+    "llmTime": "Modellzeit",
+    "toolTime": "Tool-Aufrufzeit",
+    "speed": "Ausgabegeschwindigkeit (TPS)",
+    "cacheHitLabel": "Cache-Treffer",
+    "uncachedInput": "Nicht zwischengespeicherte Eingabe",
+    "cacheRead": "Cache-Lesungen",
+    "cacheWrite": "Cache-Schreibvorgänge",
+    "output": "Ausgabe",
+    "tokenCount": "{{count}} Tokens",
+    "contextUsed": "Kontext verwendet {{pct}} %",
+    "contextRecentPrompt": "Letzte Anfrage",
+    "contextWindow": "Kontextfenster",
+    "contextFree": "Verbleibend",
+    "turnUsageDialogTitle": "Nutzung dieses Durchlaufs",
+    "modelRoute": "Anbieter / Modell"
   }
 }

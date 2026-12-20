@@ -345,31 +345,23 @@ export function friendlyAgentError(err: unknown, t: TFunction): string {
 // ─── MessageActions ───────────────────────────────────────────────────────────
 
 export function MessageActions({
-  msg, onCopy, onRetry, onResume, onReply, onRemember, isCopied, isLastAgentMsg, showRemember, appendix,
+  msg, onCopy, onReply, onRemember, onBranch, branching,
+  isCopied, showRemember, appendix,
 }: {
   msg: ChatMsg;
   onCopy: (msg: ChatMsg) => void;
-  onRetry?: (msg: ChatMsg) => void;
-  onResume?: (msg: ChatMsg) => void;
   onReply?: (msg: ChatMsg) => void;
   onRemember?: (msg: ChatMsg) => void;
+  /** Create a branch conversation from this (latest completed) assistant reply. */
+  onBranch?: (msg: ChatMsg) => void;
+  branching?: boolean;
   isCopied: boolean;
-  isLastAgentMsg?: boolean;
   /** Set true only for user↔agent DM chat — never group/A2A. */
   showRemember?: boolean;
   /** Rendered as plain text right after the AI disclaimer (same hover row). */
   appendix?: React.ReactNode;
 }) {
   const { t } = useTranslation(['team', 'common']);
-  const isError = msg.isError || (msg.sender === 'agent' && msg.text.startsWith('⚠'));
-  const isStopped = msg.isStopped;
-  // Only the server's verdict counts. "This bubble has no text yet" is NOT evidence
-  // that the turn produced nothing: while history is still loading, or before the
-  // first delta lands, the body is legitimately empty. Deriving the verdict here is
-  // what made the newest agent bubble say "no output" and then flip to the real
-  // answer a moment later.
-  const isEmptyReply = msg.emptyReply === true;
-  const canRetry = isLastAgentMsg !== false;
   const canRemember = isRememberActionVisible(showRemember, msg.sender) && !!onRemember;
   return (
     <div className="flex items-center flex-wrap gap-0.5 mt-1">
@@ -380,28 +372,22 @@ export function MessageActions({
         }
         {isCopied ? t('common:copied') : t('common:copy')}
       </button>
-      {canRetry && onResume && (
-        <button onClick={() => onResume(msg)} className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-green-500 hover:text-green-400 hover:bg-green-500/10 transition-colors" title={t('page.messageActions.resumeTitle')}>
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="5 3 19 12 5 21 5 3" /></svg>
-          {t('page.messageActions.resumeTitle')}
-        </button>
-      )}
-      {canRetry && isStopped && onRetry && (
-        <button onClick={() => onRetry(msg)} className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-brand-500 hover:text-brand-500 hover:bg-brand-500/10 transition-colors" title={t('page.messageActions.reaskTitle')}>
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10" /></svg>
-          {t('page.messageActions.reaskTitle')}
-        </button>
-      )}
-      {canRetry && (isError || isEmptyReply) && !isStopped && onRetry && (
-        <button onClick={() => onRetry(msg)} className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-amber-600 hover:text-amber-600 hover:bg-amber-500/10 transition-colors" title={t('page.messageActions.retryTitle')}>
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10" /></svg>
-          {t('page.messageActions.retryTitle')}
-        </button>
-      )}
-      {canRetry && !isError && !isEmptyReply && !isStopped && msg.sender === 'agent' && onRetry && (
-        <button onClick={() => onRetry(msg)} className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-fg-tertiary hover:text-fg-primary hover:bg-surface-overlay/60 transition-colors" title={t('page.messageActions.retryTitle')}>
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10" /></svg>
-          {t('page.messageActions.retryTitle')}
+      {msg.sender === 'agent' && onBranch && (
+        <button
+          type="button"
+          onClick={() => onBranch(msg)}
+          disabled={branching}
+          className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-fg-tertiary hover:text-fg-primary hover:bg-surface-overlay/60 disabled:opacity-40 transition-colors"
+          title={t('page.messageActions.branchTitle')}
+        >
+          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="6" cy="4" r="2" />
+            <circle cx="6" cy="20" r="2" />
+            <circle cx="18" cy="8" r="2" />
+            <path d="M6 6v12" />
+            <path d="M6 14c0-2.5 2-3.5 4.5-4.5L16 8" />
+          </svg>
+          {branching ? t('page.messageActions.branching') : t('page.messageActions.branchTitle')}
         </button>
       )}
       {onReply && (

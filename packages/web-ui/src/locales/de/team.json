@@ -362,7 +362,9 @@
       "rememberConfirm": "Entwicklung starten",
       "rememberCancel": "Abbrechen",
       "evolvedFrom": "Entwicklungssitzung — ein früheres Gespräch wird überprüft",
-      "aiGeneratedDisclaimer": "KI-generierter Inhalt — bitte sorgfältig prüfen"
+      "aiGeneratedDisclaimer": "KI-generierter Inhalt — bitte sorgfältig prüfen",
+      "branchTitle": "Gespräch verzweigen",
+      "branching": "Verzweigung wird erstellt…"
     },
     "stopped": "Gestoppt",
     "endedEarly": "Vorzeitig beendet",

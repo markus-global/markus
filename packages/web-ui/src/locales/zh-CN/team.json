@@ -356,6 +356,8 @@
       "retryTitle": "重试",
       "replyTitle": "回复",
       "rememberTitle": "记住这次经验",
+      "branchTitle": "建分支会话",
+      "branching": "正在创建分支…",
       "rememberModalTitle": "记住这次经验？",
       "rememberModalHint": "可选：告诉智能体希望沉淀什么。",
       "rememberModalPlaceholder": "例如：修改 ROLE.md 前先征求确认",

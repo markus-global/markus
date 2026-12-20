@@ -100,8 +100,8 @@ export function createGrepTool(workspacePath?: string, policy?: PathAccessPolicy
         path: { type: 'string', description: 'Directory or file to search in (default: workspace root)' },
         include: { type: 'string', description: 'Glob pattern to filter files, e.g. "*.ts" or "*.py"' },
         case_insensitive: { type: 'boolean', description: 'Case-insensitive search (default: false)' },
-        max_results: { type: 'number', description: 'Maximum number of matches to return (default: 50)' },
-        context_lines: { type: 'number', description: 'Number of context lines around each match (default: 2)' },
+        max_results: { type: 'number', description: 'Maximum number of matches to return (default: 30)' },
+        context_lines: { type: 'number', description: 'Number of context lines around each match (default: 1)' },
       },
       required: ['pattern'],
     },
@@ -111,8 +111,8 @@ export function createGrepTool(workspacePath?: string, policy?: PathAccessPolicy
       const searchPath = args['path'] as string | undefined;
       const include = args['include'] as string | undefined;
       const caseInsensitive = args['case_insensitive'] as boolean | undefined;
-      const maxResults = (args['max_results'] as number) ?? 50;
-      const contextLines = (args['context_lines'] as number) ?? 2;
+      const maxResults = (args['max_results'] as number) ?? 30;
+      const contextLines = (args['context_lines'] as number) ?? 1;
 
       const basePath = workspacePath ?? process.cwd();
       const target = searchPath ? resolve(basePath, searchPath) : basePath;
@@ -143,7 +143,7 @@ export function createGrepTool(workspacePath?: string, policy?: PathAccessPolicy
         return JSON.stringify({
           status: 'success',
           matchCount: lines.filter(l => !l.startsWith('--')).length,
-          results: stdout.trim().slice(0, 30_000),
+          results: stdout.trim().slice(0, 16_000),
           truncated,
         });
       } catch (rgErr) {
@@ -163,7 +163,7 @@ export function createGrepTool(workspacePath?: string, policy?: PathAccessPolicy
           });
           return JSON.stringify({
             status: 'success',
-            results: stdout.trim().slice(0, 30_000),
+            results: stdout.trim().slice(0, 16_000),
           });
         } catch (grepErr) {
           const ge = grepErr as { code?: number };

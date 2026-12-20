@@ -87,6 +87,10 @@ export interface ChatSessionInfo {
     sourceAgentId?: string;
     sourceExcerpt?: string;
     createdFrom?: string;
+    /** Branch provenance (metadata.kind === 'branch'). */
+    memorySessionId?: string;
+    inheritedMessageCount?: number;
+    memoryMessageCount?: number;
   } | null;
   createdAt: string;
   lastMessageAt: string;
@@ -1590,6 +1594,18 @@ export interface SessionCacheMetrics {
   contextWindow?: number | null;
   /** 最近一次调用的上下文水位（0..100，prompt ÷ (window − reserve)）；null ⇒ 没记录。 */
   contextUsedPct?: number | null;
+  /** Whole-session turn/step/speed/total fields for the composer footer. */
+  turnCount?: number;
+  stepCount?: number;
+  durationMs?: number;
+  tokensPerSec?: number | null;
+  totalTokens?: number;
+  /** Tool wall time (ms), for the activity dialog. */
+  toolMs?: number;
+  /** Prompt tokens of the latest request, for the context dialog. */
+  contextUsedTokens?: number | null;
+  /** Distinct resolved provider/model route labels for this course of calls. */
+  routes?: string[];
 }
 
 /**
@@ -2735,6 +2751,12 @@ export const api = {
       request<{ sessions: ChatSessionInfo[]; total: number; page: number; pageSize: number; hasMore: boolean }>(
         `/agents/${agentId}/sessions?page=${page}&limit=${limit}`
       ),
+    /** Batch last-message previews for the Team sidebar (one request instead of per-agent N+1). */
+    sidebarPreviews: (body: { agentIds: string[]; channels: string[] }) =>
+      request<{
+        agents: Record<string, { text?: string; at?: string; earliestCreatedAt?: string }>;
+        channels: Record<string, { text: string; at: string }>;
+      }>('/sidebar-previews', { method: 'POST', body: JSON.stringify(body) }),
     renameTitle: (sessionId: string, title: string) =>
       request<{ ok: boolean; session: ChatSessionInfo }>(
         `/sessions/${sessionId}/title`,
@@ -2758,6 +2780,26 @@ export const api = {
       request<SessionCacheMetrics>(
         `/sessions/${encodeURIComponent(sessionId)}/cache-metrics${messageId ? `?messageId=${encodeURIComponent(messageId)}` : ''}`,
       ),
+    /** Batched per-bubble usage for the loaded transcript (one request, not N). */
+    messageUsages: (sessionId: string, messageIds: string[]) =>
+      request<{ usages: Record<string, SessionCacheMetrics | null> }>(
+        `/sessions/${encodeURIComponent(sessionId)}/message-usages`,
+        { method: 'POST', body: JSON.stringify({ messageIds }) },
+      ),
+    /** Create a branch conversation from the latest completed assistant reply. */
+    fork: (sessionId: string, messageId: string) =>
+      request<{
+        sessionId: string;
+        agentId: string;
+        title: string;
+        metadata: NonNullable<ChatSessionInfo['metadata']>;
+        parentSessionId: string;
+        sourceMessageId: string;
+        inheritedMessageCount: number;
+      }>(`/sessions/${encodeURIComponent(sessionId)}/fork`, {
+        method: 'POST',
+        body: JSON.stringify({ messageId }),
+      }),
     delete: (sessionId: string) => request(`/sessions/${sessionId}`, { method: 'DELETE' }),
     /**
      * @deprecated Retired: the backend no longer honours session-level model

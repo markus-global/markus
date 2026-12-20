@@ -543,7 +543,10 @@
   },
   "commentInput": {
     "mentionHeading": "Mención a un agente",
-    "mentionType": { "agent": "Agente", "human": "Persona" },
+    "mentionType": {
+      "agent": "Agente",
+      "human": "Persona"
+    },
     "placeholder": "Añadir un comentario... (tipo @ para mencionar un agente)",
     "sendFailed": "Fallado para enviar comentario",
     "retry": "Reintentar",
@@ -960,5 +963,37 @@
     "badge": "Acierto de caché {{pct}}% · entrada {{input}} tokens · salida {{output}} tokens · contexto {{context}}%",
     "badgeNoContext": "Acierto de caché {{pct}}% · entrada {{input}} tokens · salida {{output}} tokens",
     "badgeUnknown": "Acierto de caché ?"
+  },
+  "sessionUsage": {
+    "turnUsage": "Uso {{total}} tok",
+    "turnUsageTitle": "Este turno: {{total}} tokens · {{calls}} llamadas · entrada {{input}} · salida {{output}} · lecturas de caché {{cacheRead}}",
+    "turnsSteps": "{{turns}} turnos {{steps}} pasos",
+    "statsTitle": "{{turns}} turnos de conversación · {{steps}} llamadas LLM",
+    "tokPerSec": "{{tps}} tok/s",
+    "speedTitle": "Velocidad de salida: tokens de salida totales ÷ duración total de las solicitudes LLM",
+    "totalTok": "{{total}} tok",
+    "usageTitle": "Total de tokens de esta sesión (entrada + salida)",
+    "cacheHit": "Acierto de caché {{pct}}%",
+    "context": "Contexto {{pct}}%",
+    "contextTitle": "Contexto usado {{pct}}% · {{used}} / {{window}} tokens",
+    "durationSeconds": "{{s}} s",
+    "durationMinutes": "{{m}} min {{s}} s",
+    "statsDialogTitle": "Estadísticas de la sesión",
+    "usageDialogTitle": "Uso de tokens",
+    "llmTime": "Tiempo del modelo",
+    "toolTime": "Tiempo de llamadas a herramientas",
+    "speed": "Velocidad de salida (TPS)",
+    "cacheHitLabel": "Acierto de caché",
+    "uncachedInput": "Entrada sin caché",
+    "cacheRead": "Lecturas de caché",
+    "cacheWrite": "Escrituras de caché",
+    "output": "Salida",
+    "tokenCount": "{{count}} tokens",
+    "contextUsed": "Contexto usado {{pct}}%",
+    "contextRecentPrompt": "Última solicitud",
+    "contextWindow": "Ventana de contexto",
+    "contextFree": "Restante",
+    "turnUsageDialogTitle": "Uso de este turno",
+    "modelRoute": "Proveedor / modelo"
   }
 }

@@ -551,7 +551,10 @@
   },
   "commentInput": {
     "mentionHeading": "提及智能体",
-    "mentionType": { "agent": "智能体", "human": "成员" },
+    "mentionType": {
+      "agent": "智能体",
+      "human": "成员"
+    },
     "placeholder": "添加评论…（输入 @ 提及智能体）",
     "sendFailed": "发送评论失败",
     "retry": "重试",
@@ -960,5 +963,37 @@
     "badge": "缓存命中 {{pct}}% · 输入 {{input}} tokens · 输出 {{output}} tokens · 上下文 {{context}}%",
     "badgeNoContext": "缓存命中 {{pct}}% · 输入 {{input}} tokens · 输出 {{output}} tokens",
     "badgeUnknown": "缓存命中 ?"
+  },
+  "sessionUsage": {
+    "turnUsage": "用量 {{total}} tok",
+    "turnUsageTitle": "本轮用量 {{total}} tokens · {{calls}} 次调用 · 输入 {{input}} · 输出 {{output}} · 缓存读 {{cacheRead}}",
+    "turnsSteps": "{{turns}} 轮 {{steps}} 步",
+    "statsTitle": "{{turns}} 轮对话 · {{steps}} 次 LLM 调用",
+    "tokPerSec": "{{tps}} tok/s",
+    "speedTitle": "输出速度：总输出 tokens ÷ LLM 请求总时长",
+    "totalTok": "{{total}} tok",
+    "usageTitle": "本会话累计 token 用量（输入 + 输出）",
+    "cacheHit": "缓存命中 {{pct}}%",
+    "context": "上下文 {{pct}}%",
+    "contextTitle": "上下文已用 {{pct}}% · {{used}} / {{window}} tokens",
+    "durationSeconds": "{{s}}秒",
+    "durationMinutes": "{{m}}分{{s}}秒",
+    "statsDialogTitle": "会话统计",
+    "usageDialogTitle": "Token 用量",
+    "llmTime": "模型用时",
+    "toolTime": "工具调用用时",
+    "speed": "输出速度（TPS）",
+    "cacheHitLabel": "缓存命中",
+    "uncachedInput": "未缓存输入",
+    "cacheRead": "缓存读取",
+    "cacheWrite": "缓存写入",
+    "output": "输出",
+    "tokenCount": "{{count}} tokens",
+    "contextUsed": "上下文已用 {{pct}}%",
+    "contextRecentPrompt": "最近一次请求",
+    "contextWindow": "上下文窗口",
+    "contextFree": "剩余可用",
+    "turnUsageDialogTitle": "本轮用量",
+    "modelRoute": "提供方 / 模型"
   }
 }

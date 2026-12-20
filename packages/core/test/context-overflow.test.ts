@@ -79,12 +79,13 @@ describe('isContextOverflowError — real provider shapes', () => {
 });
 
 describe('asActionableContextOverflow', () => {
-  it('names the lever and says nothing was auto-trimmed', () => {
+  it('names the lever and explains the one automatic retry', () => {
     const wrapped = asActionableContextOverflow(err('prompt is too long: 210000 tokens > 200000 maximum'));
     expect(wrapped).toBeInstanceOf(Error);
     expect(wrapped!.message).toContain('CONTEXT OVERFLOW');
     expect(wrapped!.message).toContain("operation:'compact'");
-    expect(wrapped!.message).toContain('Nothing was trimmed automatically');
+    expect(wrapped!.message).toContain('one automatic compaction-and-retry');
+    expect(wrapped!.message).toContain("smaller keep_last");
     // The provider's own words survive, so nothing is lost in translation.
     expect(wrapped!.message).toContain('prompt is too long');
     expect(wrapped!.message.startsWith(CONTEXT_OVERFLOW_REMEDY)).toBe(true);

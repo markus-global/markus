@@ -362,7 +362,9 @@
       "rememberConfirm": "Lancer l'évolution",
       "rememberCancel": "Annuler",
       "evolvedFrom": "Session d'évolution — relecture d'une conversation précédente",
-      "aiGeneratedDisclaimer": "Contenu généré par IA — veuillez vérifier attentivement"
+      "aiGeneratedDisclaimer": "Contenu généré par IA — veuillez vérifier attentivement",
+      "branchTitle": "Créer une branche de conversation",
+      "branching": "Création de la branche…"
     },
     "stopped": "Arrêté",
     "endedEarly": "Terminé prématurément",

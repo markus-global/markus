@@ -35,6 +35,11 @@ vi.mock('mermaid', () => ({ default: mermaidMock }));
 
 import { MarkdownMessage } from './MarkdownMessage.tsx';
 
+// Capture the real timer before fake timers are installed. Dynamic `import()`
+// of Mermaid resolves through the real event loop (module transform), which
+// microtask-only flushing cannot advance — this was the CI flake under load.
+const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+
 const MATH = '能量公式 $E=mc^2$ 成立。';
 const CODE_FENCE = '```js\nconst x = 1;\n```';
 
@@ -43,6 +48,8 @@ async function flush() {
   for (let i = 0; i < 8; i += 1) {
     await act(async () => { await Promise.resolve(); });
   }
+  // Let the real module loader/transform settle (fake timers do not advance it).
+  await act(async () => { await new Promise<void>((resolve) => realSetTimeout(resolve, 0)); });
 }
 
 /**

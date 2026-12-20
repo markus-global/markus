@@ -10,7 +10,10 @@
  */
 import { describe, it, expect } from 'vitest';
 import { computeCacheHitRate } from '@markus/core';
-import { aggregateSessionCache, promptSide, createSessionCacheRepo } from './session-cache-metrics.js';
+import {
+  aggregateSessionCache, promptSide, createSessionCacheRepo,
+  snapshotInheritedUsage, mergeInheritedUsage, inheritedUsageOf,
+} from './session-cache-metrics.js';
 
 function row(over: Partial<{ prompt: number | null; cache_read: number; cache_write: number; provider: string | null; created_at: string | null }> = {}) {
   return {
@@ -102,6 +105,38 @@ describe('aggregateSessionCache', () => {
     ]);
     expect(m.lastLlmAt).toBe('2026-12-15T09:00:00.000Z');
   });
+
+  it('aggregates turn count, step count, duration-based tok/s and total tokens for the footer', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row({ prompt: 1000, cache_read: 900 }), output: 200, duration_ms: 1000 } as never,
+      { ...row({ prompt: 3000, cache_read: 3000 }), output: 400, duration_ms: 2000 } as never,
+    ], 4);
+    expect(m.turnCount).toBe(4);
+    expect(m.stepCount).toBe(2);
+    expect(m.durationMs).toBe(3000);
+    expect(m.tokensPerSec).toBeCloseTo(200); // 600 output / 3s
+    expect(m.totalTokens).toBe(m.promptTokensTotal + m.outputTokens);
+  });
+
+  it('captures the latest request prompt and summed tool time for the click dialogs', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row({ prompt: 1000, cache_read: 900 }), output: 10, duration_ms: 500, context_window: 1_000_000, context_used_pct: 5 } as never,
+      { ...row({ prompt: 2000, cache_read: 1000 }), output: 20, duration_ms: 500, context_window: 1_000_000, context_used_pct: 6 } as never,
+    ], 2, 400);
+    expect(m.contextUsedTokens).toBe(2000);
+    expect(m.toolMs).toBe(400);
+    expect(m.contextWindow).toBe(1_000_000);
+    expect(m.contextUsedPct).toBe(6);
+  });
+
+  it('collects distinct resolved provider/model route labels for the turn-usage popover', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row({ provider: 'deepseek' }), route_label: 'deepseek/deepseek-v4-flash' } as never,
+      { ...row({ provider: 'markus' }), model: 'deepseek-v4-flash' } as never,
+      { ...row({ provider: 'deepseek' }) } as never,
+    ]);
+    expect(m.routes).toEqual(['deepseek/deepseek-v4-flash', 'markus/deepseek-v4-flash', 'deepseek']);
+  });
 });
 
 describe('createSessionCacheRepo', () => {
@@ -161,5 +196,67 @@ describe('createSessionCacheRepo', () => {
     const m = repo.forMessage('cs_x', 'cm_x');
     expect(m.llmCalls).toBe(0);
     expect(m.cacheHitRate).toBeNull();
+  });
+
+  it('forMessage：老的无 execution-stream 链接的纯文本回复按回合 rN 回退归属；用户消息不继承', () => {
+    const prepared: string[] = [];
+    const repo = createSessionCacheRepo({
+      prepare: (sql: string) => ({
+        all: () => {
+          prepared.push(sql);
+          if (sql.includes('SELECT id, role, metadata FROM chat_messages')) {
+            return [
+              { id: 'cm_u', role: 'user', metadata: null },
+              { id: 'cm_a', role: 'assistant', metadata: null },
+            ];
+          }
+          if (sql.includes('w.ref = ?')) {
+            return [{
+              ...row({ prompt: 1000, cache_read: 500 }),
+              output: 10, duration_ms: 1000,
+            }];
+          }
+          return []; // structural message-link query finds nothing
+        },
+      }),
+    });
+    const m = repo.forMessage('cs_abc', 'cm_a');
+    expect(m.llmCalls).toBe(1);
+    expect(m.totalTokens).toBe(1010);
+    expect(m.tokensPerSec).toBe(10);
+    expect(prepared.filter(s => s.includes('w.ref = ?')).length).toBe(1);
+    const user = repo.forMessage('cs_abc', 'cm_u');
+    expect(user.llmCalls).toBe(0);
+  });
+});
+
+describe('inherited branch usage', () => {
+  it('a branch child adds inherited steps/tokens/cache but keeps its copied turn count', () => {
+    const parent = aggregateSessionCache('cs_parent', [
+      { ...row({ prompt: 1000, cache_read: 900 }), output: 100, duration_ms: 500 } as never,
+      { ...row({ prompt: 3000, cache_read: 1000 }), output: 200, duration_ms: 500 } as never,
+    ], 2);
+    const snap = snapshotInheritedUsage(parent);
+    const own = aggregateSessionCache('cs_child', [
+      { ...row({ prompt: 4000, cache_read: 1000 }), output: 300, duration_ms: 1000 } as never,
+    ], 3);
+    const merged = mergeInheritedUsage(own, snap);
+    expect(merged.llmCalls).toBe(3);
+    expect(merged.stepCount).toBe(3);
+    expect(merged.turnCount).toBe(3); // child messages already count copied users
+    expect(merged.outputTokens).toBe(600);
+    expect(merged.totalTokens).toBe(4000 + 4000 + 600);
+    expect(merged.cacheHitRate).toBeCloseTo((900 + 1000 + 1000) / 8000);
+    expect(merged.durationMs).toBe(2000);
+    expect(merged.tokensPerSec).toBeCloseTo(300);
+  });
+
+  it('parses only a valid inheritedUsage snapshot', () => {
+    expect(inheritedUsageOf(null)).toBeNull();
+    expect(inheritedUsageOf({})).toBeNull();
+    expect(inheritedUsageOf({ inheritedUsage: { llmCalls: 0 } })).toBeNull();
+    const s = inheritedUsageOf({ inheritedUsage: { llmCalls: 2, outputTokens: 10 } });
+    expect(s?.llmCalls).toBe(2);
+    expect(s?.outputTokens).toBe(10);
   });
 });

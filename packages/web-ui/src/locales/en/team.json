@@ -356,6 +356,8 @@
       "retryTitle": "Retry",
       "replyTitle": "Reply",
       "rememberTitle": "Remember",
+      "branchTitle": "Branch conversation",
+      "branching": "Creating branch…",
       "rememberModalTitle": "Remember this experience?",
       "rememberModalHint": "Optional: tell the agent what to encode from this conversation.",
       "rememberModalPlaceholder": "e.g. Always confirm before editing ROLE.md",
