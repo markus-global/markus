@@ -28,6 +28,7 @@ import { notifTitle, notifBody } from '../lib/notifyText.ts';
 import { ActivityIndicator, type ActivityStep } from '../components/ActivityIndicator.tsx';
 import { planSendToLanding, shouldConsumeSendToNow } from '../lib/sendToLanding.ts';
 import { switchAgent, setSession, type ConversationTarget } from '../lib/teamConversation.ts';
+import { initialConversationAgent, readLastTeamAgent, writeLastTeamAgent } from '../lib/teamLastAgent.ts';
 
 /**
  * 稳定的空数组常量。
@@ -718,6 +719,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const conv = parseTeamHash(window.location.hash).convKey;
     return conv ? parseConvKey(conv) : null;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Owner 2026-12-19：「上次关闭前最后显示的 agent」。URL 里没有会话（启动落地
+  // `#team` / 桌面端重新打开）时把聊天区放回那个 agent，而不是直接掉进 Secretary
+  // 的兜底选择。这里只记 agent；它上次的 session tab 仍由 `markus_active_session_<agent>` 恢复。
+  const lastAgentInit = useMemo(
+    () => (previewMode ? null : readLastTeamAgent(authUser?.id)),
+    [], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const [chatMode, setChatMode] = useState<ChatMode>(
     () => previewData?.chatMode ?? urlConvInit?.mode ?? 'direct'
   );
@@ -728,7 +736,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // agent 变更入口 selectAgent 必须同时决定会话（判据见 lib/teamConversation），
   // 坏状态在类型层面就写不出来。
   const [conversation, setConversation] = useState<ConversationTarget>(() => ({
-    agentId: urlConvInit?.agent || initialAgentId || '',
+    agentId: initialConversationAgent({ urlConv: urlConvInit, initialAgentId, storedAgent: lastAgentInit }),
     sessionId: null,
   }));
   const selectedAgent = conversation.agentId;
@@ -1324,6 +1332,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     if (intent) setMobileChatIntent(0); // consume
   }, [activeConvKey, hash, mobileChatIntent, isMobile, mobileLayer, previewMode]);
+
+  // Owner 2026-12-19：记下「最后显示的 agent」——只记 direct 视图里的 selectedAgent
+  // （Owner 的要求是 agent 对应的聊天页，channel/dm 不写）。下一次启动（URL 无会话）
+  // 由 initialConversationAgent 读回；写点唯一，就是在这里。
+  useEffect(() => {
+    if (previewMode) return;
+    if (chatMode === 'direct' && selectedAgent) writeLastTeamAgent(authUser?.id, selectedAgent);
+  }, [previewMode, chatMode, selectedAgent, authUser?.id]);
 
   // ── 本视图是否有权威在途流（“还在输出吗”的唯一判据）────────────────────────
   // 只认**确切 session id**：placeholder 是一个 id，不是通配符（否则一条「新会话」

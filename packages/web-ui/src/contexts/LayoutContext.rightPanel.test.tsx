@@ -271,3 +271,50 @@ describe('LayoutContext · RightPanel 单状态机（W2）', () => {
     expect(layout!.rightPanelTabs).toHaveLength(1);
   });
 });
+
+describe('LayoutContext · 启动默认不显示右侧栏（Owner 2026-12-19）', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('上次退出时右侧栏开着 → 重新挂载后不显示、L1 不被压折；tab 留在 stash，Cmd+L 一次恢复', () => {
+    installLocalStorage({
+      [PANEL_KEY]: JSON.stringify({
+        mode: 'browser',
+        browserTabs: [{ id: 't1', title: 'a.md', payload: { kind: 'file', path: '/tmp/a.md', title: 'a.md' } }],
+        browserActiveId: 't1',
+        terminalTabs: [],
+        terminalActiveId: null,
+        browserCollapsed: false,
+        terminalCollapsed: false,
+      }),
+    });
+    mount();
+    expect(layout!.rightPanelOpen).toBe(false);
+    expect(layout!.rightPanelTabs).toHaveLength(0);
+    expect(layout!.leftCollapsed).toBe(false); // 落地就是 L1 + 聊天区
+    act(() => layout!.toggleRightPanel());
+    expect(layout!.rightPanelOpen).toBe(true);
+    expect(layout!.rightPanelTabs).toHaveLength(1);
+    expect(layout!.rightPanelTabs[0]!.payload.kind).toBe('file');
+  });
+
+  it('上次退出时终端池开着 → 同样不显示；Cmd+J 恢复原终端 tab', () => {
+    installLocalStorage({
+      [PANEL_KEY]: JSON.stringify({
+        mode: 'terminal',
+        browserTabs: [],
+        browserActiveId: null,
+        terminalTabs: [{ id: 'tt1', title: 'shell', cwd: '/tmp' }],
+        terminalActiveId: 'tt1',
+        browserCollapsed: false,
+        terminalCollapsed: false,
+      }),
+    });
+    mount();
+    expect(layout!.rightPanelOpen).toBe(false);
+    expect(layout!.leftCollapsed).toBe(false);
+    act(() => layout!.toggleTerminalPanel());
+    expect(layout!.rightPanelOpen).toBe(true);
+    expect(layout!.rightPanelTabs).toHaveLength(1);
+    expect(layout!.rightPanelTabs[0]!.payload.kind).toBe('terminal');
+  });
+});

@@ -53,6 +53,7 @@ import type { ChannelMsg } from '@markus/storage';
 import type { OrganizationService } from './org-service.js';
 import { DeletionJobService, defaultDeletionRoots } from './deletion-job-service.js';
 import { resolveChannelOwner, createChannelOwnerLookup } from './channel-owner.js';
+import { previewCandidates } from './sidebar-preview.js';
 import { planGroupDelivery } from './group-delivery.js';
 import { resolveMentions, type ChannelRosterMember } from './channel-membership.js';
 import type { ExternalSourceService } from './external-source-service.js';
@@ -4732,7 +4733,8 @@ export class APIServer {
               page: 1, pageSize: 50, userId: authUser.userId,
             });
             const sessions = result.sessions as Array<{
-              id: string; createdAt: Date | string; lastMessageAt: Date | string;
+              // lastMessageAt 是 `_mapSession()` 的 `toDate(...)!` → Date（真实类型，不是 Date|string）
+              id: string; createdAt: Date | string; lastMessageAt: Date | null; isMain?: boolean;
             }>;
             if (!sessions.length) continue;
             let earliest = sessions[0]!.createdAt;
@@ -4741,30 +4743,40 @@ export class APIServer {
               const t = new Date(s.createdAt).getTime();
               if (Number.isFinite(t) && t < earliestMs) { earliest = s.createdAt; earliestMs = t; }
             }
-            const latest = sessions[0]!;
-            const { messages } = await repo.getMessages(latest.id, 1);
-            let raw = '';
-            if (messages.length) {
-              const msg = messages[0] as {
-                content?: string;
-                metadata?: { segments?: Array<{ type?: string; content?: string }> } | null;
-              };
-              raw = msg.content ?? '';
-              const segs = msg.metadata?.segments;
-              if (Array.isArray(segs)) {
-                for (let i = segs.length - 1; i >= 0; i--) {
-                  const seg = segs[i];
-                  if (seg?.type === 'text' && typeof seg.content === 'string') { raw = seg.content; break; }
+            // Owner 2026-12-19：预览会话 = 与该用户最活跃的 session tab。
+            // listSessionsPaginated 按 `is_main DESC, last_message_at DESC` 排，
+            // sessions[0] 恒是主会话（哪怕它几天没动过）。按 lastMessageAt 重排后
+            // 依次看最多 PREVIEW_CANDIDATE_LIMIT 条候选：最活跃的若是刚建出来还没
+            // 消息的空会话，往后找一条有正文的；预览时间戳取选中那条的 lastMessageAt。
+            const candidates = previewCandidates(sessions);
+            let preview = '';
+            let previewAt: Date | null = candidates[0]?.lastMessageAt ?? sessions[0]!.lastMessageAt;
+            for (const cand of candidates) {
+              try {
+                const { messages } = await repo.getMessages(cand.id, 1);
+                if (!messages.length) continue;
+                const msg = messages[0] as {
+                  content?: string;
+                  metadata?: { segments?: Array<{ type?: string; content?: string }> } | null;
+                };
+                let raw = msg.content ?? '';
+                const segs = msg.metadata?.segments;
+                if (Array.isArray(segs)) {
+                  for (let i = segs.length - 1; i >= 0; i--) {
+                    const seg = segs[i];
+                    if (seg?.type === 'text' && typeof seg.content === 'string') { raw = seg.content; break; }
+                  }
                 }
-              }
+                const txt = raw
+                  .replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
+                  .replace(/<(invoke|function_calls|antml:\w+)\b[\s\S]*?(<\/\1>|$)/g, '')
+                  .replace(/\n+/g, ' ').trim().slice(0, 80);
+                if (txt) { preview = txt; previewAt = cand.lastMessageAt; break; }
+              } catch { /* 单个候选失败：看下一条 */ }
             }
-            const preview = raw
-              .replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
-              .replace(/<(invoke|function_calls|antml:\w+)\b[\s\S]*?(<\/\1>|$)/g, '')
-              .replace(/\n+/g, ' ').trim().slice(0, 80);
             agentsOut[agentId] = {
               ...(preview ? { text: preview } : {}),
-              at: iso(latest.lastMessageAt),
+              at: iso(previewAt),
               earliestCreatedAt: iso(earliest),
             };
           } catch { /* per-agent failure must not fail the whole sidebar */ }

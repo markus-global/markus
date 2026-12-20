@@ -607,11 +607,14 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
       try {
         // One batch request replaces sessions.listByAgent + getMessages(..., 1)
         // per agent (was ~88×2 HTTP calls on every cold Team page load).
+        // Owner 2026-12-19：预览会话 = 与该用户最活跃的 session tab，选哪一条
+        // 由同一个端点决定（org-manager `POST /api/sidebar-previews` —— 批量
+        // 化之后 preview 由服务端产生，客户端不再拿 sessions[0]）。
         const res = await api.sessions.sidebarPreviews({ agentIds: need, channels: [] });
         if (cancelled) return;
         for (const id of need) {
-          // W41（Owner 2026-12-07）：每 agent 取最近 50 个会话，ss[0] 是最新会话（消息预览用），
-          // 其中最早的 createdAt = 该 agent 的创建时间近似，是「团队创建时间」的唯一来源。
+          // W41（Owner 2026-12-07）：每 agent 取最近 50 个会话；其中最早的 createdAt
+          // = 该 agent 的创建时间近似，是「团队创建时间」的唯一来源。
           const p = res.agents?.[id];
           if (!p) continue;
           if (p.earliestCreatedAt) createdEntries.push([id, p.earliestCreatedAt]);
@@ -652,20 +655,24 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     });
     const stripMarkup = (raw: string) => stripMarkdownForPreview(stripThinkingBlocks(raw)
       .replace(/<(invoke|function_calls|antml:\w+)\b[\s\S]*?(<\/\1>|$)/g, '')).slice(0, 120);
-    const updateLastMsg = (agentId: string, message: string) => {
+    const updateLastMsg = (agentId: string, message: string, serverAt?: string) => {
       if (!agentId || !message || !agentIdSet.has(agentId)) return;
       const txt = stripMarkup(message);
       if (!txt) return;
       setAgentLastMsg(prev => {
         const next = new Map(prev);
-        next.set(agentId, { text: txt, at: new Date().toISOString() });
+        next.set(agentId, { text: txt, at: serverAt || new Date().toISOString() });
         _lastMsgCache = next;
         return next;
       });
     };
     const unsubProactive = wsClient.on('chat:proactive_message', (event) => {
       const p = event.payload;
-      updateLastMsg((p['agentId'] as string) ?? '', (p['message'] as string) ?? '');
+      // 预览时间戳优先用服务端给的消息时间（notify / notify_user 的 metadata.createdAt），
+      // 没有才退回本机时钟 —— 与活跃会话排序用的 lastMessageAt 同域，不拿两台钟混排。
+      const meta = p['metadata'] as Record<string, unknown> | undefined;
+      const serverAt = typeof meta?.['createdAt'] === 'string' ? (meta['createdAt'] as string) : undefined;
+      updateLastMsg((p['agentId'] as string) ?? '', (p['message'] as string) ?? '', serverAt);
     });
     // NO `chat:message` subscription here — deliberately.
     //
