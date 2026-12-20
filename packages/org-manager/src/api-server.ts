@@ -4733,7 +4733,8 @@ export class APIServer {
               page: 1, pageSize: 50, userId: authUser.userId,
             });
             const sessions = result.sessions as Array<{
-              id: string; createdAt: Date | string; lastMessageAt: Date | string; isMain?: boolean;
+              // lastMessageAt 是 `_mapSession()` 的 `toDate(...)!` → Date（真实类型，不是 Date|string）
+              id: string; createdAt: Date | string; lastMessageAt: Date | null; isMain?: boolean;
             }>;
             if (!sessions.length) continue;
             let earliest = sessions[0]!.createdAt;
@@ -4749,7 +4750,7 @@ export class APIServer {
             // 消息的空会话，往后找一条有正文的；预览时间戳取选中那条的 lastMessageAt。
             const candidates = previewCandidates(sessions);
             let preview = '';
-            let previewAt: Date | string = candidates[0]?.lastMessageAt ?? sessions[0]!.lastMessageAt;
+            let previewAt: Date | null = candidates[0]?.lastMessageAt ?? sessions[0]!.lastMessageAt;
             for (const cand of candidates) {
               try {
                 const { messages } = await repo.getMessages(cand.id, 1);
