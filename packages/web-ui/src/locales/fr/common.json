@@ -992,6 +992,8 @@
     "contextUsed": "Contexte utilisé {{pct}} %",
     "contextRecentPrompt": "Dernière requête",
     "contextWindow": "Fenêtre de contexte",
-    "contextFree": "Restant"
+    "contextFree": "Restant",
+    "turnUsageDialogTitle": "Utilisation de ce tour",
+    "modelRoute": "Fournisseur / modèle"
   }
 }

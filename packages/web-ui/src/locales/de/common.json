@@ -992,6 +992,8 @@
     "contextUsed": "Kontext verwendet {{pct}} %",
     "contextRecentPrompt": "Letzte Anfrage",
     "contextWindow": "Kontextfenster",
-    "contextFree": "Verbleibend"
+    "contextFree": "Verbleibend",
+    "turnUsageDialogTitle": "Nutzung dieses Durchlaufs",
+    "modelRoute": "Anbieter / Modell"
   }
 }

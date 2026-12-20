@@ -992,6 +992,8 @@
     "contextUsed": "Contexto usado {{pct}}%",
     "contextRecentPrompt": "Última solicitud",
     "contextWindow": "Ventana de contexto",
-    "contextFree": "Restante"
+    "contextFree": "Restante",
+    "turnUsageDialogTitle": "Uso de este turno",
+    "modelRoute": "Proveedor / modelo"
   }
 }

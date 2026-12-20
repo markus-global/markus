@@ -3424,6 +3424,25 @@ export class APIServer {
   }
 
   /**
+   * Best-effort provider/model label for old calls whose llm_request metadata
+   * predates routeLabel recording. Uses the agent's currently resolved text
+   * route; never used when the call itself recorded a route.
+   */
+  private sessionFallbackRoutes(sessionId: string): string[] {
+    try {
+      const session = this.storage?.chatSessionRepo.getSession(sessionId);
+      if (!session?.agentId) return [];
+      const agent = this.orgService.getAgentManager().getAgent(session.agentId) as unknown as {
+        getTurnRouteLabel?: () => string;
+      };
+      const label = agent?.getTurnRouteLabel?.();
+      return label ? [label] : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
    * Persist the DB→memory session binding so a restart can reattach to the RICH
    * memory session (tool calls + results) instead of rebuilding a thin context
    * from `chat_messages` (which stores user/assistant rows only). Read-merge-write
@@ -5308,9 +5327,12 @@ export class APIServer {
           .filter((v): v is string => typeof v === 'string' && v.length > 0),
       )].slice(0, 500);
       const usages: Record<string, SessionCacheMetrics | null> = {};
+      const fallbackRoutes = this.sessionFallbackRoutes(sessionId);
       for (const id of ids) {
         const m = this.resolveMessageCacheMetrics(sessionId, id, repo);
-        usages[id] = m && m.llmCalls > 0 ? m : null;
+        usages[id] = m && m.llmCalls > 0
+          ? (m.routes?.length ? m : { ...m, routes: fallbackRoutes })
+          : null;
       }
       this.json(res, 200, { usages });
       return;
@@ -5361,6 +5383,10 @@ export class APIServer {
         // A branch child's footer includes the inherited turn history, just as
         // DSH's tokenUsage projection folds a forked session's copied log.
         metrics = mergeInheritedUsage(metrics, inheritedUsageOf(session?.metadata));
+      }
+      if (!metrics.routes?.length) {
+        const fallbackRoutes = this.sessionFallbackRoutes(sessionId);
+        if (fallbackRoutes.length) metrics = { ...metrics, routes: fallbackRoutes };
       }
       this.json(res, 200, {
         ...metrics,

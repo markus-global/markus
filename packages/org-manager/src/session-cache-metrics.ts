@@ -76,6 +76,8 @@ export interface SessionCacheMetrics {
   tokensPerSec: number | null;
   /** Prompt-side tokens (provider-aware) + output tokens for the session. */
   totalTokens: number;
+  /** Distinct resolved provider/model route labels for this course of calls. */
+  routes: string[];
 }
 
 /**
@@ -100,6 +102,7 @@ export interface InheritedUsage {
   contextWindow: number | null;
   contextUsedPct: number | null;
   contextUsedTokens: number | null;
+  routes: string[];
 }
 
 export function snapshotInheritedUsage(m: SessionCacheMetrics): InheritedUsage {
@@ -120,6 +123,7 @@ export function snapshotInheritedUsage(m: SessionCacheMetrics): InheritedUsage {
     contextWindow: m.contextWindow ?? null,
     contextUsedPct: m.contextUsedPct ?? null,
     contextUsedTokens: m.contextUsedTokens ?? null,
+    routes: [...(m.routes ?? [])],
   };
 }
 
@@ -148,6 +152,7 @@ export function metricsFromInheritedUsage(
     contextWindow: s.contextWindow,
     contextUsedPct: s.contextUsedPct,
     contextUsedTokens: s.contextUsedTokens,
+    routes: [...(s.routes ?? [])],
     turnCount,
     stepCount: s.llmCalls,
     durationMs: s.durationMs,
@@ -184,6 +189,9 @@ export function inheritedUsageOf(metadata: unknown): InheritedUsage | null {
     contextWindow: typeof r['contextWindow'] === 'number' && Number.isFinite(r['contextWindow']) ? r['contextWindow'] : null,
     contextUsedPct: typeof r['contextUsedPct'] === 'number' && Number.isFinite(r['contextUsedPct']) ? r['contextUsedPct'] : null,
     contextUsedTokens: typeof r['contextUsedTokens'] === 'number' && Number.isFinite(r['contextUsedTokens']) ? r['contextUsedTokens'] : null,
+    routes: Array.isArray(r['routes'])
+      ? r['routes'].filter((v): v is string => typeof v === 'string' && v.length > 0)
+      : [],
   };
 }
 
@@ -213,6 +221,7 @@ export function mergeInheritedUsage(
     : null;
   const durationMs = (base.durationMs ?? 0) + inherited.durationMs;
   const toolMs = (base.toolMs ?? 0) + inherited.toolMs;
+  const routes = [...new Set([...(base.routes ?? []), ...(inherited.routes ?? [])])];
   const tokensPerSec = durationMs > 0
     ? Math.round((outputTokens / (durationMs / 1000)) * 10) / 10
     : null;
@@ -233,6 +242,7 @@ export function mergeInheritedUsage(
     contextUsedTokens: base.contextUsedTokens ?? inherited.contextUsedTokens,
     durationMs,
     toolMs,
+    routes,
     tokensPerSec,
     totalTokens: promptTokensTotal + outputTokens,
   };
@@ -263,6 +273,8 @@ interface LlmRow {
   cache_read: number;
   cache_write: number;
   provider: string | null;
+  model?: string | null;
+  route_label?: string | null;
   created_at: string | null;
   duration_ms?: number | null;
 }
@@ -310,6 +322,7 @@ export function aggregateSessionCache(
   let contextUsedPct: number | null = null;
   let lastPromptTokens: number | null = null;
   let durationMs = 0;
+  const routes = new Set<string>();
 
   for (const r of rows) {
     llmCalls += 1;
@@ -325,6 +338,9 @@ export function aggregateSessionCache(
     if (r.context_used_pct !== null && r.context_used_pct !== undefined) contextUsedPct = num(r.context_used_pct);
     if (r.prompt !== null && r.prompt !== undefined) lastPromptTokens = num(r.prompt);
     durationMs += num(r.duration_ms);
+    const routeLabel = (r.route_label ?? '').trim()
+      || (r.provider && r.model ? `${r.provider}/${r.model}` : (r.provider ?? ''));
+    if (routeLabel) routes.add(routeLabel);
     // provider 真的报了 promptTokens 才算一个样本 —— 与 agent-metrics.ts 的
     // `reported` 判定同源（那边是 `event.inputTokens !== undefined`）。
     if (r.prompt === null || r.prompt === undefined) continue;
@@ -354,6 +370,7 @@ export function aggregateSessionCache(
     contextWindow,
     contextUsedPct,
     contextUsedTokens: contextUsedPct !== null ? lastPromptTokens : null,
+    routes: [...routes],
     turnCount,
     stepCount: llmCalls,
     durationMs,
@@ -369,6 +386,8 @@ const SELECT_SESSION_LLM_ROWS = `
          json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
          json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
          json_extract(l.metadata, '$.provider')           AS provider,
+         json_extract(l.metadata, '$.model')              AS model,
+         json_extract(l.metadata, '$.routeLabel')         AS route_label,
          json_extract(l.metadata, '$.contextWindow')      AS context_window,
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
          json_extract(l.metadata, '$.durationMs')         AS duration_ms,
@@ -386,6 +405,8 @@ const SELECT_MESSAGE_LLM_ROWS = `
          json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
          json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
          json_extract(l.metadata, '$.provider')           AS provider,
+         json_extract(l.metadata, '$.model')              AS model,
+         json_extract(l.metadata, '$.routeLabel')         AS route_label,
          json_extract(l.metadata, '$.contextWindow')      AS context_window,
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
          json_extract(l.metadata, '$.durationMs')         AS duration_ms,
@@ -421,6 +442,8 @@ const SELECT_MESSAGE_LLM_ROWS_BY_REF = `
          json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
          json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write,
          json_extract(l.metadata, '$.provider')           AS provider,
+         json_extract(l.metadata, '$.model')              AS model,
+         json_extract(l.metadata, '$.routeLabel')         AS route_label,
          json_extract(l.metadata, '$.contextWindow')      AS context_window,
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
          json_extract(l.metadata, '$.durationMs')         AS duration_ms,

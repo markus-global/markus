@@ -992,6 +992,8 @@
     "contextUsed": "Context used {{pct}}%",
     "contextRecentPrompt": "Latest request",
     "contextWindow": "Context window",
-    "contextFree": "Remaining"
+    "contextFree": "Remaining",
+    "turnUsageDialogTitle": "Turn usage",
+    "modelRoute": "Provider / model"
   }
 }

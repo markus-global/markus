@@ -28,12 +28,17 @@ function formatLocaleNumber(value: number, options?: Intl.NumberFormatOptions): 
 }
 
 /** DSH-style honest percentage: never round a partial miss up to 100%. */
-export function formatCacheHitPercent(cacheReadTokens: number, promptTokensTotal: number): string | null {
+export function formatCacheHitPercent(
+  cacheReadTokens: number,
+  promptTokensTotal: number,
+  decimalPlaces = 0,
+): string | null {
   if (!Number.isFinite(promptTokensTotal) || promptTokensTotal <= 0) return null;
   if (!Number.isFinite(cacheReadTokens) || cacheReadTokens <= 0) return '0';
   const pct = Math.min(100, (cacheReadTokens / promptTokensTotal) * 100);
   if (pct >= 100) return '100';
-  for (let decimals = 0; decimals <= 3; decimals++) {
+  const start = Math.max(0, Math.floor(decimalPlaces));
+  for (let decimals = start; decimals <= 3; decimals++) {
     const rounded = decimals === 0 ? Math.round(pct) : Number(pct.toFixed(decimals));
     if (rounded < 100) {
       if (decimals === 0) return String(rounded);

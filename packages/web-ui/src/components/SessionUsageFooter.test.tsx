@@ -77,6 +77,11 @@ describe('session usage footer', () => {
     expect(formatCacheHitPercent(1000, 1000)).toBe('100');
     expect(formatCacheHitPercent(0, 1000)).toBe('0');
     expect(formatCacheHitPercent(0, 0)).toBeNull();
+    // Per-turn dialog asks for 1 decimal (DSH screenshot: 99.9%), but must
+    // still escalate precision rather than rounding a miss up to 100.
+    expect(formatCacheHitPercent(996, 1000, 1)).toBe('99.6');
+    expect(formatCacheHitPercent(9994, 10000, 1)).toBe('99.9');
+    expect(formatCacheHitPercent(9999, 10000, 1)).toBe('99.99');
     expect(formatTokensPerSecond(268.4)).toBe('268');
     expect(formatTokensPerSecond(5.55)).toBe('5.6');
     expect(formatTokensPerSecond(0)).toBeNull();

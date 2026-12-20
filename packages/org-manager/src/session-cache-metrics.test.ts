@@ -128,6 +128,15 @@ describe('aggregateSessionCache', () => {
     expect(m.contextWindow).toBe(1_000_000);
     expect(m.contextUsedPct).toBe(6);
   });
+
+  it('collects distinct resolved provider/model route labels for the turn-usage popover', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row({ provider: 'deepseek' }), route_label: 'deepseek/deepseek-v4-flash' } as never,
+      { ...row({ provider: 'markus' }), model: 'deepseek-v4-flash' } as never,
+      { ...row({ provider: 'deepseek' }) } as never,
+    ]);
+    expect(m.routes).toEqual(['deepseek/deepseek-v4-flash', 'markus/deepseek-v4-flash', 'deepseek']);
+  });
 });
 
 describe('createSessionCacheRepo', () => {

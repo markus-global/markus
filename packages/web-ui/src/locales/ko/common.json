@@ -992,6 +992,8 @@
     "contextUsed": "컨텍스트 사용량 {{pct}}%",
     "contextRecentPrompt": "최근 요청",
     "contextWindow": "컨텍스트 창",
-    "contextFree": "남은 용량"
+    "contextFree": "남은 용량",
+    "turnUsageDialogTitle": "이번 턴 사용량",
+    "modelRoute": "제공자 / 모델"
   }
 }

@@ -992,6 +992,8 @@
     "contextUsed": "コンテキスト使用率 {{pct}}%",
     "contextRecentPrompt": "直近のリクエスト",
     "contextWindow": "コンテキストウィンドウ",
-    "contextFree": "残り"
+    "contextFree": "残り",
+    "turnUsageDialogTitle": "このターンの使用量",
+    "modelRoute": "プロバイダー / モデル"
   }
 }

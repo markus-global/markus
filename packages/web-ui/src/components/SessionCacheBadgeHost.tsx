@@ -1,15 +1,13 @@
 /**
- * SessionCacheBadgeHost —— 气泡底部的读数挂载点：按 (sessionId, messageId) 拉取
- * **那一条气泡所属那一轮**的前缀缓存读数并渲染 SessionCacheBadge。
- *
- * 为什么单独一个组件：Team.tsx 很大，拉取逻辑必须有一个可独立挂载、可测的宿主。
- * 读数绑定到气泡（`?messageId=`）而不是会话累计：气泡下的数字必须能和气泡对上。
- * 失败静默为 null（badge 不渲染），绝不编 0%。
+ * SessionCacheBadgeHost — mounts the per-bubble usage trigger/dialog and
+ * fetches the turn's reading (batched across bubbles). The old inline
+ * cache-hit sentences are gone; the dialog now owns the full breakdown.
+ * Readings bind to the message's turn, not the session total; a missing
+ * reading renders nothing rather than a fabricated 0.
  */
 import { useEffect, useState } from 'react';
 import { type SessionCacheMetrics } from '../api.ts';
 import { getMessageUsageBatched } from '../lib/messageUsageBatch.ts';
-import { SessionCacheBadge } from './SessionCacheBadge.tsx';
 import { TurnUsageBadge } from './TurnUsageBadge.tsx';
 
 export interface SessionCacheBadgeHostProps {
@@ -36,10 +34,5 @@ export function SessionCacheBadgeHost({ sessionId, messageId, placeholderId }: S
     return () => { cancelled = true; };
   }, [sessionId, messageId, placeholderId]);
 
-  return (
-    <>
-      <TurnUsageBadge metrics={metrics} />
-      <SessionCacheBadge metrics={metrics} />
-    </>
-  );
+  return <TurnUsageBadge metrics={metrics} />;
 }

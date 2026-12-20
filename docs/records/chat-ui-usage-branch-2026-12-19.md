@@ -136,6 +136,33 @@ All three footer blocks are now trigger-anchored dialog buttons, matching DSH's
     remaining `959.5k`;
   - Escape, second-click, and outside-pointerdown all closed the panel.
 
+## Per-turn usage popover (2026-12-20)
+
+The inline expanded cache/usage sentence under assistant bubbles was removed.
+The bubble now renders only DSH's compact `用量 N tok` trigger; clicking it
+opens the `本轮用量` dialog:
+
+- header: database icon + `本轮用量`, exact total (`40,510 tok`), e.g. `本轮用量 40,510 tok`
+- `提供方 / 模型`: resolved route label, e.g. `deepseek/deepseek-v4-flash`
+- `缓存命中`: 1-decimal honest cache hit (99.2%, never rounded up to 100% on a miss)
+- `未缓存输入`, `缓存读取`, `缓存写入`, `输出`: exact locale-grouped token counts
+- closes on Escape, outside pointerdown, and a second click; trigger has
+  `aria-haspopup="dialog"` / `aria-expanded`, dialog has `role="dialog"`.
+
+Data: core `emitLlmRequestAudit` now records `routeLabel` (from
+`getTurnRouteLabel()`) in `llm_request.metadata`; `SessionCacheMetrics.routes`
+collects distinct labels. Old rows without `routeLabel` fall back to the
+agent's currently resolved text route, best-effort. Branch inherited usage
+snapshots carry `routes` too. `formatCacheHitPercent` gained an optional
+`decimalPlaces` argument (per-turn dialog asks for 1, escalating precision so
+`99.99` is not shown as `100`).
+
+Tests: `SessionCacheBadgeHost.test.tsx` now covers trigger-only inline,
+popover rows, 1-decimal cache hit, unknown (null) cache hit without fake 0%,
+Escape/outside/second-click close; `SessionUsageFooter.test.tsx` covers
+1-decimal rounding; `session-cache-metrics.test.ts` covers distinct route
+collection.
+
 ## DSH source anchors (inside app.asar)
 
 - `dsh-client-ui-chat/src/client/chat/{TurnTailNodeView,MessageIconActions,TurnUsagePanel,StatsPills}.tsx`

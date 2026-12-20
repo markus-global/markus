@@ -1604,6 +1604,8 @@ export interface SessionCacheMetrics {
   toolMs?: number;
   /** Prompt tokens of the latest request, for the context dialog. */
   contextUsedTokens?: number | null;
+  /** Distinct resolved provider/model route labels for this course of calls. */
+  routes?: string[];
 }
 
 /**

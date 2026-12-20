@@ -5638,6 +5638,8 @@ export class Agent {
     tokensUsed?: number,
   ): void {
     const provider = this.getEffectiveProvider();
+    let routeLabel: string | undefined;
+    try { routeLabel = this.getTurnRouteLabel(); } catch { /* optional display metadata */ }
     this.emitAudit({
       type: 'llm_request',
       action,
@@ -5652,6 +5654,7 @@ export class Agent {
       cost: 0,
       cuCost: provider === 'markus' ? response.cuCost : undefined,
       provider,
+      routeLabel,
       durationMs,
       success: true,
     });
@@ -5677,6 +5680,8 @@ export class Agent {
     cost?: number;
     cuCost?: number;
     provider?: string;
+    /** Resolved provider/model label used for this call (display metadata). */
+    routeLabel?: string;
     durationMs?: number;
     success: boolean;
     detail?: string;
@@ -5726,6 +5731,7 @@ export class Agent {
               cacheWriteTokens: event.cacheWriteTokens ?? 0,
               cacheHitRate: cacheHit,
               provider: event.provider,
+              ...(event.routeLabel ? { routeLabel: event.routeLabel } : {}),
               // Context-window water level, same numbers the harness uses for
               // its [CONTEXT x% used] hint: prompt tokens ÷ (window − reserve).
               ...(this.lastPrepareContextWindow
