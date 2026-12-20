@@ -37,6 +37,12 @@ vi.mock('mermaid', () => ({ default: mermaidMock }));
 
 import { MermaidBlock } from './MermaidBlock.tsx';
 
+// Capture the real timer before fake timers are installed. Dynamic `import()`
+// of Mermaid resolves through the real event loop (module transform), which
+// microtask-only flushing cannot advance — keeps this suite from flaking under
+// parallel CI load too.
+const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+
 const CODE_A = 'graph TD;\n  A -->';
 const CODE_B = 'graph TD;\n  A --> B;';
 
@@ -48,6 +54,7 @@ async function flush() {
   for (let i = 0; i < 8; i += 1) {
     await act(async () => { await Promise.resolve(); });
   }
+  await act(async () => { await new Promise<void>((resolve) => realSetTimeout(resolve, 0)); });
 }
 
 /**
