@@ -145,7 +145,6 @@ import { buildPanelChatContext } from '../lib/panelChatContext.ts';
 import { Avatar, AvatarUpload } from '../components/Avatar.tsx';
 import { Icon, type IconName } from '../components/Icon.tsx';
 import { ChatModelMenu, applyChatModelSelection, applyChatReasoningEffortSelection, type ChatModelSelection } from '../components/ChatModelMenu.tsx';
-import { ConfirmModal } from '../components/ConfirmModal.tsx';
 // 实体图标唯一权威：EntityCard 导出的 ENTITY_TYPE_ICON。
 // 本文件曾自己又写一份（requirement: '📋' / task: '✅'），与统一后的 🎯/☑️ 墨守不一致 ——
 // 同一个概念两地不同图，就是「一个事实多个写者」的图形版。
@@ -3832,12 +3831,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
 
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-  const [retryConfirm, setRetryConfirm] = useState<{
-    retryMsg: ChatMsg;
-    userMsg: ChatMsg | null;
-    retryText: string;
-    followCount: number;
-  } | null>(null);
 
   const lastAgentMsgId = useMemo(() => {
     for (let j = messages.length - 1; j >= 0; j--) {
@@ -3854,95 +3847,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     setCopiedMsgId(msg.id);
     setTimeout(() => setCopiedMsgId(prev => prev === msg.id ? null : prev), 2000);
   }, []);
-
-  const executeRetry = useCallback((retryMsg: ChatMsg, userMsg: ChatMsg | null, retryText: string) => {
-    const convKey = currentConvKeyRef.current;
-    const currentMsgs = readConvMsgs(convKey) ?? messages;
-    const retryIdx = currentMsgs.findIndex(m => m.id === retryMsg.id);
-    if (retryIdx < 0) return;
-    // Remove the agent bubble, all messages after it, and (if immediately preceding) the user message
-    const removeUserToo = userMsg && retryIdx > 0 && currentMsgs[retryIdx - 1]?.id === userMsg.id;
-    updateConvMsgs(convKey, prev => {
-      const idx = prev.findIndex(m => m.id === (removeUserToo ? userMsg!.id : retryMsg.id));
-      return idx >= 0 ? prev.slice(0, idx) : prev;
-    }, { view: true });
-    void hookSend(retryText, { isRetry: true });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages, updateConvMsgs]);
-
-  const handleRetry = useCallback((retryMsg: ChatMsg) => {
-    const convKey = currentConvKeyRef.current;
-    const currentMsgs = readConvMsgs(convKey) ?? messages;
-    const retryIdx = currentMsgs.findIndex(m => m.id === retryMsg.id);
-    if (retryIdx < 0) return;
-    // Search backwards for the nearest user message
-    let userMsg: ChatMsg | null = null;
-    for (let i = retryIdx - 1; i >= 0; i--) {
-      if (currentMsgs[i]?.sender === 'user') { userMsg = currentMsgs[i]!; break; }
-    }
-    const retryText = userMsg?.text ?? '';
-    if (!retryText) return;
-
-    const hasFollowingMsgs = retryIdx < currentMsgs.length - 1;
-    if (hasFollowingMsgs) {
-      const followCount = currentMsgs.length - 1 - retryIdx;
-      setRetryConfirm({ retryMsg, userMsg, retryText, followCount });
-      return;
-    }
-
-    executeRetry(retryMsg, userMsg, retryText);
-  }, [messages, executeRetry]);
-
-  const handleResume = useCallback((resumeMsg: ChatMsg) => {
-    const convKey = currentConvKeyRef.current;
-    const currentMsgs = readConvMsgs(convKey) ?? messages;
-    const resumeIdx = currentMsgs.findIndex(m => m.id === resumeMsg.id);
-    if (resumeIdx < 0) return;
-
-    // Trim the last incomplete segment from the agent bubble (stopped tools,
-    // trailing empty text) but keep all completed content.
-    updateConvMsgs(convKey, prev => {
-      const u = [...prev];
-      const idx = u.findIndex(m => m.id === resumeMsg.id);
-      if (idx < 0) return prev;
-      const msg = u[idx]!;
-      const segs = [...(msg.segments ?? [])];
-      while (segs.length > 0) {
-        const last = segs[segs.length - 1]!;
-        if (last.type === 'tool' && (last.status === 'stopped' || last.status === 'running')) {
-          segs.pop();
-        } else if (last.type === 'text' && !(last as { content: string }).content) {
-          segs.pop();
-        } else {
-          break;
-        }
-      }
-      u[idx] = { ...msg, segments: segs, isStopped: false, isError: false };
-      return u;
-    }, { view: true });
-
-    // Resolve the conversation's session id EXPLICITLY. A resume only makes
-    // sense against an already-bound session: relying on the async view state
-    // (activeSessionId) meant that after an app restart — before the view had
-    // re-attached — the request went out with no session id and the backend
-    // started a brand-new session, handing the model the "[Continue…]" prompt
-    // with ZERO prior context.
-    const resumeSessionId = activeSessionBuffer.get(convKey)
-      ?? (activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID ? activeSessionId : null);
-    if (!resumeSessionId) {
-      // Nothing to resume into — refuse rather than silently creating a new session.
-      console.warn('[resume] no session bound to this conversation — resume aborted');
-      return;
-    }
-
-    // Send a hidden continuation prompt — the backend reattaches to the bound
-    // session and lets the LLM pick up where it left off.
-    void hookSend(
-      '[Continue from where you left off. Do not repeat content already generated.]',
-      { isResume: true, sessionIdOverride: resumeSessionId },
-    );
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages, updateConvMsgs, activeSessionId]);
 
   const handleReplyMsg = useCallback((msg: ChatMsg) => {
     const senderName = msg.sender === 'user' ? (authUser?.name ?? t('page.fallbackYou')) : (msg.agentName ?? t('page.fallbackAgent'));
@@ -4410,7 +4314,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     if (mainTab !== 'chat') return;
     if (renamingSessionId || editingHeaderName || editingHeaderDesc) return; // 内联编辑不抢焦点
     if (mentionDropdown || slashDropdown) return; // 下拉导航不抢
-    if (retryConfirm || rememberTarget) return; // 模态打开不抢
+    if (rememberTarget) return; // 模态打开不抢
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (el && !el.disabled) {
@@ -4418,7 +4322,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         el.setSelectionRange(el.value.length, el.value.length);
       }
     });
-  }, [previewMode, isActive, mainTab, renamingSessionId, editingHeaderName, editingHeaderDesc, mentionDropdown, slashDropdown, retryConfirm, rememberTarget]);
+  }, [previewMode, isActive, mainTab, renamingSessionId, editingHeaderName, editingHeaderDesc, mentionDropdown, slashDropdown, rememberTarget]);
 
   // ── W49（Owner 2026-12-08）：Vimium 式输入模式 ────────────────────────
   // 旧行为：agent / session / channel 一变就 focusComposer()。而 j/k 在 L1 导航
@@ -4433,7 +4337,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       if (e.key !== 'i' && e.key !== 'I') return;
-      if (retryConfirm || rememberTarget || mentionDropdown || slashDropdown) return; // 模态/下拉不接
+      if (rememberTarget || mentionDropdown || slashDropdown) return; // 模态/下拉不接
       if (isXtermTarget(e.target)) return; // 终端内不劫持
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return; // 已在输入态：i 就是字符 i
@@ -4442,7 +4346,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [previewMode, isActive, mainTab, retryConfirm, rememberTarget, mentionDropdown, slashDropdown, focusComposer]);
+  }, [previewMode, isActive, mainTab, rememberTarget, mentionDropdown, slashDropdown, focusComposer]);
 
   // ── W52（Owner 2026-12-08）：聊天记录像文档一样键盘浏览 ──────────────
   // 此前聊天区只有滚轮和「回到底部」按钮，j/k 只存在于 L1 —— 键盘用户没法
@@ -4455,7 +4359,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     if (previewMode || !isActive || isMobile) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (retryConfirm || rememberTarget || mentionDropdown || slashDropdown) return;
+      if (rememberTarget || mentionDropdown || slashDropdown) return;
       if (isXtermTarget(e.target)) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
@@ -4499,13 +4403,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [previewMode, isActive, isMobile, keyboardPane, layout, retryConfirm, rememberTarget, mentionDropdown, slashDropdown]);
+  }, [previewMode, isActive, isMobile, keyboardPane, layout, rememberTarget, mentionDropdown, slashDropdown]);
 
   // ── 需求4+5：Cmd/Ctrl+N 新建对话；Ctrl+Tab / Ctrl+Shift+Tab 切换会话 tab ──
   useEffect(() => {
     if (previewMode || !isActive || isMobile) return;
     const onKey = (e: KeyboardEvent) => {
-      if (retryConfirm || rememberTarget) return;
+      if (rememberTarget) return;
       if (mentionDropdown || slashDropdown) return; // 下拉打开时让 composer 处理 Ctrl+P/N/Tab
       if (isXtermTarget(e.target)) return; // 终端内不劫持
       const shortcut = resolveTeamChatShortcut(
@@ -4547,7 +4451,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   }, [
     previewMode, isActive, isMobile, isMac, chatMode, selectedAgent, mainTab,
     openSessionTabs, activeSessionId, mentionDropdown, slashDropdown,
-    retryConfirm, rememberTarget, newConversation, switchSession, focusComposer,
+    rememberTarget, newConversation, switchSession, focusComposer,
     setActiveSessionId, resetConv, resetDisplay, currentConvKeyRef,
   ]);
 
@@ -6177,8 +6081,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                         <MessageActions
                           msg={msg}
                           onCopy={handleCopy}
-                          onRetry={handleRetry}
-                          onResume={handleResume}
                           onReply={handleReplyMsg}
                           onRemember={chatMode === 'direct' ? setRememberTarget : undefined}
                           onBranch={
@@ -6191,7 +6093,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                           branching={branchingMsgId === msg.id}
                           showRemember={chatMode === 'direct'}
                           isCopied={copiedMsgId === msg.id}
-                          isLastAgentMsg={msg.id === lastAgentMsgId}
                           appendix={
                             chatMode === 'direct' && activeSessionId && activeSessionId !== NEW_CHAT_PLACEHOLDER_ID
                               ? <SessionCacheBadgeHost sessionId={activeSessionId} messageId={msg.id} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
@@ -6376,22 +6277,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             total={notifyReview?.items.length ?? 1}
             onClose={finishNotifyReview}
             onAcknowledge={() => handleNotifyAcknowledge(activeNotifyModal.id)}
-          />
-        )}
-        {retryConfirm && (
-          <ConfirmModal
-            variant="primary"
-            title={t('page.retry', { defaultValue: 'Retry' })}
-            message={retryConfirm.followCount === 1
-              ? t('page.retryConfirmSingular')
-              : t('page.retryConfirmPlural', { count: retryConfirm.followCount })}
-            confirmLabel={t('common:confirm')}
-            onConfirm={() => {
-              const pending = retryConfirm;
-              setRetryConfirm(null);
-              executeRetry(pending.retryMsg, pending.userMsg, pending.retryText);
-            }}
-            onCancel={() => setRetryConfirm(null)}
           />
         )}
         {rememberTarget && (

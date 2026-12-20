@@ -102,6 +102,7 @@ import {
   validateCompactionSummary,
 } from './compaction-summary.js';
 import { isContextOverflowError } from './llm/context-overflow.js';
+import { runWithLlmRetry, isEmptyLlmResponse } from './llm/llm-retry.js';
 import { detectEnvironment, type EnvironmentProfile } from './environment-profile.js';
 import { ToolSelector } from './tool-selector.js';
 import {
@@ -1286,8 +1287,6 @@ export class Agent {
   private static readonly MAX_CONSECUTIVE_FAILURES = 3;
   private static readonly TOOL_RETRY_MAX = 2;
   private static readonly TOOL_RETRY_BASE_MS = 500;
-  private static readonly NETWORK_RETRY_MAX = 3;
-  private static readonly NETWORK_RETRY_BASE_MS = 2000;
   private static readonly MAX_CONCURRENT_DREAMS = 3;
   private static dreamSemaphore = 0;
   private static dreamQueue: Array<() => void> = [];
@@ -2766,14 +2765,17 @@ export class Agent {
       });
 
       let prepared = await prepare();
-      let response = await this.llmChat(
-        {
-          messages: prepared.messages,
-          tools: llmTools.length > 0 ? llmTools : undefined,
-          ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
-        },
-        this.getEffectiveProvider(),
-        { sessionId },
+      let response = await this.withLlmRetry(
+        () => this.llmChat(
+          {
+            messages: prepared.messages,
+            tools: llmTools.length > 0 ? llmTools : undefined,
+            ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
+          },
+          this.getEffectiveProvider(),
+          { sessionId },
+        ),
+        'Chat completion check LLM call',
       );
 
       // B: when invoked from a streaming turn, forward the continuation text to
@@ -2851,14 +2853,17 @@ export class Agent {
         }
 
         prepared = await prepare();
-        response = await this.llmChat(
-          {
-            messages: prepared.messages,
-            tools: llmTools.length > 0 ? llmTools : undefined,
-            ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
-          },
-          this.getEffectiveProvider(),
-          { sessionId },
+        response = await this.withLlmRetry(
+          () => this.llmChat(
+            {
+              messages: prepared.messages,
+              tools: llmTools.length > 0 ? llmTools : undefined,
+              ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
+            },
+            this.getEffectiveProvider(),
+            { sessionId },
+          ),
+          'Chat completion continuation LLM call',
         );
         if (response.content) contDelta?.emit(response.content);
       }
@@ -2934,13 +2939,16 @@ export class Agent {
         toolDefinitions: [],
         volatileState: this.volatileState,
       });
-      const response = await this.llmChat(
-        {
-          messages: prepared.messages,
-          ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
-        },
-        this.getEffectiveProvider(),
-        { sessionId },
+      const response = await this.withLlmRetry(
+        () => this.llmChat(
+          {
+            messages: prepared.messages,
+            ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
+          },
+          this.getEffectiveProvider(),
+          { sessionId },
+        ),
+        'Closing answer LLM call',
       );
       const text = (response.content ?? '').trim();
       if (text) this.memory.appendMessage(sessionId, { role: 'assistant', content: text });
@@ -5941,7 +5949,7 @@ export class Agent {
 
       let iterations = 0;
       let preparedFollowUp = await prepareFollowUpMessages();
-      let response = await this.withNetworkRetry(
+      let response = await this.withLlmRetry(
         () => this.llmChat({
           messages: preparedFollowUp.messages,
           tools: browserTools,
@@ -5980,7 +5988,7 @@ export class Agent {
         }
 
         preparedFollowUp = await prepareFollowUpMessages();
-        response = await this.withNetworkRetry(
+        response = await this.withLlmRetry(
           () => this.llmChat({
             messages: preparedFollowUp.messages,
             tools: browserTools,
@@ -6505,7 +6513,7 @@ export class Agent {
       this.checkDailyTokenBudget();
       this.lastEstimatedInputTokens = this.estimateMessagesTokens(messages);
       const llmStart = Date.now();
-      let response = await this.withNetworkRetry(
+      let response = await this.withLlmRetry(
         () => this.llmChat({
           messages,
           tools: llmTools.length > 0 ? llmTools : undefined,
@@ -6747,7 +6755,7 @@ export class Agent {
         if (this.endTurnRequested) break;
 
         const llmStart2 = Date.now();
-        response = await this.withNetworkRetry(
+        response = await this.withLlmRetry(
           () => this.llmChat({
             messages: updatedMessages,
             tools: llmTools.length > 0 ? llmTools : undefined,
@@ -6795,7 +6803,7 @@ export class Agent {
           volatileState: this.volatileState,
         });
 
-        response = await this.withNetworkRetry(
+        response = await this.withLlmRetry(
           () => this.llmChat({
             messages: preparedReminder.messages,
             tools: llmTools.length > 0 ? llmTools : undefined,
@@ -6859,7 +6867,7 @@ export class Agent {
             systemCacheSegments,
             volatileState: this.volatileState,
           });
-          response = await this.withNetworkRetry(
+          response = await this.withLlmRetry(
             () => this.llmChat({
               messages: preparedFinal.messages,
               tools: llmTools.length > 0 ? llmTools : undefined,
@@ -6901,7 +6909,7 @@ export class Agent {
           volatileState: this.volatileState,
         });
 
-        response = await this.withNetworkRetry(
+        response = await this.withLlmRetry(
           () => this.llmChat({
             messages: preparedReminder.messages,
             tools: llmTools.length > 0 ? llmTools : undefined,
@@ -6963,7 +6971,7 @@ export class Agent {
             systemCacheSegments,
             volatileState: this.volatileState,
           });
-          response = await this.withNetworkRetry(
+          response = await this.withLlmRetry(
             () => this.llmChat({
               messages: preparedFinal.messages,
               tools: llmTools.length > 0 ? llmTools : undefined,
@@ -7272,7 +7280,7 @@ export class Agent {
     try {
       this.checkDailyTokenBudget();
       const llmStart = Date.now();
-      let response = await this.withNetworkRetry(
+      let response = await this.withLlmRetry(
         () => this.llmChatStream(
           {
             messages,
@@ -7538,7 +7546,7 @@ export class Agent {
         }
 
         const llmStart2 = Date.now();
-        response = await this.withNetworkRetry(
+        response = await this.withLlmRetry(
           () => this.llmChatStream(
             {
               messages: updatedMessages,
@@ -8082,7 +8090,7 @@ export class Agent {
       });
 
       let taskLlmStart = Date.now();
-      let response = await this.withNetworkRetry(
+      let response = await this.withLlmRetry(
         () => this.llmChatStream(
           { messages, tools: llmTools.length > 0 ? llmTools : undefined, metadata: this.getLLMMetadata(sessionId), compaction: useCompaction, systemCacheSegments, ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}) },
           handleStreamEvent,
@@ -8325,7 +8333,7 @@ export class Agent {
           volatileState: this.volatileState,
         });
         taskLlmStart = Date.now();
-        response = await this.withNetworkRetry(
+        response = await this.withLlmRetry(
           () => this.llmChatStream(
             {
               messages: preparedTaskCont.messages,
@@ -8402,7 +8410,7 @@ export class Agent {
           volatileState: this.volatileState,
         });
         taskLlmStart = Date.now();
-        response = await this.withNetworkRetry(
+        response = await this.withLlmRetry(
           () => this.llmChatStream(
             {
               messages: preparedFinal.messages,
@@ -8699,7 +8707,7 @@ export class Agent {
       const messages = prepared.messages;
 
       let risLlmStart = Date.now();
-      let response = await this.withNetworkRetry(
+      let response = await this.withLlmRetry(
         () => this.llmChatStream(
           { messages, tools: llmTools.length > 0 ? llmTools : undefined, metadata: this.getLLMMetadata(sessionId), compaction: useCompaction, systemCacheSegments, ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}) },
           handleStreamEvent,
@@ -8820,7 +8828,7 @@ export class Agent {
           volatileState: this.volatileState,
         });
         risLlmStart = Date.now();
-        response = await this.withNetworkRetry(
+        response = await this.withLlmRetry(
           () => this.llmChatStream(
             { messages: preparedCont.messages, tools: llmTools.length > 0 ? llmTools : undefined, metadata: this.getLLMMetadata(sessionId), compaction: useCompaction, systemCacheSegments, ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}) },
             handleStreamEvent,
@@ -11370,22 +11378,6 @@ export class Agent {
     }
   }
 
-  private static isNetworkError(error: unknown): boolean {
-    if (error instanceof Error && error.name === 'AbortError') return true;
-    const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
-    return msg.includes('enotfound') ||
-      msg.includes('getaddrinfo') ||
-      msg.includes('econnrefused') ||
-      msg.includes('econnreset') ||
-      msg.includes('etimedout') ||
-      msg.includes('fetch failed') ||
-      msg.includes('network') ||
-      msg.includes('socket hang up') ||
-      msg.includes('dns') ||
-      msg.includes('aborted') ||
-      msg.includes('aborterror');
-  }
-
   /**
    * Resolve `promise` unless the user hits Stop first. Rejects with
    * "cancelled by user" so tool loops can unwind promptly (the underlying
@@ -11461,7 +11453,7 @@ export class Agent {
     providerName?: string,
     options?: { sessionId?: string },
   ): Promise<LLMResponse> {
-    // If withNetworkRetry re-invokes a closure whose messages array was already
+    // If withLlmRetry re-invokes a closure whose messages array was already
     // rebuilt after an overflow, reuse that rebuilt prompt: retrying the old
     // oversized array would compact a second time (or overflow again).
     const sourceMessages = request.messages;
@@ -11504,47 +11496,69 @@ export class Agent {
     const sourceMessages = request.messages;
     const alreadyRebuilt = this.overflowRebuiltByMessages.get(sourceMessages);
     const firstRequest = alreadyRebuilt ? { ...request, messages: alreadyRebuilt } : request;
+    const callStream = async (req: LLMRequest): Promise<LLMResponse> => {
+      try {
+        const response = await this.llmRouter.chatStream(req, trackedOnEvent, providerName, signal, options);
+        if (emitted && response !== null && typeof response === 'object') {
+          this.emittedStreamResponses.add(response);
+        }
+        return response;
+      } catch (error) {
+        // A mid-stream error cannot be replayed: the caller's accumulator
+        // already received deltas. Mark it so withLlmRetry / runWithLlmRetry
+        // rethrows instead of duplicating text.
+        if (emitted && error !== null && typeof error === 'object') {
+          this.retryBlockedErrors.add(error);
+        }
+        throw error;
+      }
+    };
     try {
-      return await this.llmRouter.chatStream(firstRequest, trackedOnEvent, providerName, signal, options);
+      return await callStream(firstRequest);
     } catch (error) {
       const sessionId = request.metadata?.sessionId ?? options?.sessionId;
       if (!sessionId || alreadyRebuilt || !isContextOverflowError(error) || signal?.aborted || emitted) throw error;
       const rebuilt = await this.recoverFromContextOverflow(sessionId);
       if (!rebuilt) throw error;
       this.overflowRebuiltByMessages.set(sourceMessages, rebuilt.messages);
-      return this.llmRouter.chatStream({
+      return callStream({
         ...firstRequest,
         messages: rebuilt.messages,
         systemCacheSegments: rebuilt.systemCacheSegments ?? request.systemCacheSegments,
-      }, trackedOnEvent, providerName, signal, options);
+      });
     }
   }
 
   /** Original request messages → rebuilt (post-compaction) messages, kept for
-   *  outer `withNetworkRetry` closure reuse without mutating caller arrays. */
+   *  outer `withLlmRetry` closure reuse without mutating caller arrays. */
   private overflowRebuiltByMessages = new WeakMap<LLMMessage[], LLMMessage[]>();
 
-  private async withNetworkRetry<T>(fn: () => Promise<T>, label: string, signal?: AbortSignal): Promise<T> {
-    let lastError: unknown;
-    for (let attempt = 0; attempt < Agent.NETWORK_RETRY_MAX; attempt++) {
-      try {
-        return await fn();
-      } catch (error) {
-        lastError = error;
-        if (signal?.aborted) throw error;
-        if (!Agent.isNetworkError(error) || attempt >= Agent.NETWORK_RETRY_MAX - 1) {
-          throw error;
-        }
-        const delay = Agent.NETWORK_RETRY_BASE_MS * Math.pow(2, attempt);
-        log.warn(`${label} failed with network error, retrying (${attempt + 1}/${Agent.NETWORK_RETRY_MAX})`, {
+  /** Errors thrown after a stream emitted an event can never be replayed safely. */
+  private readonly retryBlockedErrors = new WeakSet<object>();
+  /** Stream responses that already delivered events; an empty tail must not retry. */
+  private readonly emittedStreamResponses = new WeakSet<object>();
+
+  private async withLlmRetry<T>(fn: () => Promise<T>, label: string, signal?: AbortSignal): Promise<T> {
+    // DSH-style transient retry: classified provider failures + empty replies,
+    // bounded 5 retries, 500ms → 10s exponential backoff with ±10% jitter.
+    // Only pre-emission stream failures are replayed; a stream that already
+    // emitted events marks its error/response and is never retried (would
+    // duplicate text in the transcript).
+    return runWithLlmRetry(fn, {
+      label,
+      signal,
+      isEmptyResult: (value) => isEmptyLlmResponse(value)
+        && !(value !== null && typeof value === 'object' && this.emittedStreamResponses.has(value)),
+      isRetryBlockedError: (error) => error !== null && typeof error === 'object' && this.retryBlockedErrors.has(error),
+      onRetry: (info) => {
+        log.warn(`${label} transient failure — retrying (${info.retry}/${info.maxRetries})`, {
           agentId: this.id,
-          error: String(error).slice(0, 200),
-          delay,
+          code: info.code,
+          delayMs: info.delayMs,
+          error: info.error === undefined ? undefined : String(info.error).slice(0, 200),
         });
-        await new Promise(resolve => setTimeout(resolve, delay));
-      }
-    }
-    throw lastError;
+      },
+    });
   }
 
   /**
