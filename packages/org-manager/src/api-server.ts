@@ -3391,6 +3391,39 @@ export class APIServer {
   }
 
   /**
+   * Resolve one bubble's usage, including branch-copied snapshots stored in
+   * (possibly blob-externalized) chat_messages.metadata. Shared by the
+   * single-message cache-metrics read and the batched message-usages read.
+   */
+  private resolveMessageCacheMetrics(
+    sessionId: string,
+    messageId: string,
+    repo: { forMessage?: (sid: string, mid: string) => SessionCacheMetrics },
+  ): SessionCacheMetrics | null {
+    if (typeof repo.forMessage !== 'function') return null;
+    try {
+      let metrics = repo.forMessage(sessionId, messageId);
+      if (metrics.llmCalls === 0) {
+        // Branch-copied assistant bubbles carry usageSnapshot in metadata.
+        // getMessage hydrates blob-backed metadata; raw SQL in forMessage can't
+        // see inside those pointers.
+        try {
+          const msg = this.storage?.chatSessionRepo.getMessage(sessionId, messageId) as { metadata?: unknown } | null;
+          let meta = msg?.metadata;
+          if (typeof meta === 'string') meta = JSON.parse(meta);
+          if (meta && typeof meta === 'object') {
+            const snap = inheritedUsageOf({ inheritedUsage: (meta as Record<string, unknown>)['usageSnapshot'] });
+            if (snap) metrics = metricsFromInheritedUsage(sessionId, snap);
+          }
+        } catch { /* no snapshot → keep the empty reading */ }
+      }
+      return metrics;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Persist the DB→memory session binding so a restart can reattach to the RICH
    * memory session (tool calls + results) instead of rebuilding a thin context
    * from `chat_messages` (which stores user/assistant rows only). Read-merge-write
@@ -4655,6 +4688,80 @@ export class APIServer {
       return;
     }
 
+    // Batch the Team sidebar's last-message previews into one request. The
+    // sidebar used to call sessions.listByAgent + sessions.getMessages(..., 1)
+    // for every agent (and channels.getMessages for every team) on each cold
+    // page load — ~200 HTTP requests. This endpoint performs the same reads
+    // in-process and returns only the fields the previews need.
+    if (path === '/api/sidebar-previews' && req.method === 'POST') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      const body = (await this.readBody(req).catch(() => ({}))) as Record<string, unknown>;
+      const pick = (value: unknown, max: number): string[] => Array.isArray(value)
+        ? [...new Set(value.filter((v): v is string => typeof v === 'string' && v.length > 0))].slice(0, max)
+        : [];
+      const agentIds = pick(body['agentIds'], 300);
+      const channels = pick(body['channels'], 200);
+      const agentsOut: Record<string, { text?: string; at?: string; earliestCreatedAt?: string }> = {};
+      const channelsOut: Record<string, { text: string; at: string }> = {};
+      const iso = (v: unknown): string => v instanceof Date ? v.toISOString() : String(v ?? '');
+      if (this.storage) {
+        const repo = this.storage.chatSessionRepo;
+        for (const agentId of agentIds) {
+          try {
+            const result = repo.listSessionsPaginated(agentId, {
+              page: 1, pageSize: 50, userId: authUser.userId,
+            });
+            const sessions = result.sessions as Array<{
+              id: string; createdAt: Date | string; lastMessageAt: Date | string;
+            }>;
+            if (!sessions.length) continue;
+            let earliest = sessions[0]!.createdAt;
+            let earliestMs = new Date(earliest).getTime();
+            for (const s of sessions) {
+              const t = new Date(s.createdAt).getTime();
+              if (Number.isFinite(t) && t < earliestMs) { earliest = s.createdAt; earliestMs = t; }
+            }
+            const latest = sessions[0]!;
+            const { messages } = await repo.getMessages(latest.id, 1);
+            let raw = '';
+            if (messages.length) {
+              const msg = messages[0] as {
+                content?: string;
+                metadata?: { segments?: Array<{ type?: string; content?: string }> } | null;
+              };
+              raw = msg.content ?? '';
+              const segs = msg.metadata?.segments;
+              if (Array.isArray(segs)) {
+                for (let i = segs.length - 1; i >= 0; i--) {
+                  const seg = segs[i];
+                  if (seg?.type === 'text' && typeof seg.content === 'string') { raw = seg.content; break; }
+                }
+              }
+            }
+            const preview = raw
+              .replace(/<think>[\s\S]*?(<\/think>|$)/g, '')
+              .replace(/<(invoke|function_calls|antml:\w+)\b[\s\S]*?(<\/\1>|$)/g, '')
+              .replace(/\n+/g, ' ').trim().slice(0, 80);
+            agentsOut[agentId] = {
+              ...(preview ? { text: preview } : {}),
+              at: iso(latest.lastMessageAt),
+              earliestCreatedAt: iso(earliest),
+            };
+          } catch { /* per-agent failure must not fail the whole sidebar */ }
+        }
+        for (const ch of channels) {
+          try {
+            const { messages } = await this.storage.channelMessageRepo.getMessages(ch, 1);
+            const msg = messages[messages.length - 1] as { text?: string; createdAt?: Date | string } | undefined;
+            if (msg?.text) channelsOut[ch] = { text: msg.text, at: iso(msg.createdAt) };
+          } catch { /* empty/denied channel: omit preview */ }
+        }
+      }
+      this.json(res, 200, { agents: agentsOut, channels: channelsOut });
+      return;
+    }
+
     // Create a chat session up-front (the Team-chat "New Chat" button). Minting
     // the session id at creation time means the FIRST message already carries its
     // conversation identity, so concurrent session tabs stay isolated — entity
@@ -5172,6 +5279,43 @@ export class APIServer {
       return;
     }
 
+    // Batched per-bubble usage. Each assistant bubble used to call
+    // cache-metrics?messageId= on its own (N HTTP requests for a loaded
+    // transcript); this resolves the loaded ids in one request. Same
+    // ownership rule and per-message semantics (incl. branch usageSnapshot).
+    if (path.match(/^\/api\/sessions\/[^/]+\/message-usages$/) && req.method === 'POST') {
+      const authUser = await this.requireAuth(req, res);
+      if (!authUser) return;
+      const sessionId = decodeURIComponent(path.split('/')[3] ?? '');
+      const session = this.storage?.chatSessionRepo.getSession(sessionId);
+      if (session && session.userId && session.userId !== authUser.userId) {
+        const isAdminOrOwner = authUser.role === 'owner' || authUser.role === 'admin';
+        if (!isAdminOrOwner) {
+          this.json(res, 403, { error: 'Access denied: this session belongs to another user' });
+          return;
+        }
+      }
+      const repo = this.storage?.sessionCacheRepo as {
+        forMessage?: (sid: string, mid: string) => SessionCacheMetrics;
+      } | undefined;
+      if (!repo || typeof repo.forMessage !== 'function') {
+        this.json(res, 503, { error: 'Session cache metrics unavailable' });
+        return;
+      }
+      const body = (await this.readBody(req).catch(() => ({}))) as Record<string, unknown>;
+      const ids = [...new Set(
+        (Array.isArray(body['messageIds']) ? body['messageIds'] : [])
+          .filter((v): v is string => typeof v === 'string' && v.length > 0),
+      )].slice(0, 500);
+      const usages: Record<string, SessionCacheMetrics | null> = {};
+      for (const id of ids) {
+        const m = this.resolveMessageCacheMetrics(sessionId, id, repo);
+        usages[id] = m && m.llmCalls > 0 ? m : null;
+      }
+      this.json(res, 200, { usages });
+      return;
+    }
+
     // Per-session prefix-cache hit rate. `/api/usage` answers "how much did this
     // AGENT cache"; this answers "did THIS conversation cache" — session grain,
     // same invariant (Σ cacheRead / Σ provider-aware prompt side). Medium: the
@@ -5191,8 +5335,8 @@ export class APIServer {
         }
       }
       const repo = this.storage?.sessionCacheRepo as {
-        forSession(id: string): unknown;
-        forMessage?(sid: string, mid: string): unknown;
+        forSession(id: string): SessionCacheMetrics;
+        forMessage?(sid: string, mid: string): SessionCacheMetrics;
       } | undefined;
       if (!repo) {
         this.json(res, 503, { error: 'Session cache metrics unavailable' });
@@ -5201,26 +5345,22 @@ export class APIServer {
       // `?messageId=` 把读数绑定到那一条气泡（该回复所属那一轮），而不是会话累计。
       // 气泡下的数字必须能和气泡对得上（Owner 2026-12-16）。
       const messageId = url.searchParams.get('messageId') ?? undefined;
-      let metrics = (messageId && typeof repo.forMessage === 'function'
-        ? repo.forMessage(sessionId, messageId)
-        : repo.forSession(sessionId)) as SessionCacheMetrics;
-      if (!messageId) {
+      let metrics: SessionCacheMetrics;
+      if (messageId) {
+        const resolved = this.resolveMessageCacheMetrics(sessionId, messageId, repo);
+        if (resolved) {
+          metrics = resolved;
+        } else {
+          // repo.forMessage is normally present; the helper only returns null
+          // when it is absent or threw. Keep the response shape/status stable.
+          this.json(res, 503, { error: 'Session cache metrics unavailable' });
+          return;
+        }
+      } else {
+        metrics = repo.forSession(sessionId);
         // A branch child's footer includes the inherited turn history, just as
         // DSH's tokenUsage projection folds a forked session's copied log.
         metrics = mergeInheritedUsage(metrics, inheritedUsageOf(session?.metadata));
-      } else if (metrics.llmCalls === 0) {
-        // Branch-copied assistant bubbles carry a usageSnapshot in their
-        // (possibly externalized) metadata. getMessage hydrates blob-backed
-        // metadata; raw SQL in forMessage cannot see inside those pointers.
-        try {
-          const msg = this.storage?.chatSessionRepo.getMessage(sessionId, messageId) as { metadata?: unknown } | null;
-          let meta = msg?.metadata;
-          if (typeof meta === 'string') meta = JSON.parse(meta);
-          if (meta && typeof meta === 'object') {
-            const snap = inheritedUsageOf({ inheritedUsage: (meta as Record<string, unknown>)['usageSnapshot'] });
-            if (snap) metrics = metricsFromInheritedUsage(sessionId, snap);
-          }
-        } catch { /* no snapshot → keep the empty reading */ }
       }
       this.json(res, 200, {
         ...metrics,

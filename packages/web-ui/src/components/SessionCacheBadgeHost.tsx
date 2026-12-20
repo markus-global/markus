@@ -7,7 +7,8 @@
  * 失败静默为 null（badge 不渲染），绝不编 0%。
  */
 import { useEffect, useState } from 'react';
-import { api, type SessionCacheMetrics } from '../api.ts';
+import { type SessionCacheMetrics } from '../api.ts';
+import { getMessageUsageBatched } from '../lib/messageUsageBatch.ts';
 import { SessionCacheBadge } from './SessionCacheBadge.tsx';
 import { TurnUsageBadge } from './TurnUsageBadge.tsx';
 
@@ -28,7 +29,7 @@ export function SessionCacheBadgeHost({ sessionId, messageId, placeholderId }: S
       return;
     }
     let cancelled = false;
-    api.sessions.cacheMetrics(sessionId, messageId)
+    getMessageUsageBatched(sessionId, messageId)
       // llmCalls === 0 ⇒ 这一条气泡没有可归属的 llm 调用（老数据/非回复）→ 不画徽章。
       .then((m) => { if (!cancelled) setMetrics(m && m.llmCalls > 0 ? m : null); })
       .catch(() => { if (!cancelled) setMetrics(null); });

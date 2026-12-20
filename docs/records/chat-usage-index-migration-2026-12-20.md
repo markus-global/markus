@@ -63,10 +63,43 @@ Measurements right after:
 - fresh headless Team load: footer ready ~6.0s, DOM content loaded ~3.3s
   (was ~10–20s with the full scans), 250 resources total.
 
-## Remaining
+## Follow-up: request fan-out batching
 
-The 88 sidebar `messages?limit=1` preview calls remain and are now the main
-remaining page-load fan-out (plus ~3 `cache-metrics` calls for the open
-session). A batch "sidebar previews" endpoint, batching per-bubble usage, and/or
-short-lived aggregate caching are the next steps if more page-load speed is
-needed. These are not part of this migration.
+After the index removed the slow full scans, the remaining page-load fan-out
+was batched as well:
+
+- **Sidebar previews** — new `POST /api/sidebar-previews`
+  (`{agentIds, channels}`) performs the same reads in-process: for each agent
+  `listSessionsPaginated(..., 50)` + latest-message preview (same text cleanup
+  as the old per-agent path) + earliest `createdAt`; for each team channel the
+  latest message. `ChatTeamSidebar` now uses it for both the agent and team
+  previews instead of `listByAgent` + `getMessages(...,1)` per agent and
+  `channels.getMessages` per team.
+  - 97 agents + 13 channels: batch endpoint measured **~15ms**; the old path
+    produced **~200 HTTP requests** on a cold Team page load.
+  - Frontend call count for a fresh Team load: **250 → 65 total resources**;
+    `/api/sessions/:id/messages` fan-out **88 → 1**; the two batch preview calls
+    replace the 97×2 + 13 calls.
+- **Per-bubble usage** — new `POST /api/sessions/:id/message-usages`
+  (`{messageIds}`) resolves loaded bubbles in one request using the same
+  `resolveMessageCacheMetrics` path (including branch `usageSnapshot` hydration
+  and ownership checks). `SessionCacheBadgeHost` now calls
+  `getMessageUsageBatched` ([messageUsageBatch.ts](../../packages/web-ui/src/lib/messageUsageBatch.ts)),
+  which coalesces every bubble mounting in the same tick into one request per
+  session.
+  - 2-bubble test session: **2+ independent cache-metrics?messageId calls → 1
+    message-usages call** (3ms for 2 ids); a session with many loaded bubbles
+    sends one request rather than N.
+- Headless re-measure after both batches: total resources **65**,
+  `/api/sessions/:id/messages` **1**, `message-usages` **1**, `cache-metrics`
+  **2** (footer + one refresh), sidebar-previews **2** (agents + channels).
+  DOM content loaded ~3.25s, footer ready ~6.05s.
+  The slowest remaining resources in that trace are the JS bundles
+  (`vendor-markdown` ~3.2s, `index` ~2.4s) and unrelated initial endpoints
+  (~2.1s `/api/agents`, `/api/notifications`, `/api/approvals`); metrics and
+  sidebar previews are now milliseconds.
+
+Tests: `messageUsageBatch.test.ts` (3) + updated `SessionCacheBadgeHost.test.tsx`
+(5) + full web-ui suite **223 files / 2396 tests** passing; lint/guard/security
+pass. The legacy-DB index test remains in
+`packages/storage/test/work-unit-address-index.test.ts`.

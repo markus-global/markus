@@ -2749,6 +2749,12 @@ export const api = {
       request<{ sessions: ChatSessionInfo[]; total: number; page: number; pageSize: number; hasMore: boolean }>(
         `/agents/${agentId}/sessions?page=${page}&limit=${limit}`
       ),
+    /** Batch last-message previews for the Team sidebar (one request instead of per-agent N+1). */
+    sidebarPreviews: (body: { agentIds: string[]; channels: string[] }) =>
+      request<{
+        agents: Record<string, { text?: string; at?: string; earliestCreatedAt?: string }>;
+        channels: Record<string, { text: string; at: string }>;
+      }>('/sidebar-previews', { method: 'POST', body: JSON.stringify(body) }),
     renameTitle: (sessionId: string, title: string) =>
       request<{ ok: boolean; session: ChatSessionInfo }>(
         `/sessions/${sessionId}/title`,
@@ -2771,6 +2777,12 @@ export const api = {
     cacheMetrics: (sessionId: string, messageId?: string) =>
       request<SessionCacheMetrics>(
         `/sessions/${encodeURIComponent(sessionId)}/cache-metrics${messageId ? `?messageId=${encodeURIComponent(messageId)}` : ''}`,
+      ),
+    /** Batched per-bubble usage for the loaded transcript (one request, not N). */
+    messageUsages: (sessionId: string, messageIds: string[]) =>
+      request<{ usages: Record<string, SessionCacheMetrics | null> }>(
+        `/sessions/${encodeURIComponent(sessionId)}/message-usages`,
+        { method: 'POST', body: JSON.stringify({ messageIds }) },
       ),
     /** Create a branch conversation from the latest completed assistant reply. */
     fork: (sessionId: string, messageId: string) =>
