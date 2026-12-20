@@ -19,6 +19,14 @@ import i18n from '../i18n/index.ts';
 import { api, type SessionCacheMetrics } from '../api.ts';
 import { formatCompactTokens } from './SessionCacheBadge.tsx';
 
+function formatLocaleNumber(value: number, options?: Intl.NumberFormatOptions): string {
+  try {
+    return new Intl.NumberFormat(i18n.language || 'en', options).format(value);
+  } catch {
+    return value.toLocaleString('en-US', options);
+  }
+}
+
 /** DSH-style honest percentage: never round a partial miss up to 100%. */
 export function formatCacheHitPercent(cacheReadTokens: number, promptTokensTotal: number): string | null {
   if (!Number.isFinite(promptTokensTotal) || promptTokensTotal <= 0) return null;
@@ -26,26 +34,41 @@ export function formatCacheHitPercent(cacheReadTokens: number, promptTokensTotal
   const pct = Math.min(100, (cacheReadTokens / promptTokensTotal) * 100);
   if (pct >= 100) return '100';
   for (let decimals = 0; decimals <= 3; decimals++) {
-    const text = decimals === 0 ? String(Math.round(pct)) : pct.toFixed(decimals);
-    if (Number(text) < 100) return text;
+    const rounded = decimals === 0 ? Math.round(pct) : Number(pct.toFixed(decimals));
+    if (rounded < 100) {
+      if (decimals === 0) return String(rounded);
+      return formatLocaleNumber(pct, {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+        useGrouping: false,
+      });
+    }
   }
-  return '99.999';
+  return formatLocaleNumber(Math.floor(pct * 1000) / 1000, {
+    minimumFractionDigits: 3,
+    maximumFractionDigits: 3,
+    useGrouping: false,
+  });
 }
 
 export function formatTokensPerSecond(tps: number | null | undefined): string | null {
   if (typeof tps !== 'number' || !Number.isFinite(tps) || tps <= 0) return null;
-  return tps >= 10 ? String(Math.round(tps)) : String(Math.round(tps * 10) / 10);
+  const value = tps >= 10 ? Math.round(tps) : Math.round(tps * 10) / 10;
+  return formatLocaleNumber(value, { maximumFractionDigits: tps >= 10 ? 0 : 1 });
 }
 
 export function formatExactTokens(n: number): string {
-  return Math.round(Number.isFinite(n) ? n : 0).toLocaleString('en-US');
+  return formatLocaleNumber(Math.round(Number.isFinite(n) ? n : 0));
 }
 
 export function formatSessionDuration(ms: number): string {
   const seconds = Math.max(0, ms) / 1000;
   if (seconds < 60) {
     const v = Math.round(seconds * 10) / 10;
-    return i18n.t('sessionUsage.durationSeconds', { s: v, defaultValue: '{{s}}s' });
+    return i18n.t('sessionUsage.durationSeconds', {
+      s: formatLocaleNumber(v, { maximumFractionDigits: 1 }),
+      defaultValue: '{{s}}s',
+    });
   }
   const whole = Math.round(seconds);
   return i18n.t('sessionUsage.durationMinutes', {

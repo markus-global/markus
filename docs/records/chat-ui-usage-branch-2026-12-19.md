@@ -66,7 +66,10 @@ Modelled on DSH 0.3.0-rc.4's chat UI (read-only source inspection):
   - Cache percentage uses DSH's honest rounding (99.6 stays 99.6, never 100).
   - A branch child's footer includes the inherited usage (`inheritedUsage` merge), so the
     stats do not disappear when a branch is opened.
-- All new strings added to zh-CN/en plus the remaining locales for key parity.
+- All new strings are translated in all seven locales
+  (`zh-CN`, `en`, `ja`, `ko`, `fr`, `de`, `es`); number grouping and decimal
+  separators follow the active locale via `Intl.NumberFormat` (e.g. `240.059`
+  and `99,6` in German), and the locale parity/static-key tests cover the new keys.
 
 ## Semantics / limitations
 

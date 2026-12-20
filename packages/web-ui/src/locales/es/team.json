@@ -359,8 +359,8 @@
       "rememberCancel": "Cancelar",
       "evolvedFrom": "Sesión de Evolución — revisión de una conversación anterior",
       "aiGeneratedDisclaimer": "Contenido generado por IA: verifique cuidadosamente",
-      "branchTitle": "Branch conversation",
-      "branching": "Creating branch…"
+      "branchTitle": "Ramificar conversación",
+      "branching": "Creando rama…"
     },
     "stopped": "Detenido",
     "endedEarly": "Finalizó antes de tiempo",

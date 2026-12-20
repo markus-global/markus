@@ -2,10 +2,12 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
 import { render, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import {
-  SessionUsageFooter, formatCacheHitPercent, formatTokensPerSecond,
+  SessionUsageFooter, formatCacheHitPercent, formatTokensPerSecond, formatExactTokens,
 } from './SessionUsageFooter.tsx';
+import { formatCompactTokens } from './SessionCacheBadge.tsx';
 import { TurnUsageBadge, turnTotalTokens } from './TurnUsageBadge.tsx';
 import type { SessionCacheMetrics } from '../api.ts';
+import i18n from '../i18n/index.ts';
 
 const h = vi.hoisted(() => ({ cacheMetrics: vi.fn() }));
 vi.mock('../api.ts', () => ({
@@ -78,6 +80,19 @@ describe('session usage footer', () => {
     expect(formatTokensPerSecond(268.4)).toBe('268');
     expect(formatTokensPerSecond(5.55)).toBe('5.6');
     expect(formatTokensPerSecond(0)).toBeNull();
+  });
+
+  it('localizes number grouping/decimals for non-English locales', async () => {
+    const prev = i18n.language;
+    await i18n.changeLanguage('de');
+    try {
+      expect(formatExactTokens(240_059)).toBe('240.059');
+      expect(formatCacheHitPercent(996, 1000)).toBe('99,6');
+      expect(formatTokensPerSecond(5.55)).toBe('5,6');
+      expect(formatCompactTokens(12_300)).toBe('12,3k');
+    } finally {
+      await i18n.changeLanguage(prev);
+    }
   });
 
   it('turn usage badge uses totalTokens when present and sums prompt+output otherwise', () => {
