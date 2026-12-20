@@ -107,11 +107,6 @@ Modelled on DSH 0.3.0-rc.4's chat UI (read-only source inspection):
   even after the permission grant; the visual verification above used an isolated headless
   Chrome via CDP instead of the desktop window.
 
-Screenshots from the headless walkthrough:
-
-- [Usage badge + composer footer](assets/chat-ui-usage-2026-12-19.png)
-- [After branch click: inherited footer preserved](assets/chat-ui-branch-2026-12-19.png)
-
 ## Clickable composer stats (2026-12-20)
 
 All three footer blocks are now trigger-anchored dialog buttons, matching DSH's
@@ -137,12 +132,6 @@ All three footer blocks are now trigger-anchored dialog buttons, matching DSH's
   - context: `上下文已用 4%`, `~40.5k / 1M`, latest request `~40.5k`, window `1M`,
     remaining `959.5k`;
   - Escape, second-click, and outside-pointerdown all closed the panel.
-
-Dialogs:
-
-- [Session statistics](assets/chat-ui-dialog-activity-2026-12-20.png)
-- [Token usage](assets/chat-ui-dialog-usage-2026-12-20.png)
-- [Context occupancy](assets/chat-ui-dialog-context-2026-12-20.png)
 
 ## DSH source anchors (inside app.asar)
 
