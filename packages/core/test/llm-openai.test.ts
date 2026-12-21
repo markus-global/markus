@@ -452,7 +452,7 @@ describe('OpenAIProvider (OpenAI-compatible local usage)', () => {
       body = JSON.parse(init.body as string) as Record<string, unknown>;
       const sse = createSSEStream([
         'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n',
-        'data: {"choices":[],"usage":{"prompt_tokens":25,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":20}}}\n',
+        'data: {"choices":[],"usage":{"prompt_tokens":25,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":20},"time_to_first_token":0.13,"generation_duration":0.63}}\n',
         'data: [DONE]\n',
       ]);
       return Promise.resolve({ ok: true, body: sse });
@@ -468,6 +468,8 @@ describe('OpenAIProvider (OpenAI-compatible local usage)', () => {
     expect(res.usage.inputTokens).toBe(25);
     expect(res.usage.outputTokens).toBe(1);
     expect(res.usage.cacheReadTokens).toBe(20);
+    expect(res.usage.timeToFirstTokenMs).toBe(130);
+    expect(res.usage.generationDurationMs).toBe(630);
   });
 
   it('retries once without stream_options when an old gateway rejects the option', async () => {

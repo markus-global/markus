@@ -2662,6 +2662,12 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
         // invisible in the audit log. These two counters make it measurable.
         inputReasoningChars,
         outputReasoningChars: response.reasoningContent?.length ?? 0,
+        ...(response.usage.timeToFirstTokenMs !== undefined
+          ? { timeToFirstTokenMs: response.usage.timeToFirstTokenMs }
+          : {}),
+        ...(response.usage.generationDurationMs !== undefined
+          ? { generationDurationMs: response.usage.generationDurationMs }
+          : {}),
         durationMs,
         finishReason: response.finishReason,
         cuCost: response.cuCost,

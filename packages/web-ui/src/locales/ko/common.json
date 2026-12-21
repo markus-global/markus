@@ -970,7 +970,7 @@
     "turnsSteps": "{{turns}}턴 {{steps}}단계",
     "statsTitle": "{{turns}}턴 대화 · {{steps}}회 LLM 호출",
     "tokPerSec": "{{tps}} tok/s",
-    "speedTitle": "출력 속도: 총 출력 토큰 ÷ 총 LLM 요청 시간",
+    "speedTitle": "출력 속도: provider가 보고한 생성 단계 시간, 없으면 usage가 보고된 LLM 요청 시간",
     "totalTok": "{{total}} tok",
     "usageTitle": "이 세션의 누적 토큰 사용량(입력 + 출력)",
     "cacheHit": "캐시 적중 {{pct}}%",

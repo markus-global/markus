@@ -25,6 +25,7 @@ import {
   openAIReasoningEffort,
   parseOpenAICompatResponse,
   createSSEAccumulator,
+  applyOpenAIUsageTimings,
   isOpenRouterReasoningModel,
   recoverTextToolCalls,
   createSafeTextEmitter,
@@ -494,6 +495,7 @@ export class OpenAIProvider implements MultiModalProviderInterface {
 
     const usage: LLMResponse['usage'] = { inputTokens: state.promptTokens, outputTokens: state.completionTokens };
     if (state.cachedTokens > 0) usage.cacheReadTokens = state.cachedTokens;
+    applyOpenAIUsageTimings(usage, state.lastRawUsage);
     if (lastCostUsd !== undefined) (usage as LLMResponse['usage'] & { cost?: number }).cost = lastCostUsd;
     // Flush any held-safe text (tool markup swallowed) before the turn ends.
     safeText.flush();

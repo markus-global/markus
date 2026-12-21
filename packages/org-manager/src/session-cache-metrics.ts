@@ -68,12 +68,21 @@ export interface SessionCacheMetrics {
   turnCount: number;
   /** LLM requests — one "step" in DSH terms. Mirrors llmCalls. */
   stepCount: number;
-  /** Summed wall duration of llm_request rows (ms) — for the session tok/s pill. */
+  /** Summed wall duration of llm_request rows (ms) — the "模型用时" dialog row. */
   durationMs: number;
+  /** Summed wall duration of calls that actually reported usage (TPS fallback denominator). */
+  reportedDurationMs?: number | null;
+  /** Summed provider-reported generation-phase duration (ms); null when no provider timing. */
+  generationDurationMs?: number | null;
   /** Summed tool_end duration (ms) for the activity dialog's tool-time row. */
   toolMs: number;
-  /** outputTokens / (durationMs/1000); null when no duration was reported. */
+  /**
+   * Provider generation-phase tokens/sec when generation duration is reported;
+   * otherwise usage-reported output / usage-reported wall time. null = unknown.
+   */
   tokensPerSec: number | null;
+  /** Which timing produced tokensPerSec. */
+  tokensPerSecBasis?: 'generation' | 'request' | null;
   /** Prompt-side tokens (provider-aware) + output tokens for the session. */
   totalTokens: number;
   /** Distinct resolved provider/model route labels for this course of calls. */
@@ -277,6 +286,7 @@ interface LlmRow {
   route_label?: string | null;
   created_at: string | null;
   duration_ms?: number | null;
+  generation_duration_ms?: number | null;
 }
 
 function num(v: unknown): number {
@@ -322,6 +332,9 @@ export function aggregateSessionCache(
   let contextUsedPct: number | null = null;
   let lastPromptTokens: number | null = null;
   let durationMs = 0;
+  let reportedDurationMs = 0;
+  let generationDurationMs = 0;
+  let generationOutputTokens = 0;
   const routes = new Set<string>();
 
   for (const r of rows) {
@@ -353,6 +366,12 @@ export function aggregateSessionCache(
     // usage 现在在 emitLlmRequestAudit 就写 undefined，不再写成 0）。
     if (!promptReported) continue;
     cacheHitSamples += 1;
+    reportedDurationMs += num(r.duration_ms);
+    const rowGenerationMs = num(r.generation_duration_ms);
+    if (rowGenerationMs > 0 && num(r.output) > 0) {
+      generationDurationMs += rowGenerationMs;
+      generationOutputTokens += num(r.output);
+    }
     cacheReadReported += read;
     promptTokensTotal += promptSide(r.provider, prompt, read, write);
   }
@@ -360,9 +379,19 @@ export function aggregateSessionCache(
   const cacheHitRate = cacheHitSamples > 0 && promptTokensTotal > 0
     ? Math.min(1, cacheReadReported / promptTokensTotal)
     : null;
-  const tokensPerSec = durationMs > 0
-    ? Math.round((outputTokens / (durationMs / 1000)) * 10) / 10
-    : null;
+  // Use generation-phase timing when the provider gave it; otherwise use the
+  // wall time of usage-reported calls only. Legacy rows with missing usage have
+  // 0 output but real duration — including them made 2 轮 101 步 show 17 tok/s
+  // instead of the reported-only 79 tok/s (4548 output / 57.6 s vs / 269.8 s).
+  let tokensPerSec: number | null = null;
+  let tokensPerSecBasis: 'generation' | 'request' | null = null;
+  if (generationDurationMs > 0 && generationOutputTokens > 0) {
+    tokensPerSec = Math.round((generationOutputTokens / (generationDurationMs / 1000)) * 10) / 10;
+    tokensPerSecBasis = 'generation';
+  } else if (reportedDurationMs > 0 && outputTokens > 0) {
+    tokensPerSec = Math.round((outputTokens / (reportedDurationMs / 1000)) * 10) / 10;
+    tokensPerSecBasis = 'request';
+  }
 
   return {
     sessionId,
@@ -382,8 +411,11 @@ export function aggregateSessionCache(
     turnCount,
     stepCount: llmCalls,
     durationMs,
+    reportedDurationMs: reportedDurationMs > 0 ? reportedDurationMs : null,
+    generationDurationMs: generationDurationMs > 0 ? generationDurationMs : null,
     toolMs,
     tokensPerSec,
+    tokensPerSecBasis,
     totalTokens: promptTokensTotal + outputTokens,
   };
 }
@@ -399,6 +431,7 @@ const SELECT_SESSION_LLM_ROWS = `
          json_extract(l.metadata, '$.contextWindow')      AS context_window,
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
          json_extract(l.metadata, '$.durationMs')         AS duration_ms,
+         json_extract(l.metadata, '$.generationDurationMs') AS generation_duration_ms,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id
@@ -418,6 +451,7 @@ const SELECT_MESSAGE_LLM_ROWS = `
          json_extract(l.metadata, '$.contextWindow')      AS context_window,
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
          json_extract(l.metadata, '$.durationMs')         AS duration_ms,
+         json_extract(l.metadata, '$.generationDurationMs') AS generation_duration_ms,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id
@@ -455,6 +489,7 @@ const SELECT_MESSAGE_LLM_ROWS_BY_REF = `
          json_extract(l.metadata, '$.contextWindow')      AS context_window,
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
          json_extract(l.metadata, '$.durationMs')         AS duration_ms,
+         json_extract(l.metadata, '$.generationDurationMs') AS generation_duration_ms,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id

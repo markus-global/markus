@@ -61,3 +61,42 @@ lives outside the repo and is left untouched.
   when a gateway rejects it.
 - `session-cache-metrics.test.ts`: promptTokens 0 is unknown, not a cache sample.
 - `pnpm run typecheck` passed; focused suites passed.
+
+## Follow-up: the 17 tok/s TPS reading is not accurate either
+
+After the usage fix the screenshot showed `2 轮 101 步 · 模型用时 4分30秒 · 输出速度 17 tok/s · 983.1k tok`.
+The session has 101 llm_request rows (91 pre-fix rows with prompt/output 0 and
+10 post-fix rows with usage):
+
+| rows | n | output | sum(durationMs) | tok/s |
+|---|---:|---:|---:|---:|
+| pre-fix, usage missing | 91 | 0 | 212,192 | |
+| post-fix, usage reported | 10 | 4,548 | 57,595 | 79.0 |
+| both (what the UI summed) | 101 | 4,548 | 269,787 | **16.9 → 17** |
+
+`durationMs` summed every llm_request row while `outputTokens` only had usage for
+10 rows. The 91 unknown rows contributed 212 s to the denominator and no
+output → the displayed 17 tok/s was a mismatched numerator/denominator, not a
+model speed. Fixed by tracking `reportedDurationMs` and using it for TPS. On this
+session the corrected end-to-end value is 4548 / 57.595 s = **79.0 tok/s**.
+`durationMs` is left unchanged: 4分30秒 really is the model wall time (the 91
+calls really ran), even though their token usage is unknown.
+
+Even 79 tok/s is not a pure decode rate: the denominator is whole-request time,
+including prompt prefill and time to first token. Local omlx returns generation
+timing inside usage (probed: prompt 30 / output 80, total_time 0.76 s,
+time_to_first_token 0.13 s, generation_duration 0.63 s → 105 tok/s end-to-end,
+127 tok/s decode). So the provider timing is also parsed into
+`usage.timeToFirstTokenMs` / `usage.generationDurationMs`, stored on llm_request
+audit metadata, and `aggregateSessionCache` uses the generation-phase duration
+for `tokensPerSec` when present (falling back to usage-reported wall time
+otherwise). `tokensPerSecBasis` tells which was used. Existing pre-fix rows
+cannot be backfilled (their timing was never stored); the 10 post-fix rows in
+this screenshot also predate the timing capture, so they will show the fallback
+79 tok/s until a new call is made.
+
+The `speedTitle` tooltip is updated to say this definition.
+
+Files: `shared/src/types/llm.ts`, `core/src/llm/provider-helpers.ts`,
+`core/src/llm/openai.ts`, `core/src/llm/router.ts`, `core/src/llm/llm-logger.ts`,
+`core/src/agent.ts`, `org-manager/src/session-cache-metrics.ts`, web api/locales.

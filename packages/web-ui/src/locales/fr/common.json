@@ -970,7 +970,7 @@
     "turnsSteps": "{{turns}} tours {{steps}} étapes",
     "statsTitle": "{{turns}} tours de conversation · {{steps}} appels LLM",
     "tokPerSec": "{{tps}} tok/s",
-    "speedTitle": "Vitesse de sortie : jetons de sortie totaux ÷ durée totale des requêtes LLM",
+    "speedTitle": "Vitesse de sortie : durée de génération fournie par le provider si disponible, sinon durée des requêtes LLM signalées",
     "totalTok": "{{total}} tok",
     "usageTitle": "Total des jetons de cette session (entrée + sortie)",
     "cacheHit": "Réussite du cache {{pct}} %",
