@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ProjectInfo } from '../api.ts';
 
@@ -41,6 +42,12 @@ export function ProjectSidebar({
 }: ProjectSidebarProps) {
   const { t } = useTranslation(['work', 'common']);
   const allIsSelected = allSelected ?? selectedProjectId == null;
+  // P1-8（review 2026-12-21）：归档项目沉底后视觉权重极低（实测 2183 个归档
+  // 项目找不到入口）。给归档一个显式的折叠区：默认收起，一行「N 个已归档」
+  // 按钮展开。展开状态是纯 UI 态，不进事实源。
+  const [showArchived, setShowArchived] = useState(false);
+  const activeProjects = projects.filter(p => p.status !== 'archived');
+  const archivedProjects = projects.filter(p => p.status === 'archived');
 
   return (
     <>
@@ -50,7 +57,7 @@ export function ProjectSidebar({
         className="bg-surface-primary flex flex-col shrink-0 border-r border-border-default/60"
         style={hidden ? { display: 'none' } : width != null ? { width } : undefined}
       >
-        <div data-electron-drag className="px-3 h-14 flex items-center shrink-0 gap-2">
+        <div data-electron-drag className="electron-mac-top-safe flex items-center px-3 pt-3 pb-3 min-h-14 shrink-0 gap-2">
           {onCollapse && (
             <button
               type="button"
@@ -131,13 +138,8 @@ export function ProjectSidebar({
                   )}
                 </button>
               )}
-              {[...projects]
-                .sort((a, b) => {
-                  // Archived projects sink to the bottom of the rail.
-                  const aArch = a.status === 'archived' ? 1 : 0;
-                  const bArch = b.status === 'archived' ? 1 : 0;
-                  return aArch - bArch;
-                })
+              {[...activeProjects]
+                .sort((a, b) => a.name.localeCompare(b.name))
                 .map(p => {
                 const selected = !allIsSelected && p.id === selectedProjectId;
                 const count = taskCounts[p.id] ?? 0;
@@ -193,6 +195,56 @@ export function ProjectSidebar({
                   </div>
                 );
               })}
+              {archivedProjects.length > 0 && (
+                <div className="pt-1.5 mt-1.5 border-t border-border-default/40">
+                  <button
+                    type="button"
+                    data-no-drag
+                    aria-expanded={showArchived}
+                    onClick={() => setShowArchived(v => !v)}
+                    className="w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated transition-colors"
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-transform ${showArchived ? 'rotate-90' : ''}`}>
+                      <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                    <span className="flex-1 text-left">{t('work:project.archivedSection', { count: archivedProjects.length })}</span>
+                  </button>
+                  {showArchived && archivedProjects.map(p => {
+                    const selected = !allIsSelected && p.id === selectedProjectId;
+                    const count = taskCounts[p.id] ?? 0;
+                    return (
+                      <div
+                        key={p.id}
+                        role="button"
+                        tabIndex={0}
+                        data-project-id={p.id}
+                        onClick={() => onSelectProject(p.id)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectProject(p.id); } }}
+                        className={`group w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left cursor-pointer transition-colors ${
+                          selected
+                            ? focused
+                              ? 'bg-brand-500/20 ring-1 ring-brand-500/40 text-brand-500'
+                              : 'bg-brand-500/15 text-brand-600'
+                            : 'text-fg-secondary hover:bg-surface-elevated hover:text-fg-primary'
+                        }`}
+                      >
+                        <span className={`w-7 h-7 rounded-md flex items-center justify-center text-[11px] font-bold shrink-0 ${
+                          selected ? 'bg-brand-600 text-on-brand' : 'bg-surface-overlay text-fg-secondary'
+                        }`}>
+                          {p.name[0]?.toUpperCase() ?? '?'}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[12px] font-medium truncate">{p.name}</span>
+                          <span className="block text-[10px] text-fg-tertiary italic">{t('work:project.statusArchived')}</span>
+                        </span>
+                        {count > 0 && (
+                          <span className="text-[10px] text-fg-tertiary tabular-nums shrink-0">{count}</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </>
           )}
         </div>

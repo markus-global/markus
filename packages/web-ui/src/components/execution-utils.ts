@@ -88,7 +88,7 @@ export function isVirtualScrollAdjustSuppressed(): boolean {
 // ─── Tool Metadata ────────────────────────────────────────────────────────────
 
 const TOOL_META: Record<string, { label: string; icon: IconName }> = {
-  shell_execute:        { label: 'Running command',        icon: 'keyboard' },
+  shell_execute:        { label: 'Shell',                  icon: 'keyboard' },
   list_terminals:       { label: 'Listing terminals',      icon: 'keyboard' },
   new_terminal:         { label: 'Opening terminal',       icon: 'keyboard' },
   select_terminal:      { label: 'Selecting terminal',     icon: 'keyboard' },

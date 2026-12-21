@@ -145,9 +145,20 @@ export class SessionStreamState {
    * 服务端 vs 服务端用服务端时间（见 {@link decideStreamStateWrite}），本地写之间用
    * 写入序号（`writeSeq`）。
    */
-  applyLocalOptimistic(agentId: string, sessionId: string, streaming: boolean): void {
+  applyLocalOptimistic(
+    agentId: string,
+    sessionId: string,
+    streaming: boolean,
+    assistantMessageId?: string | null,
+  ): void {
     const prev = this.bySession.get(sessionId);
-    const changed = !prev || prev.streaming !== streaming;
+    // 显式传入的 id 优先（本端刚创建的新气泡 id）；undefined = 保留上一次已知的。
+    const nextId = assistantMessageId !== undefined
+      ? assistantMessageId
+      : (prev?.assistantMessageId ?? null);
+    const changed = !prev
+      || prev.streaming !== streaming
+      || prev.assistantMessageId !== nextId;
     this.bySession.set(sessionId, {
       agentId,
       streaming,
@@ -156,8 +167,10 @@ export class SessionStreamState {
       serverAt: prev?.serverAt ?? 0,
       writeSeq: ++this._writeSeq,
       writtenAtLocal: Date.now(),
-      // 本地条目不知道服务端铸的那个 id —— 保留上一次已知的，不要抹掉。
-      assistantMessageId: prev?.assistantMessageId ?? null,
+      // Owner 2026-12-22 打断 bug：上一回合的 assistantMessageId 若不换新，新回合
+      // 的乐观在途期里 liveBubbleId() 仍指旧气泡 → shouldPaintStreamingBubble 只给
+      // 旧气泡画「输出中」，新气泡没有任何流式效果。调用方必须传本回合的新气泡 id。
+      assistantMessageId: nextId,
     });
     if (changed) this.bump();
   }

@@ -17,6 +17,7 @@
   },
   "chat": {
     "title": "Chat",
+    "collapseSidebar": "Contraer la barra lateral",
     "manage": "Manage",
     "newTeam": "Nuevo equipo",
     "newTeamDesc": "Crear un nuevo equipo",
@@ -358,7 +359,6 @@
       "rememberConfirm": "Evolución inicial",
       "rememberCancel": "Cancelar",
       "evolvedFrom": "Sesión de Evolución — revisión de una conversación anterior",
-      "aiGeneratedDisclaimer": "Contenido generado por IA: verifique cuidadosamente",
       "branchTitle": "Ramificar conversación",
       "branching": "Creando rama…"
     },
@@ -490,8 +490,8 @@
     "renameSession": "Renombrar",
     "loadMoreSessions": "Cargar más sesiones",
     "findInConversation": "Buscar en la conversación",
-    "findInConversationHint": "Buscar en el historial de chat de esta sesión",
-    "findPlaceholder": "Buscar en esta conversación…",
+    "findInConversationHint": "Buscar en todo el historial de este agente",
+    "findPlaceholder": "Buscar en todas las conversaciones…",
     "findMatchCount": "{{current}}/{{total}}",
     "findNoMatches": "Sin coincidencias en esta conversación",
     "findScopeLoaded": "Se buscó en {{count}} mensaje(s) cargado(s) de esta sesión",

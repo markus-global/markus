@@ -17,6 +17,7 @@
   },
   "chat": {
     "title": "채팅",
+    "collapseSidebar": "사이드바 접기",
     "manage": "관리",
     "newTeam": "새 팀",
     "newTeamDesc": "새 팀 만들기",
@@ -362,7 +363,6 @@
       "rememberConfirm": "진화 시작",
       "rememberCancel": "취소",
       "evolvedFrom": "진화 세션 — 이전 대화를 검토 중",
-      "aiGeneratedDisclaimer": "AI 생성 콘텐츠 — 신중하게 확인하세요",
       "branchTitle": "대화 분기",
       "branching": "분기 생성 중…"
     },
@@ -498,8 +498,8 @@
     "searching": "검색 중...",
     "noSearchResults": "메시지를 찾을 수 없습니다",
     "findInConversation": "대화 내 검색",
-    "findInConversationHint": "이 세션의 채팅 기록에서 찾기",
-    "findPlaceholder": "이 대화에서 찾기…",
+    "findInConversationHint": "이 에이전트의 전체 대화 기록 검색",
+    "findPlaceholder": "모든 대화 검색…",
     "findMatchCount": "{{current}}/{{total}}",
     "findNoMatches": "이 대화에서 일치하는 항목이 없습니다",
     "findScopeLoaded": "이 세션에서 불러온 메시지 {{count}}개를 검색했습니다",

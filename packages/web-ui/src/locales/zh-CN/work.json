@@ -30,6 +30,7 @@
     "statusPaused": "已暂停",
     "statusPausedDesc": "暂时搁置",
     "statusArchived": "已归档",
+    "archivedSection": "{{count}} 个已归档项目",
     "statusArchivedDesc": "不再活跃",
     "tasksHeading": "任务",
     "workOverview": "工作概览",

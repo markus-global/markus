@@ -30,6 +30,7 @@
     "statusPaused": "일시 중지",
     "statusPausedDesc": "일시적으로 보류됨",
     "statusArchived": "보관됨",
+    "archivedSection": "보관됨 {{count}}",
     "statusArchivedDesc": "더 이상 활성 상태가 아님",
     "tasksHeading": "작업",
     "workOverview": "작업 개요",

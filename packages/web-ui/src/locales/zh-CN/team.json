@@ -17,6 +17,7 @@
   },
   "chat": {
     "title": "聊天",
+    "collapseSidebar": "收起侧栏",
     "manage": "管理",
     "newTeam": "新建团队",
     "newTeamDesc": "创建新团队",
@@ -363,8 +364,7 @@
       "rememberModalPlaceholder": "例如：修改 ROLE.md 前先征求确认",
       "rememberConfirm": "开始进化",
       "rememberCancel": "取消",
-      "evolvedFrom": "进化会话 — 正在复盘此前的对话",
-      "aiGeneratedDisclaimer": "内容由 AI 生成，请仔细甄别"
+      "evolvedFrom": "进化会话 — 正在复盘此前的对话"
     },
     "stopped": "已停止",
     "endedEarly": "本轮提前结束",
@@ -498,8 +498,8 @@
     "searching": "搜索中…",
     "noSearchResults": "未找到相关消息",
     "findInConversation": "在本会话中查找",
-    "findInConversationHint": "在当前会话的聊天记录中查找",
-    "findPlaceholder": "在本次会话中查找…",
+    "findInConversationHint": "在该 Agent 的全部聊天记录中搜索",
+    "findPlaceholder": "搜索全部对话记录…",
     "findMatchCount": "{{current}}/{{total}}",
     "findNoMatches": "本次会话中没有匹配项",
     "findScopeLoaded": "已搜索本次已加载的 {{count}} 条消息",

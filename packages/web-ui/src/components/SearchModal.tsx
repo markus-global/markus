@@ -1,13 +1,14 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, type AgentInfo, type TaskInfo, type ProjectInfo, type DeliverableInfo, type RequirementInfo, type WorkflowInfo } from '../api.ts';
+import { api, type AgentInfo, type TaskInfo, type ProjectInfo, type DeliverableInfo, type RequirementInfo, type WorkflowInfo, type SearchResult } from '../api.ts';
 import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
 import { navBus } from '../navBus.ts';
 import { PAGE, type PageId } from '../routes.ts';
 import { Avatar } from './Avatar.tsx';
 import { TONE, taskTone } from '../lib/tone.ts';
+import { searchChatHistory, type ChatSearchableMessage } from '../lib/chatSearch.ts';
 
-type SearchCategory = 'all' | 'agents' | 'tasks' | 'requirements' | 'projects' | 'deliverables' | 'workflows';
+export type SearchCategory = 'all' | 'messages' | 'agents' | 'tasks' | 'requirements' | 'projects' | 'deliverables' | 'workflows';
 
 interface SearchResults {
   agents: AgentInfo[];
@@ -16,23 +17,24 @@ interface SearchResults {
   projects: ProjectInfo[];
   deliverables: DeliverableInfo[];
   workflows: WorkflowInfo[];
+  messages: SearchResult[];
 }
 
 interface FlatItem {
   id: string;
-  type: 'agent' | 'task' | 'requirement' | 'project' | 'deliverable' | 'workflow' | 'showMore';
+  type: 'agent' | 'task' | 'requirement' | 'project' | 'deliverable' | 'workflow' | 'message' | 'showMore';
   page: PageId;
   params?: Record<string, string>;
   expandCategory?: SearchCategory;
   totalCount?: number;
 }
 
-const EMPTY: SearchResults = { agents: [], tasks: [], requirements: [], projects: [], deliverables: [], workflows: [] };
+const EMPTY: SearchResults = { agents: [], tasks: [], requirements: [], projects: [], deliverables: [], workflows: [], messages: [] };
 
-type SectionId = 'agents' | 'tasks' | 'requirements' | 'projects' | 'deliverables' | 'workflows';
+type SectionId = 'messages' | 'agents' | 'tasks' | 'requirements' | 'projects' | 'deliverables' | 'workflows';
 
 const PAGE_SECTION_ORDER: Record<string, SectionId[]> = {
-  team: ['agents', 'workflows', 'tasks', 'requirements', 'projects', 'deliverables'],
+  team: ['messages', 'agents', 'workflows', 'tasks', 'requirements', 'projects', 'deliverables'],
   work: ['workflows', 'projects', 'requirements', 'tasks', 'agents', 'deliverables'],
   deliverables: ['deliverables', 'agents', 'tasks', 'requirements', 'projects', 'workflows'],
 };
@@ -43,11 +45,36 @@ let _persistedCategory: SearchCategory = 'all';
 let _persistedResults: SearchResults = EMPTY;
 let _persistedSearched = false;
 
-export function SearchModal({ onClose, currentPage }: { onClose: () => void; currentPage?: string }) {
+export type SearchOpenDetail = { category?: SearchCategory };
+
+/** Team chat 的搜索按钮 / ⌘F 派发这个事件，App 打开全局 SearchModal（Owner 2026-12-21）。 */
+export function dispatchSearchOpen(category?: SearchCategory) {
+  window.dispatchEvent(new CustomEvent<SearchOpenDetail>('markus:open-search', { detail: category ? { category } : {} }));
+}
+
+export function SearchModal({ onClose, currentPage, messages, onMessageJump, onLocalJump, initialCategory, agentName, sessionTitle, searchAgentId }: {
+  onClose: () => void;
+  currentPage?: string;
+  /** Team chat 打开时传入当前会话的已加载消息（聊天记录分类的本地即时命中源）。 */
+  messages?: import('../lib/chatSearch.ts').ChatSearchableMessage[];
+  onMessageJump?: (result: SearchResult) => void;
+  /** 本地命中（当前会话已加载消息）的跳转——与跨会话服务端命中分开。 */
+  onLocalJump?: (messageId: string) => void;
+  /** 从「聊天记录」入口打开时预选分类（Owner 2026-12-21）。 */
+  initialCategory?: SearchCategory;
+  /** 当前 agent 名：分类标签显示「Messages with <name>」（Owner 2026-12-21）。 */
+  agentName?: string;
+  /** 当前会话标题：本地命中行显示「<title>（当前会话）」（Owner 2026-12-21）。 */
+  sessionTitle?: string;
+  /** 服务端搜索过滤到该 agent 的会话（direct 模式 = 当前 agent id）。 */
+  searchAgentId?: string;
+}) {
   const { t } = useTranslation(['common', 'home', 'work']);
   useNativeBrowserOverlay(true);
+  // 服务端命中按当前 agent 过滤（direct 模式）；channel / dm 模式不过滤。
+  const messagesAgentId = currentPage === 'team' ? searchAgentId : undefined;
   const [query, setQuery] = useState(_persistedQuery);
-  const [category, setCategory] = useState<SearchCategory>(_persistedCategory);
+  const [category, setCategory] = useState<SearchCategory>(initialCategory ?? _persistedCategory);
   const [results, setResults] = useState<SearchResults>(_persistedResults);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(_persistedSearched);
@@ -73,13 +100,14 @@ export function SearchModal({ onClose, currentPage }: { onClose: () => void; cur
     setFocusIdx(-1);
     const lower = q.toLowerCase();
     try {
-      const [agentsRes, tasksRes, requirementsRes, projectsRes, deliverablesRes, teamsRes] = await Promise.allSettled([
+      const [agentsRes, tasksRes, requirementsRes, projectsRes, deliverablesRes, teamsRes, messagesRes] = await Promise.allSettled([
         api.agents.list({ lean: true }),
         api.tasks.list({ search: q, pageSize: 20 }),
         api.requirements.list(),
         api.projects.list(),
         api.deliverables.search({ q, limit: 20 }),
         api.teams.list(),
+        api.messages.search(q, { scope: messagesAgentId ? 'direct' : 'all', limit: 20, agentId: messagesAgentId }),
       ]);
       const agents = agentsRes.status === 'fulfilled'
         ? agentsRes.value.agents.filter(a => a.name?.toLowerCase().includes(lower) || a.role?.toLowerCase().includes(lower))
@@ -92,6 +120,7 @@ export function SearchModal({ onClose, currentPage }: { onClose: () => void; cur
         ? projectsRes.value.projects.filter(p => p.name?.toLowerCase().includes(lower) || p.description?.toLowerCase().includes(lower))
         : [];
       const deliverables = deliverablesRes.status === 'fulfilled' ? deliverablesRes.value.results : [];
+      const messages = messagesRes.status === 'fulfilled' ? messagesRes.value.results : [];
       const workflows: WorkflowInfo[] = [];
       if (teamsRes.status === 'fulfilled') {
         const wfFetches = await Promise.allSettled(
@@ -107,13 +136,13 @@ export function SearchModal({ onClose, currentPage }: { onClose: () => void; cur
           }
         }
       }
-      setResults({ agents, tasks, requirements, projects, deliverables, workflows });
+      setResults({ agents, tasks, requirements, projects, deliverables, workflows, messages });
     } catch {
       setResults(EMPTY);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [messagesAgentId]);
 
   const handleInput = (value: string) => {
     setQuery(value);
@@ -128,6 +157,9 @@ export function SearchModal({ onClose, currentPage }: { onClose: () => void; cur
 
   const categories: { id: SearchCategory; label: string }[] = [
     { id: 'all', label: t('common:all', { defaultValue: '全部' }) },
+    { id: 'messages', label: agentName
+      ? t('common:messagesWith', { name: agentName, defaultValue: 'Messages with {{name}}' })
+      : t('common:messages', { defaultValue: '聊天记录' }) },
     { id: 'agents', label: t('common:agents', { defaultValue: '智能体' }) },
     { id: 'tasks', label: t('common:tasks', { defaultValue: '任务' }) },
     { id: 'requirements', label: t('common:requirements', { defaultValue: '需求' }) },
@@ -138,11 +170,27 @@ export function SearchModal({ onClose, currentPage }: { onClose: () => void; cur
 
   const sectionOrder = useMemo(() => PAGE_SECTION_ORDER[currentPage || ''] || DEFAULT_ORDER, [currentPage]);
 
+  /** 本地即时命中：当前会话已加载的消息（与 chat 页内搜索同一实现 lib/chatSearch）。 */
+  const localMatches = useMemo(
+    () => (messages && query.trim() ? searchChatHistory(messages, query).matches : []),
+    [messages, query],
+  );
+
   const flatItems = useMemo<FlatItem[]>(() => {
     const items: FlatItem[] = [];
     const limit = category === 'all' ? 8 : undefined;
     const addSection = (section: SectionId) => {
       if (category !== 'all' && category !== section) return;
+      if (section === 'messages') {
+        const total = localMatches.length;
+        for (const m of localMatches.slice(0, limit ?? total)) {
+          items.push({ id: m.messageId, type: 'message', page: PAGE.TEAM, params: {} });
+        }
+        if (limit && total > limit) {
+          items.push({ id: 'more_messages', type: 'showMore', page: '' as PageId, expandCategory: 'messages', totalCount: total });
+        }
+        return;
+      }
       const total = results[section].length;
       if (section === 'workflows') {
         const sliced = limit ? results.workflows.slice(0, limit) : results.workflows;
@@ -174,8 +222,15 @@ export function SearchModal({ onClose, currentPage }: { onClose: () => void; cur
       setFocusIdx(-1);
       return;
     }
+    if (item.type === 'message') {
+      const m = localMatches.find(x => x.messageId === item.id);
+      if (m && onLocalJump) { onLocalJump(m.messageId); onClose(); return; }
+      if (m && onMessageJump) { onMessageJump({ source: 'direct', id: m.messageId, text: m.snippet, createdAt: '' }); onClose(); return; }
+      navigate(item.page, item.params);
+      return;
+    }
     navigate(item.page, item.params);
-  }, [navigate]);
+  }, [navigate, localMatches, onMessageJump, onClose]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -211,8 +266,12 @@ export function SearchModal({ onClose, currentPage }: { onClose: () => void; cur
     }
     if (e.key === 'Enter') {
       e.preventDefault();
+      // P0-3（review 2026-12-21）：搜索结果出现时 focusIdx 仍是 -1（doSearch 重置），
+      // 此前 Enter 什么都不做——用户打完字按回车没反应。无焦点项时打开第一条。
       if (focusIdx >= 0 && focusIdx < flatItems.length) {
         openItem(flatItems[focusIdx]);
+      } else if (flatItems.length > 0) {
+        openItem(flatItems[0]);
       }
     }
   }, [onClose, flatItems, focusIdx, openItem, categories, category]);
@@ -291,6 +350,7 @@ export function SearchModal({ onClose, currentPage }: { onClose: () => void; cur
                 const showMoreBtn = (cat: SearchCategory) => {
                   const idx = itemCounter++;
                   const total = cat === 'agents' ? results.agents.length
+                    : cat === 'messages' ? localMatches.length + results.messages.length
                     : cat === 'tasks' ? results.tasks.length
                     : cat === 'requirements' ? results.requirements.length
                     : cat === 'projects' ? results.projects.length
@@ -302,6 +362,42 @@ export function SearchModal({ onClose, currentPage }: { onClose: () => void; cur
                     </button>
                   );
                 };
+                if (section === 'messages' && (localMatches.length > 0 || results.messages.length > 0)) return (
+                  <section key="messages">
+                    <h3 className="text-xs font-medium text-fg-tertiary uppercase mb-2">{t('common:messages', { defaultValue: '聊天记录' })}</h3>
+                    <div className="space-y-0.5">
+                      {localMatches.slice(0, limit ?? localMatches.length).map((m, i) => {
+                        const idx = itemCounter++;
+                        return (
+                          <button key={`local_${m.messageId}_${i}`} data-idx={idx} onClick={() => openItem({ id: m.messageId, type: 'message', page: PAGE.TEAM })} className={`w-full flex items-start gap-3 px-3 py-2 rounded-xl transition-colors text-left ${idx === focusIdx ? 'bg-brand-600/15 ring-1 ring-brand-500/40' : 'hover:bg-surface-overlay'}`}>
+                            <div className="w-7 h-7 rounded-lg bg-purple-500/15 flex items-center justify-center shrink-0 mt-0.5">
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="text-purple-500"><path strokeLinecap="round" strokeLinejoin="round" d="M8 6h11M8 12h11M8 18h6" /><circle cx="17.5" cy="17.5" r="3.5" /><path strokeLinecap="round" d="M20.5 20.5L22 22" /></svg>
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-xs text-fg-tertiary mb-0.5">{sessionTitle ? `${sessionTitle}（${t('common:thisConversation', { defaultValue: '当前会话' })}）` : t('common:thisConversation', { defaultValue: '当前会话' })}</div>
+                              <div className="text-sm text-fg-primary line-clamp-2">{m.snippet}</div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {results.messages.slice(0, limit ?? results.messages.length).map((r, i) => {
+                        const idx = itemCounter++;
+                        return (
+                          <button key={`srv_${r.id}_${i}`} data-idx={idx} onClick={() => { if (onMessageJump) { onMessageJump(r); onClose(); } }} className={`w-full flex items-start gap-3 px-3 py-2 rounded-xl transition-colors text-left ${idx === focusIdx ? 'bg-brand-600/15 ring-1 ring-brand-500/40' : 'hover:bg-surface-overlay'}`}>
+                            <div className="w-7 h-7 rounded-lg bg-surface-elevated flex items-center justify-center shrink-0 mt-0.5">
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="text-fg-tertiary"><path strokeLinecap="round" strokeLinejoin="round" d="M8 6h11M8 12h11M8 18h6" /><circle cx="17.5" cy="17.5" r="3.5" /><path strokeLinecap="round" d="M20.5 20.5L22 22" /></svg>
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-xs text-fg-tertiary mb-0.5 truncate">{[r.senderName, r.sessionTitle, r.createdAt ? new Date(r.createdAt).toLocaleDateString() : ''].filter(Boolean).join(' · ')}</div>
+                              <div className="text-sm text-fg-primary line-clamp-2">{r.text}</div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {limit && localMatches.length + results.messages.length > limit && showMoreBtn('messages')}
+                  </section>
+                );
                 if (section === 'agents' && results.agents.length > 0) return (
                   <section key="agents">
                     <h3 className="text-xs font-medium text-fg-tertiary uppercase mb-2">{t('common:agents', { defaultValue: '智能体' })}</h3>

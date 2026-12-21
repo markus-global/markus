@@ -17,6 +17,7 @@
   },
   "chat": {
     "title": "チャット",
+    "collapseSidebar": "サイドバーを折りたたむ",
     "manage": "管理",
     "newTeam": "新しいチーム",
     "newTeamDesc": "新しいチームを作成",
@@ -362,7 +363,6 @@
       "rememberConfirm": "進化を開始",
       "rememberCancel": "キャンセル",
       "evolvedFrom": "進化セッション — 以前の会話をレビュー中",
-      "aiGeneratedDisclaimer": "AI が生成した内容です — 必ず確認してください",
       "branchTitle": "会話を分岐",
       "branching": "分岐を作成中…"
     },
@@ -498,8 +498,8 @@
     "searching": "検索中...",
     "noSearchResults": "メッセージが見つかりません",
     "findInConversation": "会話内を検索",
-    "findInConversationHint": "このセッションのチャット履歴を検索",
-    "findPlaceholder": "この会話内を検索…",
+    "findInConversationHint": "このエージェントの全履歴を検索",
+    "findPlaceholder": "すべての会話を検索…",
     "findMatchCount": "{{current}}/{{total}}",
     "findNoMatches": "この会話に一致するものはありません",
     "findScopeLoaded": "このセッションで読み込まれた {{count}} 件のメッセージを検索しました",

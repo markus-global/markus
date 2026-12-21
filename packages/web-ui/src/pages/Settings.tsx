@@ -6,7 +6,6 @@ import { ListLoading } from '../components/AsyncState.tsx';
 import { SUPPORTED_LANGUAGES } from '../i18n/index.ts';
 import { navBus } from '../navBus.ts';
 import { PAGE } from '../routes.ts';
-import AuditFactsPage from './AuditFacts.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
 import { useLayout } from '../contexts/LayoutContext.tsx';
@@ -102,7 +101,6 @@ export const SETTINGS_TABS: SettingsTabDef[] = [
   { id: 'network', labelKey: 'nav.network', adminOnly: true },
   { id: 'account', labelKey: 'nav.account' },
   { id: 'storage', labelKey: 'nav.storage', adminOnly: true },
-  { id: 'facts', labelKey: 'nav.facts', adminOnly: true },
 ];
 
 export const SETTINGS_TAB_GROUPS: Array<{ labelKey: string; tabs: SettingsTab[] }> = [
@@ -111,10 +109,12 @@ export const SETTINGS_TAB_GROUPS: Array<{ labelKey: string; tabs: SettingsTab[] 
   { labelKey: 'nav.group.aiConfig', tabs: ['providers', 'execution'] },
   { labelKey: 'nav.group.tools', tabs: ['browser', 'search'] },
   { labelKey: 'nav.group.connections', tabs: ['integrations', 'external-sources', 'network'] },
+  // Owner 2026-12-21：账号（头像 / 用户名 / 邮箱）独立成组，放数据与审计之前——
+  // 「我是谁」是个人层，「平台存了什么」是诊断层。
   { labelKey: 'nav.group.account', tabs: ['account'] },
   // 数据与审计放最后：这两个页面回答"平台存了什么、凭什么这么判断"，
   // 属于诊断/取证，不该夹在日常偏好设置中间（Owner 2026-11-15）。
-  { labelKey: 'nav.group.data', tabs: ['storage', 'facts'] },
+  { labelKey: 'nav.group.data', tabs: ['storage'] },
 ];
 
 /** The build's own dev signal — the same single source `InstancesSection` reads. */
@@ -151,8 +151,6 @@ export function settingsTabLoads(tab: SettingsTab): SettingsLoadKey[] {
     case 'execution': return ['agent'];
     case 'browser': return ['browser'];
     case 'storage': return ['storage'];
-    // 事实审计自带数据加载与骨架态（AuditFacts 内部管理），不占 Settings 的懒加载清单。
-    case 'facts': return [];
     default: return [];
   }
 }
@@ -189,8 +187,6 @@ const STORAGE_SAFETY_LEVEL: Record<string, 'safe' | 'caution' | 'keep'> = {
 export const SETTINGS_TAB_ICONS: Record<string, string> = {
   appearance: 'M21 4H14 M10 4H3 M21 12H12 M8 12H3 M21 20H16 M12 20H3 M14 2v4 M8 10v4 M16 18v4',
   storage: 'M12 8c4.418 0 8-1.343 8-3s-3.582-3-8-3-8 1.343-8 3 3.582 3 8 3Z M4 5v6c0 1.657 3.582 3 8 3s8-1.343 8-3V5 M4 11v6c0 1.657 3.582 3 8 3s8-1.343 8-3v-6',
-  // 事实审计：带核验勾的卷宗（不是放大镜——这是"已核验的记录"，不是"搜索"）
-  facts: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8.5 14.5l2.5 2.5 4-4.5',
   providers: 'M9 2v3 M15 2v3 M9 19v3 M15 19v3 M2 9h3 M2 15h3 M19 9h3 M19 15h3 M6 6h12v12H6z M9 9h6v6H9z',
   execution: 'M12 8V4H8 M4 8h16a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M2 14h2 M20 14h2 M15 13v2 M9 13v2',
   browser: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z',
@@ -1303,7 +1299,9 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
       {/* Settings Sidebar — on macOS Electron this is the window edge (main app
           sidebar is hidden), so the header must clear traffic lights. */}
       <aside data-keyboard-pane="l1" className={`hidden md:flex flex-col w-56 shrink-0 border-r border-border-default bg-surface-secondary overflow-y-auto ${l1Focused ? 'ring-1 ring-inset ring-brand-500/30' : ''}`}>
-        <div data-electron-drag className="electron-mac-top-safe px-3 pt-4 pb-2">
+        {/* Owner 2026-12-21：统一顶部留白口径——electron-mac-top-safe + pt-3/pb-3 + min-h-14，
+            与主页/工作/设置/各侧栏同一节奏（原来只有 pt-4/pb-2，且无最小高度）。 */}
+        <div data-electron-drag className="electron-mac-top-safe px-3 pt-3 pb-3 min-h-14">
           <button
             data-no-drag
             onClick={() => { navBus.leaveSettings(); }}
@@ -1367,7 +1365,7 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5" /><polyline points="12 19 5 12 12 5" /></svg>
             </button>
-            <h1 className="text-base font-semibold text-fg-primary">{t('title')}</h1>
+            <h2 className="text-base font-semibold text-fg-primary">{t('title')}</h2>
           </div>
           <nav className="flex-1 overflow-y-auto py-2 px-3">
             {SETTINGS_TAB_GROUPS.map((group, gi) => {
@@ -1419,7 +1417,7 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5" /><polyline points="12 19 5 12 12 5" /></svg>
           </button>
-          <h1 className="text-base font-semibold text-fg-primary">{t(`settings:${visibleTabs.find(tb => tb.id === resolvedTab)?.labelKey || 'title'}`)}</h1>
+          <h2 className="text-base font-semibold text-fg-primary">{t(`settings:${visibleTabs.find(tb => tb.id === resolvedTab)?.labelKey || 'title'}`)}</h2>
         </div>
       )}
       {resolvedTab !== null && <div className="p-4 md:p-8 space-y-8 max-w-4xl mx-auto w-full">
@@ -3330,8 +3328,6 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
         </div>
 
         </>}
-
-        {resolvedTab === 'facts' && <AuditFactsPage role={authUser?.role} authUser={authUser} />}
 
         {resolvedTab === 'account' && <AccountSection authUser={authUser} />}
 

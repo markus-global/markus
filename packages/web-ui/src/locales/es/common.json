@@ -250,7 +250,7 @@
   },
   "execution": {
     "thinking": "Pensando",
-    "thinkingEllipsis": "Pensando...",
+    "thinkingEllipsis": "Pensando…",
     "writingResponse": "Respuesta por escrito...",
     "toolRunning": "Corriendo",
     "toolSuccess": "Éxito",
@@ -266,7 +266,7 @@
     "idPrefix": "ID: {{id}}...",
     "errorPrefix": "Error:",
     "tools": {
-      "shell_execute": "Corrección",
+      "shell_execute": "Shell",
       "file_read": "Archivo de lectura",
       "file_write": "Escribir archivo",
       "file_edit": "Archivo de edición",
@@ -501,7 +501,8 @@
       },
       "tools": "{{count}} herramientas",
       "subagents": "{{count}} subagentes",
-      "errors": "{{count}} errores"
+      "errors": "{{count}} errores",
+      "acting": "Actuando…"
     },
     "prompt": "Prompt",
     "inputArguments": "Argumentos de entrada",
@@ -995,5 +996,12 @@
     "contextFree": "Restante",
     "turnUsageDialogTitle": "Uso de este turno",
     "modelRoute": "Proveedor / modelo"
-  }
+  },
+  "noTerminalTabs": "Ninguna pestaña de terminal abierta.",
+  "noBrowserTabs": "Ninguna pestaña del navegador abierta.",
+  "openTerminalTab": "Abrir terminal",
+  "openBrowserTab": "Abrir navegador",
+  "messages": "Mensajes",
+  "thisConversation": "Esta conversación",
+  "messagesWith": "Mensajes con {{name}}"
 }

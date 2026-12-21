@@ -174,7 +174,7 @@ export function StoreDiscovery({ onOpenType }: StoreDiscoveryProps) {
       )}
       {/* Hero band */}
       <div className="hero-glow rounded-2xl border border-border-subtle bg-surface-secondary p-5 md:p-6">
-        <h1 className="text-2xl font-bold text-gradient tracking-tight">{t('discover.title', 'Markus 广场')}</h1>
+        <h2 className="text-2xl font-bold text-gradient tracking-tight">{t('discover.title', 'Markus 广场')}</h2>
         <p className="text-sm text-fg-tertiary mt-1 max-w-2xl">
           {t('discover.subtitle', '发现社区共享的智能体、AI 小队、技能与连接器 — 由创作者共建的开放生态。')}
         </p>

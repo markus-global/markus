@@ -258,7 +258,7 @@
   },
   "execution": {
     "thinking": "思考中",
-    "thinkingEllipsis": "思考中...",
+    "thinkingEllipsis": "思考中…",
     "writingResponse": "応答を書き出し中...",
     "toolsSummary": "{{count}} 件のツール呼び出し · クリックで実行内容を表示",
     "toolRunning": "実行中",
@@ -293,10 +293,11 @@
       },
       "tools": "{{count}} 個のツール",
       "subagents": "{{count}} 個のサブエージェント",
-      "errors": "{{count}} 件のエラー"
+      "errors": "{{count}} 件のエラー",
+      "acting": "行動中…"
     },
     "tools": {
-      "shell_execute": "コマンドを実行中",
+      "shell_execute": "Shell",
       "file_read": "ファイルを読み込み中",
       "file_write": "ファイルを書き込み中",
       "file_edit": "ファイルを編集中",
@@ -995,5 +996,12 @@
     "contextFree": "残り",
     "turnUsageDialogTitle": "このターンの使用量",
     "modelRoute": "プロバイダー / モデル"
-  }
+  },
+  "noTerminalTabs": "開いているターミナルタブがありません。",
+  "noBrowserTabs": "開いているブラウザタブがありません。",
+  "openTerminalTab": "ターミナルを開く",
+  "openBrowserTab": "ブラウザを開く",
+  "messages": "チャット履歴",
+  "thisConversation": "この会話",
+  "messagesWith": "{{name}}とのチャット"
 }
