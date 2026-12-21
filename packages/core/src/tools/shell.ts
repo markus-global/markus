@@ -116,7 +116,7 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
         },
         max_output_chars: {
           type: 'number',
-          description: 'Cap on how many characters of output you want back (e.g. 8000). When the output is longer, the FULL output is saved to a file (path returned to you) and only this many characters are shown — so nothing is lost and you avoid a second read. Omit for the default behaviour (offload only when very large).',
+          description: 'Cap on how many characters of output you want back (e.g. 2000–4000). When output is longer, the FULL output is saved to a file and only this preview is shown (nothing is lost; use file_read if needed). This preview is replayed on every later step, so keep it small. Omit for the default. Values above the 8000 ceiling are clamped; under context pressure the preview is capped lower.',
         },
       },
       required: ['command'],

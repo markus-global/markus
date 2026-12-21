@@ -447,6 +447,12 @@ export class ContextEngine {
     { verdict?: CompactionAction; calls: number; emittedAtCall: number }
   >();
   /**
+   * Highest soft step-budget milestone already delivered in the current turn.
+   * The hint is emitted once per milestone, not on every call: a reminder that
+   * repeats itself is how the context banners get trained out of attention.
+   */
+  private stepBudgetWarnedBySession = new Map<string, number>();
+  /**
    * Durable cache of those readings, so a restart does not blind the gate.
    *
    * The reading dies with the process, and without it the FIRST turn of every
@@ -3096,7 +3102,12 @@ export class ContextEngine {
     const estimateText = pctEstimated === undefined
       ? `est ${estimatedInputTokens} tokens`
       : `est ${estimatedInputTokens} tokens (${pctEstimated}%)`;
-    const metrics = `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · chars ${variableChars} · ${estimateText} · ${formatContextBreakdown(breakdown)} · output reserve ${outputReserve}`;
+    // Calls issued in THIS user turn. Also shown in the [CONTEXT] line: a
+    // 127-step turn showed "messages 307" but never "you have issued 75 LLM
+    // calls" — the agent had no visible signal that every step re-reads 100k+
+    // tokens. See the soft-budget reminder below.
+    const callsThisTurn = messages.slice(turnStart + 1).filter((m) => m.role === 'assistant').length;
+    const metrics = `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · turn calls ${callsThisTurn} · chars ${variableChars} · ${estimateText} · ${formatContextBreakdown(breakdown)} · output reserve ${outputReserve}`;
     let hintLines = usedPct === undefined
       ? `[CONTEXT pending — no provider measurement for this session yet · ${metrics}]`
       : `[CONTEXT ${usedPct}% used — src=reported · ${metrics}]`;
@@ -3105,6 +3116,28 @@ export class ContextEngine {
     // agent can actually use it. Scenarios that must read everything
     // (memory_consolidation / distillation) have no lever, so they get silence.
     const canCompact = opts.scenario !== 'memory_consolidation' && opts.scenario !== 'distillation';
+    // Data (cs_874d4ffb064a4fc7, 2026-12-21): one turn ran 127 LLM calls over
+    // 9 minutes. After the anchor fix its remaining ~12.8M prompt is still
+    // "context size × calls"; the agent saw message counts but never a step
+    // count or a budget reminder. Warn once at 60 and once at 100 — soft,
+    // never a hard stop (work may legitimately need more calls).
+    if (canCompact && opts.sessionId) {
+      const milestone = callsThisTurn >= 100 ? 100 : callsThisTurn >= 60 ? 60 : 0;
+      let warned = this.stepBudgetWarnedBySession.get(opts.sessionId) ?? 0;
+      if (callsThisTurn < warned) {
+        this.stepBudgetWarnedBySession.set(opts.sessionId, 0);
+        warned = 0;
+      }
+      if (milestone > warned) {
+        hintLines += `\n[STEP BUDGET ${callsThisTurn} LLM calls this turn — every extra call re-reads the whole context. Batch independent tools, delegate broad exploration to a subagent, or finish now if you have enough evidence.]`;
+        this.stepBudgetWarnedBySession.set(opts.sessionId, milestone);
+        while (this.stepBudgetWarnedBySession.size > 256) {
+          const oldest = this.stepBudgetWarnedBySession.keys().next().value;
+          if (oldest === undefined || oldest === opts.sessionId) break;
+          this.stepBudgetWarnedBySession.delete(oldest);
+        }
+      }
+    }
     // Hard overflow: the NEXT request may not fit. That is the same ACTION
     // (compact) for a different REASON, so it is folded into the single line
     // below rather than emitted as a second, competing advisory. Before this,
@@ -3135,7 +3168,6 @@ export class ContextEngine {
       // Calls already issued in THIS user turn — the honest proxy for how much
       // work is still ahead. (The first version used calls/turns, which measured
       // nEst=1 on a session that was mid-flight; see estimateCompactionFractions.)
-      const callsThisTurn = messages.slice(turnStart + 1).filter((m) => m.role === 'assistant').length;
       const { fEst, nEst } = estimateCompactionFractions({
         promptTokens: reportedInputTokens,
         totalChars,
@@ -3615,7 +3647,7 @@ export class ContextEngine {
       const text = pct === undefined
         ? `est ${tokens} tokens`
         : `est ${tokens} tokens (${pct}%)`;
-      return `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · chars ${variableChars} · ${text} · ${formatContextBreakdown(b)} · output reserve ${outputReserve}`;
+      return `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · turn calls ${callsThisTurn} · chars ${variableChars} · ${text} · ${formatContextBreakdown(b)} · output reserve ${outputReserve}`;
     };
     const priceFullPack = () => estimateContextBreakdown({
       messages: finalMessages,

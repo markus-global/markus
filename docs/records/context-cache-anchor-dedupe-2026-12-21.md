@@ -110,7 +110,38 @@ call. The guard only rejects the clearly unprofitable band.
 
 - `pnpm run typecheck` passed.
 - Context/cache/compaction/reasoning/metric tests: 121 + 14 + 6 passed.
-- Full `pnpm run test:node`: 8479 passed, 14 skipped, 1 failed. The failure is a
+- Full `pnpm run test:node`: 8483 passed, 14 skipped, 1 failed. The failure is a
   pre-existing CLI integration timeout (`commands-start-integration.test.ts` →
   `auto-runs quickInit when config is missing`); it reproduces on the unmodified
   base via `git stash` and is unrelated to this change.
+
+## Follow-up: tool-output budget + step budget (same day)
+
+After the anchor fix the remaining 12.76M prompt (same-session replay) is dominated
+by **tool results: 43.1%** (5.49M). `TOOL_RESULT_OFFLOAD_CHARS=8000` already
+offloaded by default, but `max_output_chars` both lowered the threshold *and*
+became the preview size: `max_output_chars:30000` returned a 22,567-char log dump
+which then sat in the next 30 prompts (~677k char-reads).
+
+Changes:
+
+- `TOOL_OUTPUT_PREVIEW_MAX_CHARS = TOOL_RESULT_OFFLOAD_CHARS`: a caller may lower
+  the preview, never raise it. `max_output_chars:30000` at normal pressure now
+  returns at most 8,000 chars. The offload note says it was capped and to which
+  value.
+- `TOOL_OUTPUT_PREVIEW_CONTEXT_PCT = 25` / `TOOL_OUTPUT_PREVIEW_CONTEXT_MAX_CHARS
+  = 2500`: under ≥25% measured window use, an explicitly requested preview is
+  capped at 2,500 chars. (The incident was at 37% with a 22.6k dump.) Full output
+  still goes to the file. Default (no `max_output_chars`) behaviour is unchanged.
+- `shell_execute.max_output_chars` description now recommends small previews and
+  states the ceiling; `TOOL_SURFACE_VERSION` 3→4 refreshes frozen session schemas.
+- `ContextEngine` now shows `turn calls N` in the `[CONTEXT …]` metrics line and
+  emits one soft `[STEP BUDGET …]` reminder at 60 calls and one at 100 (per
+  session, once per milestone, re-armed after a new turn). The incident reported
+  127 steps after compaction reset the turn count to 8; the milestone fired at
+  call 60 (2026-12-21 evidence: message #113). No hard stop — work may need more.
+- Tests: cap at 8,000, pressure cap at 2,500 (with the banner naming a capped
+  value), and step-budget milestone/re-arm.
+
+Not in this cut: static tool-system prompt trimming (P2) and the daily-vs-session
+`chat_messages.tokens_used` field.
