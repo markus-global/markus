@@ -6,6 +6,8 @@ export interface ToolCallRecord {
   name: string;
   argsHash: string;
   resultHash: string;
+  /** Whether the result reports a failure (as opposed to a generic success ack). */
+  resultIsFailure: boolean;
   timestamp: number;
 }
 
@@ -48,6 +50,27 @@ function hashString(str: string): string {
     hash |= 0;
   }
   return hash.toString(36);
+}
+
+/**
+ * Whether a tool result reports an error. "Identical result" is only a strong
+ * no-progress signal for failure output (a failing command retried with a
+ * different argument spelling). For successful results, identical acknowledgements
+ * are normal: e.g. 10 different `file_edit` hunks all return
+ * `{"status":"success","path":…,"replacements":1}`, and counting those threw
+ * away four complete turns on 2026-12-21 (10→13→15→17 edits).
+ */
+function resultLooksLikeFailure(result: string): boolean {
+  const t = result.trim();
+  if (/^(?:error\b|\[error\])/i.test(t)) return true;
+  if (!t.startsWith('{')) return false;
+  try {
+    const o = JSON.parse(t) as Record<string, unknown>;
+    if (o['status'] === 'error' || o['success'] === false || o['isError'] === true) return true;
+    if (typeof o['exitCode'] === 'number' && o['exitCode'] !== 0) return true;
+    if (typeof o['error'] === 'string' && o['error'].trim().length > 0) return true;
+  } catch { /* non-JSON output was handled above */ }
+  return false;
 }
 
 /**
@@ -99,6 +122,7 @@ export class ToolLoopDetector {
       name,
       argsHash: hashString(JSON.stringify(normaliseArgValue(args))),
       resultHash: hashString(result),
+      resultIsFailure: resultLooksLikeFailure(result),
       timestamp: Date.now(),
     });
 
@@ -257,19 +281,16 @@ export class ToolLoopDetector {
 
     const last = recent[recent.length - 1]!;
     const lastResult = last.resultHash;
-    // Consecutive identical results from the end.
-    let sameResultStreak = 1;
-    for (let i = recent.length - 2; i >= 0; i--) {
-      if (recent[i]!.resultHash === lastResult && recent[i]!.name === last.name) {
-        sameResultStreak++;
-      } else {
-        break;
-      }
-    }
-    const sameResultInWindow = recent.filter(
-      (call) => call.name === last.name && call.resultHash === lastResult,
+    // A result-only match across *different* arguments is only no-progress
+    // when it is a failure (same failing output retried with other commands).
+    // Successful acknowledgements are generic byte-for-byte ("success",
+    // "replacements:1", …); 10 distinct file_edit hunks must NOT be treated as
+    // a loop. Same-argument repeats are already caught by genericRepeat above.
+    const count = recent.filter((call) =>
+      call.name === last.name
+      && call.resultHash === lastResult
+      && (last.resultIsFailure || call.argsHash === last.argsHash),
     ).length;
-    const count = Math.max(sameResultStreak, sameResultInWindow);
 
     if (count >= this.config.criticalThreshold) {
       const msg = `Critical: "${last.name}" returned identical results ${count} times within the recent ${recent.length} calls — no progress`;
