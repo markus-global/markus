@@ -169,7 +169,7 @@ describe('createSessionCacheRepo', () => {
     expect(m.cacheHitRate).toBeCloseTo(0.75);
   });
 
-  it('forMessage：把 (sessionId, messageId) 两个绑定参数传给 SQL，并把该轮行折成读数', () => {
+  it('forMessage：绑定 sessionId 与 messageId（不重用编号占位符），并把该轮行折成读数', () => {
     let bound: unknown[] = [];
     const repo = createSessionCacheRepo({
       prepare: () => ({
@@ -180,7 +180,10 @@ describe('createSessionCacheRepo', () => {
       }),
     });
     const m = repo.forMessage('cs_abc', 'cm_xyz');
-    expect(bound).toEqual(['cs_abc', 'cm_xyz']);
+    // SQL binds the messageId twice because it appears in both branches of
+    // the UNION (the previous ?1/?2 form crashed the runtime SQLite binding
+    // with "column index out of range"). Assert three positional values.
+    expect(bound).toEqual(['cs_abc', 'cm_xyz', 'cm_xyz']);
     expect(m.llmCalls).toBe(2);
     expect(m.cacheHitRate).toBeCloseTo(2000 / 3000);
   });

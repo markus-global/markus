@@ -27,12 +27,13 @@ import { getTextContent, type LLMMessage } from '@markus/shared';
  * non-first system message is silently dropped there. Skipping them during
  * accounting is the safe fix.
  */
-export function isSyntheticMessage(m: LLMMessage): boolean {
-  const t = getTextContent(m.content).trim();
+export function isSyntheticText(text: string): boolean {
+  const t = text.trim();
   return (
     t.startsWith('[SYSTEM] [Live context]') ||
     t.startsWith('[SYSTEM] [State checkpoint]') ||
     t.startsWith('[SYSTEM] [Conversation history summary') ||
+    t.startsWith('[Conversation history summary') ||
     t.startsWith('[SYSTEM] Loop detected:') ||
     t.startsWith('[Continue from where you left off') ||
     t.startsWith('[CONTEXT SUMMARY]') ||
@@ -42,6 +43,10 @@ export function isSyntheticMessage(m: LLMMessage): boolean {
     // Agent-pinned working anchors are injected as a user-role message too.
     t.startsWith('[SLOTS]')
   );
+}
+
+export function isSyntheticMessage(m: LLMMessage): boolean {
+  return isSyntheticText(getTextContent(m.content));
 }
 
 /**

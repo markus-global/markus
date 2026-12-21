@@ -228,3 +228,15 @@ export function turnDeltaMessage(segment: TurnDeltaSegment): LLMMessage {
 export function isNoopTurnDeltaText(text: string): boolean {
   return /^\[LIVE UPDATE @seq=\d+\]\ncount: 0\nnone$/.test(text.trim());
 }
+
+/**
+ * Legacy malformed carrier: before 2026-12-21 `sanitizeMessageSequence` glued a
+ * no-op turn-delta to the adjacent [CONTEXT SUMMARY]/[SLOTS] message. The
+ * exact no-op regex above then stopped matching, so the engine re-added the
+ * anchor on every call and accumulated 66 identical copies (~7.3M prompt
+ * tokens in session cs_874d4ffb064a4fc7). Hostile history can still contain
+ * these carriers; dedupe treats them as one snapshot so the next request heals.
+ */
+export function isMergedNoopTurnDeltaText(text: string): boolean {
+  return /^\[LIVE UPDATE @seq=\d+\]\ncount: 0\nnone\n\n\[(?:CONTEXT SUMMARY|SLOTS)\]/.test(text.trim());
+}

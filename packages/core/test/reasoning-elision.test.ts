@@ -143,6 +143,24 @@ describe('ContextEngine reasoning replay window', () => {
     // 99 → 124 crosses exactly the 100 boundary once.
     expect(breaks).toBeLessThanOrEqual(1);
   });
+
+  it('skips a boundary move when the newly exposed reasoning is negligible against the prompt', async () => {
+    // Mirrors cs_874d4ffb064a4fc7's last step: moving 200→300 would have only
+    // saved ~2.9k reasoning tokens on a ~253k prompt (1.2%) while the rewrite
+    // cost 112,923 uncached prompt tokens. A prompt-dominated history with tiny
+    // reasoning must therefore keep the previous boundary (or none at all).
+    const messages: LLMMessage[] = [];
+    for (let i = 0; i < 150; i++) {
+      messages.push({ role: 'user', content: `u-${i} ${'z'.repeat(4_000)}` });
+      messages.push({ role: 'assistant', content: `a-${i}`, reasoningContent: `r-${i}` });
+    }
+    const prepared = await prep(messages);
+    const keptReasoning = prepared.messages.filter(
+      (m) => m.role === 'assistant' && m.reasoningContent && m.reasoningContent.length > 0,
+    );
+    expect(keptReasoning).toHaveLength(150);
+    expect(prepared.usage.reasoningElided ?? 0).toBe(0);
+  });
 });
 
 describe('empty LIVE UPDATE noise', () => {

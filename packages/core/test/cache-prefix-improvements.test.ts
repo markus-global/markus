@@ -446,3 +446,89 @@ describe('session tool surface is monotonic within a scope', () => {
     expect(secondDefs).toEqual(firstDefs);
   });
 });
+
+describe('compaction anchors (cs_874d4ffb064a4fc7 regression)', () => {
+  it('keeps summary and slots singular across tool rounds after compaction', async () => {
+    const store = new MemoryStore(mkdtempSync(join(tmpdir(), 'anchor-regression-')));
+    const session = store.createSession('agt_anchor');
+    store.appendMessage(session.id, { role: 'user', content: 'do the task' });
+    for (let i = 0; i < 20; i++) {
+      store.appendMessage(session.id, { role: 'user', content: `old ${i} ${'x'.repeat(200)}` });
+      store.appendMessage(session.id, { role: 'assistant', content: `reply ${i} ${'y'.repeat(200)}` });
+    }
+    store.setSlot(session.id, 'goal', 'finish the task');
+    expect(store.compactSession(session.id, 4).flushedCount).toBeGreaterThan(0);
+
+    const engine = new ContextEngine();
+    const pack = () => engine.prepareMessages({
+      systemPrompt: 'SYS',
+      sessionMessages: store.getRecentMessages(session.id, 1000),
+      memory: store,
+      sessionId: session.id,
+      agentId: 'agt_anchor',
+      modelContextWindow: 200_000,
+      modelMaxOutput: 8_000,
+      toolDefinitions: [],
+      retainLiveContext: true,
+      volatileState: '## State\nhello',
+    });
+    const summaryCount = (ms: LLMMessage[]) =>
+      ms.filter((m) => String(m.content).startsWith('[CONTEXT SUMMARY]')).length;
+    const slotCount = (ms: LLMMessage[]) =>
+      ms.filter((m) => String(m.content).startsWith('[SLOTS]')).length;
+    const mergedNoopCount = (ms: LLMMessage[]) =>
+      ms.filter((m) => String(m.content).includes('[LIVE UPDATE @seq=') && String(m.content).includes('[CONTEXT SUMMARY]')).length;
+
+    await pack();
+    for (let i = 1; i <= 6; i++) {
+      store.appendMessage(session.id, {
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ id: `c${i}`, name: 'shell_execute', arguments: { command: 'x' } }],
+      });
+      store.appendMessage(session.id, { role: 'tool', content: `result ${i}`, toolCallId: `c${i}` });
+      store.appendMessage(session.id, { role: 'user', content: '[LIVE UPDATE @seq=5]\ncount: 0\nnone' });
+      const prepared = await pack();
+      expect(prepared.usage.cacheDiagnostics?.firstDiffIndex).toBeNull();
+    }
+    const last = await pack();
+    expect(summaryCount(last.messages)).toBe(1);
+    expect(slotCount(last.messages)).toBe(1);
+    expect(mergedNoopCount(last.messages)).toBe(0);
+  });
+
+  it('collapses legacy merged no-op/anchor blocks and duplicate pure anchors in the request view', async () => {
+    const block = [
+      '[LIVE UPDATE @seq=5]',
+      'count: 0',
+      'none',
+      '',
+      '[CONTEXT SUMMARY] (platform compaction anchor — old buggy merge)',
+      'summary body',
+      '',
+      '[SLOTS] (agent-managed, not compacted)',
+      '· goal: x',
+    ].join('\n');
+    const messages: LLMMessage[] = [{ role: 'user', content: 'the real request' }];
+    for (let i = 0; i < 3; i++) {
+      messages.push({ role: 'assistant', content: `a${i}` });
+      messages.push({ role: 'user', content: block });
+    }
+    messages.push({ role: 'assistant', content: 'a' });
+    messages.push({ role: 'user', content: '[CONTEXT SUMMARY] duplicate pure anchor' });
+    messages.push({ role: 'assistant', content: 'b' });
+    messages.push({ role: 'user', content: '[CONTEXT SUMMARY] duplicate pure anchor' });
+
+    const prepared = await new ContextEngine().prepareMessages({
+      systemPrompt: 'SYS',
+      sessionMessages: messages,
+      memory: { serializeSlots: () => '', serializeSummary: () => '' } as never,
+      sessionId: 'sess_legacy_anchor',
+      agentId: 'agt_anchor',
+      modelContextWindow: 200_000,
+      modelMaxOutput: 8_000,
+    });
+    expect(prepared.messages.filter((m) => String(m.content) === block)).toHaveLength(1);
+    expect(prepared.messages.filter((m) => String(m.content) === '[CONTEXT SUMMARY] duplicate pure anchor')).toHaveLength(1);
+  });
+});

@@ -4987,6 +4987,13 @@ export class Agent {
       }, provider, { sessionId: sid });
       const used = (response.usage?.inputTokens ?? 0) + (response.usage?.outputTokens ?? 0);
       if (used > 0) this.updateTokensUsed(used);
+      // The summary call is a real LLM call and belongs in the same activity
+      // ledger as every other call. Before this it only bumped the in-memory
+      // daily counter, so the session UI showed 127 steps / 20,174,422 tokens
+      // although the provider had served 128 calls / 20,304,473 tokens. The
+      // missing 130,051 tokens is the exact difference measured on
+      // cs_874d4ffb064a4fc7 (llm-logs vs agent_activity_logs).
+      this.emitLlmRequestAudit('compaction_summary', response, Date.now() - started, used);
       if (Date.now() - started > 30_000) {
         log.warn('Compaction summary call took unusually long', {
           agentId: this.id, sessionId: sid, durationMs: Date.now() - started,

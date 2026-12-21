@@ -415,17 +415,17 @@ const SELECT_MESSAGE_LLM_ROWS = `
     JOIN agent_activities a ON a.id = l.activity_id
     JOIN work_units w ON w.ref = a.work_unit_ref
    WHERE l.type = 'llm_request'
-     AND w.address_ref = ?1
+     AND w.address_ref = ?
      AND w.ref IN (
        SELECT json_extract(m.metadata, '$.workUnitRef')
          FROM chat_messages m
-        WHERE m.id = ?2
+        WHERE m.id = ?
           AND json_extract(m.metadata, '$.workUnitRef') IS NOT NULL
        UNION
        SELECT work_unit_ref
          FROM execution_stream_logs
         WHERE source_type = 'chat'
-          AND source_id = ?2
+          AND source_id = ?
           AND work_unit_ref IS NOT NULL
      )
    ORDER BY l.id`;
@@ -489,7 +489,12 @@ export function createSessionCacheRepo(db: SessionCacheDb): SessionCachePort {
     },
     forMessage(sessionId: string, messageId: string): SessionCacheMetrics {
       try {
-        const rows = db.prepare(SELECT_MESSAGE_LLM_ROWS).all(sessionId, messageId) as LlmRow[];
+        // Plain positional `?` (not repeated `?1`/`?2`): the runtime SQLite
+        // build has been observed to report "column index out of range" when a
+        // numbered placeholder is reused while the caller binds only the two
+        // unique values (281 warnings on 2026-12-21, including the final
+        // assistant bubble of cs_874d4ffb064a4fc7). Bind messageId twice.
+        const rows = db.prepare(SELECT_MESSAGE_LLM_ROWS).all(sessionId, messageId, messageId) as LlmRow[];
         if (rows && rows.length > 0) return aggregateSessionCache(sessionId, rows);
         // No structural link (plain reply before workUnitRef metadata, or old
         // rows). Fall back to the round-derived work-unit ref for assistant

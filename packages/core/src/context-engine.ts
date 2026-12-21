@@ -54,7 +54,11 @@ import type { SemanticMemorySearch } from './memory/semantic-search.js';
 import { getDefaultTokenCounter, type TokenCounter } from './token-counter.js';
 import { summarizeComposition, formatComposition } from './context-composition.js';
 import { elideForRequest } from './tool-result-elision.js';
-import { elideStaleReasoning, reasoningElisionBoundary } from './reasoning-elision.js';
+import {
+  elideStaleReasoning,
+  reasoningElisionBoundary,
+  REASONING_ELISION_MIN_BAND_SHARE,
+} from './reasoning-elision.js';
 import {
   estimateContextBreakdown,
   fingerprintEnvelope,
@@ -62,8 +66,8 @@ import {
   type ContextTokenBreakdown,
 } from './context-meter.js';
 import { resolveCompactionPolicy } from './compaction-policy.js';
-import { findCurrentTurnStart } from './turn-boundary.js';
-import { isNoopTurnDeltaText } from './turn-delta.js';
+import { findCurrentTurnStart, isSyntheticText } from './turn-boundary.js';
+import { isMergedNoopTurnDeltaText, isNoopTurnDeltaText } from './turn-delta.js';
 import { historyRewriteEpoch } from './history-window.js';
 import { normalizeHistoryContent } from './llm/message-content.js';
 import { omittedNotice, isPlausibleReported, truncateWithNotice } from './context-budgets.js';
@@ -2866,7 +2870,32 @@ export class ContextEngine {
     // within a block and rewrites at most once per block (never per call).
     // The stored history is untouched and the full text remains in the session
     // JSON for the UI / debugging.
-    const reasoningBoundary = reasoningElisionBoundary(messages.length);
+    let reasoningBoundary = reasoningElisionBoundary(messages.length);
+    if (reasoningBoundary > 0) {
+      // A boundary move invalidates the whole cached prefix once. Do not pay
+      // that for a band whose reasoning is tiny (measured 2026-12-21: the
+      // 300-message move saved 1.2% of the prompt but cost 112,923 cache
+      // misses). Step back until the band being exposed is material.
+      const promptBefore = estimateContextBreakdown({
+        messages,
+        systemPrompt: opts.systemPrompt,
+        toolDefinitions: opts.toolDefinitions,
+        systemCacheSegments: opts.systemCacheSegments,
+        counter: this.tokenCounter,
+      }).total;
+      while (reasoningBoundary > 0) {
+        const bandStart = Math.max(0, reasoningBoundary - SESSION_REQUEST_HISTORY_BLOCK);
+        let bandTokens = 0;
+        for (let i = bandStart; i < reasoningBoundary; i++) {
+          const m = messages[i];
+          if (m?.role === 'assistant' && m.reasoningContent) {
+            bandTokens += this.tokenCounter.countTokens(m.reasoningContent);
+          }
+        }
+        if (bandTokens >= promptBefore * REASONING_ELISION_MIN_BAND_SHARE) break;
+        reasoningBoundary -= SESSION_REQUEST_HISTORY_BLOCK;
+      }
+    }
     const reasoningElision = elideStaleReasoning(messages, reasoningBoundary);
     if (reasoningElision.elided > 0) {
       messages = reasoningElision.messages;
@@ -4046,6 +4075,7 @@ export class ContextEngine {
     let lastContinuation = -1;
     let lastLoopWarn = -1;
     const firstNoopLiveUpdate = new Map<string, number>();
+    const firstAnchorSnapshot = new Map<string, number>();
     messages.forEach((m, i) => {
       if (m.role !== 'user') return;
       const t = getTextContent(m.content).trim();
@@ -4057,15 +4087,31 @@ export class ContextEngine {
         // which is a prefix break per call. Keeping the first makes the many
         // later copies disappear without ever moving an earlier byte.
         firstNoopLiveUpdate.set(t, i);
+      } else if (
+        (t.startsWith('[CONTEXT SUMMARY]') || t.startsWith('[SLOTS]') || isMergedNoopTurnDeltaText(t))
+        && !firstAnchorSnapshot.has(t)
+      ) {
+        // Exact duplicates are pure residue: before the 2026-12-21 fix the
+        // merge made the no-op invisible to the regex above, while
+        // summaryRetained also couldn't whole-match the merged text; every call
+        // appended another copy. Keep the first byte (prefix-stable) and drop
+        // the residue. Different summaries are NOT collapsed here.
+        firstAnchorSnapshot.set(t, i);
       }
     });
-    if (lastContinuation < 0 && lastLoopWarn < 0 && firstNoopLiveUpdate.size === 0) return messages;
+    if (
+      lastContinuation < 0 && lastLoopWarn < 0 && firstNoopLiveUpdate.size === 0
+      && firstAnchorSnapshot.size === 0
+    ) return messages;
     return messages.filter((m, i) => {
       if (m.role !== 'user') return true;
       const t = getTextContent(m.content).trim();
       if (t.startsWith('[Continue from where you left off')) return i === lastContinuation;
       if (t.startsWith('[SYSTEM] Loop detected:')) return i === lastLoopWarn;
       if (isNoopTurnDeltaText(t)) return firstNoopLiveUpdate.get(t) === i;
+      if (
+        t.startsWith('[CONTEXT SUMMARY]') || t.startsWith('[SLOTS]') || isMergedNoopTurnDeltaText(t)
+      ) return firstAnchorSnapshot.get(t) === i;
       return true;
     });
   }
@@ -4111,8 +4157,14 @@ export class ContextEngine {
         const prev = result[result.length - 1];
         const msgText = typeof msg.content === 'string' ? msg.content : '';
         const prevText = prev ? (typeof prev.content === 'string' ? prev.content : '') : '';
-        const isSystemInjected = (t: string) =>
-          t.startsWith('[SYSTEM]') || t.startsWith('[Conversation history summary');
+        // A harness message must never be glued to a real user message (or to
+        // another harness message). The old predicate only knew [SYSTEM] and
+        // [Conversation history summary]; a no-op [LIVE UPDATE] next to the
+        // newly retained [CONTEXT SUMMARY]/[SLOTS] produced a 8,650-char block.
+        // That block stopped being a no-op (exact regex), so dedupe could not
+        // collapse it and summaryRetained could not recognise the summary;
+        // every tool round appended another copy (cs_874d4ffb…, 66 copies).
+        const isSystemInjected = (t: string) => t.startsWith('[SYSTEM]') || isSyntheticText(t);
         if (
           prev && prev.role === msg.role && msg.role === 'user' &&
           // Only merge plain-string user messages. Merging a parts-array message
