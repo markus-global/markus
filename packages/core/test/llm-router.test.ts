@@ -1430,3 +1430,49 @@ describe('LLMRouter local/live model sync', () => {
     expect(p.models.map(m => m.id)).toEqual(['my-model', 'my-model-2']);
   });
 });
+
+describe('custom reasoning-model defaults', () => {
+  it('gives a custom reasoning model the standard effort ladder and sends its default on the wire', async () => {
+    let seen: LLMRequest | undefined;
+    const router = new LLMRouter('qwen4-local');
+    const provider = mockProvider('qwen4-local', 'qwen4-35b-a3b-uncensored', async (req) => {
+      seen = req;
+      return successResponse();
+    });
+    router.registerProvider('qwen4-local', provider);
+    const model = {
+      id: 'qwen4-35b-a3b-uncensored',
+      name: 'Qwen4 local',
+      provider: 'qwen4-local',
+      contextWindow: 262144,
+      maxOutputTokens: 32768,
+      cost: { input: 0, output: 0 },
+      reasoning: true,
+    };
+    router.addCustomModel('qwen4-local', model);
+
+    await router.chat({ messages: [{ role: 'user', content: 'hi' }] });
+
+    expect(seen?.reasoningEffort).toBe('medium');
+    const exposed = router.getEnhancedSettings().providers['qwen4-local'].models
+      .find(m => m.id === 'qwen4-35b-a3b-uncensored');
+    expect(exposed?.reasoningEffortLevels).toEqual(['low', 'medium', 'high']);
+    expect(exposed?.defaultReasoningEffort).toBe('medium');
+  });
+
+  it('keeps an explicit custom-model reasoning effort instead of the default', async () => {
+    let seen: LLMRequest | undefined;
+    const router = new LLMRouter('qwen4-local');
+    router.registerProvider('qwen4-local', mockProvider('qwen4-local', 'qwen4-35b-a3b-uncensored', async (req) => {
+      seen = req;
+      return successResponse();
+    }));
+    router.addCustomModel('qwen4-local', {
+      id: 'qwen4-35b-a3b-uncensored', name: 'Qwen4 local', provider: 'qwen4-local',
+      contextWindow: 262144, maxOutputTokens: 32768, cost: { input: 0, output: 0 }, reasoning: true,
+    });
+
+    await router.chat({ messages: [{ role: 'user', content: 'hi' }], reasoningEffort: 'high' });
+    expect(seen?.reasoningEffort).toBe('high');
+  });
+});

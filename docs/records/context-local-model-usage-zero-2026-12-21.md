@@ -100,3 +100,40 @@ The `speedTitle` tooltip is updated to say this definition.
 Files: `shared/src/types/llm.ts`, `core/src/llm/provider-helpers.ts`,
 `core/src/llm/openai.ts`, `core/src/llm/router.ts`, `core/src/llm/llm-logger.ts`,
 `core/src/agent.ts`, `org-manager/src/session-cache-metrics.ts`, web api/locales.
+
+## Follow-up: qwen4-local showed no thinking content
+
+Evidence: all 307 llm-log records of this session had `outputReasoningChars=0`
+(and the 216 calls after 13:30 all zero). No `thinking_delta` ever reached SSE.
+The parser is fine: `extractDeltaReasoning` already reads
+`reasoning_content/reasoning/thinking/reasoning_details`.
+
+Local oMLX 0.8.5 `ChatCompletionRequest` has `enable_thinking`,
+`reasoning_effort`, `thinking_budget`. Direct probe:
+- plain request → `completion_tokens_details.reasoning_tokens=0`, no reasoning chunks;
+- `enable_thinking:true` or `reasoning_effort:"high"/"medium"` → SSE
+  `delta.reasoning_content`, reasoning_tokens>0.
+
+Three gates were closed:
+1. `OpenAIProvider` only sent `reasoning_effort` for native OpenAI/OpenRouter;
+   the generic OpenAI-compatible branch (qwen4-local) never sent it.
+2. The agent had no `llmConfig.reasoningEffort`, the global routing default was
+   empty, and the custom model had no `reasoningEffortLevels` →
+   `resolveReasoningEffort` returned the request without an effort.
+3. The custom model's `reasoning:true` flag was not enough to expose an effort
+   ladder or default.
+
+Fix:
+- `OpenAIProvider.chat` / `chatStream` now send OpenAI-standard
+  `reasoning_effort` for any non-OpenRouter request carrying one (native + oMLX).
+- `LLMRouter.withReasoningDefaults` gives custom/live `reasoning:true` models a
+  standard `['low','medium','high']` ladder and a medium default (builtin/catalog
+  models keep their existing behaviour). `resolveReasoningEffort` uses the custom
+  model's default when neither request nor org default set one, and
+  `reasoningEffortLevelsFor` sees the enriched ladder.
+- Live verification through compiled provider: with `reasoningEffort:'medium'`
+  the local server returned `reasoning_content` and `thinking_delta`; usage
+  input 37 / output 15 / cacheRead 33 / ttft 90ms / generation 180ms.
+- Tests: local stream sends reasoning_effort and parses reasoning_content;
+  non-stream does the same; router gives custom reasoning models the ladder and
+  sends default medium, honoring explicit high.

@@ -1089,6 +1089,27 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
    * The catalog (from LiteLLM) is refreshed every 24h so prices stay current.
    */
   private enrichModelFromCatalog(model: ModelDefinition): ModelDefinition {
+    return this.withReasoningDefaults(this.enrichModelFromCatalogBase(model));
+  }
+
+  /**
+   * Custom / locally-discovered models often carry only `reasoning: true` (the
+   * settings toggle) and no effort ladder. Without a ladder the composer hides
+   * the effort menu, and `resolveReasoningEffort()` strips any requested level.
+   * Give such models the standard low/medium/high ladder + a medium default so
+   * the capability actually reaches the wire (oMLX qwen4-local otherwise
+   * answers with `reasoning_tokens=0` and no reasoning_content).
+   */
+  private withReasoningDefaults(model: ModelDefinition): ModelDefinition {
+    if (!model.reasoning || model.source === 'builtin' || model.reasoningEffortLevels?.length) return model;
+    return {
+      ...model,
+      reasoningEffortLevels: ['low', 'medium', 'high'],
+      defaultReasoningEffort: model.defaultReasoningEffort ?? 'medium',
+    };
+  }
+
+  private enrichModelFromCatalogBase(model: ModelDefinition): ModelDefinition {
     const service = this._modelCatalogService;
     if (!service) return model;
     // Try exact ID, then provider-prefixed ID
@@ -1780,9 +1801,11 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
    * The wire spelling per provider is the adapter's job (provider-helpers).
    */
   private resolveReasoningEffort(request: LLMRequest, providerName: string, model?: string): LLMRequest {
-    const wanted = request.reasoningEffort ?? this._routingDefaultReasoningEffort;
-    if (!wanted) return request;
     const effectiveModel = model ?? request.model ?? this.providers.get(providerName)?.model;
+    const wanted = request.reasoningEffort
+      ?? this._routingDefaultReasoningEffort
+      ?? this.defaultReasoningEffortForCustomModel(providerName, effectiveModel);
+    if (!wanted) return request;
     const levels = this.reasoningEffortLevelsFor(providerName, effectiveModel);
     if (!levels || levels.length === 0) {
       if (request.reasoningEffort) {
@@ -1798,6 +1821,19 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
     return { ...request, reasoningEffort: level };
   }
 
+  /**
+   * Custom-model defaults are the one case where an absent effort must still
+   * become a wire parameter: the local server's own default is thinking OFF,
+   * even though the user marked the model reasoning-capable. Catalog/builtin
+   * models keep the historical "provider default" behaviour.
+   */
+  private defaultReasoningEffortForCustomModel(providerName: string, model?: string): ReasoningEffortLevel | undefined {
+    if (!model) return undefined;
+    const definition = this.getProviderModels(providerName).find(m => m.id === model);
+    if (!definition || definition.source !== 'custom') return undefined;
+    return (definition.defaultReasoningEffort as ReasoningEffortLevel | undefined);
+  }
+
   /** Levels the model advertises (catalog truth), undefined when unknown. */
   private reasoningEffortLevelsFor(providerName: string, model?: string): string[] | undefined {
     if (!model) return undefined;
@@ -1808,7 +1844,10 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
       builtin: BUILTIN_MODEL_CATALOG,
       hub: this.customModelCatalog.get(providerName),
     });
-    return def?.reasoningEffortLevels;
+    if (def?.reasoningEffortLevels?.length) return def.reasoningEffortLevels;
+    // Custom models get the standard ladder only in the enriched view
+    // (`withReasoningDefaults`); the raw customModelCatalog stays untouched.
+    return this.getProviderModels(providerName).find(m => m.id === model)?.reasoningEffortLevels;
   }
 
   /**
