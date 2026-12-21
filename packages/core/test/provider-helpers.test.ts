@@ -233,6 +233,20 @@ describe('normalizeOpenAIUsage', () => {
   it('returns zero usage for undefined input', () => {
     expect(normalizeOpenAIUsage(undefined)).toEqual({ inputTokens: 0, outputTokens: 0 });
   });
+
+  it('passes through optional generation timing fields from a local server usage object', () => {
+    expect(normalizeOpenAIUsage({
+      prompt_tokens: 30,
+      completion_tokens: 80,
+      time_to_first_token: 0.13,
+      generation_duration: 0.63,
+    } as never)).toMatchObject({
+      inputTokens: 30,
+      outputTokens: 80,
+      timeToFirstTokenMs: 130,
+      generationDurationMs: 630,
+    });
+  });
 });
 
 describe('parseOpenAICompatResponse', () => {

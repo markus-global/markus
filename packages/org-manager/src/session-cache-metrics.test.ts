@@ -138,6 +138,30 @@ describe('aggregateSessionCache', () => {
     expect(m.totalTokens).toBe(m.promptTokensTotal + m.outputTokens);
   });
 
+  it('TPS excludes the wall time of legacy usage-less rows (the 17 vs 79 tok/s case)', () => {
+    const m = aggregateSessionCache('cs_x', [
+      // 91 pre-fix local calls: real duration, no provider usage → output is unknown (0)
+      { ...row({ prompt: 0, cache_read: 0 }), output: 0, duration_ms: 212_192 } as never,
+      // 10 post-fix calls: 4,548 output over 57,595 ms of reported calls
+      { ...row({ prompt: 400_000, cache_read: 390_000 }), output: 2_000, duration_ms: 23_064 } as never,
+      { ...row({ prompt: 300_000, cache_read: 290_000 }), output: 1_500, duration_ms: 20_000 } as never,
+      { ...row({ prompt: 278_580, cache_read: 260_000 }), output: 1_048, duration_ms: 14_531 } as never,
+    ]);
+    expect(m.durationMs).toBe(269_787); // 模型用时 keeps the full real wall time
+    expect(m.reportedDurationMs).toBe(57_595);
+    expect(m.tokensPerSec).toBeCloseTo(79.0, 1);
+    expect(m.tokensPerSecBasis).toBe('request');
+  });
+
+  it('uses provider generation timing for TPS when available (excludes prompt prefill)', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row({ prompt: 30, cache_read: 0 }), output: 80, duration_ms: 760, generation_duration_ms: 630 } as never,
+    ]);
+    expect(m.tokensPerSec).toBeCloseTo(127.0, 1); // 80 / 0.63 s, not 80 / 0.76 s (105)
+    expect(m.tokensPerSecBasis).toBe('generation');
+    expect(m.generationDurationMs).toBe(630);
+  });
+
   it('captures the latest request prompt and summed tool time for the click dialogs', () => {
     const m = aggregateSessionCache('cs_x', [
       { ...row({ prompt: 1000, cache_read: 900 }), output: 10, duration_ms: 500, context_window: 1_000_000, context_used_pct: 5 } as never,

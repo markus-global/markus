@@ -5698,6 +5698,8 @@ export class Agent {
       provider,
       routeLabel,
       durationMs,
+      timeToFirstTokenMs: hasReportedUsage ? response.usage.timeToFirstTokenMs : undefined,
+      generationDurationMs: hasReportedUsage ? response.usage.generationDurationMs : undefined,
       success: true,
     });
   }
@@ -5725,6 +5727,8 @@ export class Agent {
     /** Resolved provider/model label used for this call (display metadata). */
     routeLabel?: string;
     durationMs?: number;
+    timeToFirstTokenMs?: number;
+    generationDurationMs?: number;
     success: boolean;
     detail?: string;
   }): void {
@@ -5792,6 +5796,12 @@ export class Agent {
                         }
                       : {}),
                   }
+                : {}),
+              ...(typeof event.timeToFirstTokenMs === 'number'
+                ? { timeToFirstTokenMs: event.timeToFirstTokenMs }
+                : {}),
+              ...(typeof event.generationDurationMs === 'number'
+                ? { generationDurationMs: event.generationDurationMs }
                 : {}),
             }
           : {}),

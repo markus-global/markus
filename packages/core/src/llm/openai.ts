@@ -25,6 +25,7 @@ import {
   openAIReasoningEffort,
   parseOpenAICompatResponse,
   createSSEAccumulator,
+  applyOpenAIUsageTimings,
   isOpenRouterReasoningModel,
   recoverTextToolCalls,
   createSafeTextEmitter,
@@ -229,8 +230,10 @@ export class OpenAIProvider implements MultiModalProviderInterface {
       const reasoning = buildOpenRouterReasoning(request.reasoningEffort)
         ?? (isOpenRouterReasoningModel(modelId) ? { enabled: true, effort: 'high' } : null);
       if (reasoning) body['reasoning'] = reasoning;
-    } else if (this.isNativeOpenAI && request.reasoningEffort) {
-      // Native OpenAI spelling: top-level `reasoning_effort`.
+    } else if (request.reasoningEffort) {
+      // OpenAI's standard spelling (native OpenAI + oMLX/Qwen/etc. compatible
+      // servers). oMLX accepts this field and turns thinking on; without it
+      // the Qwen4 local model silently answered with reasoning_tokens=0.
       body['reasoning_effort'] = openAIReasoningEffort(request.reasoningEffort);
     }
 
@@ -302,13 +305,6 @@ export class OpenAIProvider implements MultiModalProviderInterface {
       const reasoning = buildOpenRouterReasoning(request.reasoningEffort)
         ?? (isOpenRouterReasoningModel(modelId) ? { enabled: true, effort: 'high' } : null);
       if (reasoning) body['reasoning'] = reasoning;
-    } else if (this.isNativeOpenAI) {
-      // Native OpenAI needs `stream_options.include_usage`; without it the final
-      // chunk carries no usage and the turn would be recorded as 0 tokens.
-      body['stream_options'] = { include_usage: true };
-      if (request.reasoningEffort) {
-        body['reasoning_effort'] = openAIReasoningEffort(request.reasoningEffort);
-      }
     } else {
       // OpenAI-compatible servers do not agree on defaults. Native OpenAI,
       // OpenRouter and DeepSeek report usage without asking, but local servers
@@ -318,6 +314,9 @@ export class OpenAIProvider implements MultiModalProviderInterface {
       // "上下文 0%" (~0 / 1M). Ask every compatible server; the retry below
       // tolerates older gateways that reject the option.
       body['stream_options'] = { include_usage: true };
+      if (request.reasoningEffort) {
+        body['reasoning_effort'] = openAIReasoningEffort(request.reasoningEffort);
+      }
     }
 
     const endpoint = this.buildEndpoint('/chat/completions');
@@ -494,6 +493,7 @@ export class OpenAIProvider implements MultiModalProviderInterface {
 
     const usage: LLMResponse['usage'] = { inputTokens: state.promptTokens, outputTokens: state.completionTokens };
     if (state.cachedTokens > 0) usage.cacheReadTokens = state.cachedTokens;
+    applyOpenAIUsageTimings(usage, state.lastRawUsage);
     if (lastCostUsd !== undefined) (usage as LLMResponse['usage'] & { cost?: number }).cost = lastCostUsd;
     // Flush any held-safe text (tool markup swallowed) before the turn ends.
     safeText.flush();

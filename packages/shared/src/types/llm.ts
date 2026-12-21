@@ -253,6 +253,10 @@ export interface LLMResponse {
     outputTokens: number;
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
+    /** Provider-reported time to the first visible token (ms), when available. */
+    timeToFirstTokenMs?: number;
+    /** Provider-reported generation-phase duration (ms, excludes prompt prefill). */
+    generationDurationMs?: number;
   };
   finishReason: 'end_turn' | 'tool_use' | 'max_tokens' | 'stop_sequence' | 'content_filter';
   /** Anthropic compaction summary (present when compaction triggers) */

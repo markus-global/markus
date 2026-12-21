@@ -1598,7 +1598,13 @@ export interface SessionCacheMetrics {
   turnCount?: number;
   stepCount?: number;
   durationMs?: number;
+  /** Summed wall time of usage-reported calls (TPS fallback denominator). */
+  reportedDurationMs?: number | null;
+  /** Summed provider-reported generation-phase duration; null when unavailable. */
+  generationDurationMs?: number | null;
   tokensPerSec?: number | null;
+  /** Whether tokensPerSec used provider generation timing or wall time. */
+  tokensPerSecBasis?: 'generation' | 'request' | null;
   totalTokens?: number;
   /** Tool wall time (ms), for the activity dialog. */
   toolMs?: number;

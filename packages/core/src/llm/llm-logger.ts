@@ -25,6 +25,10 @@ export interface LLMLogEntry {
   inputReasoningChars?: number;
   /** Chain-of-thought chars in this response (diagnostic). */
   outputReasoningChars?: number;
+  /** Provider-reported time to first token (ms), when available. */
+  timeToFirstTokenMs?: number;
+  /** Provider-reported generation-phase duration (ms), when available. */
+  generationDurationMs?: number;
   durationMs: number;
   finishReason: string;
 }

@@ -451,23 +451,28 @@ describe('OpenAIProvider (OpenAI-compatible local usage)', () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: string, init: RequestInit) => {
       body = JSON.parse(init.body as string) as Record<string, unknown>;
       const sse = createSSEStream([
+        'data: {"choices":[{"delta":{"reasoning_content":"plan"},"finish_reason":null}]}\n',
         'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n',
-        'data: {"choices":[],"usage":{"prompt_tokens":25,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":20}}}\n',
+        'data: {"choices":[],"usage":{"prompt_tokens":25,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":20},"time_to_first_token":0.13,"generation_duration":0.63}}\n',
         'data: [DONE]\n',
       ]);
       return Promise.resolve({ ok: true, body: sse });
     }));
 
     const res = await localProvider().chatStream(
-      { messages: [{ role: 'user', content: 'hi' }] },
+      { messages: [{ role: 'user', content: 'hi' }], reasoningEffort: 'medium' },
       () => {},
     );
 
     expect(body['stream_options']).toEqual({ include_usage: true });
+    expect(body['reasoning_effort']).toBe('medium');
     expect(res.content).toBe('hi');
+    expect(res.reasoningContent).toBe('plan');
     expect(res.usage.inputTokens).toBe(25);
     expect(res.usage.outputTokens).toBe(1);
     expect(res.usage.cacheReadTokens).toBe(20);
+    expect(res.usage.timeToFirstTokenMs).toBe(130);
+    expect(res.usage.generationDurationMs).toBe(630);
   });
 
   it('retries once without stream_options when an old gateway rejects the option', async () => {
@@ -501,5 +506,30 @@ describe('OpenAIProvider (OpenAI-compatible local usage)', () => {
     expect(bodies[0]!['stream_options']).toEqual({ include_usage: true });
     expect(bodies[1]!['stream_options']).toBeUndefined();
     expect(res.content).toBe('ok');
+  });
+
+  it('sends reasoning_effort on non-streaming local chat and parses reasoning_content', async () => {
+    let body: Record<string, unknown> = {};
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string) as Record<string, unknown>;
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({
+          choices: [{
+            message: { role: 'assistant', content: '91', reasoning_content: '17 times 23 is 391' },
+            finish_reason: 'stop',
+          }],
+          usage: { prompt_tokens: 30, completion_tokens: 10 },
+        }),
+      });
+    }));
+
+    const res = await localProvider().chat({
+      messages: [{ role: 'user', content: '17*23' }],
+      reasoningEffort: 'high',
+    });
+
+    expect(body['reasoning_effort']).toBe('high');
+    expect(res.reasoningContent).toBe('17 times 23 is 391');
   });
 });

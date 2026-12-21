@@ -601,7 +601,43 @@ export function normalizeOpenAIUsage(raw: Record<string, number> | undefined): L
   // raw is typed `number`-valued but may carry nested objects / sibling cache fields.
   const cached = extractCacheReadTokens(raw as unknown as Record<string, unknown>);
   if (cached > 0) usage.cacheReadTokens = cached;
+  applyOpenAIUsageTimings(usage, raw as unknown as Record<string, unknown> | undefined);
   return usage;
+}
+
+/**
+ * Some OpenAI-compatible servers (omlx / llama.cpp-style) put generation timing
+ * inside the final `usage` object. The field names are not part of the OpenAI
+ * contract, so this is additive and optional: absence means "use wall duration".
+ *
+ * Measured on qwen4-local: prompt_tokens=30, completion_tokens=80,
+ * total_time=0.76s, time_to_first_token=0.13s, generation_duration=0.63s.
+ * Treating total_time as generation time reports 105 tok/s where the actual
+ * decode rate is 127 tok/s; with a 150k prompt prefill the gap is much larger.
+ */
+export function applyOpenAIUsageTimings(
+  usage: LLMResponse['usage'],
+  raw: Record<string, unknown> | undefined,
+): void {
+  if (!raw) return;
+  const positiveMs = (value: unknown): number | undefined => {
+    const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : undefined;
+  };
+  const ttft = positiveMs(raw['time_to_first_token']) ?? positiveMs(raw['time_to_first_visible_token']);
+  if (ttft !== undefined) usage.timeToFirstTokenMs = ttft;
+  const generation = positiveMs(raw['generation_duration']);
+  if (generation !== undefined) usage.generationDurationMs = generation;
+  // llama.cpp's native `timings` object uses *_ms fields.
+  const timings = raw['timings'] as Record<string, unknown> | undefined;
+  if (timings && typeof timings === 'object') {
+    if (usage.timeToFirstTokenMs === undefined && typeof timings['prompt_ms'] === 'number' && timings['prompt_ms'] > 0) {
+      usage.timeToFirstTokenMs = Math.round(timings['prompt_ms']);
+    }
+    if (usage.generationDurationMs === undefined && typeof timings['predicted_ms'] === 'number' && timings['predicted_ms'] > 0) {
+      usage.generationDurationMs = Math.round(timings['predicted_ms']);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
