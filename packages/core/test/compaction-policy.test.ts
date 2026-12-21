@@ -97,4 +97,22 @@ describe('selectBalancedCutoff', () => {
     const dangling = [m('assistant', { toolCalls: [{ id: 'c1', name: 'x', arguments: {} }] }), m('tool', { toolCallId: 'c1' })];
     expect(selectBalancedCutoff(dangling, 1)).toBe(0);
   });
+
+  it('still finds a valid suffix when a malformed old prefix has a dangling toolCall', () => {
+    // Reproduces cs_304bd45381ec4631 after the 15:06 compaction:
+    // messages[0] is an assistant close_page call with no tool result. A
+    // prefix-based balance scan marks every boundary after it invalid, so
+    // compaction no-ops forever (context stayed ~78%, then crossed 1000 msgs).
+    const messages = [
+      m('assistant', { toolCalls: [{ id: 'orphan', name: 'chrome-devtools__close_page', arguments: { pageId: 1 } }] }),
+      m('user'),
+      m('assistant', { toolCalls: [{ id: 'c2', name: 'file_read', arguments: {} }] }),
+      m('tool', { toolCallId: 'c2' }),
+      m('assistant'),
+    ];
+    expect(selectBalancedCutoff(messages, 4)).toBe(4);
+    expect(selectBalancedCutoff(messages, 3)).toBe(2);
+    expect(selectBalancedCutoff(messages, 2)).toBe(2);
+    expect(selectBalancedCutoff(messages, 1)).toBe(1);
+  });
 });

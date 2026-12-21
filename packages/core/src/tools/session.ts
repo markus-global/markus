@@ -482,6 +482,8 @@ export function createSessionTool(ctx: SessionToolContext): AgentToolHandler {
         });
       }
       const noop = res.flushedCount === 0;
+      const remaining = res.remaining ?? 0;
+      const withinKeepLast = remaining <= keepLast;
 
       // A real compaction rewrote history, so the agent's earlier file reads may
       // no longer be in its context. `file_read` dedupe answers "unchanged, you
@@ -496,11 +498,17 @@ export function createSessionTool(ctx: SessionToolContext): AgentToolHandler {
         summary: res.summary,
         ...(res.anchorKey ? { anchored_as: res.anchorKey } : {}),
         ...(noop
-          ? {
-              skipped: true,
-              reason: 'within_keep_last',
-              note: `Nothing to compact: the session holds <= keep_last (${keepLast}) messages, so no history was dropped and no token was freed. This is a valid no-op, not a failure.`,
-            }
+          ? withinKeepLast
+            ? {
+                skipped: true,
+                reason: 'within_keep_last',
+                note: `Nothing to compact: the session holds <= keep_last (${keepLast}) messages, so no history was dropped and no token was freed. This is a valid no-op, not a failure.`,
+              }
+            : {
+                skipped: true,
+                reason: 'no_balanced_cut',
+                note: `Nothing was compacted: the session holds ${remaining} messages (more than keep_last=${keepLast}), but no tool-call-balanced cut exists at the requested boundary. This is NOT a within_keep_last no-op and no context was freed. A dangling assistant toolCall / tool result group may be blocking compaction.`,
+              }
           : {
               note: hasAnchor
                 ? 'As a pinch: pin a goal/done/next anchor keeps your position alive even after compaction. Use session_pin to persist them as durable slots.'
@@ -745,7 +753,7 @@ export function createSessionTool(ctx: SessionToolContext): AgentToolHandler {
       '  Example: { "operation": "list", "since": "2026-08-01", "page": 1, "page_size": 20 }',
       '• session_get — get one session + its messages. Args: session_id, since/until, page, page_size. Returns { status, sessionId, messages: [{role, content}], total, page }.',
       '  Example: { "operation": "get", "session_id": "sess_...", "page_size": 50 }',
-      '• session_compact — collapse stale history into an anchor summary so future turns stop re-reading it. Atomic: an assistant tool-call and its tool results are NEVER split. Optionally pass goal/done/next to anchor your position. Use when earlier tool results are obsolete or context feels bloated. Returns { status, flushedCount, remaining, summary } — flushedCount = messages paged out (0 means nothing was compacted), remaining = messages kept, summary = a [SYSTEM]-prefixed anchor injected into the session; the raw flushed messages are archived and recoverable via session_retrieve. If the session already fits within keep_last you get flushedCount:0, skipped:true, reason:"within_keep_last" (a valid no-op, NOT a failure); an unknown session_id returns status:"error".',
+      '• session_compact — collapse stale history into an anchor summary so future turns stop re-reading it. Atomic: an assistant tool-call and its tool results are NEVER split. Optionally pass goal/done/next to anchor your position. Use when earlier tool results are obsolete or context feels bloated. Returns { status, flushedCount, remaining, summary } — flushedCount = messages paged out (0 means nothing was compacted), remaining = messages kept, summary = a [SYSTEM]-prefixed anchor injected into the session; the raw flushed messages are archived and recoverable via session_retrieve. If the session already fits within keep_last you get flushedCount:0, skipped:true, reason:"within_keep_last" (a valid no-op, NOT a failure). If flushedCount:0 but remaining > keep_last, reason is "no_balanced_cut": the history has no safe tool-call boundary at that cut, no context was freed, and you must not treat it as a within-keep_last no-op. An unknown session_id returns status:"error".',
       `  Args: session_id (required), keep_last (5-200, default ${DEFAULT_COMPACT_KEEP_LAST}), goal/done/next (optional anchors).`,
       `  Example: { "operation": "compact", "session_id": "sess_...", "keep_last": ${DEFAULT_COMPACT_KEEP_LAST} }`,
       '• session_pin — write a durable slot into the fixed [SLOTS] segment: persisted per session and injected every turn, NEVER compacted until you unpin it. Best for your current goal / what is done / what is next (use key=goal/done/next). Returns { status, pinned: {key: content} }.',

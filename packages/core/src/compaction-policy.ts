@@ -110,9 +110,18 @@ export function selectRetainedTailStart(
  * could swallow the entire transcript, including the current prompt/tool
  * results. Returning a balanced index here keeps that group verbatim.
  *
- * A cut before index i is balanced when no assistant tool-call is still
- * unanswered in messages[0..i). Returns 0 when no non-empty balanced cut
- * exists, which callers treat as "nothing safe to compact".
+ * First use the historical prefix-balanced cut (the head must end at a clean
+ * boundary). If that yields 0, fall back to checking the SUFFIX at each
+ * candidate: every assistant tool-call in it must have its tool results later
+ * in the suffix (and no orphan tool result may appear without its assistant),
+ * independent of anything before the cut.
+ *
+ * The fallback matters because a malformed old prefix (e.g. an assistant
+ * tool-call whose result was lost to a user interrupt) made every
+ * prefix-based boundary false: on 2026-12-21 one dangling `close_page` at
+ * messages[0] made compaction silently no-op repeatedly while the session sat
+ * at 77% context. Returns 0 when neither scan finds a non-empty cut, which
+ * callers treat as "nothing safe to compact".
  */
 export function selectBalancedCutoff(messages: readonly LLMMessage[], cutoff: number): number {
   const n = messages.length;
@@ -121,10 +130,12 @@ export function selectBalancedCutoff(messages: readonly LLMMessage[], cutoff: nu
   if (start <= 0) return 0;
   if (start >= n) return n;
 
+  // Historical prefix-based scan (kept first to preserve existing behavior,
+  // including synthetic malformed transcripts).
   let open = 0;
   let valid = true;
-  const balanced = new Array<boolean>(n + 1).fill(false);
-  balanced[0] = true;
+  const prefixBalanced = new Array<boolean>(n + 1).fill(false);
+  prefixBalanced[0] = true;
   for (let i = 0; i < n; i++) {
     const m = messages[i]!;
     if (m.role === 'assistant' && m.toolCalls?.length) {
@@ -132,15 +143,36 @@ export function selectBalancedCutoff(messages: readonly LLMMessage[], cutoff: nu
     } else if (m.role === 'tool') {
       open -= 1;
       if (open < 0) {
-        // Malformed/dangling history: don't invent a balance from corrupt data.
         valid = false;
         open = 0;
       }
     }
-    balanced[i + 1] = valid && open === 0;
+    prefixBalanced[i + 1] = valid && open === 0;
   }
   for (let i = start; i > 0; i--) {
-    if (balanced[i]) return i;
+    if (prefixBalanced[i]) return i;
+  }
+
+  // Fallback: a cut is safe when the suffix it retains is itself balanced,
+  // even if the paged-out head is malformed past repair.
+  const suffixBalanced = new Array<boolean>(n + 1).fill(false);
+  suffixBalanced[n] = true;
+  let waitingForAssistant = 0;
+  valid = true;
+  for (let i = n - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role === 'tool') {
+      waitingForAssistant += 1;
+    } else if (m.role === 'assistant' && m.toolCalls?.length) {
+      if (waitingForAssistant !== m.toolCalls.length) valid = false;
+      waitingForAssistant = 0;
+    } else if (waitingForAssistant > 0) {
+      valid = false;
+    }
+    suffixBalanced[i] = valid && waitingForAssistant === 0;
+  }
+  for (let i = start; i > 0; i--) {
+    if (suffixBalanced[i]) return i;
   }
   return 0;
 }
