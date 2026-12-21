@@ -1111,6 +1111,29 @@ export const SESSION_RESTORE_MAX_MESSAGE_TOKENS = 24_000;
  *  preview left in the conversation. */
 export const TOOL_RESULT_OFFLOAD_CHARS = 8_000;
 
+/**
+ * Ceiling for a caller-requested `max_output_chars` preview.
+ *
+ * The parameter was added so a chatty command could ask for a *smaller* preview
+ * than the default (`TOOL_RESULT_OFFLOAD_CHARS` also lowers the offload
+ * threshold). Letting it raise the preview back above the threshold made the
+ * offload pointless: in cs_874d4ffb064a4fc7 (2026-12-21) one
+ * `max_output_chars: 30000` returned a 22,567-char log dump that then sat in
+ * every one of the next 30 prompts (~677k char-reads). The request may lower
+ * the cap, never raise the ceiling.
+ */
+export const TOOL_OUTPUT_PREVIEW_MAX_CHARS = TOOL_RESULT_OFFLOAD_CHARS;
+
+/**
+ * Under context pressure, shrink an explicitly requested preview to this cap.
+ * Percentage is of the usable window as measured by the context engine.
+ * Measured trigger: the same session had 37% of its 1M window used when the
+ * 22.6k-char dump was pulled in. This is a feedback variable, not a hard stop:
+ * the full output is still saved to disk and can be read with file_read.
+ */
+export const TOOL_OUTPUT_PREVIEW_CONTEXT_PCT = 25;
+export const TOOL_OUTPUT_PREVIEW_CONTEXT_MAX_CHARS = 2_500;
+
 /** Max colleagues listed in the identity section; remainder via team_list. */
 export const SYSTEM_COLLEAGUES_MAX = 10;
 

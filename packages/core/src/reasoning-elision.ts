@@ -38,6 +38,17 @@ export interface ReasoningElideResult {
 }
 
 /**
+ * A boundary move rewrites old messages, so it costs one whole-prompt cache
+ * miss. On cs_874d4ffb064a4fc7 (2026-12-21) the 300-message move freed only
+ * 2,987 estimated reasoning tokens (1.2% of a 252,959-token prompt) and cost
+ * 112,923 uncached tokens on the next call. The other four moves freed 4.2%-
+ * 13.2% and paid back. Skip moves whose newly-exposed reasoning is below this
+ * share; stepping down block-by-block is deterministic, so a skipped band
+ * stays stable until a later, worthwhile band is reached.
+ */
+export const REASONING_ELISION_MIN_BAND_SHARE = 0.02;
+
+/**
  * Exclusive index: assistant messages before it have stale reasoning blanked.
  *
  * This is the start of the CURRENT block (`floor(count / block) * block`), so

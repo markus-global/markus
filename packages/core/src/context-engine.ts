@@ -54,7 +54,11 @@ import type { SemanticMemorySearch } from './memory/semantic-search.js';
 import { getDefaultTokenCounter, type TokenCounter } from './token-counter.js';
 import { summarizeComposition, formatComposition } from './context-composition.js';
 import { elideForRequest } from './tool-result-elision.js';
-import { elideStaleReasoning, reasoningElisionBoundary } from './reasoning-elision.js';
+import {
+  elideStaleReasoning,
+  reasoningElisionBoundary,
+  REASONING_ELISION_MIN_BAND_SHARE,
+} from './reasoning-elision.js';
 import {
   estimateContextBreakdown,
   fingerprintEnvelope,
@@ -62,8 +66,8 @@ import {
   type ContextTokenBreakdown,
 } from './context-meter.js';
 import { resolveCompactionPolicy } from './compaction-policy.js';
-import { findCurrentTurnStart } from './turn-boundary.js';
-import { isNoopTurnDeltaText } from './turn-delta.js';
+import { findCurrentTurnStart, isSyntheticText } from './turn-boundary.js';
+import { isMergedNoopTurnDeltaText, isNoopTurnDeltaText } from './turn-delta.js';
 import { historyRewriteEpoch } from './history-window.js';
 import { normalizeHistoryContent } from './llm/message-content.js';
 import { omittedNotice, isPlausibleReported, truncateWithNotice } from './context-budgets.js';
@@ -442,6 +446,12 @@ export class ContextEngine {
     string,
     { verdict?: CompactionAction; calls: number; emittedAtCall: number }
   >();
+  /**
+   * Highest soft step-budget milestone already delivered in the current turn.
+   * The hint is emitted once per milestone, not on every call: a reminder that
+   * repeats itself is how the context banners get trained out of attention.
+   */
+  private stepBudgetWarnedBySession = new Map<string, number>();
   /**
    * Durable cache of those readings, so a restart does not blind the gate.
    *
@@ -2866,7 +2876,32 @@ export class ContextEngine {
     // within a block and rewrites at most once per block (never per call).
     // The stored history is untouched and the full text remains in the session
     // JSON for the UI / debugging.
-    const reasoningBoundary = reasoningElisionBoundary(messages.length);
+    let reasoningBoundary = reasoningElisionBoundary(messages.length);
+    if (reasoningBoundary > 0) {
+      // A boundary move invalidates the whole cached prefix once. Do not pay
+      // that for a band whose reasoning is tiny (measured 2026-12-21: the
+      // 300-message move saved 1.2% of the prompt but cost 112,923 cache
+      // misses). Step back until the band being exposed is material.
+      const promptBefore = estimateContextBreakdown({
+        messages,
+        systemPrompt: opts.systemPrompt,
+        toolDefinitions: opts.toolDefinitions,
+        systemCacheSegments: opts.systemCacheSegments,
+        counter: this.tokenCounter,
+      }).total;
+      while (reasoningBoundary > 0) {
+        const bandStart = Math.max(0, reasoningBoundary - SESSION_REQUEST_HISTORY_BLOCK);
+        let bandTokens = 0;
+        for (let i = bandStart; i < reasoningBoundary; i++) {
+          const m = messages[i];
+          if (m?.role === 'assistant' && m.reasoningContent) {
+            bandTokens += this.tokenCounter.countTokens(m.reasoningContent);
+          }
+        }
+        if (bandTokens >= promptBefore * REASONING_ELISION_MIN_BAND_SHARE) break;
+        reasoningBoundary -= SESSION_REQUEST_HISTORY_BLOCK;
+      }
+    }
     const reasoningElision = elideStaleReasoning(messages, reasoningBoundary);
     if (reasoningElision.elided > 0) {
       messages = reasoningElision.messages;
@@ -3067,7 +3102,12 @@ export class ContextEngine {
     const estimateText = pctEstimated === undefined
       ? `est ${estimatedInputTokens} tokens`
       : `est ${estimatedInputTokens} tokens (${pctEstimated}%)`;
-    const metrics = `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · chars ${variableChars} · ${estimateText} · ${formatContextBreakdown(breakdown)} · output reserve ${outputReserve}`;
+    // Calls issued in THIS user turn. Also shown in the [CONTEXT] line: a
+    // 127-step turn showed "messages 307" but never "you have issued 75 LLM
+    // calls" — the agent had no visible signal that every step re-reads 100k+
+    // tokens. See the soft-budget reminder below.
+    const callsThisTurn = messages.slice(turnStart + 1).filter((m) => m.role === 'assistant').length;
+    const metrics = `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · turn calls ${callsThisTurn} · chars ${variableChars} · ${estimateText} · ${formatContextBreakdown(breakdown)} · output reserve ${outputReserve}`;
     let hintLines = usedPct === undefined
       ? `[CONTEXT pending — no provider measurement for this session yet · ${metrics}]`
       : `[CONTEXT ${usedPct}% used — src=reported · ${metrics}]`;
@@ -3076,6 +3116,28 @@ export class ContextEngine {
     // agent can actually use it. Scenarios that must read everything
     // (memory_consolidation / distillation) have no lever, so they get silence.
     const canCompact = opts.scenario !== 'memory_consolidation' && opts.scenario !== 'distillation';
+    // Data (cs_874d4ffb064a4fc7, 2026-12-21): one turn ran 127 LLM calls over
+    // 9 minutes. After the anchor fix its remaining ~12.8M prompt is still
+    // "context size × calls"; the agent saw message counts but never a step
+    // count or a budget reminder. Warn once at 60 and once at 100 — soft,
+    // never a hard stop (work may legitimately need more calls).
+    if (canCompact && opts.sessionId) {
+      const milestone = callsThisTurn >= 100 ? 100 : callsThisTurn >= 60 ? 60 : 0;
+      let warned = this.stepBudgetWarnedBySession.get(opts.sessionId) ?? 0;
+      if (callsThisTurn < warned) {
+        this.stepBudgetWarnedBySession.set(opts.sessionId, 0);
+        warned = 0;
+      }
+      if (milestone > warned) {
+        hintLines += `\n[STEP BUDGET ${callsThisTurn} LLM calls this turn — every extra call re-reads the whole context. Batch independent tools, delegate broad exploration to a subagent, or finish now if you have enough evidence.]`;
+        this.stepBudgetWarnedBySession.set(opts.sessionId, milestone);
+        while (this.stepBudgetWarnedBySession.size > 256) {
+          const oldest = this.stepBudgetWarnedBySession.keys().next().value;
+          if (oldest === undefined || oldest === opts.sessionId) break;
+          this.stepBudgetWarnedBySession.delete(oldest);
+        }
+      }
+    }
     // Hard overflow: the NEXT request may not fit. That is the same ACTION
     // (compact) for a different REASON, so it is folded into the single line
     // below rather than emitted as a second, competing advisory. Before this,
@@ -3106,7 +3168,6 @@ export class ContextEngine {
       // Calls already issued in THIS user turn — the honest proxy for how much
       // work is still ahead. (The first version used calls/turns, which measured
       // nEst=1 on a session that was mid-flight; see estimateCompactionFractions.)
-      const callsThisTurn = messages.slice(turnStart + 1).filter((m) => m.role === 'assistant').length;
       const { fEst, nEst } = estimateCompactionFractions({
         promptTokens: reportedInputTokens,
         totalChars,
@@ -3586,7 +3647,7 @@ export class ContextEngine {
       const text = pct === undefined
         ? `est ${tokens} tokens`
         : `est ${tokens} tokens (${pct}%)`;
-      return `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · chars ${variableChars} · ${text} · ${formatContextBreakdown(b)} · output reserve ${outputReserve}`;
+      return `window ${Math.round(contextWindow / 1000)}k · messages ${messages.length} · turn calls ${callsThisTurn} · chars ${variableChars} · ${text} · ${formatContextBreakdown(b)} · output reserve ${outputReserve}`;
     };
     const priceFullPack = () => estimateContextBreakdown({
       messages: finalMessages,
@@ -4046,6 +4107,7 @@ export class ContextEngine {
     let lastContinuation = -1;
     let lastLoopWarn = -1;
     const firstNoopLiveUpdate = new Map<string, number>();
+    const firstAnchorSnapshot = new Map<string, number>();
     messages.forEach((m, i) => {
       if (m.role !== 'user') return;
       const t = getTextContent(m.content).trim();
@@ -4057,15 +4119,31 @@ export class ContextEngine {
         // which is a prefix break per call. Keeping the first makes the many
         // later copies disappear without ever moving an earlier byte.
         firstNoopLiveUpdate.set(t, i);
+      } else if (
+        (t.startsWith('[CONTEXT SUMMARY]') || t.startsWith('[SLOTS]') || isMergedNoopTurnDeltaText(t))
+        && !firstAnchorSnapshot.has(t)
+      ) {
+        // Exact duplicates are pure residue: before the 2026-12-21 fix the
+        // merge made the no-op invisible to the regex above, while
+        // summaryRetained also couldn't whole-match the merged text; every call
+        // appended another copy. Keep the first byte (prefix-stable) and drop
+        // the residue. Different summaries are NOT collapsed here.
+        firstAnchorSnapshot.set(t, i);
       }
     });
-    if (lastContinuation < 0 && lastLoopWarn < 0 && firstNoopLiveUpdate.size === 0) return messages;
+    if (
+      lastContinuation < 0 && lastLoopWarn < 0 && firstNoopLiveUpdate.size === 0
+      && firstAnchorSnapshot.size === 0
+    ) return messages;
     return messages.filter((m, i) => {
       if (m.role !== 'user') return true;
       const t = getTextContent(m.content).trim();
       if (t.startsWith('[Continue from where you left off')) return i === lastContinuation;
       if (t.startsWith('[SYSTEM] Loop detected:')) return i === lastLoopWarn;
       if (isNoopTurnDeltaText(t)) return firstNoopLiveUpdate.get(t) === i;
+      if (
+        t.startsWith('[CONTEXT SUMMARY]') || t.startsWith('[SLOTS]') || isMergedNoopTurnDeltaText(t)
+      ) return firstAnchorSnapshot.get(t) === i;
       return true;
     });
   }
@@ -4111,8 +4189,14 @@ export class ContextEngine {
         const prev = result[result.length - 1];
         const msgText = typeof msg.content === 'string' ? msg.content : '';
         const prevText = prev ? (typeof prev.content === 'string' ? prev.content : '') : '';
-        const isSystemInjected = (t: string) =>
-          t.startsWith('[SYSTEM]') || t.startsWith('[Conversation history summary');
+        // A harness message must never be glued to a real user message (or to
+        // another harness message). The old predicate only knew [SYSTEM] and
+        // [Conversation history summary]; a no-op [LIVE UPDATE] next to the
+        // newly retained [CONTEXT SUMMARY]/[SLOTS] produced a 8,650-char block.
+        // That block stopped being a no-op (exact regex), so dedupe could not
+        // collapse it and summaryRetained could not recognise the summary;
+        // every tool round appended another copy (cs_874d4ffb…, 66 copies).
+        const isSystemInjected = (t: string) => t.startsWith('[SYSTEM]') || isSyntheticText(t);
         if (
           prev && prev.role === msg.role && msg.role === 'user' &&
           // Only merge plain-string user messages. Merging a parts-array message

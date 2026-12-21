@@ -272,6 +272,66 @@ describe('token budget and large tool results', () => {
     const files = readFileSync(join(offloadDir, readdirSync(offloadDir)[0]!), 'utf-8');
     expect(files.length).toBe(60_000);
   });
+
+  it('caps a caller-requested 30000-char preview at the 8000-char ceiling', async () => {
+    let callIndex = 0;
+    const router = makeMockRouter({
+      chatFn: async () => {
+        callIndex++;
+        if (callIndex === 1) {
+          return makeResponse('Reading...', 'tool_use', [
+            { id: 'tc_cap', name: 'big_cap', arguments: { max_output_chars: 30_000 } },
+          ]);
+        }
+        return makeResponse('Done.', 'end_turn');
+      },
+    });
+    const agent = createAgent(router);
+    agent.registerTool({
+      name: 'big_cap',
+      description: 'Returns huge output',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => 'x'.repeat(20_000),
+    });
+
+    await agent.handleMessage('run big cap');
+    const second = (router.chat as unknown as { mock: { calls: Array<[{ messages: Array<{ role: string; content: string }> }]> } }).mock.calls[1]![0];
+    const toolMsg = second.messages.find((m) => m.role === 'tool')!;
+    expect(toolMsg.content).toContain('max_output_chars=30000 was capped to 8000');
+    expect(toolMsg.content.length).toBeLessThan(20_000);
+  });
+
+  it('shrinks a requested preview to 2500 chars under context pressure', async () => {
+    let callIndex = 0;
+    const router = makeMockRouter({
+      chatFn: async () => {
+        callIndex++;
+        if (callIndex === 1) {
+          return makeResponse('Reading...', 'tool_use', [
+            { id: 'tc_pressure', name: 'big_pressure', arguments: { max_output_chars: 30_000 } },
+          ]);
+        }
+        return makeResponse('Done.', 'end_turn');
+      },
+    });
+    const agent = createAgent(router);
+    agent.registerTool({
+      name: 'big_pressure',
+      description: 'Returns huge output',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => 'x'.repeat(20_000),
+    });
+    vi.spyOn(
+      (agent as unknown as { contextEngine: { getMeasuredUsagePercent: (sid?: string) => number | undefined } }).contextEngine,
+      'getMeasuredUsagePercent',
+    ).mockReturnValue(37);
+
+    await agent.handleMessage('run big pressure');
+    const second = (router.chat as unknown as { mock: { calls: Array<[{ messages: Array<{ role: string; content: string }> }]> } }).mock.calls[1]![0];
+    const toolMsg = second.messages.find((m) => m.role === 'tool')!;
+    expect(toolMsg.content).toContain('max_output_chars=30000 was capped to 2500');
+    expect(toolMsg.content.length).toBeLessThan(6_000);
+  });
 });
 
 describe('handleMessage advanced paths', () => {

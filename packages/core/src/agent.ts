@@ -33,6 +33,9 @@ import {
   safeSlice,
   clampHeartbeatIntervalMs,
   TOOL_RESULT_OFFLOAD_CHARS,
+  TOOL_OUTPUT_PREVIEW_MAX_CHARS,
+  TOOL_OUTPUT_PREVIEW_CONTEXT_PCT,
+  TOOL_OUTPUT_PREVIEW_CONTEXT_MAX_CHARS,
   SESSION_RESTORE_MAX_MESSAGES,
   SESSION_RESTORE_MAX_MESSAGE_TOKENS,
   type GoalConfig,
@@ -258,7 +261,7 @@ const log = createLogger('agent');
  * aliases, schema wording). Sessions with an older frozen `toolSchemas` snapshot
  * rebuild once on their next turn instead of staying on a stale 76-tool header.
  */
-const TOOL_SURFACE_VERSION = 3;
+const TOOL_SURFACE_VERSION = 4;
 
 /**
  * C8-C: which path may produce a dream.
@@ -4987,6 +4990,13 @@ export class Agent {
       }, provider, { sessionId: sid });
       const used = (response.usage?.inputTokens ?? 0) + (response.usage?.outputTokens ?? 0);
       if (used > 0) this.updateTokensUsed(used);
+      // The summary call is a real LLM call and belongs in the same activity
+      // ledger as every other call. Before this it only bumped the in-memory
+      // daily counter, so the session UI showed 127 steps / 20,174,422 tokens
+      // although the provider had served 128 calls / 20,304,473 tokens. The
+      // missing 130,051 tokens is the exact difference measured on
+      // cs_874d4ffb064a4fc7 (llm-logs vs agent_activity_logs).
+      this.emitLlmRequestAudit('compaction_summary', response, Date.now() - started, used);
       if (Date.now() - started > 30_000) {
         log.warn('Compaction summary call took unusually long', {
           agentId: this.id, sessionId: sid, durationMs: Date.now() - started,
@@ -5023,7 +5033,8 @@ export class Agent {
    * honours it at the tool boundary (see `executeToolInternal`). It exists because
    * the alternative was worse — the agent had no way to *ask* for less output, so a
    * chatty command (a 46 k-char grep) was offloaded with a 2 k preview and cost a
-   * second `file_read` round-trip to get at the part it actually wanted.
+   * second `file_read` round-trip to get at the part it actually wanted. An
+   * explicit value may only lower the budget cap (see executeToolInternal).
    */
   private static readMaxOutputChars(args: Record<string, unknown> | undefined): number | undefined {
     const raw = args?.['max_output_chars'];
@@ -5037,7 +5048,12 @@ export class Agent {
     'lighthouse_audit', 'performance_stop_trace', 'performance_analyze_insight',
   ]);
 
-  private offloadLargeResult(toolName: string, result: string, maxOutputChars?: number): string {
+  private offloadLargeResult(
+    toolName: string,
+    result: string,
+    maxOutputChars?: number,
+    requestedOutputChars?: number,
+  ): string {
     // Idempotence: a payload that is ALREADY an offload result must never be
     // offloaded again — that would nest file references and burn a write.
     if (result.startsWith(Agent.OFFLOAD_BANNER_PREFIX)) return result;
@@ -5045,6 +5061,9 @@ export class Agent {
     // A caller-requested cap (see `readMaxOutputChars`) lowers the offload threshold
     // AND is the preview size, so the returned text is exactly what was asked for.
     const requestedCap = maxOutputChars && maxOutputChars > 0 ? Math.floor(maxOutputChars) : undefined;
+    const originallyRequested = requestedOutputChars && requestedOutputChars > 0
+      ? Math.floor(requestedOutputChars)
+      : undefined;
     const OFFLOAD_THRESHOLD = requestedCap
       ? Math.min(TOOL_RESULT_OFFLOAD_CHARS, requestedCap)
       : TOOL_RESULT_OFFLOAD_CHARS;
@@ -5067,9 +5086,14 @@ export class Agent {
 
       const preview = safeSlice(result, 0, previewSize);
       const lineCount = result.split('\n').length;
+      const capNote = requestedCap
+        ? (originallyRequested !== undefined && originallyRequested !== requestedCap
+            ? ` — max_output_chars=${originallyRequested} was capped to ${requestedCap} by the tool-output budget`
+            : ` — max_output_chars=${requestedCap} was requested`)
+        : '';
       return [
         `${Agent.OFFLOAD_BANNER_PREFIX}${result.length} chars, ${lineCount} lines) saved to: ${filepath}]`,
-        `[NOTE: The content below is only the first ${previewSize} chars${requestedCap ? ` — max_output_chars=${requestedCap} was requested` : ''}. The complete, untruncated result is in the file above.]`,
+        `[NOTE: The content below is only the first ${previewSize} chars${capNote}. The complete, untruncated result is in the file above.]`,
         `[To read the full content, use file_read with offset and limit parameters to read in chunks, e.g.: file_read(path="${filepath}", offset=1, limit=500)]`,
         ``,
         preview,
@@ -10808,8 +10832,18 @@ export class Agent {
    */
   private async executeToolInternal(toolCall: LLMToolCall, onOutput?: ToolOutputCallback, sessionId?: string): Promise<string> {
     const raw = await this.runTool(toolCall, onOutput, sessionId);
-    const cap = Agent.readMaxOutputChars(toolCall.arguments as Record<string, unknown> | undefined);
-    return cap ? this.offloadLargeResult(toolCall.name, raw, cap) : raw;
+    const requested = Agent.readMaxOutputChars(toolCall.arguments as Record<string, unknown> | undefined);
+    if (requested === undefined) return raw;
+    // A request may lower the preview but not raise it above the budget: the
+    // old code made the offload threshold and the preview size both track the
+    // caller (max_output_chars=30000 => 22.6k chars entered the prompt for 30
+    // subsequent calls). Under context pressure, also shrink the preview.
+    const usedPct = this.contextEngine.getMeasuredUsagePercent(sessionId);
+    const ceiling = usedPct !== undefined && usedPct >= TOOL_OUTPUT_PREVIEW_CONTEXT_PCT
+      ? TOOL_OUTPUT_PREVIEW_CONTEXT_MAX_CHARS
+      : TOOL_OUTPUT_PREVIEW_MAX_CHARS;
+    const effectiveCap = Math.min(requested, ceiling);
+    return this.offloadLargeResult(toolCall.name, raw, effectiveCap, requested);
   }
 
   private async runTool(toolCall: LLMToolCall, onOutput?: ToolOutputCallback, sessionId?: string): Promise<string> {
