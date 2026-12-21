@@ -329,21 +329,29 @@ export function aggregateSessionCache(
     const prompt = r.prompt === null || r.prompt === undefined ? 0 : num(r.prompt);
     const read = num(r.cache_read);
     const write = num(r.cache_write);
+    // Adapters normalise an absent provider usage to 0. That is NOT a
+    // measurement: treating it as one made the local-model session show
+    // "上下文 0% · ~0 / 1M" and polluted cacheHitSamples with zero rows. A
+    // cache-only Anthropic row legitimately has prompt=0 but read>0, so keep
+    // that as reported.
+    const promptReported = r.prompt !== null && r.prompt !== undefined
+      && (prompt > 0 || read > 0 || write > 0 || num(r.output) > 0);
     inputTokens += prompt;
     outputTokens += num(r.output);
     cacheReadTokens += read;
     cacheWriteTokens += write;
     if (r.created_at && (!lastLlmAt || r.created_at > lastLlmAt)) lastLlmAt = r.created_at;
     if (r.context_window !== null && r.context_window !== undefined) contextWindow = num(r.context_window);
-    if (r.context_used_pct !== null && r.context_used_pct !== undefined) contextUsedPct = num(r.context_used_pct);
-    if (r.prompt !== null && r.prompt !== undefined) lastPromptTokens = num(r.prompt);
+    if (promptReported && r.context_used_pct !== null && r.context_used_pct !== undefined) contextUsedPct = num(r.context_used_pct);
+    if (promptReported) lastPromptTokens = prompt;
     durationMs += num(r.duration_ms);
     const routeLabel = (r.route_label ?? '').trim()
       || (r.provider && r.model ? `${r.provider}/${r.model}` : (r.provider ?? ''));
     if (routeLabel) routes.add(routeLabel);
     // provider 真的报了 promptTokens 才算一个样本 —— 与 agent-metrics.ts 的
-    // `reported` 判定同源（那边是 `event.inputTokens !== undefined`）。
-    if (r.prompt === null || r.prompt === undefined) continue;
+    // `reported` 判定同源（那边是 `event.inputTokens !== undefined`；缺失的
+    // usage 现在在 emitLlmRequestAudit 就写 undefined，不再写成 0）。
+    if (!promptReported) continue;
     cacheHitSamples += 1;
     cacheReadReported += read;
     promptTokensTotal += promptSide(r.provider, prompt, read, write);

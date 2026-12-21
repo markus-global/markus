@@ -93,6 +93,26 @@ describe('aggregateSessionCache', () => {
     expect(m.cacheHitSamples).toBe(0);
   });
 
+  it('promptTokens 为 0（适配器把缺失 usage 归一成 0）也算未知，不是测量样本', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row({ prompt: 0, cache_read: 0 }), context_used_pct: 0 } as never,
+      { ...row({ prompt: 25, cache_read: 20 }), context_used_pct: 1 } as never,
+    ]);
+    expect(m.llmCalls).toBe(2);
+    expect(m.cacheHitSamples).toBe(1);
+    expect(m.cacheHitRate).toBeCloseTo(20 / 25);
+    expect(m.contextUsedPct).toBe(1);
+  });
+
+  it('Anthropic 的全缓存行 input_tokens 可以是 0，有 cache_read 时仍是已测量', () => {
+    const m = aggregateSessionCache('cs_x', [
+      row({ prompt: 0, cache_read: 60_000, cache_write: 100, provider: 'anthropic' }),
+    ]);
+    expect(m.cacheHitSamples).toBe(1);
+    expect(m.promptTokensTotal).toBe(60_100);
+    expect(m.cacheHitRate).toBeCloseTo(60_000 / 60_100);
+  });
+
   it('没有任何 llm 行 ⇒ 空读数 + null', () => {
     const m = aggregateSessionCache('cs_empty', []);
     expect(m).toMatchObject({ llmCalls: 0, cacheHitRate: null, cacheHitSamples: 0, lastLlmAt: null });

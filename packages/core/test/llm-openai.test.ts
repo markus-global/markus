@@ -432,3 +432,74 @@ describe('OpenAIProvider (openrouter mode)', () => {
     expect(caps.stt).toBe(true);
   });
 });
+
+describe('OpenAIProvider (OpenAI-compatible local usage)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function localProvider() {
+    return new OpenAIProvider({
+      provider: 'qwen4-local' as never,
+      model: 'qwen4-35b-a3b-uncensored',
+      baseUrl: 'http://127.0.0.1:8080/v1',
+    });
+  }
+
+  it('requests stream usage for local OpenAI-compatible servers and reads its final usage chunk', async () => {
+    let body: Record<string, unknown> = {};
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string) as Record<string, unknown>;
+      const sse = createSSEStream([
+        'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n',
+        'data: {"choices":[],"usage":{"prompt_tokens":25,"completion_tokens":1,"prompt_tokens_details":{"cached_tokens":20}}}\n',
+        'data: [DONE]\n',
+      ]);
+      return Promise.resolve({ ok: true, body: sse });
+    }));
+
+    const res = await localProvider().chatStream(
+      { messages: [{ role: 'user', content: 'hi' }] },
+      () => {},
+    );
+
+    expect(body['stream_options']).toEqual({ include_usage: true });
+    expect(res.content).toBe('hi');
+    expect(res.usage.inputTokens).toBe(25);
+    expect(res.usage.outputTokens).toBe(1);
+    expect(res.usage.cacheReadTokens).toBe(20);
+  });
+
+  it('retries once without stream_options when an old gateway rejects the option', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    let attempt = 0;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(init.body as string) as Record<string, unknown>);
+      attempt += 1;
+      if (attempt === 1) {
+        return Promise.resolve({
+          ok: false,
+          status: 400,
+          text: () => Promise.resolve('Unknown field stream_options'),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        body: createSSEStream([
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n',
+          'data: [DONE]\n',
+        ]),
+      });
+    }));
+
+    const res = await localProvider().chatStream(
+      { messages: [{ role: 'user', content: 'hi' }] },
+      () => {},
+    );
+
+    expect(attempt).toBe(2);
+    expect(bodies[0]!['stream_options']).toEqual({ include_usage: true });
+    expect(bodies[1]!['stream_options']).toBeUndefined();
+    expect(res.content).toBe('ok');
+  });
+});

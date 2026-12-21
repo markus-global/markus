@@ -448,6 +448,28 @@ describe('callbacks, hooks, and helpers', () => {
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ type: 'llm_request' }));
   });
 
+  it('does not persist adapter-normalised zero usage as a provider reading', async () => {
+    const router = makeMockRouter({
+      chatFn: async () => ({
+        content: 'local reply',
+        finishReason: 'end_turn',
+        usage: { inputTokens: 0, outputTokens: 0 },
+      }),
+    });
+    const agent = createAgent(router);
+    const auditEvents: Array<Record<string, unknown>> = [];
+    agent.setAuditCallback((event) => auditEvents.push(event as unknown as Record<string, unknown>));
+
+    await agent.handleMessage('local model reply');
+
+    const llm = auditEvents.find((e) => e['type'] === 'llm_request')!;
+    expect(llm).toBeDefined();
+    // missing usage must be unknown, not a sampled zero
+    expect(llm['inputTokens']).toBeUndefined();
+    expect(llm['outputTokens']).toBeUndefined();
+    expect(llm['tokensUsed']).toBeUndefined();
+  });
+
   it('fires escalation callback when configured', async () => {
     const agent = createAgent(makeMockRouter());
     const escalate = vi.fn();

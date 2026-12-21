@@ -309,6 +309,15 @@ export class OpenAIProvider implements MultiModalProviderInterface {
       if (request.reasoningEffort) {
         body['reasoning_effort'] = openAIReasoningEffort(request.reasoningEffort);
       }
+    } else {
+      // OpenAI-compatible servers do not agree on defaults. Native OpenAI,
+      // OpenRouter and DeepSeek report usage without asking, but local servers
+      // (vLLM / llama.cpp / omlx) only put a final usage chunk in the stream
+      // when the client opts in. Without this, qwen4-local recorded 0 prompt /
+      // output tokens for all 91 calls of cs_304bd45381ec4631 and the UI showed
+      // "上下文 0%" (~0 / 1M). Ask every compatible server; the retry below
+      // tolerates older gateways that reject the option.
+      body['stream_options'] = { include_usage: true };
     }
 
     const endpoint = this.buildEndpoint('/chat/completions');
@@ -336,18 +345,20 @@ export class OpenAIProvider implements MultiModalProviderInterface {
       clearTimeout(hardTimeout);
     };
     if (signal) signal.addEventListener('abort', () => controller.abort(), { once: true });
+    let authorization = '';
+    const postStream = () => fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: authorization,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
     let res: Response;
     try {
-      const authorization = await this.resolveAuthHeader();
-      res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: authorization,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
+      authorization = await this.resolveAuthHeader();
+      res = await postStream();
     } catch (err) {
       clearStreamTimeouts();
       const msg = err instanceof Error ? err.message : String(err);
@@ -356,7 +367,33 @@ export class OpenAIProvider implements MultiModalProviderInterface {
       throw new Error(`${msg}${detail}`);
     }
 
-    if (!res.ok) {
+    if (!res.ok && res.status === 400 && body['stream_options']) {
+      const errText = await res.text();
+      if (/stream_options|include_usage/i.test(errText)) {
+        // Compatibility escape hatch: some gateways forward an internal
+        // OpenAI-compatible API that rejects the unknown body key. Retry once
+        // without it; usage then stays unreported for that provider.
+        log.warn('Provider rejected stream_options.include_usage; retrying without usage opt-in', {
+          provider: this.name, model: this.model, status: res.status,
+        });
+        delete body['stream_options'];
+        try {
+          res = await postStream();
+        } catch (err) {
+          clearStreamTimeouts();
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new Error(`OpenAI stream request failed: ${msg}`);
+        }
+        if (!res.ok) {
+          clearStreamTimeouts();
+          const retryText = await res.text();
+          throw new Error(`OpenAI API error ${res.status}: ${retryText}`);
+        }
+      } else {
+        clearStreamTimeouts();
+        throw new Error(`OpenAI API error ${res.status}: ${errText}`);
+      }
+    } else if (!res.ok) {
       clearStreamTimeouts();
       const errText = await res.text();
       throw new Error(`OpenAI API error ${res.status}: ${errText}`);
