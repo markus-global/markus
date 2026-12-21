@@ -5672,17 +5672,27 @@ export class Agent {
     const provider = this.getEffectiveProvider();
     let routeLabel: string | undefined;
     try { routeLabel = this.getTurnRouteLabel(); } catch { /* optional display metadata */ }
+    // A missing provider usage report is normalised to 0 by the adapters. Do
+    // not persist that as a measurement: a 0 prompt token reading makes the UI
+    // say "context used 0%" and the cache window treat a non-measurement as a
+    // 0%-hit sample. Omitting the fields is the honest signal; the UI's
+    // nullable types render "unknown" instead.
+    const reportedInput = response.usage.inputTokens;
+    const hasReportedUsage = (Number.isFinite(reportedInput) && reportedInput > 0)
+      || (response.usage.cacheReadTokens ?? 0) > 0
+      || (response.usage.cacheWriteTokens ?? 0) > 0
+      || (response.usage.outputTokens ?? 0) > 0;
     this.emitAudit({
       type: 'llm_request',
       action,
       // Per-session window needs this (see emitAudit's note). Without it the
       // windowed cache-hit metric is always null.
       sessionId: this.currentSessionId,
-      tokensUsed: tokensUsed ?? response.usage.inputTokens + response.usage.outputTokens,
-      inputTokens: response.usage.inputTokens,
-      outputTokens: response.usage.outputTokens,
-      cacheReadTokens: response.usage.cacheReadTokens,
-      cacheWriteTokens: response.usage.cacheWriteTokens,
+      tokensUsed: hasReportedUsage ? (tokensUsed ?? reportedInput + response.usage.outputTokens) : undefined,
+      inputTokens: hasReportedUsage ? reportedInput : undefined,
+      outputTokens: hasReportedUsage ? response.usage.outputTokens : undefined,
+      cacheReadTokens: hasReportedUsage ? response.usage.cacheReadTokens : undefined,
+      cacheWriteTokens: hasReportedUsage ? response.usage.cacheWriteTokens : undefined,
       cost: 0,
       cuCost: provider === 'markus' ? response.cuCost : undefined,
       provider,
