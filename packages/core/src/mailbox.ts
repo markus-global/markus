@@ -1344,6 +1344,10 @@ export class AgentMailbox {
     // 显式交还在飞项（停机重投）但没有幂等键（如 a2a_message）：直接按原 id 回队。
     if (reuseItemId) return this.reinjectExistingRow(item, dedupKey);
 
+    // 同会话 human_chat：**最新一条作数**（「双气泡」修复）。
+    // 必须发生在 save(item) 之前：被吞并的内容要随本次落库一起写进去。
+    if (!reuseItemId) this.supersedeQueuedHumanChat(item);
+
     const persisted = this.persistence?.save(item, dedupKey);
     if (persisted === false) {
       // 竞态兜底（D3）：仅在「findByDedupKey 未实现（旧持久层）」或「查询→插入」之间的极小
@@ -2558,6 +2562,72 @@ export class AgentMailbox {
       this.idleWaiters.clear();
       for (const w of waiters) w.wake();
     }
+  }
+
+  /**
+   * 同会话 human_chat：**最新一条作数**（「双气泡」修复，2026-12-21）。
+   *
+   * 不变量：同一 (session, sender) 至多存在一条 *queued* 的 human_chat。
+   *
+   * 为什么需要它：attention 的 R0 `merge` 只管「正在跑的那一轮」——而且用户
+   * 打断（cancelToken.cancelled）时刻意关掉。于是「打断并重发」会留下**排队中**
+   * 的旧 human_chat；队列同优先级是 LIFO（新者先出），两条旧/新消息各自成回合，
+   * 顺序还是反的（现场 cs_5c0cc25382b347e7：两条 user 消息 → 两个回合 → 两行
+   * assistant，两个回合还撞了同一个 workUnitRef round r2）。
+   *
+   * 做法：把同会话同发送者的**排队中**旧 human_chat 按到达顺序折进新条目的
+   * 正文（`旧\n\n---\n\n新`），旧条目标记 `merged`（`mergedInto` = 新条目 id），
+   * 并以 `'[merged]'` 了结旧条目的 `runtime.responsePromise`（与心跳折叠、R0
+   * merge 同一约定），否则原 SSE/HTTP 等待方会永久挂起。
+   *
+   * 保守边界：没有 dbSessionId / senderId 就不合并（显式新会话、未知会话）；
+   * 已在处理（processing，已出队）的条目不动；不同会话、不同发送者不合并。
+   */
+  private supersedeQueuedHumanChat(incoming: MailboxItem): number {
+    if (incoming.sourceType !== 'human_chat') return 0;
+    const sessionId = incoming.metadata?.dbSessionId as string | undefined;
+    const senderId = incoming.metadata?.senderId as string | undefined;
+    if (!sessionId || !senderId) return 0;
+
+    const older = this.queue.filter(
+      i =>
+        i.status === 'queued'
+        && i.sourceType === 'human_chat'
+        && i.id !== incoming.id
+        && (i.metadata?.dbSessionId as string | undefined) === sessionId
+        && (i.metadata?.senderId as string | undefined) === senderId,
+    );
+    if (older.length === 0) return 0;
+
+    // 到达顺序 —— 不能用队列顺序：同优先级 LIFO，新者排在前面。
+    older.sort((a, b) => this.seqOf(a.id) - this.seqOf(b.id));
+
+    incoming.payload.content = [
+      ...older.map(i => i.payload.content),
+      incoming.payload.content,
+    ].join('\n\n---\n\n');
+
+    for (const old of older) {
+      const idx = this.queue.indexOf(old);
+      if (idx !== -1) this.queue.splice(idx, 1);
+      this.updateSignalStatus(old, 'merged', {
+        extra: { mergedInto: incoming.id },
+        why: 'same-session-supersede',
+      });
+      const resolve = old.runtime?.responsePromise?.resolve;
+      if (typeof resolve === 'function') {
+        try { resolve('[merged]'); } catch { /* caller gone */ }
+      }
+    }
+
+    log.info('human_chat superseded by a newer message in the same session', {
+      agentId: this.agentId,
+      sessionId,
+      superseded: older.length,
+      survivor: incoming.id,
+      supersededIds: older.map(i => i.id),
+    });
+    return older.length;
   }
 
   /**
