@@ -81,11 +81,17 @@ describe('system command', () => {
   });
 
   it('version shows version info', async () => {
+    // 30s, not the 10s default: `system version` runs real `git fetch origin`
+    // (10s cap) + rev-list inside the repo walk-up, and checkForUpdate can hit
+    // the npm registry (5s cap). Under full-suite parallel CI load both can
+    // stretch to their caps together and blow the 10s default — measured
+    // 10049ms timeout on run 50835561629 (bf3404f3), while the sibling test
+    // below already carries 30s for the same reason.
     await runSystem(['version']);
     const output = logSpy.mock.calls.map(c => String(c[0])).join('\n');
     expect(output).toContain('Markus Version');
     expect(output).toContain('0.8.3');
-  });
+  }, 30000);
 
   it('update prints git pull steps in dry-run mode', async () => {
     await runSystem(['update', '--dry-run']);

@@ -23,9 +23,21 @@ const TIMEOUT = 120_000;
 /** HTTP status codes that indicate account/billing problems, not code bugs. */
 const BILLING_AUTH_CODES = [401, 402, 403, 429];
 
+/**
+ * Canonical credit-exhausted marker produced by `formatUpstreamMediaError`
+ * (provider.ts CREDIT_EXCEEDED_MSG). Upstream 402s are normalised to this
+ * string BEFORE the test sees them, so the status-code list above never
+ * matches — the marker must be recognised explicitly.
+ * 2026-12-22 measured: SiliconFlow account ran out of credits; the raw 402
+ * became "CU_EXCEEDED: Credits exhausted…" and failed this suite on runs
+ * 50835561629 and 50963401817 until the marker was matched here.
+ */
+const CREDIT_EXHAUSTED_MARKER = /CU_EXCEEDED|Credits exhausted/i;
+
 function isBillingOrAuthError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
-  return BILLING_AUTH_CODES.some(c => err.message.includes(`${c}`))
+  return CREDIT_EXHAUSTED_MARKER.test(err.message)
+    || BILLING_AUTH_CODES.some(c => err.message.includes(`${c}`))
     || /insufficient|balance|quota|billing|unauthorized|forbidden|invalid.*(api|key|token)|api.key.*invalid|authentication/i.test(err.message);
 }
 
