@@ -21,8 +21,10 @@ type GroupKind = 'identity' | 'model';
  *  模式是一团脏灰）——改白底 + 细边 + 阴影，与聊天浮层同一视觉语言。 */
 const CARD_CLASS =
   'group relative flex-1 min-w-[220px] text-left rounded-lg bg-surface-elevated px-3 py-2 transition-colors hover:bg-surface-overlay/60 cursor-pointer';
+/** Owner 12-22：浮窗内容要能选中复制 → select-text（卡片本体仍不可选，避免
+ *  点卡开合时选中一片文字）。 */
 const POPOVER_CLASS =
-  'fixed z-50 w-[min(340px,calc(100vw-16px))] rounded-xl border border-border-default bg-surface-elevated shadow-lg px-3.5 py-3';
+  'fixed z-50 w-[min(340px,calc(100vw-16px))] rounded-xl border border-border-default bg-surface-elevated shadow-lg px-3.5 py-3 select-text';
 /** Owner 12-22 第五轮：值靠右对齐；不同内容字体有区别——ID / 模型名 = 等宽
  *  小字号（机器标识），人名 / 角色 / 日期 = 常规正文色（人类内容）。 */
 const DL_CLASS = 'grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[11px] leading-5 items-baseline';
