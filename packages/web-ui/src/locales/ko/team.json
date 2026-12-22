@@ -514,7 +514,8 @@
     "findPrev": "이전 일치 (Shift+Enter)",
     "findNext": "다음 일치 (Enter)",
     "findClose": "검색 닫기",
-    "findTruncated": "일치 항목이 너무 많습니다 — 처음 {{count}}개만 표시"
+    "findTruncated": "일치 항목이 너무 많습니다 — 처음 {{count}}개만 표시",
+    "jumpingToMessage": "메시지로 이동 중…"
   },
   "chatModel": {
     "title": "모델",

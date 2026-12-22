@@ -1142,6 +1142,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const pendingSelectTeamRef = useRef<string | null>(null);
   const [showMemberPanel, setShowMemberPanel] = useState(false);
 
+  // 「跳到某条消息」进行中（Owner 2026-12-22）：跨会话搜索命中的跳转要经过
+  // 切 agent → 切会话并加载 → 逐页回溯历史（collectJumpWindow）几个异步阶段，
+  // 期间页面停在旧内容上、什么也不动 → 看起来像没反应。加一层遮罩 + 转圈。
+  // 用一个自增序号防「上一次跳转的 finally 把这一次的遮罩关掉」。
+  const jumpBusySeqRef = useRef(0);
+  const [jumpBusy, setJumpBusy] = useState(false);
+
   // Find + full-history search 已收编进全局 SearchModal（cmd+P 弹窗）的
   // 「聊天记录」分类（Owner 2026-12-21）。Team 只负责：① 把当前会话的已加载
   // 消息与跳转回调经 'markus:search-bridge' 事件注册给 App；② 搜索按钮 / ⌘F
@@ -2822,6 +2829,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    * and search hits all funnel through here so none of them can silently miss.
    */
   const jumpToMessage = useCallback(async (messageId: string, targetCreatedAt?: string) => {
+    const seq = jumpBusySeqRef.current;
+    const clearJumpBusy = () => { if (jumpBusySeqRef.current === seq) setJumpBusy(false); };
     // Claim the viewport BEFORE awaiting — this is an explicit user intent, so from
     // this instant nothing else may scroll this view. Without it, the restore intent
     // the session/agent switch scheduled (anchored at the BOTTOM, because this
@@ -2870,7 +2879,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     scrollDebug('jump:located', { messageId, loaded, key, nowKey: activeScrollKeyRef.current });
     // The user clicked another result / switched view while we were paging: that
     // newer intent owns the viewport now.
-    if (key && activeScrollKeyRef.current !== key) return;
+    if (key && activeScrollKeyRef.current !== key) { clearJumpBusy(); return; }
 
     if (loaded && key) {
       // A「jump」IS a scroll anchor pointed at one message — hand it to the ONE
@@ -2887,6 +2896,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       scheduleScrollRestoreToAnchor(key, gotoAnchor(messageId), 'jump', activeBufferId());
       scrollDebug('jump:scheduled', { messageId, key });
       flashMessageElement(messageId);
+      clearJumpBusy();
       return;
     }
     // 目标没能加载进来（历史被裁剪 / 该 id 不在这个会话 / 已到分页上界）：
@@ -2898,11 +2908,20 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       resumeChatScrollFollow();
       scrollChatToBottom('instant');
     }
+    clearJumpBusy();
   }, [clearPendingScrollRestore, pinChatScrollAway, scheduleScrollRestoreToAnchor, flashMessageElement, readConvMsgs, bufMgr, writeConvMsgs, writeWindowBounds, resumeChatScrollFollow, scrollChatToBottom]);
 
   const jumpToMessageById = useCallback((messageId: string) => {
     void jumpToMessage(messageId);
   }, [jumpToMessage]);
+
+  // 遮罩超过 20s 自动收起：pendingFocus 的等待条件（会话列表未到等）可能永远
+  // 不满足，不能让转圈永久挂在页面上。
+  useEffect(() => {
+    if (!jumpBusy) return;
+    const timer = window.setTimeout(() => setJumpBusy(false), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [jumpBusy]);
 
   // （search-bridge 的注册在 handleFindServerResultClick 之后——服务端命中要走
   // 它的分阶段跳转，跨 agent / 跨会话才落得准；见下方 effect。）
@@ -4128,6 +4147,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   } | null>(null);
 
   const handleFindServerResultClick = useCallback((result: SearchResult) => {
+    // 跳转开始即亮遮罩；jumpToMessage 收尾 / 超时兜底时清。
+    jumpBusySeqRef.current += 1;
+    setJumpBusy(true);
     if (result.source === 'channel' && result.channel) {
       setChatMode('channel');
       setActiveChannel(result.channel);
@@ -5859,6 +5881,21 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
               </svg>
               <span className="text-xs text-fg-tertiary">{t('page.loadingEarlierMessages')}</span>
+              </span>
+            </div>
+          )}
+          {/* 跳转到搜索结果消息的等待遮罩（Owner 2026-12-22）：跨会话跳转要切 agent →
+              切会话加载 → 逐页回溯历史，期间界面停在旧内容上，看着像没反应。 */}
+          {jumpBusy && (
+            <div
+              data-jump-busy="true"
+              role="status"
+              aria-live="polite"
+              className="absolute inset-0 z-30 flex items-center justify-center bg-surface-primary/70 backdrop-blur-[1px]"
+            >
+              <span className="flex items-center gap-2 px-4 py-2 rounded-full bg-surface-secondary border border-border-default shadow-lg">
+                <Spinner className="h-4 w-4 text-brand-400" />
+                <span className="text-xs text-fg-secondary">{t('page.jumpingToMessage')}</span>
               </span>
             </div>
           )}

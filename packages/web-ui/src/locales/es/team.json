@@ -506,7 +506,8 @@
     "findPrev": "Coincidencia anterior (Shift+Enter)",
     "findNext": "Coincidencia siguiente (Enter)",
     "findClose": "Cerrar búsqueda",
-    "findTruncated": "Demasiadas coincidencias: mostrando las primeras {{count}}"
+    "findTruncated": "Demasiadas coincidencias: mostrando las primeras {{count}}",
+    "jumpingToMessage": "Saltando al mensaje…"
   },
   "chatModel": {
     "title": "Modelo",
