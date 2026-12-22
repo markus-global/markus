@@ -9,6 +9,43 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.12.8-rc.0
+
+**预发布（rc）** — 自 v0.12.7 以来的一批变更：**上下文与前缀缓存**（命中率读数、压缩锚点去重、预算闸门）、**LLM 能力面**（reasoning effort 端到端 + 19 家单 key provider）、**执行中图片内联**，以及一轮集中的**前端与聊天体验修复**。
+
+### 上下文与前缀缓存
+- **前缀缓存命中率优化 P0–P2**（#556）：`[SLOTS]` / `[CONTEXT SUMMARY]` 从 system 段移到历史之后单独成段，时间戳 / 计数器 / HANDBOOK 路径等随轮变化的串不再进 system；历史改写（checkpoint 折叠 / 请求侧与存储侧 elide）统一走窗口闸门 `historyRewriteEpoch`，只在块边界批量执行；LLM 日志新增 `cacheReadTokens` / `cacheWriteTokens`；新增 per-session 命中率读数（`GET /api/sessions/:id/cache-metrics`）与气泡底部徽章，**无测量显示「未知」，不画 0%**。
+- **压缩锚点去重 + 预算**（#571）：`sanitizeMessageSequence()` 改用单一 `isSyntheticText()` 判定，`dedupeTransientPrompts()` 折叠 `[CONTEXT SUMMARY]` / `[SLOTS]` 的完全重复副本（保留第一份，前缀字节不动）。实测复盘：一个 127 步的回合里同一份 8,650 字压缩锚点被复制了 66 份（约 7.3M prompt tokens）；修复后 20.3M → 约 12.9M 输入（−36%），终态 prompt 359k → 约 131k。同时加缓存改写闸门（释放 <2% 的改写不做）、压缩摘要器补发 `llm_request` 审计、`SELECT_MESSAGE_LLM_ROWS` 去掉复用 `?2` 占位符导致的运行时告警，以及 tool 输出预览 / 步数预算（60/100 步软提醒）。
+- **DSH 上下文 P0 算法**（#569）：可信上下文计量（信封指纹、分项估算、读数落盘）、按 token 压力的压缩策略（阈值 / 保留预算 / 工具对平衡的切点）、交接摘要 + 收缩校验（带启发式回退）、溢出自动恢复（一次平衡压缩 → 重新准备 → 重试，流式增量之后绝不重试）；另含聊天用量 / 分支与度量性能修复。
+
+### LLM 能力面
+- **reasoning effort 端到端**（#566）：一条阶梯（`none → minimal → low → medium → high → xhigh → max`）在 router 解析一次、按 provider 翻译；catalog 并入 19 家单 key provider（moonshotai / cerebras / huggingface / kimi-coding / nvidia / qwen-token-plan / vercel-ai-gateway / xiaomi / zai-coding-cn 等；OAuth/AWS/Azure/vertex 刻意不收——它们不是单 key）。
+- **TPS 与用量读数纠正**（#574）：通用 OpenAI 兼容 provider 现在请求 `stream_options.include_usage`；缺失 usage 不再被规范化成真实的 `0`；`durationMs` 与 `outputTokens` 的分母口径对齐；只带 `reasoning: true`（无 effort 阶梯）的自定义模型不再被剥掉 reasoning。
+- **视觉能力按本地方言判定**（#562）：模型发现阶段读取本地服务方言（如 `/v1/models` 的附加字段），不再只看 provider 默认。
+
+### 执行与多模态
+- **执行中图片内联**（#559）：工具结果可携带图片附件 + `view_image` 双通道，当前模型支持视觉时图片直接作为 image_url content part 进上下文，不再只能绕 `describe_image` 让另一个模型转成文字；同时修掉 `getModelSupportsVision()` / `buildUserContent()` 漏传 model 的判定漏洞。
+- **`shell_execute` 超时上限 5 → 30 分钟**（#558），描述同步。
+
+### 前端与聊天体验
+- **Agent 概览重设计**（#577）：等待面板收敛为紧凑状态条（只留有意义的等待；删「等人类消息」废话行与 raw 层）；身份 / 模型折叠为一行人类可读摘要（今日 token），完整字段收进点击浮窗；工作记录降噪。
+- **聊天流式体验**（#567 / #578）：shimmer、reasoning 预览、冻结 Markdown、会话状态修复；**流式输出期间上滑不再被拽回底部**。
+- **Team chat**（#568 / #561）：L1 预览取最活跃会话（不再恒为 main）；进入 Team 默认 L1、无右栏、恢复上次 agent；L1 自定义群聊行补未读徽标。默认落地页仍是概览（未改）。
+- **前端体验清单全量修复**（#573，P0×3 / P1×5 / P2×5）：任务 / 需求详情深链（hash 路由，刷新 / 分享 / 后退不丢）、Output 滚到底自动加载、Cmd+P 回车打开首条结果，等等。
+- **需求卡片按真实状态渲染**（#560）：聊天气泡里的需求卡片在评审态给通过 / 退回按钮，未知态不再回退成「待审批」。
+- **DAG 需求容器化**（#563）：依赖深度分层 + 创建者行。
+
+### 桌面与可靠性
+- **下载时询问保存位置**（#557），不再静默覆盖。
+- **启动页主题跟随系统 / 用户选择**（#576），不再恒为暗色。
+- **循环检测器不再误杀**（#575）：成功的文件编辑不再被当成重复循环。
+- **`delegate_message` 发到团队群聊**（#565），不再走私有 a2a。
+- **任务评论回复范围收窄**（#564）：指派人、被提及者与进行中上下文才收到。
+
+### 升级说明
+- 这是预发布：npm 走 `next` 标签（`npm i -g @markus-global/cli@next`），GitHub Release 标记为 Pre-release，`install.sh` 仍解析最新正式版。
+- 本版起上下文段的拼装顺序变了（`[SLOTS]` / `[CONTEXT SUMMARY]` 移到历史之后）——第一次请求会建立新的前缀缓存，属预期。
+
 ## v0.12.7
 
 **正式版** — 界面语言从 3 种扩到 7 种（新增 ja / ko / fr / de），探索页按当前语言向 Hub 搜索与取内容。
