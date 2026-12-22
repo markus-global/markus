@@ -138,6 +138,7 @@ import {
   type MainTab, AGENT_TABS, TEAM_TAB_SET, tabLabel, tabIcon, isProfileTab,
 } from './tabDefs.ts';
 import { useResizablePanel } from '../hooks/useResizablePanel.ts';
+import { CHAT_COLUMN } from '../lib/chatColumn.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useUnreadCounts, useAgentUnread } from '../hooks/useUnreadCounts.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
@@ -6289,7 +6290,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         {/* Pending user-input / notify_user cards for this direct-chat session */}
         {chatMode === 'direct' && (userInputApprovals.length > 0 || toolApprovals.length > 0 || sessionNotifyCards.length > 0) && (
           <div className={`${isMobile ? 'px-3' : 'px-5'} pb-1 shrink-0 ${isEmptyChat ? '' : chatRightReserve}`}>
-            <div className={`${isMobile ? '' : 'max-w-3xl mx-auto'} flex flex-col gap-1.5`}>
+            <div className={`${isMobile ? '' : `${CHAT_COLUMN.widthClass} mx-auto`} flex flex-col gap-1.5`}>
               {userInputApprovals.map(a => (
                 <button
                   key={a.id}
@@ -6422,7 +6423,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
           <div className={`bg-surface-primary border border-border-default shadow-lg shadow-black/10 ${
             isMobile
               ? `${compactComposer ? 'rounded-2xl p-2' : 'rounded-2xl p-3'}`
-              : `${compactComposer ? 'rounded-2xl p-2' : 'rounded-2xl p-3'} max-w-3xl mx-auto`
+              : `${compactComposer ? 'rounded-2xl p-2' : 'rounded-2xl p-3'} ${CHAT_COLUMN.widthClass} mx-auto`
           }`}>
           {mentionDropdown && allMentionItems.length > 0 && (
             <div className="absolute bottom-full left-4 mb-1 bg-surface-elevated border border-border-default rounded-lg shadow-xl overflow-hidden z-10 max-h-64 max-w-xs w-72 overflow-y-auto">
@@ -6737,11 +6738,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             refreshKey={`${visibleMessages.length}:${sending ? 1 : 0}:${lastAgentMsgId ?? ''}`}
           />
           {/* Shift+Enter hint — only while the user is typing (any composer mode).
-              Shares the composer box's `max-w-3xl mx-auto` wrapper so it lines up
-              with the input's right edge, not the chat column's (which is far
-              wider whenever the right panel is closed). */}
+              Shares the composer box's width wrapper (CHAT_COLUMN token) so it
+              lines up with the input's right edge, not the chat column's (which
+              is far wider whenever the right panel is closed). */}
           {(input.trim() || pendingImages.length > 0) && (
-            <div className={`mt-0.5 flex justify-end px-1 pointer-events-none select-none ${isMobile ? '' : 'max-w-3xl mx-auto'}`}>
+            <div className={`mt-0.5 flex justify-end px-1 pointer-events-none select-none ${isMobile ? '' : `${CHAT_COLUMN.widthClass} mx-auto`}`}>
               <span className="text-[10px] text-fg-tertiary/80">{t('common:shiftEnterHint')}</span>
             </div>
           )}

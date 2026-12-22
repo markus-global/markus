@@ -18,6 +18,7 @@ import { createPortal } from 'react-dom';
 import i18n from '../i18n/index.ts';
 import { api, type SessionCacheMetrics } from '../api.ts';
 import { formatCompactTokens } from './SessionCacheBadge.tsx';
+import { CHAT_COLUMN } from '../lib/chatColumn.ts';
 
 function formatLocaleNumber(value: number, options?: Intl.NumberFormatOptions): string {
   try {
@@ -338,7 +339,7 @@ export function SessionUsageFooter({
         data-total-tokens={total}
         data-cache-hit={cachePct ?? ''}
         data-context-pct={ctxPct ?? ''}
-        className="mt-1.5 flex max-w-3xl mx-auto flex-wrap items-center justify-center gap-x-3 gap-y-1 px-1 text-[11px] leading-5 tabular-nums text-fg-tertiary/80 select-none"
+        className={`mt-1.5 flex ${CHAT_COLUMN.widthClass} mx-auto flex-wrap items-center justify-center gap-x-3 gap-y-1 px-1 text-[11px] leading-5 tabular-nums text-fg-tertiary/80 select-none`}
       >
         {hasActivityDetails ? (
           <button
