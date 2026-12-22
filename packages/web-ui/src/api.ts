@@ -3053,11 +3053,12 @@ export const api = {
 
   // ─── Message Search ───────────────────────────────────────────────
   messages: {
-    search: (query: string, opts?: { scope?: 'all' | 'channel' | 'direct'; channel?: string; limit?: number }) => {
+    search: (query: string, opts?: { scope?: 'all' | 'channel' | 'direct'; channel?: string; limit?: number; agentId?: string }) => {
       const params = new URLSearchParams({ q: query });
       if (opts?.scope) params.set('scope', opts.scope);
       if (opts?.channel) params.set('channel', opts.channel);
       if (opts?.limit) params.set('limit', String(opts.limit));
+      if (opts?.agentId) params.set('agentId', opts.agentId);
       return request<{ results: SearchResult[] }>(`/messages/search?${params}`);
     },
   },

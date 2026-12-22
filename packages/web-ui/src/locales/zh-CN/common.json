@@ -258,7 +258,7 @@
   },
   "execution": {
     "thinking": "思考中",
-    "thinkingEllipsis": "思考中…",
+    "thinkingEllipsis": "思考中",
     "writingResponse": "正在生成回复…",
     "toolsSummary": "{{count}} 次工具调用 · 点击查看执行过程",
     "toolRunning": "运行中",
@@ -293,10 +293,11 @@
       },
       "tools": "{{count}} 个工具",
       "subagents": "{{count}} 个子智能体",
-      "errors": "{{count}} 个错误"
+      "errors": "{{count}} 个错误",
+      "acting": "行动中"
     },
     "tools": {
-      "shell_execute": "执行命令",
+      "shell_execute": "Shell",
       "file_read": "读取文件",
       "file_write": "写入文件",
       "file_edit": "编辑文件",
@@ -995,5 +996,12 @@
     "contextFree": "剩余可用",
     "turnUsageDialogTitle": "本轮用量",
     "modelRoute": "提供方 / 模型"
-  }
+  },
+  "noTerminalTabs": "没有打开的终端标签。",
+  "noBrowserTabs": "没有打开的浏览器标签。",
+  "openTerminalTab": "打开终端",
+  "openBrowserTab": "打开浏览器",
+  "messages": "聊天记录",
+  "thisConversation": "当前会话",
+  "messagesWith": "与 {{name}} 的聊天记录"
 }

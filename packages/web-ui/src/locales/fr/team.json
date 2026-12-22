@@ -17,6 +17,7 @@
   },
   "chat": {
     "title": "Chat",
+    "collapseSidebar": "Réduire la barre latérale",
     "manage": "Gérer",
     "newTeam": "Nouvelle équipe",
     "newTeamDesc": "Créer une nouvelle équipe",
@@ -362,7 +363,6 @@
       "rememberConfirm": "Lancer l'évolution",
       "rememberCancel": "Annuler",
       "evolvedFrom": "Session d'évolution — relecture d'une conversation précédente",
-      "aiGeneratedDisclaimer": "Contenu généré par IA — veuillez vérifier attentivement",
       "branchTitle": "Créer une branche de conversation",
       "branching": "Création de la branche…"
     },
@@ -498,8 +498,8 @@
     "searching": "Recherche...",
     "noSearchResults": "Aucun message trouvé",
     "findInConversation": "Rechercher dans la conversation",
-    "findInConversationHint": "Rechercher dans l'historique de chat de cette session",
-    "findPlaceholder": "Rechercher dans cette conversation…",
+    "findInConversationHint": "Rechercher dans tout l'historique de cet agent",
+    "findPlaceholder": "Rechercher dans toutes les conversations…",
     "findMatchCount": "{{current}}/{{total}}",
     "findNoMatches": "Aucune correspondance dans cette conversation",
     "findScopeLoaded": "{{count}} message(s) chargé(s) analysé(s) dans cette session",
@@ -514,7 +514,9 @@
     "findPrev": "Correspondance précédente (Maj+Entrée)",
     "findNext": "Correspondance suivante (Entrée)",
     "findClose": "Fermer la recherche",
-    "findTruncated": "Trop de correspondances — affichage des {{count}} premières"
+    "findTruncated": "Trop de correspondances — affichage des {{count}} premières",
+    "jumpingToMessage": "Saut vers le message…",
+    "turnLabel": "Tour {{n}}"
   },
   "chatModel": {
     "title": "Modèle",

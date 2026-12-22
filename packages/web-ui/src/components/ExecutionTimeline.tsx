@@ -1142,9 +1142,12 @@ function ThinkingRow({ content, time, defaultExpanded }: { content: string; time
         className="group flex h-6 w-full min-w-0 items-center gap-1.5 rounded-sm text-left text-[13px] leading-6 text-fg-tertiary transition-colors hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand-400/50"
       >
         {/* Neutral row tone like DSH's ReasoningRow; the sparkles glyph still
-            distinguishes reasoning from tool rows at a glance. */}
+            distinguishes reasoning from tool rows at a glance.
+            Owner 2026-12-22：气泡里的思考图标统一紫色（与折叠行 ProcessRunIcon 同色）。 */}
         <DisclosureLeading open={expanded} expandable>
-          <NamedIcon name="sparkles" size={14} />
+          <span className="inline-flex text-purple-500">
+            <NamedIcon name="sparkles" size={14} />
+          </span>
         </DisclosureLeading>
         <TextShimmer active={defaultExpanded} className="shrink-0 text-current" contentClassName="whitespace-nowrap">
           {t('execution.thinking')}

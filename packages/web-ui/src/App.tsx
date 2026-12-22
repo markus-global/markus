@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, memo, lazy, Suspense, useSyncExternalStore } from 'react';
-import { type PageId, PAGE, resolvePageId, getPageFromHash, hashPath, pageToHash, MOBILE_REDIRECTS, L0_NAV_PAGES, PAGES_WITH_L1 } from './routes.ts';
+import { type PageId, PAGE, resolvePageId, getPageFromHash, hashPath, pageToHash, MOBILE_REDIRECTS, L0_NAV_PAGES, PAGES_WITH_L1, PAGE_TITLES } from './routes.ts';
 import { setNativeBrowserPagePaintAllowed } from './lib/nativeBrowserOverlay.ts';
 // W10(MB-1)：resolveForViewport 与 useIsMobile 共用同一断点查询串（token 单点，见 lib/breakpoints.ts）。
 import { MOBILE_MQL } from './lib/breakpoints.ts';
@@ -291,6 +291,17 @@ export function App() {
     return stored ? stored : null;
   });
   const [showSearchModal, setShowSearchModal] = useState(false);
+  const [searchInitialCategory, setSearchInitialCategory] = useState<import('./components/SearchModal.tsx').SearchCategory | undefined>(undefined);
+  /** Team chat 注册的「聊天记录」搜索桥（消息源 + 跳转回调），见 Team.tsx 的 markus:search-bridge。 */
+  const [searchBridge, setSearchBridge] = useState<{
+    messages: import('./lib/chatSearch.ts').ChatSearchableMessage[];
+    onJump: (r: import('./api.ts').SearchResult) => void;
+    onLocalJump: (messageId: string) => void;
+    agentName?: string;
+    /** 服务端搜索按该 agent 过滤（「Messages with <agent>」的口径，Owner 2026-12-21）。 */
+    searchAgentId?: string;
+    sessionTitle?: string;
+  } | null>(null);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
 
   const layout = useLayout();
@@ -302,6 +313,15 @@ export function App() {
   const setL0FocusPageId = layout?.setL0FocusPageId;
   const pageRef = useRef(page);
   pageRef.current = page;
+
+  // P2-10（review 2026-12-21）：document.title 随路由更新。
+  // 此前标题恒为 app 默认值，多标签页无法区分、浏览器历史条目同名。
+  // 词表与侧栏同源（nav:<pageId>），标题不会和可见导航漂移。
+  useEffect(() => {
+    const key = PAGE_TITLES[page];
+    if (!key) return;
+    document.title = `${t(`nav:${key}`)} · Markus`;
+  }, [page, t]);
   // LN-14: the settings-return fact has ONE owner — navBus._settingsReturnPage
   // (written below when entering Settings). The old `pageBeforeSettingsRef`
   // mirror here was written and never read.
@@ -443,10 +463,16 @@ export function App() {
         setShowSearchModal(prev => !prev);
       }
     };
-    const onOpen = () => setShowSearchModal(true);
+    const onOpen = (e: Event) => {
+      const cat = (e as CustomEvent).detail?.category as import('./components/SearchModal.tsx').SearchCategory | undefined;
+      setSearchInitialCategory(cat);
+      setShowSearchModal(true);
+    };
+    const onBridge = (e: Event) => setSearchBridge((e as CustomEvent).detail ?? null);
     document.addEventListener('keydown', onKey);
     window.addEventListener('markus:open-search', onOpen);
-    return () => { document.removeEventListener('keydown', onKey); window.removeEventListener('markus:open-search', onOpen); };
+    window.addEventListener('markus:search-bridge', onBridge);
+    return () => { document.removeEventListener('keydown', onKey); window.removeEventListener('markus:open-search', onOpen); window.removeEventListener('markus:search-bridge', onBridge); };
   }, [isMobile]);
 
   const closeActiveRightPanelTab = useCallback(() => {
@@ -1172,7 +1198,17 @@ export function App() {
 
       {/* Global search modal (desktop) */}
       {!isMobile && showSearchModal && (
-        <SearchModal onClose={() => setShowSearchModal(false)} currentPage={page} />
+        <SearchModal
+          onClose={() => { setShowSearchModal(false); setSearchInitialCategory(undefined); }}
+          currentPage={page}
+          messages={searchBridge?.messages}
+          onMessageJump={page === PAGE.TEAM ? searchBridge?.onJump : undefined}
+          onLocalJump={page === PAGE.TEAM ? searchBridge?.onLocalJump : undefined}
+          agentName={page === PAGE.TEAM ? searchBridge?.agentName : undefined}
+          searchAgentId={page === PAGE.TEAM ? searchBridge?.searchAgentId : undefined}
+          sessionTitle={page === PAGE.TEAM ? searchBridge?.sessionTitle : undefined}
+          initialCategory={searchInitialCategory}
+        />
       )}
       {!isMobile && (
         <ShortcutsHelpModal open={showShortcutsHelp} onClose={() => setShowShortcutsHelp(false)} page={page} />

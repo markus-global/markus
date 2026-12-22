@@ -330,6 +330,31 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
     setLoadingMore(false);
   }, [searchParams, fetchLimit, items.length, totalCount, loadingMore]);
 
+  /**
+   * 底部哨兵：进入视口即自动加载下一页（P0-1，review 2026-12-21）。
+   *
+   * 与 AgentProfile 的 groups 哨兵同一模式：IO 只在相交状态变化时回调，追加后
+   * 哨兵仍在视口里 → 不会再有回调 → 加载停死。所以每次加载完强制重新判定一次，
+   * 还在视口就继续拉下一页，滑出视口自然停下。按钮保留（键盘/触屏的显式入口）。
+   */
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const hasMoreRef = useRef(items.length < totalCount);
+  hasMoreRef.current = items.length < totalCount;
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some(e => e.isIntersecting)) return;
+      if (loadingMore || !hasMoreRef.current) return;
+      void loadMore().finally(() => {
+        const node = sentinelRef.current;
+        if (node) { io.unobserve(node); io.observe(node); }
+      });
+    }, { root: el.parentElement, rootMargin: '120px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [loadMore, loadingMore]);
+
   useEffect(() => { if (previewMode) return; refresh(); }, [refresh, previewMode]);
 
   useEffect(() => {
@@ -1125,7 +1150,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
         data-keyboard-pane="l1"
         className={`${isMobile ? 'flex-1 min-w-0' : 'shrink-0'} flex flex-col bg-surface-secondary rounded-xl m-1 mr-0 outline-none ${!isMobile && keyboardPane === 'l1' ? 'ring-1 ring-inset ring-brand-500/30' : ''}`}
         style={isMobile ? (mobileShowDetail ? { display: 'none' } : undefined) : sidebarCollapsed ? { display: 'none' } : { width: listPanel.width }}>
-        <div data-electron-drag className="p-4 space-y-3">
+        <div data-electron-drag className="electron-mac-top-safe p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               {isMobile && <MobileMenuButton />}
@@ -1393,6 +1418,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
               </div>
             );
           })}
+          <div ref={sentinelRef} aria-hidden="true" />
           {items.length < totalCount && (
             <div className="flex justify-center py-3">
               <button

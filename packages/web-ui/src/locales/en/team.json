@@ -17,6 +17,7 @@
   },
   "chat": {
     "title": "Chat",
+    "collapseSidebar": "Collapse sidebar",
     "manage": "Manage",
     "newTeam": "New Team",
     "newTeamDesc": "Create a new team",
@@ -363,8 +364,7 @@
       "rememberModalPlaceholder": "e.g. Always confirm before editing ROLE.md",
       "rememberConfirm": "Start evolution",
       "rememberCancel": "Cancel",
-      "evolvedFrom": "Evolution session — reviewing a previous conversation",
-      "aiGeneratedDisclaimer": "AI-generated content — please verify carefully"
+      "evolvedFrom": "Evolution session — reviewing a previous conversation"
     },
     "stopped": "Stopped",
     "endedEarly": "Ended early",
@@ -498,8 +498,8 @@
     "searching": "Searching...",
     "noSearchResults": "No messages found",
     "findInConversation": "Find in conversation",
-    "findInConversationHint": "Find in this session's chat history",
-    "findPlaceholder": "Find in this conversation…",
+    "findInConversationHint": "Search this agent's full chat history",
+    "findPlaceholder": "Search all conversations…",
     "findMatchCount": "{{current}}/{{total}}",
     "findNoMatches": "No matches in this conversation",
     "findScopeLoaded": "Searched {{count}} loaded message(s) in this session",
@@ -514,7 +514,9 @@
     "findPrev": "Previous match (Shift+Enter)",
     "findNext": "Next match (Enter)",
     "findClose": "Close find",
-    "findTruncated": "Too many matches — showing the first {{count}}"
+    "findTruncated": "Too many matches — showing the first {{count}}",
+    "jumpingToMessage": "Jumping to message…",
+    "turnLabel": "Turn {{n}}"
   },
   "chatModel": {
     "title": "Model",

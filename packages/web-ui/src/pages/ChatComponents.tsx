@@ -410,11 +410,6 @@ export function MessageActions({
           {t('page.messageActions.rememberTitle')}
         </button>
       )}
-      {msg.sender === 'agent' && (
-        <span className="ml-1 px-1 text-[10px] leading-none text-fg-tertiary/70 select-none whitespace-nowrap">
-          {t('page.messageActions.aiGeneratedDisclaimer')}
-        </span>
-      )}
       {msg.sender === 'agent' && appendix ? (
         <span className="ml-1 inline-flex items-center text-[10px] leading-none text-fg-tertiary/70 select-none whitespace-nowrap">{appendix}</span>
       ) : null}
@@ -619,6 +614,16 @@ export interface ProcessRunSummary {
    * 图标要用它区分「跑完了」和「跑完了但有失败」——后者不该给一个表示完成的勾。
    */
   errorCount: number;
+  /**
+   * 最新一条思考的尾部预览（Owner 2026-12-21：折叠行的外部摘要要随流式思考
+   * 实时刷新）。只在 summarize 时从 entries 现算，不另设事实源。
+   */
+  thinkingPreview?: string;
+  /**
+   * 正在跑的工具的「具体内容」（Owner 2026-12-21）：shell_execute 取命令首行
+   * （`$ <cmd>…`），其它工具取主参数（path 等）。折叠行据此显示「行动中 · 执行命令 · $ cmd…」。
+   */
+  runningDetail?: string;
 }
 
 /** 时间线块。`key` = entry 身份（W8/RI-11），**不是**数组下标 —— 原因见 groupProcessRuns。 */
@@ -643,6 +648,7 @@ export function summarizeProcessRun(entries: ExecutionStreamEntryUI[]): ProcessR
   let toolCount = 0;
   let subagentCount = 0;
   let pendingTool: string | null = null;
+  let pendingArgs: unknown = null;
   let errorCount = 0;
 
   for (const e of entries) {
@@ -650,12 +656,14 @@ export function summarizeProcessRun(entries: ExecutionStreamEntryUI[]): ProcessR
     if (e.type === 'tool_start') {
       toolCount++;
       pendingTool = e.content;
+      pendingArgs = (e.metadata as Record<string, unknown> | undefined)?.arguments ?? null;
       continue;
     }
     if (e.type === 'tool_end') {
       // 工具失败 = 失败一次（与 streamEntryToExecEntry 的 status:'error' 同一判据）。
       if (e.metadata?.success === false) errorCount++;
       pendingTool = null;
+      pendingArgs = null;
       continue;
     }
     if (e.type === 'subagent_start') subagentCount++;
@@ -663,6 +671,36 @@ export function summarizeProcessRun(entries: ExecutionStreamEntryUI[]): ProcessR
   }
 
   const elapsedMs = entriesElapsedMs(entries);
+
+  // 正在跑的工具的「具体内容」（Owner 2026-12-21：折叠行要能看到命令具体内容）。
+  // shell_execute → 命令首行；其它工具 → path / file_path 等主参数（没有就空）。
+  let runningDetail: string | undefined;
+  if (pendingTool && pendingArgs && typeof pendingArgs === 'object') {
+    const a = pendingArgs as Record<string, unknown>;
+    const raw = pendingTool === 'shell_execute' && typeof a['command'] === 'string'
+      ? `$ ${(a['command'] as string).trim().split('\n')[0] ?? ''}`
+      : typeof a['path'] === 'string' ? a['path'] as string
+      : typeof a['file_path'] === 'string' ? a['file_path'] as string
+      : typeof a['query'] === 'string' ? a['query'] as string
+      : typeof a['url'] === 'string' ? a['url'] as string
+      : '';
+    const line = raw.replace(/\s+/g, ' ').trim();
+    runningDetail = line.length > 60 ? line.slice(0, 60) + '…' : line;
+  }
+
+  // 最新思考的尾部预览：折叠行在流式期间实时显示「正在想什么」（Owner 2026-12-21）。
+  // 取最后一条思考 entry 的末尾片段——开头早已滚出视野，尾部才是「此刻」。
+  let thinkingPreview: string | undefined;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!;
+    if (e.type === 'text' && e.metadata?.isThinking === true && e.content.trim()) {
+      // Owner 2026-12-21：预览显示**句首**（每句话的开头）+ 省略号，不是句尾——
+      // 「正在想什么」从开头读起才自然；流式增长时开头稳定、结尾在变。
+      const head = e.content.trim().split('\n').find(l => l.trim()) ?? '';
+      thinkingPreview = head.length > 60 ? head.slice(0, 60) + '…' : head;
+      break;
+    }
+  }
 
   return {
     thinkingCount,
@@ -674,6 +712,8 @@ export function summarizeProcessRun(entries: ExecutionStreamEntryUI[]): ProcessR
       && entries[entries.length - 1]?.metadata?.isThinking === true,
     elapsedMs,
     errorCount,
+    ...(thinkingPreview ? { thinkingPreview } : {}),
+    ...(runningDetail ? { runningDetail } : {}),
   };
 }
 
@@ -1018,9 +1058,14 @@ const running = !!(isStreaming && (isLastBlock || summary.running)) || !!reconne
   const liveLabel = reconnecting
     ? t('execution.reconnecting')
     : (running && summary.runningTool
-    ? t('execution.processRun.runningTool', {
-        tool: t(`execution.tools.${summary.runningTool}`, { defaultValue: summary.runningTool }),
-      })
+    // Owner 2026-12-21（第二轮）：「行动中」后面跟**具体行为**——工具名的 i18n
+    // 本身已带动词（执行命令 / Running command），拼成「行动中 · 执行命令」；
+    // 不再用「正在运行 <工具>」口径（那会拼出 running running command）。
+    ? [
+        t('execution.processRun.acting'),
+        t(`execution.tools.${summary.runningTool}`, { defaultValue: summary.runningTool }),
+        ...(summary.runningDetail ? [summary.runningDetail] : []),
+      ].join(' · ')
     : null);
 
   const parts: string[] = [];
@@ -1039,9 +1084,11 @@ const running = !!(isStreaming && (isLastBlock || summary.running)) || !!reconne
     ? (liveLabel ?? t('execution.thinkingEllipsis'))
     : (parts.join(' · ') || t('execution.processRun.label'));
   const stateLabel = t(`execution.processRun.state.${state}`);
+  // Owner 2026-12-21：折叠行摘要随流式实时刷新——预览来自 summary（每次
+  // segments 变化都重算，见 segmentsSignature），不再依赖本地 memo 快照。
   const thinkingPreview = useMemo(
-    () => (running && !liveLabel ? latestThinkingPreview(entries) : ''),
-    [running, liveLabel, entries],
+    () => (running && !liveLabel ? (summary.thinkingPreview ?? latestThinkingPreview(entries)) : ''),
+    [running, liveLabel, summary.thinkingPreview, entries],
   );
 
   return (
@@ -1062,6 +1109,8 @@ const running = !!(isStreaming && (isLastBlock || summary.running)) || !!reconne
             className={`inline-flex items-center justify-center transition-opacity duration-100 ${
               open ? 'opacity-0' : ''
             } group-hover:opacity-0 group-focus-visible:opacity-0 ${
+              // Owner 2026-12-22：外层转圈 = 主题色（brand）；紫色只留给里层的
+              // 思考 sparkles 图标（ExecutionTimeline ThinkingRow）。
               state === 'running' ? 'text-brand-400' : ''
             }`}
           >
@@ -1089,7 +1138,7 @@ const running = !!(isStreaming && (isLastBlock || summary.running)) || !!reconne
                 <span className="shrink-0">{t('execution.thinkingEllipsis')}</span>
                 <span className="shrink-0 opacity-40">·</span>
                 <TextShimmer active className="min-w-0 align-bottom" contentClassName="truncate">
-                  {thinkingPreview}
+                  {thinkingPreview}…
                 </TextShimmer>
               </span>
             ) : (

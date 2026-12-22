@@ -49,6 +49,7 @@ import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { ChatChipPill } from '../components/ChatChipPill.tsx';
 import { ChatChipText } from '../components/ChatChipText.tsx';
 import { ScrollToBottomAffordance } from '../components/ScrollToBottomAffordance.tsx';
+import { TurnRail, TURN_RAIL_MAX_HEIGHT } from '../components/TurnRail.tsx';
 import { parseNavChips, normalizeChip, isChipKind, type ChatChip } from '../lib/chatChips.ts';
 import { removeMentionTrigger } from '../lib/chatMention.ts';
 import {
@@ -91,6 +92,7 @@ import {
 import { chatDraftMemory } from '../lib/chatDraftMemory.ts';
 import { onAgentModelChanged } from '../lib/agentModelSignals.ts';
 import { shouldPaintStreamingBubble } from '../lib/streamLiveness.ts';
+import { buildChatTurns, turnIndexForMessage, type ChatTurn } from '../lib/chatTurns.ts';
 import {
   sessionStreamState,
   useAgentSessionStreaming,
@@ -112,8 +114,8 @@ import { ChatTeamSidebar } from '../components/ChatTeamSidebar.tsx';
 import { RightPanel } from '../components/RightPanel.tsx';
 import { GroupMemberPanel, type PanelCandidate } from './teamPanels.tsx';
 import { foldChannelThreads, type ThreadMeta } from '../lib/channelThreads.ts';
-import { ChatHistorySearch } from '../components/ChatHistorySearch.tsx';
-import { searchChatHistory } from '../lib/chatSearch.ts';
+import { dispatchSearchOpen, type SearchCategory } from '../components/SearchModal.tsx';
+import type { ChatSearchableMessage } from '../lib/chatSearch.ts';
 import { collectJumpWindow, trimJumpWindow } from '../lib/jumpWindow.ts';
 import { scrollDebug } from '../lib/scrollDebug.ts';
 import { selectToolApprovals } from '../lib/toolApproval.ts';
@@ -325,7 +327,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const rightPanelFullscreen = layout?.rightPanelFullscreen ?? false;
   // Wide right reserve keeps chat comfortably narrow on ultrawide screens, but
   // shrinks once the right panel is open (the panel already fills that space).
-  const chatRightReserve = rightPanelPayload ? '2xl:pr-8' : '2xl:pr-[280px]';
+  // Owner 2026-12-21：右栏收起时消息气泡贴右边框——reserve 从所有断点生效，
+  // 不再只在 2xl 出现（1440p 以下的屏幕上此前等于没有）。
+  const chatRightReserve = rightPanelPayload ? '2xl:pr-8' : 'pr-10 lg:pr-24 2xl:pr-[280px]';
   const setHostAvailable = layout?.setHostAvailable;
   // Header × collapses the panel (keeps tabs); tab × closes one tab.
   const collapseRightPanel = layout?.collapseRightPanelOnly ?? layout?.toggleRightPanel;
@@ -1140,16 +1144,17 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const pendingSelectTeamRef = useRef<string | null>(null);
   const [showMemberPanel, setShowMemberPanel] = useState(false);
 
-  // Find + full-history search share ONE panel: instant local matches over the
-  // loaded transcript PLUS server FTS5 results across the whole chat history.
-  // (The two search UIs were merged to avoid two overlapping search entry
-  // points with the same keyboard shortcut.)
-  const [findOpen, setFindOpen] = useState(false);
-  const [findQuery, setFindQuery] = useState('');
-  const [findCursor, setFindCursor] = useState(-1);
-  const [findServerResults, setFindServerResults] = useState<import('../api.ts').SearchResult[]>([]);
-  const [findServerLoading, setFindServerLoading] = useState(false);
-  const findServerDebounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // 「跳到某条消息」进行中（Owner 2026-12-22）：跨会话搜索命中的跳转要经过
+  // 切 agent → 切会话并加载 → 逐页回溯历史（collectJumpWindow）几个异步阶段，
+  // 期间页面停在旧内容上、什么也不动 → 看起来像没反应。加一层遮罩 + 转圈。
+  // 用一个自增序号防「上一次跳转的 finally 把这一次的遮罩关掉」。
+  const jumpBusySeqRef = useRef(0);
+  const [jumpBusy, setJumpBusy] = useState(false);
+
+  // Find + full-history search 已收编进全局 SearchModal（cmd+P 弹窗）的
+  // 「聊天记录」分类（Owner 2026-12-21）。Team 只负责：① 把当前会话的已加载
+  // 消息与跳转回调经 'markus:search-bridge' 事件注册给 App；② 搜索按钮 / ⌘F
+  // 派发 'markus:open-search' 打开弹窗。Team 是 lazy 页，App 不 prop-drill。
 
   // Teams
   const [teams, setTeams] = useState<TeamInfo[]>(previewData?.teams ?? []);
@@ -2169,12 +2174,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    */
   const syncScrollAffordance = useCallback(() => {
     const el = chatScrollRef.current;
-    // 用户接管（不跟随）时，只要内容可滚动就必须给出恢复入口 —— 不看离底距离。
-    // 旧实现只按「半屏」判：上滑后又回到底部不足半屏时既没恢复跟随、按钮也不出现，
-    // 视口被锁死且没有任何回头路（Owner W42）。`following` 是这条规则的第二输入。
-    setShowScrollBtn(
-      el ? shouldShowScrollAffordance(el, { following: !userTakeoverRef.current }) : false,
-    );
+    // 只看离底距离（≥ 半个视口才给）——接管（不跟随）状态也不无条件亮（Owner 2026-12-22：
+    // 「离开一点点就马上出现」太吵）。死锁由「滚回底部恢复跟随」与「新消息拉大距离」兜住。
+    setShowScrollBtn(el ? shouldShowScrollAffordance(el) : false);
   }, []);
 
   const gestureActive = useCallback(() => performance.now() < gestureUntilRef.current, []);
@@ -2408,6 +2410,43 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // 视口内/下方的行变高（视口里的流式气泡）→ 用户接管或手势期间不补偿，避免抢视口。
     return false;
   };
+
+  // ── 轮次导航轨（Owner 2026-12-22）：左侧显示轮次、当前轮次、点击跳转 ──────────
+  // 轮次口径唯一在 lib/chatTurns（一轮 = 一条用户消息 + 其后的 agent 回复）。
+  const chatTurns = useMemo(() => buildChatTurns(visibleMessages), [visibleMessages]);
+  // 左侧轮次轨只在桌面端、聊天 tab、≥2 轮时出现；它占左边 ~26px → 此时给消息区多留
+  // 左侧内边距（pl-11=44px），让头像/名字/气泡整体右移，不再与刻度贴在一起（Owner 2026-12-22）。
+  const showTurnRail = !isMobile && mainTab === 'chat' && chatTurns.length >= 2;
+  // 轨道的可视化高度与**可用纵向空间**成正比（Owner 2026-12-22）：测量消息视口高度
+  // （本来就不含输入框），轨道最多占 60%、封顶 TURN_RAIL_MAX_HEIGHT；轨道在消息视口
+  // 内垂直居中而不是整个 chat tab —— 短窗口下不会盖到输入框上。
+  const [chatViewportH, setChatViewportH] = useState(0);
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const measure = () => setChatViewportH(el.clientHeight);
+    measure();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    ro?.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [mainTab]);
+  const turnRailMaxHeight = chatViewportH > 0
+    ? Math.min(TURN_RAIL_MAX_HEIGHT, Math.floor(chatViewportH * 0.6))
+    : TURN_RAIL_MAX_HEIGHT;
+  // 「当前所在轮次」= 渲染窗口里第一行与视口顶沿相交的那条消息所在的轮次。
+  // virtualizer 的渲染窗口随滚动更新并触发重渲染，所以这里直接读即可，不另设滚动监听。
+  const activeTurnIndex = (() => {
+    if (chatTurns.length === 0) return -1;
+    const items = chatVirtualizer.getVirtualItems();
+    if (items.length === 0) return chatTurns.length - 1;
+    const top = chatVirtualizer.scrollOffset ?? 0;
+    const anchorItem = items.find(it => it.end > top + 8) ?? items[items.length - 1]!;
+    return turnIndexForMessage(chatTurns, anchorItem.index);
+  })();
 
   // NOTE: Do NOT call chatVirtualizer.measure() on message changes.
   // measureElement uses ResizeObserver internally (v3+) which automatically
@@ -2791,16 +2830,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   }, [rememberScrollPosition, cancelScrollRestore]);
 
   // ── Find in this conversation ────────────────────────────────────────────
-  // Instant, client-side, over the loaded transcript of the OPEN session. See
-  // lib/chatSearch.ts for why this is deliberately not the server-side search.
-  const findOutcome = useMemo(
-    () => searchChatHistory(visibleMessages, findQuery),
-    [visibleMessages, findQuery],
+  // 本地即时命中源：当前会话已加载的消息。SearchModal 的「聊天记录」分类
+  // 用它做即时匹配（lib/chatSearch），服务端 FTS5 命中由 SearchModal 自己查。
+  const chatSearchMessages = useMemo<ChatSearchableMessage[]>(
+    () => visibleMessages.map(m => ({ id: m.id, text: m.text, segments: m.segments })),
+    [visibleMessages],
   );
-
-  // A new query is a new result set — don't leave a stale cursor pointing at an
-  // unrelated hit (the arrow keys would then "continue" from the wrong place).
-  useEffect(() => { setFindCursor(-1); }, [findQuery]);
 
   /** Flash a message bubble so the user can see where the jump landed. */
   const flashMessageElement = useCallback((messageId: string) => {
@@ -2830,6 +2865,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    * and search hits all funnel through here so none of them can silently miss.
    */
   const jumpToMessage = useCallback(async (messageId: string, targetCreatedAt?: string) => {
+    const seq = jumpBusySeqRef.current;
+    const clearJumpBusy = () => { if (jumpBusySeqRef.current === seq) setJumpBusy(false); };
     // Claim the viewport BEFORE awaiting — this is an explicit user intent, so from
     // this instant nothing else may scroll this view. Without it, the restore intent
     // the session/agent switch scheduled (anchored at the BOTTOM, because this
@@ -2878,7 +2915,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     scrollDebug('jump:located', { messageId, loaded, key, nowKey: activeScrollKeyRef.current });
     // The user clicked another result / switched view while we were paging: that
     // newer intent owns the viewport now.
-    if (key && activeScrollKeyRef.current !== key) return;
+    if (key && activeScrollKeyRef.current !== key) { clearJumpBusy(); return; }
 
     if (loaded && key) {
       // A「jump」IS a scroll anchor pointed at one message — hand it to the ONE
@@ -2895,6 +2932,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       scheduleScrollRestoreToAnchor(key, gotoAnchor(messageId), 'jump', activeBufferId());
       scrollDebug('jump:scheduled', { messageId, key });
       flashMessageElement(messageId);
+      clearJumpBusy();
       return;
     }
     // 目标没能加载进来（历史被裁剪 / 该 id 不在这个会话 / 已到分页上界）：
@@ -2906,22 +2944,73 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       resumeChatScrollFollow();
       scrollChatToBottom('instant');
     }
+    clearJumpBusy();
   }, [clearPendingScrollRestore, pinChatScrollAway, scheduleScrollRestoreToAnchor, flashMessageElement, readConvMsgs, bufMgr, writeConvMsgs, writeWindowBounds, resumeChatScrollFollow, scrollChatToBottom]);
 
-  const jumpToFindMatch = useCallback((index: number) => {
-    const match = findOutcome.matches[index];
-    if (!match) return;
-    setFindCursor(index);
-    // Jumping somewhere else IS the user taking control: same single mechanism as a
-    // search hit — otherwise the streaming follow snaps straight back to the bottom
-    // and the hit scrolls away again.
+  const jumpToMessageById = useCallback((messageId: string) => {
+    void jumpToMessage(messageId);
+  }, [jumpToMessage]);
+
+  /**
+   * 点击轮次轨：先做一段短促的平滑滚动到该轮起点（looks 像「丝滑切换」），
+   * 落位后交给「跳到某条消息」那条滚动意图（jumpToMessage）按真实行高收敛正位。
+   * 动画期间：pin 住视口（贴底循环/流式增长不得拽走），并标 programmatic；
+   * 用户中途自己滚了（gestureActive）就立刻让位。
+   */
+  const turnScrollRafRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (turnScrollRafRef.current !== null) cancelAnimationFrame(turnScrollRafRef.current);
+  }, []);
+  const onSelectTurn = useCallback((turn: ChatTurn) => {
+    const el = chatScrollRef.current;
+    const key = activeScrollKeyRef.current;
+    if (!el || !key) return;
+    if (turnScrollRafRef.current !== null) {
+      cancelAnimationFrame(turnScrollRafRef.current);
+      turnScrollRafRef.current = null;
+    }
+    const index = visibleMessagesRef.current.findIndex(m => m.id === turn.anchorMessageId);
+    const off = index >= 0 ? chatVirtualizer.getOffsetForIndex(index, 'start') : undefined;
+    if (!off) { void jumpToMessage(turn.anchorMessageId); return; }
+    // 与 gotoAnchor 同口径：行顶落在视口内缩 inset 处。
+    const targetTop = Math.max(0, off[0] + gotoAnchor(turn.anchorMessageId).delta);
     clearPendingScrollRestore();
     pinChatScrollAway();
-    if (activeScrollKeyRef.current) {
-      scheduleScrollRestoreToAnchor(activeScrollKeyRef.current, gotoAnchor(match.messageId), 'jump');
-    }
-    flashMessageElement(match.messageId);
-  }, [findOutcome.matches, clearPendingScrollRestore, pinChatScrollAway, scheduleScrollRestoreToAnchor, flashMessageElement]);
+    const startTop = el.scrollTop;
+    const dist = targetTop - startTop;
+    if (Math.abs(dist) < 4) { void jumpToMessage(turn.anchorMessageId); return; }
+    const duration = Math.min(320, Math.max(140, Math.sqrt(Math.abs(dist)) * 8));
+    const t0 = performance.now();
+    isProgrammaticScrollRef.current = true;
+    const step = (now: number) => {
+      turnScrollRafRef.current = null;
+      if (gestureActive()) { // 用户中途自己滚了 → 让位，不抢
+        isProgrammaticScrollRef.current = false;
+        return;
+      }
+      const p = Math.min(1, (now - t0) / duration);
+      const eased = 1 - (1 - p) ** 3;
+      el.scrollTop = startTop + dist * eased;
+      if (p < 1) {
+        turnScrollRafRef.current = window.requestAnimationFrame(step);
+        return;
+      }
+      isProgrammaticScrollRef.current = false;
+      void jumpToMessage(turn.anchorMessageId);
+    };
+    turnScrollRafRef.current = window.requestAnimationFrame(step);
+  }, [chatVirtualizer, clearPendingScrollRestore, gestureActive, jumpToMessage, pinChatScrollAway]);
+
+  // 遮罩超过 20s 自动收起：pendingFocus 的等待条件（会话列表未到等）可能永远
+  // 不满足，不能让转圈永久挂在页面上。
+  useEffect(() => {
+    if (!jumpBusy) return;
+    const timer = window.setTimeout(() => setJumpBusy(false), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [jumpBusy]);
+
+  // （search-bridge 的注册在 handleFindServerResultClick 之后——服务端命中要走
+  // 它的分阶段跳转，跨 agent / 跨会话才落得准；见下方 effect。）
 
   // Cmd+F (Mac) / Ctrl+F (Win/Linux) opens find-in-conversation while the chat
   // tab is showing — the convention in every chat client, and the only
@@ -2937,7 +3026,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       const isFindShortcut = isMac ? (e.metaKey && !e.ctrlKey) : (e.ctrlKey && !e.metaKey);
       if (!isFindShortcut) return;
       e.preventDefault();
-      setFindOpen(true);
+      dispatchSearchOpen('messages');
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -3389,11 +3478,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       setShowScrollBtn(false);
       newMsgCountRef.current = 0;
       setNewMsgCount(0);
-      // A different conversation means a different transcript — the previous
-      // session's hits must not linger as a stale result set.
-      setFindOpen(false);
-      setFindQuery('');
-      setFindCursor(-1);
+      // A different conversation means a different transcript — the search
+      // bridge re-registers with the new session's messages on the next paint.
     }
 
     // Restore displayed state from this conv's buffer
@@ -4123,27 +4209,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     }
   };
 
-  // ── Full-history search (merged into the find panel) ──────────────────────
-  // The find-in-conversation bar now ALSO queries the server FTS5 index so the
-  // same panel covers the loaded transcript (instant, local) AND the whole
-  // history (server). This replaces the old separate ChatSearchPanel.
-  const runFindServerSearch = useCallback(async (q: string) => {
-    if (q.trim().length < 2) { setFindServerResults([]); return; }
-    setFindServerLoading(true);
-    try {
-      const scope = chatMode === 'channel' ? 'channel' : chatMode === 'direct' ? 'direct' : 'all';
-      const channel = chatMode === 'channel' ? activeChannel : undefined;
-      const { results } = await api.messages.search(q, { scope, channel, limit: 30 });
-      setFindServerResults(results);
-    } catch { setFindServerResults([]); }
-    setFindServerLoading(false);
-  }, [chatMode, activeChannel]);
-
-  const handleFindInput = useCallback((q: string) => {
-    setFindQuery(q);
-    if (findServerDebounceRef.current) clearTimeout(findServerDebounceRef.current);
-    findServerDebounceRef.current = setTimeout(() => void runFindServerSearch(q), 300);
-  }, [runFindServerSearch]);
+  // ── Full-history search ───────────────────────────────────────────────────
+  // 服务端 FTS5 命中与本地即时命中都收编进全局 SearchModal（cmd+P 弹窗）的
+  // 「聊天记录」分类；Team 只注册消息源与跳转回调（见 searchBridge effect）。
 
   /**
    * Pending「跳到某条消息」request from a search hit. Resolved in stages, because the
@@ -4165,9 +4233,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   } | null>(null);
 
   const handleFindServerResultClick = useCallback((result: SearchResult) => {
-    setFindOpen(false);
-    setFindQuery('');
-    setFindServerResults([]);
+    // 跳转开始即亮遮罩；jumpToMessage 收尾 / 超时兜底时清。
+    jumpBusySeqRef.current += 1;
+    setJumpBusy(true);
     if (result.source === 'channel' && result.channel) {
       setChatMode('channel');
       setActiveChannel(result.channel);
@@ -4711,6 +4779,37 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   const activeGroupChat = groupChats.find(gc => gc.channelKey === activeChannel);
 
+  // 把「当前会话消息 + 跳转回调」注册给全局 SearchModal（聊天记录分类）。
+  // 事件机制与 'markus:open-search' 同族：Team 是 lazy 页，App 不 prop-drill。
+  // 跳转分两路（Owner 2026-12-21）：本地命中 = 当前会话已加载消息 → 直接
+  // jumpToMessage；服务端命中（可能在别的 agent / 会话 / 频道）→ 走
+  // handleFindServerResultClick 的分阶段跳转，否则跨会话点击落不准。
+  useEffect(() => {
+    if (mainTab !== 'chat' || previewMode) {
+      window.dispatchEvent(new CustomEvent('markus:search-bridge', { detail: null }));
+      return;
+    }
+    const team = activeTeamId ? teams.find(tm => tm.id === activeTeamId) : undefined;
+    const agentName = chatMode === 'direct'
+      ? currentAgent?.name
+      : chatMode === 'channel'
+        ? (activeGroupChat?.name ?? team?.name)
+        : activeDmUser?.name;
+    const sessionTitle = sessions.find(sc => sc.id === activeSessionId)?.title;
+    const bridge = {
+      messages: chatSearchMessages,
+      onJump: handleFindServerResultClick,
+      onLocalJump: jumpToMessageById,
+      agentName,
+      // 「Messages with <agent>」的口径：direct 模式下服务端命中也只搜该 agent
+      // 的会话；channel / dm 模式不过滤（频道本身就是范围）。
+      searchAgentId: chatMode === 'direct' ? selectedAgent : undefined,
+      sessionTitle,
+    };
+    window.dispatchEvent(new CustomEvent('markus:search-bridge', { detail: bridge }));
+    return () => { window.dispatchEvent(new CustomEvent('markus:search-bridge', { detail: null })); };
+  }, [chatSearchMessages, jumpToMessageById, handleFindServerResultClick, mainTab, previewMode, chatMode, currentAgent?.name, activeGroupChat?.name, activeTeamId, teams, activeDmUser?.name, sessions, activeSessionId, selectedAgent]);
+
   // Fetch custom group chat details (with member list) when selected
   useEffect(() => {
     if (previewMode) return;
@@ -5209,7 +5308,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       {chatMode === 'channel' ? t('page.teamTab') : t('page.profileTab')}
                     </button>
                     <button
-                      onClick={() => { setShowMoreMenu(false); setFindOpen(true); }}
+                      onClick={() => { setShowMoreMenu(false); dispatchSearchOpen('messages'); }}
                       className="w-full flex items-center gap-2 px-3 py-2 text-xs text-fg-secondary hover:bg-surface-overlay text-left"
                     >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" /></svg>
@@ -5292,8 +5391,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
             return (
             <div className="flex flex-col">
-              {/* Row 1: L1/L2 toggle + avatar + name/desc + action buttons */}
-              <div data-electron-drag className="flex items-center px-4 h-14 gap-2.5">
+              {/* Row 1: L1/L2 toggle + avatar + name/desc + action buttons.
+                  Owner 2026-12-21：顶部留白与主侧栏 header 同一口径
+                  （electron-mac-top-safe + pt/pb-3 + min-h-14），并且整行的
+                  空白区域都是拖动区——中段名字块不再整体 no-drag。 */}
+              <div data-electron-drag className="electron-mac-top-safe flex items-center px-4 pt-3 pb-3 min-h-14 gap-2.5">
                 {/* Expand sidebars button — shown when sidebars are collapsed */}
                 {layoutLeftCollapsed && !isMobile && (
                   <button
@@ -5358,9 +5460,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   </div>
                 )}
 
-                {/* Name & Description (inline editable) */}
+                {/* Name & Description (inline editable) — container is a drag
+                    region; only the interactive name/desc themselves are no-drag. */}
                 {showEntityInfo ? (
-                  <div data-no-drag className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-0">
                     <div className="header-name-row flex items-center gap-2 min-w-0">
                       {editingHeaderName ? (
                         <input
@@ -5374,6 +5477,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                         />
                       ) : (
                         <span
+                          data-no-drag
                           className="text-sm font-semibold truncate cursor-pointer hover:text-brand-500 transition-colors min-w-0"
                           onClick={() => { setHeaderNameDraft(headerName ?? ''); setEditingHeaderName(true); }}
                           title={t('chat.clickToEditName')}
@@ -5421,6 +5525,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                         />
                       ) : (
                         <div
+                          data-no-drag
                           className="text-[11px] text-fg-tertiary truncate cursor-pointer hover:text-fg-secondary transition-colors mt-0.5"
                           onClick={() => { setHeaderDescDraft(headerDesc); setEditingHeaderDesc(true); }}
                           title={t('chat.clickToEditTitle')}
@@ -5453,12 +5558,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       {t('page.newChatButton')}
                     </button>
                   )}
-                  {/* Find in THIS session (local, instant, jumps the transcript).
-                      Separate from the global search below, which queries the
-                      server across every conversation. */}
+                  {/* Find across the FULL history (local transcript + server FTS5).
+                      Owner 2026-12-21：opens as a modal, not an inline row. */}
                   <button
-                    onClick={() => { setFindOpen(o => !o); if (findOpen) setFindCursor(-1); }}
-                    className={`p-1.5 rounded-md transition-colors ${findOpen ? 'bg-brand-500/15 text-brand-500' : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'}`}
+                    onClick={() => dispatchSearchOpen('messages')}
+                    className="p-1.5 rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
                     title={`${t('page.findInConversationHint')} (${formatShortcutKeys(['F'], isMac)})`}
                     data-testid="find-in-conversation-btn"
                   >
@@ -5493,10 +5597,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       </svg>
                     </button>
                   )}
-                  {!isMobile && layout && (
+                  {/* Owner 2026-12-21：右栏打开时这个按钮消失——关闭动作移到
+                      右栏自己的右上角（同一个面板图标，见 RightPanel 关闭按钮）。 */}
+                  {!isMobile && layout && !rightPanelPayload && (
                     <button
                       onClick={() => layout.toggleRightPanel()}
-                      className={`p-1.5 rounded-md transition-colors ${rightPanelPayload ? 'bg-brand-500/15 text-brand-500' : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'}`}
+                      className={`p-1.5 rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated`}
                       title={t('page.rightPanelToggle', { defaultValue: 'Toggle side panel' })}
                     >
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
@@ -5599,33 +5705,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             );
           })()}
 
-          {/* Find-in-conversation — sits directly above the transcript so it owns
-              the list the user is searching. */}
-          {findOpen && mainTab === 'chat' && (
-            <ChatHistorySearch
-              query={findQuery}
-              onQueryChange={handleFindInput}
-              matches={findOutcome.matches}
-              cursor={findCursor}
-              scanned={findOutcome.scanned}
-              truncated={findOutcome.truncated}
-              hasMore={hasMore}
-              loadingMore={loadingMore}
-              onLoadEarlier={() => { void loadMore(); }}
-              onJump={jumpToFindMatch}
-              onClose={() => { setFindOpen(false); setFindCursor(-1); }}
-              serverResults={findServerResults}
-              serverLoading={findServerLoading}
-              onServerResultClick={handleFindServerResultClick}
-              labelFor={(m) => {
-                const msg = visibleMessages[m.messageIndex];
-                if (!msg) return '';
-                const who = msg.sender === 'user' ? t('page.you', { defaultValue: '你' }) : (msg.agentName ?? '');
-                const when = msg.rawCreatedAt ? formatSmartTime(msg.time, msg.rawCreatedAt, dateLabels) : msg.time;
-                return [who, when].filter(Boolean).join(' · ');
-              }}
-            />
-          )}
+  {/* Find-in-conversation 弹窗已删除：本地 + 服务端命中统一由全局 SearchModal
+      （cmd+P）的「聊天记录」分类承接（Owner 2026-12-21）。 */}
           {chatMode === 'direct' && mainTab === 'chat'
             && (openSessionTabs.find(s => s.id === activeSessionId) ?? sessions.find(s => s.id === activeSessionId))
               ?.metadata?.kind === 'evolution' && (
@@ -5889,7 +5970,22 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               </span>
             </div>
           )}
-          <div ref={chatScrollRef} data-swipe-owner className={`${isEmptyChat ? 'hidden' : 'flex-1'} overflow-y-auto overscroll-y-contain scrollbar-thin ${isMobile ? 'px-4 py-2' : `p-5 ${chatRightReserve}`}`} onScroll={handleChatScroll}>
+          {/* 跳转到搜索结果消息的等待遮罩（Owner 2026-12-22）：跨会话跳转要切 agent →
+              切会话加载 → 逐页回溯历史，期间界面停在旧内容上，看着像没反应。 */}
+          {jumpBusy && (
+            <div
+              data-jump-busy="true"
+              role="status"
+              aria-live="polite"
+              className="absolute inset-0 z-30 flex items-center justify-center bg-surface-primary/70 backdrop-blur-[1px]"
+            >
+              <span className="flex items-center gap-2 px-4 py-2 rounded-full bg-surface-secondary border border-border-default shadow-lg">
+                <Spinner className="h-4 w-4 text-brand-400" />
+                <span className="text-xs text-fg-secondary">{t('page.jumpingToMessage')}</span>
+              </span>
+            </div>
+          )}
+          <div ref={chatScrollRef} data-swipe-owner className={`${isEmptyChat ? 'hidden' : 'flex-1'} overflow-y-auto overscroll-y-contain scrollbar-thin ${isMobile ? 'px-4 py-2' : `p-5 ${chatRightReserve}${showTurnRail ? ' pl-11' : ''}`}`} onScroll={handleChatScroll}>
 
           {visibleMessages.length > 0 && (
           <div style={{ height: chatVirtualizer.getTotalSize(), width: '100%', position: 'relative' }}>
@@ -6150,6 +6246,24 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             }}
           />
         </div>
+
+        {/* 轮次导航轨（Owner 2026-12-22）：聊天区左侧，显示轮次 + 当前轮次；
+            悬停浮窗看该轮提问（一行）与回答前缀（三行）；点击平滑跳到该轮。
+            桌面端才有；移动端宽屏不够放。 */}
+        {showTurnRail && (
+          <div
+            className="pointer-events-none absolute left-0.5 z-20 -translate-y-1/2"
+            style={{ top: chatViewportH > 0 ? chatViewportH / 2 : '50%' }}
+          >
+            <TurnRail
+              turns={chatTurns}
+              activeIndex={activeTurnIndex}
+              onSelect={onSelectTurn}
+              labelFor={(n) => t('page.turnLabel', { n })}
+              maxHeight={turnRailMaxHeight}
+            />
+          </div>
+        )}
 
         {/* Avatar popover */}
         {avatarPopover && (() => {
@@ -6675,6 +6789,19 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               browserId,
             });
           }}
+          /* P2-11（review 2026-12-21）：持久化 mode 的池 tabs=0 时面板内容区是
+             空白。给一个显式的「打开 Terminal / Browser」空态引导，点击等价于
+             onNewTab（同一动作，不造第二个事实源）。 */
+          emptyStateAction={rightPanelTabs.length === 0 ? () => {
+            if (!openRightPanel) return;
+            if (layout?.rightPanelMode === 'terminal') {
+              const terminalId = `term_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+              openRightPanel({ kind: 'terminal', terminalId, title: 'Terminal' });
+            } else {
+              const browserId = `eb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+              openRightPanel({ kind: 'url', url: 'about:blank', title: 'New Tab', browserId });
+            }
+          } : undefined}
           fullscreen={rightPanelFullscreen}
           onToggleFullscreen={layout?.toggleRightPanelFullscreen}
           onBrowserMeta={layout?.updateRightPanelBrowserTab

@@ -85,7 +85,9 @@ describe('system command', () => {
     const output = logSpy.mock.calls.map(c => String(c[0])).join('\n');
     expect(output).toContain('Markus Version');
     expect(output).toContain('0.8.3');
-  });
+    // 与下面「version reports npm update」同因：checkForUpdate 在 CI 上偶发
+    // 超过 10s 默认 testTimeout（npm registry 探测慢）。30s 与同文件同类用例一致。
+  }, 30000);
 
   it('update prints git pull steps in dry-run mode', async () => {
     await runSystem(['update', '--dry-run']);

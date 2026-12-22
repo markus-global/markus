@@ -30,6 +30,7 @@
     "statusPaused": "一時停止",
     "statusPausedDesc": "一時的に保留中",
     "statusArchived": "アーカイブ済み",
+    "archivedSection": "归档 {{count}} 件",
     "statusArchivedDesc": "現在は非アクティブ",
     "tasksHeading": "タスク",
     "workOverview": "作業の概要",

@@ -293,7 +293,7 @@ export default function AuditFacts({ role, authUser }: AuditFactsProps) {
     <div className="h-full overflow-y-auto" data-testid="audit-facts">
       <div className="mx-auto max-w-4xl px-6 py-7">
         <header className="space-y-1.5">
-          <h1 className="text-lg font-semibold tracking-tight text-fg-primary">{t('factsAudit.title')}</h1>
+          <h2 className="text-lg font-semibold tracking-tight text-fg-primary">{t('factsAudit.title')}</h2>
           <p className="max-w-2xl text-[13px] leading-relaxed text-fg-secondary">{t('factsAudit.subtitle')}</p>
         </header>
 

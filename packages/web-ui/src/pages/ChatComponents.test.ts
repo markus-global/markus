@@ -125,8 +125,9 @@ describe('AgentMessageBody live streaming bubble', () => {
       true,
     );
     expect(html).toContain('text-shimmer-active');
-    // Reasoning is never rendered as the answer body while streaming.
-    expect(html).not.toContain('内心独白内容');
+    // Owner 2026-12-21：折叠行的摘要随流式实时刷新——思考尾部预览出现在
+    // 收起行里（不再是纯「思考…」占位）。它仍不是正文：正文区保持为空。
+    expect(html).toContain('内心独白内容');
   });
 
   it('streaming keeps the process row COLLAPSED (in place, between prose blocks)', async () => {
@@ -148,12 +149,32 @@ describe('AgentMessageBody live streaming bubble', () => {
     //   位置契约不变（Owner 2026-10-21）：过程行仍按原顺序穿插在正文之间。
     expect(html).toContain('data-process-state="running"');
     // 断真实文案而不是 key：i18n 已初始化，断 key 只能证明「没翻译」。
-    expect(html).toContain('正在运行');
+    // Owner 2026-12-21（第二轮）：「行动中」后面跟具体行为（工具名 i18n）。
+    expect(html).toContain('行动中 · Shell');
     expect(html).toContain('aria-expanded="false"');
     // 明细（思考正文 / 工具行）默认不在 DOM 里。
     expect(html).not.toContain('内心独白内容');
     // 正文照常显示。
     expect(html).toContain('答案');
+  });
+
+  it('折叠行在行动中显示命令具体内容（shell_execute 的 command 首行）', async () => {
+    const html = await render(
+      {
+        text: '答案',
+        segments: [
+          { type: 'text', content: '', thinking: '先看看目录' },
+          {
+            type: 'tool', key: 't1', tool: 'shell_execute', status: 'running',
+            args: { command: 'cd /Users/liuqian/mycode/markus\ngit status' },
+          },
+          { type: 'text', content: '答案' },
+        ],
+      },
+      true,
+    );
+    // 「行动中 · Shell · $ <命令首行>」——具体内容进折叠行（Owner 2026-12-21）。
+    expect(html).toContain('行动中 · Shell · $ cd /Users/liuqian/mycode/markus');
   });
 
   it('streaming process row expands and collapses on user click', async () => {
@@ -307,7 +328,7 @@ describe('ProcessRun — 折叠行的状态判定', () => {
     expect(html).not.toContain('text-red-');
   });
 
-  it('「执行中」是这一行唯一的颜色（品牌色）', async () => {
+  it('「执行中」外层转圈是主题色（Owner 2026-12-22），失败仍不上色', async () => {
     const runningHtml = await render(completedTurn('running'), true);
     expect(runningHtml).toContain('text-brand-400');
     expect(runningHtml).not.toContain('text-red-');

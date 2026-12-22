@@ -258,7 +258,7 @@
   },
   "execution": {
     "thinking": "생각 중",
-    "thinkingEllipsis": "생각 중...",
+    "thinkingEllipsis": "생각 중…",
     "writingResponse": "응답 작성 중...",
     "toolsSummary": "도구 호출 {{count}}회 · 클릭하여 실행 내용 보기",
     "toolRunning": "실행 중",
@@ -293,10 +293,11 @@
       },
       "tools": "도구 {{count}}개",
       "subagents": "하위 에이전트 {{count}}개",
-      "errors": "오류 {{count}}건"
+      "errors": "오류 {{count}}건",
+      "acting": "실행 중…"
     },
     "tools": {
-      "shell_execute": "명령 실행 중",
+      "shell_execute": "Shell",
       "file_read": "파일 읽는 중",
       "file_write": "파일 쓰는 중",
       "file_edit": "파일 편집 중",
@@ -995,5 +996,12 @@
     "contextFree": "남은 용량",
     "turnUsageDialogTitle": "이번 턴 사용량",
     "modelRoute": "제공자 / 모델"
-  }
+  },
+  "noTerminalTabs": "열린 터미널 탭이 없습니다.",
+  "noBrowserTabs": "열린 브라우저 탭이 없습니다.",
+  "openTerminalTab": "터미널 열기",
+  "openBrowserTab": "브라우저 열기",
+  "messages": "채팅 기록",
+  "thisConversation": "이 대화",
+  "messagesWith": "{{name}}와의 대화"
 }

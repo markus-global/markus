@@ -30,6 +30,7 @@
     "statusPaused": "Paused",
     "statusPausedDesc": "Temporarily on hold",
     "statusArchived": "Archived",
+    "archivedSection": "{{count}} archived",
     "statusArchivedDesc": "No longer active",
     "tasksHeading": "Tasks",
     "workOverview": "Work overview",

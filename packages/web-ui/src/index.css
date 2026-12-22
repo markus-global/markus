@@ -777,6 +777,14 @@ html[data-anim-paused='true'] *::after {
  */
 html.electron-darwin {
   --electron-mac-titlebar: 40px;
+  /*
+   * 顶部内容区起点（Owner 2026-12-22）：与左侧 Markus 图标顶齐平 = 45px。
+   * 推导：侧栏头 min-h = 3.5rem(56) + titlebar(40) = 96；padding-top 40 + padding-bottom 14
+   * → 内容区 42px，32px 的 logo 居中 → logo 顶 = 40 + (42-32)/2 = 45px。
+   * 之前 top-safe 用 titlebar + 0.75rem = 52px，比 logo 顶低 7px（「顶部留白太多」）。
+   * 仅 macOS Electron 生效；Windows / 浏览器无 titlebar 偏移，pt-3 = 12px 时两边已经齐平。
+   */
+  --electron-mac-top-content: calc(var(--electron-mac-titlebar) + 5px);
 }
 html.electron-darwin [data-electron-drag] {
   -webkit-app-region: drag;
@@ -794,13 +802,17 @@ html.electron-darwin [data-no-drag] {
 /* Traffic-light clearance on the drag header itself (not a non-drag parent). */
 html.electron-darwin .electron-mac-sidebar-header {
   padding-top: var(--electron-mac-titlebar) !important;
+  /* 展开态原来是 h-14（内容区 56 → logo 顶 52），收起态是 py-3.5（内容区 42 → logo 顶 45）
+     → 同一窗口里 logo 位置随侧栏开合差 7px。固定 pb=14 让两态 logo 顶都在 45px，
+     与 --electron-mac-top-content 同源。 */
+  padding-bottom: 14px !important;
   height: auto !important;
   min-height: calc(3.5rem + var(--electron-mac-titlebar));
 }
 /* Generic top safe inset for edge panels without the shared header class.
    Adds titlebar clearance on top of the element's own padding (e.g. pt-4). */
 html.electron-darwin .electron-mac-top-safe {
-  padding-top: calc(var(--electron-mac-titlebar) + 0.75rem) !important;
+  padding-top: var(--electron-mac-top-content) !important;
 }
 
 @property --border-angle {

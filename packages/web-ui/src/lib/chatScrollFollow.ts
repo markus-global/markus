@@ -82,23 +82,25 @@ export function isAtBottom(el: ScrollMetrics): boolean {
 export const AFFORDANCE_MIN_DISTANCE_RATIO = 0.5;
 
 /**
- * 该不该显示「回到底部」——**两个来源，一个入口**：
+ * 该不该显示「回到底部」——**只看距离**：离底超过 `ratio × 视口高` 才给。
  *
- * - `following: true`（默认，跟随中）：沿用距离口径，离底超过 `ratio × 视口高` 才给，
- *   避免「稍微离开底部就弹按钮」的噪声（Owner 2026-11-28）。
- * - `following: false`（用户接管 / 不跟随）：**只要内容可滚动就必须可见**，完全不看
- *   离底距离。这是唯一的恢复入口 —— 旧实现只按距离判，用户上滑后又回到底部不足
- *   半屏时既没恢复跟随、也没有按钮，等于把视口锁死、没有任何回头路（Owner W42 反馈）。
+ * Owner 2026-12-22：「离开一点点距离就马上出现」太吵——即使处于「用户接管（不跟随）」
+ * 状态，也不因接管就无条件亮按钮；半屏以内照样安静（此时用户就在底部附近，
+ * 本来不需要「回到底部」这个入口）。
+ *
+ * 旧实现曾给 `following: false` 加「可滚动即显示」的短路（为修 W42 的「接管后
+ * 靠近底部既没跟随也没按钮」）。那条短路让任何一次轻微上滑都把按钮怼到脸上，
+ * 代价大于收益；死锁风险已被另外两条路径兜住：
+ *   - 用户滚回底部（≤ AT_BOTTOM_EPSILON）即恢复跟随（decideScrollFollow 的 resume）；
+ *   - 接管期间新消息到达会拉大离底距离，超过半屏按钮自然出现（newMsgCount 也一并亮）。
  *
  * 不可滚动的内容永远不需要这个入口（没有“下面”可回）。
  */
 export function shouldShowScrollAffordance(
   el: ScrollMetrics,
-  opts: { ratio?: number; following?: boolean } = {},
+  opts: { ratio?: number } = {},
 ): boolean {
   if (!isScrollable(el)) return false;
-  // 用户接管时：可滚动即给按钮，距离不参与判定（距离正是「为什么需要恢复入口」的成因）。
-  if (opts.following === false) return true;
   const ratio = opts.ratio ?? AFFORDANCE_MIN_DISTANCE_RATIO;
   return distanceFromBottom(el) > el.clientHeight * ratio;
 }
