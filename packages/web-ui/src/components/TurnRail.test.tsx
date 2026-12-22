@@ -64,6 +64,31 @@ describe('TurnRail —— 轮次导航轨', () => {
     expect(container.querySelector('[data-turn-rail-popover]')).toBeNull();
   });
 
+  it('轮次很多时刻度不被压扁：固定 14px 间距、轨道封顶 320px、内部可上下滚动', () => {
+    const many = Array.from({ length: 60 }, (_, i) => [
+      { id: `u${i}`, sender: 'user' as const, text: `问题 ${i}` },
+      { id: `a${i}`, sender: 'agent' as const, text: `回答 ${i}` },
+    ]).flat();
+    const turns = buildChatTurns(many);
+    const { container } = render(
+      <TurnRail turns={turns} activeIndex={0} onSelect={() => {}} labelFor={(n) => `第 ${n} 轮`} />,
+    );
+    const nav = container.querySelector('[data-turn-rail]') as HTMLElement;
+    // 封顶高度（不再随轮次数无限拉长）
+    expect(nav.style.height).toBe('320px');
+    // 滚动容器
+    const scroller = container.querySelector('[data-turn-rail-scroll]') as HTMLElement;
+    expect(scroller.className).toContain('overflow-y-auto');
+    // 内部内容按固定 14px/轮 撑开（60×14=840 > 320 → 需要滚）
+    const inner = scroller.firstElementChild as HTMLElement;
+    expect(inner.style.height).toBe(`${60 * 14}px`);
+    // 每条刻度都是 14px 高（未被压缩）
+    const ticks = container.querySelectorAll('[data-turn-tick]');
+    expect((ticks[0] as HTMLElement).style.top).toBe('0px');
+    expect((ticks[1] as HTMLElement).style.top).toBe('14px');
+    expect((ticks[59] as HTMLElement).style.top).toBe(`${59 * 14}px`);
+  });
+
   it('浮窗是纯展示（pointer-events-none），不抢刻度 hover', () => {
     const turns = buildChatTurns(turnMessages);
     const { container } = render(

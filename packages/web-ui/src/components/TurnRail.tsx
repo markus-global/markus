@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChatTurn } from '../lib/chatTurns.ts';
 
 /**
@@ -7,9 +7,16 @@ import type { ChatTurn } from '../lib/chatTurns.ts';
  * 一横一横的小刻度 = 一轮（用户提问 + agent 回复）；当前所在轮次用更宽、更深的那一条
  * 表示；悬停显示浮窗：**用户问题一行 + agent 回答三行**；点击跳到该轮起点。
  *
+ * 轮次多时（Owner 2026-12-22）：刻度不再被压扁——每条刻度固定 `TURN_TICK_SLOT` 高，
+ * 轨道高度封顶 `TURN_RAIL_MAX_HEIGHT`，超出部分**在轨道内上下滚动**（滚轮/触控板），
+ * 当前轮次的刻度自动滚进视野。浮窗挂在滚动区外（滚动区 overflow 会裁切它）。
+ *
  * 本组件只负责「长什么样 + 悬停状态」；轮次数据来自 lib/chatTurns，跳转（滚动）由
  * Team.tsx 的 onSelect 负责（复用「跳到某条消息」那条滚动意图链）。
  */
+export const TURN_TICK_SLOT = 14;
+export const TURN_RAIL_MAX_HEIGHT = 320;
+
 export function TurnRail({
   turns,
   activeIndex,
@@ -23,18 +30,29 @@ export function TurnRail({
   labelFor: (n: number) => string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+
+  const height = Math.min(TURN_RAIL_MAX_HEIGHT, Math.max(48, turns.length * TURN_TICK_SLOT));
+
+  // 当前轮次的刻度滚进视野（只随 activeIndex 变；用户自己滚轨道不触发）。
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || activeIndex < 0) return;
+    const top = activeIndex * TURN_TICK_SLOT;
+    const bottom = top + TURN_TICK_SLOT;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+  }, [activeIndex]);
 
   // 单轮（或空）没有「切换」可言：不画轨。
   if (turns.length < 2) return null;
 
-  // 轨道高度：随轮次数增长，但封顶 360px（再多就按比例压缩刻度间距）。
-  const height = Math.max(48, Math.min(360, turns.length * 14));
-  const slot = height / turns.length;
-  const tickBox = Math.max(slot, 5);
+  const contentHeight = turns.length * TURN_TICK_SLOT;
   const hovered = hover !== null ? turns[hover] : undefined;
-  // 浮窗半高约 52px：首尾刻度处把浮窗夹回轨道内，避免被裁。
+  // 浮窗在滚动区外：按刻度在**可见窗口内**的位置算（扣掉 scrollTop），并夹回轨内。
   const popoverTop = hover !== null
-    ? Math.min(height - 52, Math.max(52, hover * slot + slot / 2))
+    ? Math.min(height - 56, Math.max(56, hover * TURN_TICK_SLOT - scrollTop + TURN_TICK_SLOT / 2))
     : 0;
 
   return (
@@ -45,36 +63,45 @@ export function TurnRail({
       style={{ height }}
       onMouseLeave={() => setHover(null)}
     >
-      {turns.map((turn, i) => {
-        const active = i === activeIndex;
-        const isHover = i === hover;
-        return (
-          <button
-            key={turn.anchorMessageId}
-            type="button"
-            data-turn-tick={i}
-            aria-label={labelFor(i + 1)}
-            aria-current={active ? 'true' : undefined}
-            onClick={() => onSelect(turn)}
-            onMouseEnter={() => setHover(i)}
-            onFocus={() => setHover(i)}
-            onBlur={() => setHover((h) => (h === i ? null : h))}
-            className="absolute left-0 flex w-6 cursor-pointer items-center justify-center focus-visible:outline-none"
-            style={{ top: i * slot, height: tickBox }}
-          >
-            <span
-              aria-hidden="true"
-              className={`block rounded-full transition-all duration-150 ${
-                active
-                  ? 'h-[3px] w-[18px] bg-fg-primary'
-                  : isHover
-                    ? 'h-[2px] w-[14px] bg-fg-secondary'
-                    : 'h-[2px] w-[10px] bg-fg-tertiary/30'
-              }`}
-            />
-          </button>
-        );
-      })}
+      <div
+        ref={scrollRef}
+        data-turn-rail-scroll
+        className="scrollbar-hide h-full overflow-y-auto"
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      >
+        <div className="relative" style={{ height: contentHeight }}>
+          {turns.map((turn, i) => {
+            const active = i === activeIndex;
+            const isHover = i === hover;
+            return (
+              <button
+                key={turn.anchorMessageId}
+                type="button"
+                data-turn-tick={i}
+                aria-label={labelFor(i + 1)}
+                aria-current={active ? 'true' : undefined}
+                onClick={() => onSelect(turn)}
+                onMouseEnter={() => setHover(i)}
+                onFocus={() => setHover(i)}
+                onBlur={() => setHover((h) => (h === i ? null : h))}
+                className="absolute left-0 flex w-6 cursor-pointer items-center justify-center focus-visible:outline-none"
+                style={{ top: i * TURN_TICK_SLOT, height: TURN_TICK_SLOT }}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`block rounded-full transition-all duration-150 ${
+                    active
+                      ? 'h-[3px] w-[18px] bg-fg-primary'
+                      : isHover
+                        ? 'h-[2px] w-[14px] bg-fg-secondary'
+                        : 'h-[2px] w-[10px] bg-fg-tertiary/30'
+                  }`}
+                />
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {hovered && (
         <div

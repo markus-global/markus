@@ -2414,6 +2414,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // ── 轮次导航轨（Owner 2026-12-22）：左侧显示轮次、当前轮次、点击跳转 ──────────
   // 轮次口径唯一在 lib/chatTurns（一轮 = 一条用户消息 + 其后的 agent 回复）。
   const chatTurns = useMemo(() => buildChatTurns(visibleMessages), [visibleMessages]);
+  // 左侧轮次轨只在桌面端、聊天 tab、≥2 轮时出现；它占左边 ~26px → 此时给消息区多留
+  // 左侧内边距（pl-11=44px），让头像/名字/气泡整体右移，不再与刻度贴在一起（Owner 2026-12-22）。
+  const showTurnRail = !isMobile && mainTab === 'chat' && chatTurns.length >= 2;
   // 「当前所在轮次」= 渲染窗口里第一行与视口顶沿相交的那条消息所在的轮次。
   // virtualizer 的渲染窗口随滚动更新并触发重渲染，所以这里直接读即可，不另设滚动监听。
   const activeTurnIndex = (() => {
@@ -5962,7 +5965,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               </span>
             </div>
           )}
-          <div ref={chatScrollRef} data-swipe-owner className={`${isEmptyChat ? 'hidden' : 'flex-1'} overflow-y-auto overscroll-y-contain scrollbar-thin ${isMobile ? 'px-4 py-2' : `p-5 ${chatRightReserve}`}`} onScroll={handleChatScroll}>
+          <div ref={chatScrollRef} data-swipe-owner className={`${isEmptyChat ? 'hidden' : 'flex-1'} overflow-y-auto overscroll-y-contain scrollbar-thin ${isMobile ? 'px-4 py-2' : `p-5 ${chatRightReserve}${showTurnRail ? ' pl-11' : ''}`}`} onScroll={handleChatScroll}>
 
           {visibleMessages.length > 0 && (
           <div style={{ height: chatVirtualizer.getTotalSize(), width: '100%', position: 'relative' }}>
@@ -6227,7 +6230,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         {/* 轮次导航轨（Owner 2026-12-22）：聊天区左侧，显示轮次 + 当前轮次；
             悬停浮窗看该轮提问（一行）与回答前缀（三行）；点击平滑跳到该轮。
             桌面端才有；移动端宽屏不够放。 */}
-        {!isMobile && mainTab === 'chat' && chatTurns.length >= 2 && (
+        {showTurnRail && (
           <div className="pointer-events-none absolute left-0.5 top-1/2 z-20 -translate-y-1/2">
             <TurnRail
               turns={chatTurns}
