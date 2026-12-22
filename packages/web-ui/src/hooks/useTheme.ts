@@ -39,6 +39,10 @@ export function useTheme() {
   const setMode = useCallback((m: ThemeMode) => {
     setModeState(m);
     try { localStorage.setItem(STORAGE_KEY, m); } catch { /* ignore */ }
+    // Mirror the choice to the desktop shell: the splash is painted by the
+    // main process on the NEXT boot, before any renderer exists, and cannot
+    // read this localStorage — same pattern as the language mirror in Settings.
+    try { void window.markusDesktop?.setTheme?.(m); } catch { /* ignore */ }
     applyTheme(m);
   }, []);
 

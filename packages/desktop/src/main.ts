@@ -1,6 +1,7 @@
 import { app, BrowserWindow, shell, dialog } from 'electron';
 import { setChromiumProxyApplier, SPLASH_COPY, splashStatus } from '@markus/shared';
 import { getUiLocale } from './ui-locale.js';
+import { getStoredTheme, resolveSplashTheme } from './ui-theme.js';
 import { applyEmbeddedBrowserProxy } from './embedded-browser.js';
 import { join } from 'node:path';
 import { startMarkusBackend, shutdownBackend } from './backend.js';
@@ -177,8 +178,14 @@ app.whenReady().then(async () => {
   });
 
   const splashPath = join(app.getAppPath().replace('app.asar', 'app.asar.unpacked'), 'dist', 'splash.html');
+  // The splash must not disagree with the user's theme choice: resolve the
+  // persisted desktop theme (written by the renderer via app:set-theme, same
+  // pattern as ui-locale) and hand it to splash.html as a query param so the
+  // right palette paints on the FIRST frame. 'system'/absent ⇒ no param ⇒
+  // splash.html follows prefers-color-scheme by itself.
+  const splashTheme = resolveSplashTheme(getStoredTheme());
   try {
-    await win.loadFile(splashPath);
+    await win.loadFile(splashPath, splashTheme ? { query: { theme: splashTheme } } : undefined);
     console.log('[main] splash loaded from file');
   } catch (err) {
     console.error('[main] splash loadFile error:', err);
