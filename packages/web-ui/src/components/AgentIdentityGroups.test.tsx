@@ -85,6 +85,20 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     });
   });
 
+  it('Owner 12-22 第五轮：浮窗值靠右；ID 等宽字体、人名常规字体（内容类型区分排版）', () => {
+    const { container } = render(<AgentIdentityGroups agent={agent()} tokensTodayText="685.8K" />);
+    fireEvent.click(container.querySelector('[data-identity-group="identity"]') as HTMLElement);
+    const d = container.querySelector('[data-identity-details]') as HTMLElement;
+    const dds = [...d.querySelectorAll('dd')] as HTMLElement[];
+    expect(dds.length).toBeGreaterThanOrEqual(6);
+    for (const dd of dds) expect(dd.className).toContain('text-right');
+    // ID 行 = 等宽小字号；Name 行 = 常规（无 font-mono）
+    const idDd = dds.find(dd => dd.textContent?.includes('agt_'))!;
+    const nameDd = dds.find(dd => dd.textContent === '专利撰写专家')!;
+    expect(idDd.className).toContain('font-mono');
+    expect(nameDd.className).not.toContain('font-mono');
+  });
+
   it('折叠态模型卡不显示模型名（具体名进浮窗）', () => {
     const { container } = render(
       <AgentIdentityGroups agent={agent({ effectiveModel: { model: 'qwen4-35b-a3b', source: 'custom' } })} tokensTodayText="685.8K" />,

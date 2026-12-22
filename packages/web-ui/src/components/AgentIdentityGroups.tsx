@@ -23,9 +23,12 @@ const CARD_CLASS =
   'group relative flex-1 min-w-[220px] text-left rounded-lg bg-surface-elevated px-3 py-2 transition-colors hover:bg-surface-overlay/60 cursor-pointer';
 const POPOVER_CLASS =
   'fixed z-50 w-[min(340px,calc(100vw-16px))] rounded-xl border border-border-default bg-surface-elevated shadow-lg px-3.5 py-3';
-const DL_CLASS = 'grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[11px] leading-5';
+/** Owner 12-22 第五轮：值靠右对齐；不同内容字体有区别——ID / 模型名 = 等宽
+ *  小字号（机器标识），人名 / 角色 / 日期 = 常规正文色（人类内容）。 */
+const DL_CLASS = 'grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[11px] leading-5 items-baseline';
 const DT_CLASS = 'text-fg-tertiary whitespace-nowrap';
-const DD_CLASS = 'text-fg-secondary break-words';
+const DD_CLASS = 'text-right text-fg-secondary break-words';
+const DD_MONO_CLASS = 'text-right font-mono text-[10px] text-fg-secondary break-words';
 
 export function AgentIdentityGroups({
   agent,
@@ -106,8 +109,8 @@ export function AgentIdentityGroups({
         ? t('agent:profilePage.overview.labels.badgeSessionModel')
         : t('agent:profilePage.overview.labels.badgeGlobalModel');
   const modelDetailNode = modelName ? (
-    <span className="inline-flex items-center gap-1.5 flex-wrap">
-      <span className="font-mono">{modelName}</span>
+    <span className="inline-flex items-center gap-1.5 flex-wrap justify-end">
+      <span className="font-mono text-[10px]">{modelName}</span>
       <span className="text-fg-tertiary">（{modelSourceLabel}）</span>
     </span>
   ) : (
@@ -137,7 +140,7 @@ export function AgentIdentityGroups({
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.agentRole')}</dt>
               <dd className={DD_CLASS}>{roleDisplay}</dd>
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.markusAgentId')}</dt>
-              <dd className={`${DD_CLASS} font-mono text-[10px]`}>{agent.id}</dd>
+              <dd className={DD_MONO_CLASS}>{agent.id}</dd>
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.organization')}</dt>
               <dd className={DD_CLASS}>{agent.config?.orgId ?? 'default'}</dd>
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.created')}</dt>

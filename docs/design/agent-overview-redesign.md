@@ -105,7 +105,15 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 
 **真机读数（8057）**：折叠态 `Model & Usage · Global default · Tokens Today 685.8K`；浮窗 `Current Model deepseek-v4-flash（Global default）`。
 
-## 八、已知边界
+## 八、第五轮（Owner 12-22 17:30）：浮窗值靠右 + 内容字体区分
+
+**Owner 反馈**：「弹窗里面的值，应该靠右对齐，不同内容，字体应该有区别吧。」
+
+**改动**：`dd` 全部 `text-right`（label 左、值右的对读布局）；内容类型区分排版——**机器标识**（Agent ID / 模型名）= `font-mono text-[10px]`，**人类内容**（人名 / 角色 / 组织 / 日期）= 常规正文。模型浮窗的来源括号跟随值右对齐（`justify-end`）。
+
+**测试**：+1 例（所有 dd `text-right`；ID 行含 font-mono、Name 行不含）。真机 computed 读数：6 行值全 `textAlign=right`，仅 ID 行 `fontFamily` 等宽。
+
+## 九、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。
