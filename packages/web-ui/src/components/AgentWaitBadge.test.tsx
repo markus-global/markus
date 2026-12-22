@@ -28,7 +28,7 @@ beforeAll(async () => {
 
 function wait(over: Partial<AgentWaitSummary> = {}): AgentWaitSummary {
   return {
-    condition: { sourceType: 'human_chat' },
+    condition: { sourceType: 'task_status_update' },
     expiresAt: '2026-12-04T20:00:00.000Z',
     unbounded: false,
     since: '2026-12-04T12:00:00.000Z',
@@ -83,6 +83,18 @@ describe('AgentWaitBadge — 一眼层（信息按钮）', () => {
     expect(container.querySelector('[data-agent-wait]')).toBeNull();
     expect(container.textContent).toBe('');
   });
+
+  it('Owner 12-22：human_chat 有截止 = 默认待命废话 → 徽标隐藏', () => {
+    const { container } = render(<AgentWaitBadge wait={wait({ condition: { sourceType: 'human_chat' } })} />);
+    expect(container.querySelector('[data-agent-wait]')).toBeNull();
+  });
+
+  it('human_chat 但无限期 → 仍渲染（响亮契约不降级）', () => {
+    const { container } = render(
+      <AgentWaitBadge wait={wait({ condition: { sourceType: 'human_chat' }, expiresAt: null, unbounded: true })} />,
+    );
+    expect(container.querySelector('[data-agent-wait]')!.getAttribute('data-agent-wait')).toBe('unbounded');
+  });
 });
 
 describe('AgentWaitPanel — 展开层 + 原始层', () => {
@@ -94,7 +106,7 @@ describe('AgentWaitPanel — 展开层 + 原始层', () => {
     // The condition is one named mailbox type — its own copy, interpolated with the
     // backend's `sourceType`. ("任意新消息" is gone with the deleted catch-all variant:
     // its locale key `conditionMailboxAny` no longer exists.)
-    expect(panel.querySelector('[data-wait-field="condition"]')!.textContent).toContain('新的 human_chat 类型消息');
+    expect(panel.querySelector('[data-wait-field="condition"]')!.textContent).toContain('任务状态变化');
     expect(panel.querySelector('[data-wait-field="deadline"]')!.textContent).not.toBe('');
     expect(panel.querySelector('[data-wait-field="escalation"]')!.textContent).not.toBe('');
   });
@@ -110,6 +122,15 @@ describe('AgentWaitPanel — 展开层 + 原始层', () => {
     const da = a.container.querySelector('[data-wait-field="deadline"]')!.textContent;
     const db = b.container.querySelector('[data-wait-field="deadline"]')!.textContent;
     expect(da).not.toBe(db);
+  });
+
+  it('Owner 12-22：human_chat 有截止的面板整体隐藏；未知源回退原始插值', () => {
+    const hidden = render(<AgentWaitPanel wait={wait({ condition: { sourceType: 'human_chat' } })} records={[record()]} />);
+    expect(hidden.container.querySelector('[data-agent-wait-panel]')).toBeNull();
+    const shown = render(
+      <AgentWaitPanel wait={wait({ condition: { sourceType: 'weird_type' } })} records={[record({ condition: { sourceType: 'weird_type' } })]} />,
+    );
+    expect(shown.container.querySelector('[data-wait-field="condition"]')!.textContent).toContain('weird_type');
   });
 
   it('原始层列出订阅记录，但默认界面不出现订阅 id', () => {

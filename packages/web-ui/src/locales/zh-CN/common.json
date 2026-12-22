@@ -964,7 +964,15 @@
     "unboundedOnly": "不会自动唤醒——只有新信箱消息才会",
     "sinceMeta": "自 {{time}} 起等待",
     "expandNote": "展开",
-    "collapseNote": "收起"
+    "collapseNote": "收起",
+    "srcHumanChat": "人类消息",
+    "srcA2aMessage": "同事 agent 消息",
+    "srcTaskStatusUpdate": "任务状态变化",
+    "srcHeartbeat": "心跳唤醒",
+    "srcReviewRequest": "评审请求",
+    "srcMention": "@提及",
+    "srcSystemEvent": "系统事件",
+    "srcCallbackResult": "回调结果"
   },
   "sessionCache": {
     "unknown": "该会话还没有 provider 回报的 token 用量（未知，不是 0% 命中）",

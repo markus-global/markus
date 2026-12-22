@@ -964,7 +964,15 @@
     "unboundedOnly": "Sin despertar automático — solo correo nuevo",
     "sinceMeta": "Esperando desde {{time}}",
     "expandNote": "Expandir",
-    "collapseNote": "Contraer"
+    "collapseNote": "Contraer",
+    "srcHumanChat": "un mensaje humano",
+    "srcA2aMessage": "un mensaje de otro agente",
+    "srcTaskStatusUpdate": "un cambio de estado de tarea",
+    "srcHeartbeat": "un despertar por latido",
+    "srcReviewRequest": "una solicitud de revisión",
+    "srcMention": "una mención",
+    "srcSystemEvent": "un evento de sistema",
+    "srcCallbackResult": "un resultado de callback"
   },
   "sessionCache": {
     "unknown": "Esta sesión aún no tiene uso de tokens informado por el proveedor (desconocido, no es una tasa de acierto del 0 %)",

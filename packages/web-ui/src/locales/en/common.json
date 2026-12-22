@@ -964,7 +964,15 @@
     "unboundedOnly": "No auto-wake — only new mail can wake it",
     "sinceMeta": "Waiting since {{time}}",
     "expandNote": "Expand",
-    "collapseNote": "Collapse"
+    "collapseNote": "Collapse",
+    "srcHumanChat": "a human message",
+    "srcA2aMessage": "another agent's message",
+    "srcTaskStatusUpdate": "a task status change",
+    "srcHeartbeat": "a heartbeat wake",
+    "srcReviewRequest": "a review request",
+    "srcMention": "an @mention",
+    "srcSystemEvent": "a system event",
+    "srcCallbackResult": "a callback result"
   },
   "sessionCache": {
     "unknown": "This session has no provider-reported token usage yet (unknown, not a 0% hit rate)",

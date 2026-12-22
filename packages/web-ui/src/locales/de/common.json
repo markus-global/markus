@@ -964,7 +964,15 @@
     "unboundedOnly": "Kein Auto-Weck — nur neue Mail",
     "sinceMeta": "Wartet seit {{time}}",
     "expandNote": "Ausklappen",
-    "collapseNote": "Einklappen"
+    "collapseNote": "Einklappen",
+    "srcHumanChat": "eine Menschennachricht",
+    "srcA2aMessage": "eine Nachricht eines anderen Agenten",
+    "srcTaskStatusUpdate": "eine Aufgabenstatus-Änderung",
+    "srcHeartbeat": "ein Weck-Trigger (Heartbeat)",
+    "srcReviewRequest": "eine Review-Anfrage",
+    "srcMention": "eine Erwähnung",
+    "srcSystemEvent": "ein Systemereignis",
+    "srcCallbackResult": "ein Callback-Ergebnis"
   },
   "sessionCache": {
     "unknown": "Diese Sitzung hat noch keine vom Anbieter gemeldete Token-Nutzung (unbekannt, keine 0-%-Trefferrate)",

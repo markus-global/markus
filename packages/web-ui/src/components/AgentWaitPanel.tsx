@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentWaitRecord, AgentWaitSummary } from '../api.ts';
-import { waitPresentation } from '../lib/agentWait.ts';
+import { isConcreteWait, waitConditionSentence, waitPresentation } from '../lib/agentWait.ts';
 
 /**
  * R9-3 — the compact wait strip.
@@ -30,7 +30,7 @@ export function AgentWaitPanel({
   const { t } = useTranslation(['common']);
   const [noteExpanded, setNoteExpanded] = useState(false);
   const p = waitPresentation(wait);
-  if (!p) return null;
+  if (!p || !isConcreteWait(p)) return null;
   const tt = t as unknown as (key: string, opts?: Record<string, unknown>) => string;
   const unbounded = p.kind === 'unbounded';
   const raw = Array.isArray(records) ? records : [];
@@ -38,10 +38,8 @@ export function AgentWaitPanel({
   const noteClamped = note.length > 140;
 
   function conditionText(r: { condition: AgentWaitRecord['condition'] }): string {
-    const sourceType = r.condition?.sourceType;
-    return sourceType
-      ? tt('common:agentWait.conditionMailboxType', { sourceType })
-      : tt('common:agentWait.conditionDeadlineOnly');
+    const s = waitConditionSentence(r.condition?.sourceType);
+    return tt(s.key, s.params);
   }
 
   return (

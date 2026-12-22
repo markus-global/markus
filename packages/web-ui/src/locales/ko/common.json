@@ -964,7 +964,15 @@
     "unboundedOnly": "자동 깨움 없음——새 메일만",
     "sinceMeta": "{{time}}부터 대기",
     "expandNote": "펼치기",
-    "collapseNote": "접기"
+    "collapseNote": "접기",
+    "srcHumanChat": "사람 메시지",
+    "srcA2aMessage": "동료 agent 메시지",
+    "srcTaskStatusUpdate": "작업 상태 변경",
+    "srcHeartbeat": "하트비트 깨움",
+    "srcReviewRequest": "리뷰 요청",
+    "srcMention": "멘션",
+    "srcSystemEvent": "시스템 이벤트",
+    "srcCallbackResult": "콜백 결과"
   },
   "sessionCache": {
     "unknown": "이 세션에는 아직 프로바이더가 보고한 토큰 사용량이 없습니다(알 수 없음, 0% 적중률 아님)",

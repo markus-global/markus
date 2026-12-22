@@ -964,7 +964,15 @@
     "unboundedOnly": "自動起動なし——新しいメールのみ",
     "sinceMeta": "{{time}} から待機中",
     "expandNote": "展開",
-    "collapseNote": "折りたたむ"
+    "collapseNote": "折りたたむ",
+    "srcHumanChat": "人間のメッセージ",
+    "srcA2aMessage": "同僚 agent のメッセージ",
+    "srcTaskStatusUpdate": "タスク状態の変化",
+    "srcHeartbeat": "ハートビートによる起動",
+    "srcReviewRequest": "レビュー依頼",
+    "srcMention": "メンション",
+    "srcSystemEvent": "システムイベント",
+    "srcCallbackResult": "コールバック結果"
   },
   "sessionCache": {
     "unknown": "このセッションにはまだプロバイダーから報告されたトークン使用量がありません（不明であり、0% ヒットではありません）",
