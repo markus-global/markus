@@ -3289,43 +3289,37 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
   /** Project-wide counts — only for statements about the whole project (e.g. delete confirm). */
   const projectStats = useMemo(() => ({ tasks: projTasks.length, reqs: projReqs.length }), [projTasks, projReqs]);
 
-  const [addRepoOpen, setAddRepoOpen] = useState(false);
-  const [newRepoPath, setNewRepoPath] = useState('');
-  const [newRepoBranch, setNewRepoBranch] = useState('main');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { t } = useTranslation(['work', 'common']);
 
-  // Directory picker: desktop uses the native Electron dialog; web asks the
-  // server to raise the OS folder picker (/api/system/pick-directory).
-  const [repoBrowseFailed, setRepoBrowseFailed] = useState(false);
+  // Owner 2026-12-22: "+ 添加" opens the OS folder picker directly (desktop =
+  // native Electron dialog; web = server-side /api/system/pick-directory) and
+  // adds the repo as soon as a folder is chosen — no path/branch form.
   const [repoBrowseUnsupported, setRepoBrowseUnsupported] = useState(false);
-  const handleRepoBrowse = async () => {
+  const handleAddRepo = async () => {
     try {
       const native = await window.markusDesktop?.selectDirectory?.(t('work:project.repoBrowseTitle'));
       if (native !== undefined) {
-        if (native) { setNewRepoPath(native); setRepoBrowseFailed(false); setRepoBrowseUnsupported(false); }
+        if (native) {
+          const repos = [...(project.repositories ?? []), { url: '', localPath: native, defaultBranch: 'main' }];
+          await onUpdateProject({ repositories: repos } as Partial<ProjectInfo>);
+          setRepoBrowseUnsupported(false);
+          onRefresh();
+        }
         return;
       }
       const r = await api.system.pickDirectory(t('work:project.repoBrowseTitle'));
-      if (r.ok && r.path) { setNewRepoPath(r.path); setRepoBrowseFailed(false); setRepoBrowseUnsupported(false); }
-      else if (r.unsupported) { setRepoBrowseFailed(false); setRepoBrowseUnsupported(true); }
+      if (r.ok && r.path) {
+        const repos = [...(project.repositories ?? []), { url: '', localPath: r.path, defaultBranch: 'main' }];
+        await onUpdateProject({ repositories: repos } as Partial<ProjectInfo>);
+        setRepoBrowseUnsupported(false);
+        onRefresh();
+      } else if (r.unsupported) {
+        setRepoBrowseUnsupported(true);
+      }
     } catch {
-      setRepoBrowseFailed(true);
-      setRepoBrowseUnsupported(false);
+      /* picker failed — leave the list unchanged */
     }
-  };
-
-  const handleAddRepo = async () => {
-    const path = newRepoPath.trim();
-    if (!path) return;
-    const repos = [...(project.repositories ?? []), { url: '', localPath: path, defaultBranch: newRepoBranch || 'main' }];
-    await onUpdateProject({ repositories: repos } as Partial<ProjectInfo>);
-    setNewRepoPath('');
-    setNewRepoBranch('main');
-    setRepoBrowseFailed(false);
-    setRepoBrowseUnsupported(false);
-    setAddRepoOpen(false);
-    onRefresh();
   };
 
   const handleRemoveRepo = async (idx: number) => {
@@ -3360,11 +3354,11 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
       <div className="bg-surface-elevated rounded-xl p-4">
         <div className="flex items-center justify-between mb-3">
           <h4 className="text-xs font-semibold text-fg-secondary">{t('work:project.repositories')}</h4>
-          <button onClick={() => setAddRepoOpen(!addRepoOpen)} className="text-[10px] text-brand-500 hover:text-brand-500">
-            {addRepoOpen ? t('common:cancel') : t('work:project.addRepo')}
+          <button onClick={() => void handleAddRepo()} className="text-[10px] text-brand-500 hover:text-brand-500">
+            {t('work:project.addRepo')}
           </button>
         </div>
-        {(project.repositories ?? []).length === 0 && !addRepoOpen && (
+        {(project.repositories ?? []).length === 0 && (
           <p className="text-xs text-fg-tertiary">{t('work:project.noReposLinked')}</p>
         )}
         {(project.repositories ?? []).map((r, i) => (
@@ -3381,44 +3375,8 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
             </button>
           </div>
         ))}
-        {addRepoOpen && (
-          <div className="mt-2 space-y-2 p-3 bg-surface-elevated rounded-lg border border-border-default">
-            <div className="flex gap-2">
-              <input
-                value={newRepoPath}
-                onChange={e => setNewRepoPath(e.target.value)}
-                placeholder={t('work:project.repoPathPlaceholder')}
-                className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-surface-primary border border-border-default rounded-md text-fg-primary placeholder:text-fg-tertiary"
-              />
-              <button
-                type="button"
-                onClick={() => void handleRepoBrowse()}
-                title={t('work:project.repoBrowse')}
-                className="shrink-0 px-2.5 py-1.5 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-md transition-colors"
-              >
-                {t('work:project.repoBrowse')}
-              </button>
-            </div>
-            {repoBrowseFailed && (
-              <div className="text-[10px] text-red-500">{t('work:project.repoBrowseFailed')}</div>
-            )}
-            {repoBrowseUnsupported && (
-              <div className="text-[10px] text-fg-tertiary">{t('work:project.repoBrowseUnsupported')}</div>
-            )}
-            <div className="flex gap-2">
-              <input
-                value={newRepoBranch}
-                onChange={e => setNewRepoBranch(e.target.value)}
-                placeholder={t('work:project.repoBranchPlaceholder')}
-                className="flex-1 px-2.5 py-1.5 text-xs bg-surface-primary border border-border-default rounded-md text-fg-primary placeholder:text-fg-tertiary"
-              />
-              <button
-                onClick={handleAddRepo}
-                disabled={!newRepoPath.trim()}
-                className="px-3 py-1.5 text-xs bg-brand-600 text-on-brand rounded-md hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >{t('work:task.add')}</button>
-            </div>
-          </div>
+        {repoBrowseUnsupported && (
+          <div className="text-[10px] text-fg-tertiary">{t('work:project.repoBrowseUnsupported')}</div>
         )}
       </div>
 
