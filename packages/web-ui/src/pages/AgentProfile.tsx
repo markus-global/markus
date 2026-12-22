@@ -1592,40 +1592,71 @@ export function MemoryTab({ agentId }: { agentId: string }) {
     : null;
   const pctText = (pct: number) => (pct >= 90 ? 'text-red-500 font-medium' : pct >= 70 ? 'text-amber-600 font-medium' : 'text-fg-tertiary');
   const pctBar = (pct: number) => (pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-amber-500' : 'bg-brand-500');
+  /** Owner 12-22 第十六轮：记忆健康卡重设计——紧凑统计行 + 细进度条 + 状态色点，
+   *  告警/整理动作收进一条状态行；不再整卡平铺红字与按钮。 */
+  const healthTight = (injectionPct ?? 0) >= 90;
+  const healthWarm = !healthTight && ((injectionPct ?? 0) >= 70 || (curatedPct ?? 0) >= 70);
 
   return (
     <div className="space-y-4">
       {(data.curatedChars != null || data.injectedChars != null) && (
         <Card title={t('agent:profilePage.memoryTab.healthTitle', '记忆健康（knowledge.md）')}>
-          <div className="space-y-2">
-            {/* ① 注入轴：数字与进度条**同一对数字**（本轮注入 / 本轮注入上限）。 */}
+          <div className="space-y-2.5">
+            {/* ① 注入轴：紧凑统计行（标签 + 数字 + 细条），数字与条同一对数字。 */}
             {injectionPct != null && (
-              <>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-fg-secondary">
-                    {t('agent:profilePage.memoryTab.injectionLine', '本轮注入（prompt 预算）')}
-                    <span className="text-fg-tertiary"> {t('agent:profilePage.memoryTab.charsOfCap', { used: data.injectedChars ?? 0, cap: data.injectionCapChars ?? 0 })}</span>
-                  </span>
-                  <span className={pctText(injectionPct)}>{Math.round(injectionPct)}%</span>
-                </div>
-                <div className="h-1.5 rounded-full bg-surface-overlay overflow-hidden">
+              <div className="flex items-center gap-3">
+                <span className="shrink-0 text-[11px] text-fg-tertiary">
+                  {t('agent:profilePage.memoryTab.injectionLine', '本轮注入（prompt 预算）')}
+                </span>
+                <span className="shrink-0 text-xs tabular-nums text-fg-secondary">
+                  {(data.injectedChars ?? 0).toLocaleString()} / {(data.injectionCapChars ?? 0).toLocaleString()}
+                </span>
+                <div className="h-1 flex-1 rounded-full bg-surface-overlay overflow-hidden">
                   <div className={`h-full rounded-full ${pctBar(injectionPct)}`} style={{ width: `${Math.min(100, injectionPct)}%` }} />
                 </div>
+                <span className={`shrink-0 text-xs tabular-nums ${pctText(injectionPct)}`}>{Math.round(injectionPct)}%</span>
+              </div>
+            )}
+            {/* ② 状态行：色点 + 一句结论；吃紧时才出现整理动作。 */}
+            {(healthTight || healthWarm || (data.injectionOmittedCount ?? 0) > 0) && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+                <span className={`inline-block h-1.5 w-1.5 rounded-full ${healthTight ? 'bg-red-500' : healthWarm ? 'bg-amber-500' : 'bg-fg-tertiary/50'}`} />
                 {(data.injectionOmittedCount ?? 0) > 0 && (
-                  <div className="text-[10px] text-amber-600">
+                  <span className={healthTight ? 'text-red-600' : 'text-amber-600'}>
                     {t('agent:profilePage.memoryTab.injectionOmittedHint', {
                       count: data.injectionOmittedCount ?? 0,
                       defaultValue: '已有 {{count}} 段因超出注入上限而未内联（仍可按需检索）',
                     })}
-                  </div>
+                  </span>
                 )}
-              </>
+                {(healthTight || (curatedPct ?? 0) >= 70) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navBus.navigate(PAGE.TEAM, {
+                          agentId,
+                          preferMain: '1',
+                          prefillMessage: t('agent:profilePage.memoryTab.organizePrefill', {
+                            used: data.curatedChars ?? 0,
+                            limit: data.curatedCap ?? 0,
+                            pct: Math.round(curatedPct ?? 0),
+                            defaultValue: '你的 knowledge.md 已超出预算（{{used}}/{{limit}} 字符，{{pct}}%）。请整理：合并同类段落、删掉已被新结论取代的条目，只留可复用的结论；过程与流水不要留在策展区。整理前先把打算删/合并的清单给我看。',
+                          }),
+                        });
+                      }}
+                      className="ml-1 px-2 py-0.5 rounded-md border border-border-default text-fg-secondary hover:text-fg-primary hover:border-brand-500/40 transition-colors"
+                    >
+                      {t('agent:profilePage.memoryTab.organizeCta', '让 Agent 整理记忆')}
+                    </button>
+                    <span className="text-fg-tertiary">
+                      {t('agent:profilePage.memoryTab.organizePrefillHint', '会跳到聊天并预填指令，发送与否由你决定')}
+                    </span>
+                  </>
+                )}
+              </div>
             )}
-            {/* 其余三个预算与计数：**默认收起**。
-                这个板块只回答一个问题：「现在要不要整理？」——那就只有一根条、一句结论、
-                一个动作。磁盘策展区 / 观察缓冲 / 计数是「查」而不是「看」的东西，
-                平铺出来就是三个不同量纲的数字抢视线（Owner 2026-11-18：“这个板块是不是
-                太复杂了”）。 */}
+            {/* 其余三个预算与计数：**默认收起**。 */}
             <details className="text-[10px] text-fg-tertiary">
               <summary className="cursor-pointer select-none hover:text-fg-secondary">
                 {t('agent:profilePage.memoryTab.detailsToggle', '明细（磁盘策展区 · 观察缓冲 · 归档）')}
@@ -1657,34 +1688,6 @@ export function MemoryTab({ agentId }: { agentId: string }) {
                 </div>
               </div>
             </details>
-            {/* 一个动作，一个判据：**任一轴吃紧**就该整理了——
-                注入吃紧 = 这轮有段没进 prompt；磁盘吃紧 = 接下来会被归档。
-                两句解释文案全部删掉：明细里 104% 旁边的标签已经说完了。 */}
-            {((injectionPct ?? 0) >= 90 || (curatedPct ?? 0) >= 70) && (
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    navBus.navigate(PAGE.TEAM, {
-                      agentId,
-                      preferMain: '1',
-                      prefillMessage: t('agent:profilePage.memoryTab.organizePrefill', {
-                        used: data.curatedChars ?? 0,
-                        limit: data.curatedCap ?? 0,
-                        pct: Math.round(curatedPct ?? 0),
-                        defaultValue: '你的 knowledge.md 已超出预算（{{used}}/{{limit}} 字符，{{pct}}%）。请整理：合并同类段落、删掉已被新结论取代的条目，只留可复用的结论；过程与流水不要留在策展区。整理前先把打算删/合并的清单给我看。',
-                      }),
-                    });
-                  }}
-                  className="text-[11px] px-2 py-1 rounded border border-border-default text-fg-secondary hover:text-fg-primary hover:border-brand-500/40"
-                >
-                  {t('agent:profilePage.memoryTab.organizeCta', '让 Agent 整理记忆')}
-                </button>
-                <span className="text-[10px] text-fg-tertiary">
-                  {t('agent:profilePage.memoryTab.organizePrefillHint', '会跳到聊天并预填指令，发送与否由你决定')}
-                </span>
-              </div>
-            )}
           </div>
         </Card>
       )}
