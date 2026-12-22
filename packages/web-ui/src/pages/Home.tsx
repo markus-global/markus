@@ -628,10 +628,7 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
   return (
     <div className="flex-1 overflow-y-auto scrollbar-thin">
       {/* ── Header (data-electron-drag: empty space + title move the window on macOS) ── */}
-      <div
-        data-electron-drag
-        className={`flex items-center justify-between px-4 sm:px-6 lg:px-8 h-14 sm:h-16 ${previewMode ? '' : 'max-w-7xl mx-auto'} w-full`}
-      >
+      <div data-electron-drag className={`electron-mac-top-safe flex items-center justify-between px-4 sm:px-6 lg:px-8 pt-3 pb-3 min-h-14 sm:min-h-16 ${previewMode ? '' : 'max-w-7xl mx-auto'} w-full`}>
         <div className="flex items-center gap-2">
           {isMobile && <MobileMenuButton />}
           <div>
@@ -1086,9 +1083,10 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
 function MetricCard({ label, value, sub, icon, pulse, color, badge, onClick }: {
   label: string; value: string; sub?: string; icon: React.ReactNode; pulse?: boolean; color?: 'green' | 'amber' | 'red'; badge?: string; onClick?: () => void;
 }) {
+  const { t } = useTranslation(['home', 'common']);
   const colorClass = color === 'green' ? 'text-green-500' : color === 'amber' ? 'text-amber-500' : color === 'red' ? 'text-red-500' : 'text-fg-primary';
   return (
-    <div onClick={onClick} className="bg-surface-elevated shadow-sm rounded-2xl p-4 sm:p-5 flex items-start justify-between cursor-pointer hover:shadow-md transition-shadow">
+    <div onClick={onClick} className="group bg-surface-elevated shadow-sm rounded-2xl p-4 sm:p-5 flex items-start justify-between cursor-pointer hover:shadow-md transition-shadow">
       <div>
         <div className="text-[11px] text-fg-tertiary mb-2">{label}</div>
         <div className="flex items-baseline gap-0.5">
@@ -1096,6 +1094,13 @@ function MetricCard({ label, value, sub, icon, pulse, color, badge, onClick }: {
           {sub && <span className="text-sm text-fg-muted font-medium">{sub}</span>}
         </div>
         {badge && <div className="text-[10px] text-amber-500 font-medium mt-1.5">{badge}</div>}
+        {/* P2-9（review 2026-12-21）：可点统计卡此前没有「点了去哪」的提示；
+            hover 时显示目标提示（触屏常显），与 Recent Deliverables 的 View all 同口径。 */}
+        {onClick && (
+          <div className="mt-1.5 text-[10px] text-brand-500 font-medium opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
+            {t('common:viewAll')}
+          </div>
+        )}
       </div>
       <div className="relative">
         <div className="w-10 h-10 rounded-xl bg-surface-overlay/60 flex items-center justify-center text-fg-tertiary">{icon}</div>

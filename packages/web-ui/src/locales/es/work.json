@@ -30,6 +30,7 @@
     "statusPaused": "En pausa",
     "statusPausedDesc": "Temporalmente en espera",
     "statusArchived": "Archivado",
+    "archivedSection": "{{count}} archivados",
     "statusArchivedDesc": "Ya no activo",
     "tasksHeading": "Tareas",
     "workOverview": "Resumen del trabajo",

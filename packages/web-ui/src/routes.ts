@@ -175,6 +175,68 @@ export function buildTeamDetailHash(teamId: string): string {
   return `#${pageToHash(PAGE.TEAM)}/t/${encodeHashSegment(teamId)}`;
 }
 
+// ── Work page sub-route parsing (UX review 2026-12-21 · P0-2) ──────────────
+//
+// The Tasks page used to keep the open task/requirement only in React state:
+// the hash stayed `#tasks`, so refresh lost the selection, links could not be
+// shared, and Back left the page. Team chat already puts its selection in the
+// URL (`#team/d/<convKey>`) — this makes the Tasks page speak the same dialect.
+//
+// Parsing rules (mirrors parseTeamHash):
+//  - `#tasks/t/<taskId>` opens a task detail; `#tasks/r/<reqId>` a requirement;
+//  - `#tasks/<projectId>` (bare segment) keeps the legacy project meaning;
+//  - a leading slash is tolerated; unknown sub-segments fall back to the page.
+//
+// Build rules: the project scope is ALWAYS the bare segment (existing
+// bookmarks / deep links keep working); the open item is appended as a
+// `t/`|`r/` sub-segment. `replaceState` is used when opening an item so a
+// click does not pile up history entries; Back/forward still walks them.
+
+export type WorkHashLayer = 'board' | 'project' | 'item';
+
+export interface WorkHashRoute {
+  /** True when the first hash segment addresses the Work (Tasks) page. */
+  pageIsWork: boolean;
+  /** Project scope when the page is Work (undefined = All projects). */
+  projectId?: string;
+  layer: WorkHashLayer;
+  /** `item` layer only. */
+  itemKind?: 'task' | 'requirement';
+  itemId?: string;
+}
+
+export function parseWorkHash(hash: string): WorkHashRoute {
+  const raw = hash.replace(/^#/, '').replace(/^\//, '');
+  const segs = raw.split('/');
+  const first = segs[0] ?? '';
+  const isWork = first === pageToHash(PAGE.WORK) || first === PAGE.WORK || first === 'projects'; // 'projects' = legacy alias
+  if (!isWork) return { pageIsWork: false, layer: 'board' };
+  const second = segs[1];
+  if (!second) return { pageIsWork: true, layer: 'board' };
+  if ((second === 't' || second === 'r') && segs[2]) {
+    return {
+      pageIsWork: true,
+      projectId: segs[3] ? decodeURIComponent(segs[3]) : undefined,
+      layer: 'item',
+      itemKind: second === 't' ? 'task' : 'requirement',
+      itemId: decodeURIComponent(segs[2]),
+    };
+  }
+  return { pageIsWork: true, projectId: decodeURIComponent(second), layer: 'project' };
+}
+
+/** Task-detail hash — `#tasks/t/<taskId>/<projectId?>`. */
+export function buildWorkTaskHash(taskId: string, projectId?: string): string {
+  const slug = pageToHash(PAGE.WORK);
+  return `#${slug}/t/${encodeHashSegment(taskId)}${projectId ? `/${encodeHashSegment(projectId)}` : ''}`;
+}
+
+/** Requirement-detail hash — `#tasks/r/<reqId>/<projectId?>`. */
+export function buildWorkReqHash(reqId: string, projectId?: string): string {
+  const slug = pageToHash(PAGE.WORK);
+  return `#${slug}/r/${encodeHashSegment(reqId)}${projectId ? `/${encodeHashSegment(projectId)}` : ''}`;
+}
+
 // ── Mobile page consolidation ───────────────────────────────────────────────
 
 export const MOBILE_REDIRECTS: Partial<Record<PageId, PageId>> = {
@@ -218,6 +280,27 @@ export const SIDEBAR_NAV: Array<{ id: PageId; label: string; section: string }> 
   { id: PAGE.STORE,        label: 'Store',        section: 'build' },
   { id: PAGE.SETTINGS,     label: 'Settings',     section: 'system' },
 ];
+
+/**
+ * Page titles for `document.title` (UX review 2026-12-21 · P2-10).
+ *
+ * The document title used to be frozen at the app default, so every open tab
+ * read the same and browser history entries were indistinguishable.
+ * Consumers: `App.useEffect` composes `<title> · <page>` from this table.
+ * The values are the SAME strings the sidebar shows (`nav:<pageId>`), so the
+ * title cannot drift from the visible navigation vocabulary.
+ */
+export const PAGE_TITLES: Readonly<Record<PageId, string>> = {
+  [PAGE.HOME]: 'home',
+  [PAGE.TEAM]: 'team',
+  [PAGE.WORK]: 'work',
+  [PAGE.STORE]: 'store',
+  [PAGE.BUILDER]: 'builder',
+  [PAGE.DELIVERABLES]: 'deliverables',
+  [PAGE.SETTINGS]: 'settings',
+  [PAGE.SEARCH]: 'search',
+  [PAGE.AUDIT]: 'audit',
+};
 
 /** Pages that expose an L1 pane for H/L keyboard navigation with the app rail. */
 export const PAGES_WITH_L1: ReadonlySet<PageId> = new Set([

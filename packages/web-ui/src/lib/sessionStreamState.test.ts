@@ -97,6 +97,20 @@ describe('SessionStreamState — 存活性单一权威', () => {
     expect(s.isStreaming('live')).toBe(true);         // 仍在流 → 保留
   });
 
+  it('新回合的本地乐观提示必须带上自己的气泡 id —— 打断旧回合后 liveBubbleId 不能仍指旧气泡（Owner 2026-12-22）', () => {
+    const s = new SessionStreamState();
+    // 旧回合：服务端确认过，assistantMessageId = m_old
+    s.applyServerState('a1', 'sess1', true, 1000, 'm_old');
+    expect(s.liveBubbleId('sess1')).toBe('m_old');
+    // 新回合（用户发新消息打断）：本地乐观 true 带新气泡 id
+    s.applyLocalOptimistic('a1', 'sess1', true, 'm_new');
+    expect(s.isStreaming('sess1')).toBe(true);
+    expect(s.liveBubbleId('sess1')).toBe('m_new');
+    // 终端本地写清掉 id
+    s.applyLocalOptimistic('a1', 'sess1', false, null);
+    expect(s.liveBubbleId('sess1')).toBeNull();
+  });
+
   it('退订后不再收到通知', () => {
     const s = new SessionStreamState();
     const seen = vi.fn();

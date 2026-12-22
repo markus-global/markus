@@ -89,7 +89,7 @@ export function ChatHistorySearch({
   const hasQuery = query.trim().length > 0;
 
   return (
-    <div className="border-b border-border-default bg-surface-secondary/60 px-4 py-2 space-y-1.5 shrink-0">
+    <div className="border-b border-border-default bg-surface-secondary px-4 py-2 space-y-1.5 shrink-0 rounded-xl shadow-2xl">
       <div className="flex items-center gap-1.5">
         <div className="flex-1 relative">
           <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-fg-tertiary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

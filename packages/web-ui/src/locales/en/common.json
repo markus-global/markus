@@ -258,7 +258,7 @@
   },
   "execution": {
     "thinking": "Thinking",
-    "thinkingEllipsis": "Thinking...",
+    "thinkingEllipsis": "Thinking…",
     "writingResponse": "Writing response...",
     "toolsSummary": "{{count}} tool call(s) · click to view execution",
     "toolRunning": "Running",
@@ -293,10 +293,11 @@
       },
       "tools": "{{count}} tools",
       "subagents": "{{count}} subagents",
-      "errors": "{{count}} errors"
+      "errors": "{{count}} errors",
+      "acting": "Acting…"
     },
     "tools": {
-      "shell_execute": "Running command",
+      "shell_execute": "Shell",
       "file_read": "Reading file",
       "file_write": "Writing file",
       "file_edit": "Editing file",
@@ -995,5 +996,12 @@
     "contextFree": "Remaining",
     "turnUsageDialogTitle": "Turn usage",
     "modelRoute": "Provider / model"
-  }
+  },
+  "noTerminalTabs": "No terminal tab open.",
+  "noBrowserTabs": "No browser tab open.",
+  "openTerminalTab": "Open terminal",
+  "openBrowserTab": "Open browser",
+  "messages": "Messages",
+  "thisConversation": "This conversation",
+  "messagesWith": "Messages with {{name}}"
 }

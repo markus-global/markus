@@ -4324,17 +4324,19 @@ export class SqliteChatSessionRepo {
     return segments;
   }
 
-  searchMessages(query: string, limit = 30) {
+  searchMessages(query: string, limit = 30, agentId?: string) {
     const pattern = `%${query}%`;
     // `session_title` rides along so search results can show WHICH conversation a
     // hit belongs to (the result row is otherwise indistinguishable across tabs).
+    // agentId 过滤 = 只搜与该 agent 的会话（「Messages with <agent>」口径）。
+    const agentClause = agentId ? ' AND cs.agent_id = ?' : '';
     const rows = this.db.prepare(
       `SELECT cm.*, cs.agent_id as session_agent_id, cs.title as session_title
        FROM chat_messages cm
        JOIN chat_sessions cs ON cm.session_id = cs.id
-       WHERE cm.content LIKE ?
+       WHERE cm.content LIKE ?${agentClause}
        ORDER BY cm.created_at DESC LIMIT ?`
-    ).all(pattern, limit) as Record<string, unknown>[];
+    ).all(...(agentId ? [pattern, agentId, limit] : [pattern, limit])) as Record<string, unknown>[];
     return rows.map(r => ({
       ...this._mapMsg(r),
       sessionAgentId: r['session_agent_id'] as string,

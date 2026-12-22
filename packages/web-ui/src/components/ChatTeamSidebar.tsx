@@ -1568,11 +1568,13 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
           w-px bg-border-default（与右栏分割线同一表达）。 */}
       <div data-keyboard-pane="l1" className={`bg-surface-primary flex flex-col ${width != null ? 'shrink-0' : 'flex-1 min-w-0'}`} style={hidden ? { display: 'none' } : width != null ? { width } : undefined}>
         {/* Header with title + manage button */}
-        <div data-electron-drag className="px-4 h-14 flex items-center shrink-0 gap-2">
+        <div data-electron-drag className="electron-mac-top-safe flex items-center px-4 pt-3 pb-3 min-h-14 shrink-0 gap-2">
           {isMobile && <MobileMenuButton />}
           {!isMobile && onCollapse && (
             <button
               onClick={onCollapse}
+              aria-label={t('chat.collapseSidebar')}
+              title={t('chat.collapseSidebar')}
               className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 bg-brand-500/15 text-brand-500 hover:bg-brand-500/25"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

@@ -2,8 +2,8 @@
  * ScrollToBottomAffordance —— 聊天视口的「回到底部」浮标。
  *
  * **可见性不在这里判定**：唯一写者是 `Team.tsx#syncScrollAffordance` +
- * `lib/chatScrollFollow.ts#shouldShowScrollAffordance`（用户接管且内容可滚动时必须可见，
- * 不看离底距离 —— 这是唯一的恢复入口）。本组件只负责「可见时长什么样」，因此可以单独
+ * `lib/chatScrollFollow.ts#shouldShowScrollAffordance`（离底超过半个视口高才可见，
+ * 接管与否都一样；Owner 2026-12-22）。本组件只负责「可见时长什么样」，因此可以单独
  * 做可见性渲染测试，不必拉起整个 Team 页面。
  *
  * 文案由调用方用 `t()` 计算后传入，i18n 键仍只出现在 Team.tsx（keys 扫描的口径不变）。

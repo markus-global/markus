@@ -9758,6 +9758,9 @@ EXPLANATION_END`;
       }
       const channel = url.searchParams.get('channel') ?? undefined;
       const scope = url.searchParams.get('scope') ?? 'all';
+      // agentId：只搜与该 agent 的会话（「Messages with <agent>」的口径，Owner 2026-12-21）。
+      // 后端过滤而不是前端筛——前端筛会把 limit 名额浪费在别的 agent 的命中上。
+      const agentId = url.searchParams.get('agentId') ?? undefined;
       const limit = Math.min(parseInt(url.searchParams.get('limit') ?? '30', 10), 100);
       const results: { source: string; id: string; text: string; senderName?: string; channel?: string; sessionId?: string; agentId?: string; sessionTitle?: string | null; createdAt: string }[] = [];
 
@@ -9775,7 +9778,7 @@ EXPLANATION_END`;
         }
       }
       if ((scope === 'all' || scope === 'direct') && this.storage?.chatSessionRepo) {
-        const sessionResults = this.storage.chatSessionRepo.searchMessages(query, limit);
+        const sessionResults = this.storage.chatSessionRepo.searchMessages(query, limit, agentId);
         for (const r of sessionResults) {
           results.push({
             source: 'direct',

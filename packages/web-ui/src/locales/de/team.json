@@ -17,6 +17,7 @@
   },
   "chat": {
     "title": "Chat",
+    "collapseSidebar": "Seitenleiste einklappen",
     "manage": "Verwalten",
     "newTeam": "Neues Team",
     "newTeamDesc": "Ein neues Team erstellen",
@@ -362,7 +363,6 @@
       "rememberConfirm": "Entwicklung starten",
       "rememberCancel": "Abbrechen",
       "evolvedFrom": "Entwicklungssitzung — ein früheres Gespräch wird überprüft",
-      "aiGeneratedDisclaimer": "KI-generierter Inhalt — bitte sorgfältig prüfen",
       "branchTitle": "Gespräch verzweigen",
       "branching": "Verzweigung wird erstellt…"
     },
@@ -498,8 +498,8 @@
     "searching": "Suche...",
     "noSearchResults": "Keine Nachrichten gefunden",
     "findInConversation": "In der Unterhaltung suchen",
-    "findInConversationHint": "Im Chatverlauf dieser Sitzung suchen",
-    "findPlaceholder": "In dieser Unterhaltung suchen…",
+    "findInConversationHint": "Im gesamten Verlauf dieses Agenten suchen",
+    "findPlaceholder": "In allen Unterhaltungen suchen…",
     "findMatchCount": "{{current}}/{{total}}",
     "findNoMatches": "Keine Treffer in dieser Unterhaltung",
     "findScopeLoaded": "{{count}} geladene Nachricht(en) in dieser Sitzung durchsucht",
@@ -514,7 +514,9 @@
     "findPrev": "Vorheriger Treffer (Umschalt+Enter)",
     "findNext": "Nächster Treffer (Enter)",
     "findClose": "Suche schließen",
-    "findTruncated": "Zu viele Treffer — die ersten {{count}} werden angezeigt"
+    "findTruncated": "Zu viele Treffer — die ersten {{count}} werden angezeigt",
+    "jumpingToMessage": "Springe zur Nachricht…",
+    "turnLabel": "Runde {{n}}"
   },
   "chatModel": {
     "title": "Modell",

@@ -506,7 +506,7 @@ export function AgentBuilder({ authUser }: { authUser?: AuthUser } = {}) {
         <div className="mb-6">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h1 className="text-xl font-bold text-fg-primary">{t('title')}</h1>
+              <h2 className="text-xl font-bold text-fg-primary">{t('title')}</h2>
               <p className="text-xs text-fg-tertiary mt-1">{t('subtitle')}</p>
             </div>
             <button

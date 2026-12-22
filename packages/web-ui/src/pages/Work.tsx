@@ -40,7 +40,7 @@ import { commentsBeforeFirstRound as beforeFirstRound, commentsForRound } from '
 import { ProjectSidebar } from '../components/ProjectSidebar.tsx';
 import { ProjectKnowledgePanel } from '../components/ProjectKnowledgePanel.tsx';
 import { navBus } from '../navBus.ts';
-import { PAGE, resolvePageId, hashPath } from '../routes.ts';
+import { PAGE, resolvePageId, hashPath, parseWorkHash, buildWorkTaskHash, buildWorkReqHash } from '../routes.ts';
 import { registerRingSubSource, onRingSubRequest } from '../lib/navRing.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
@@ -3743,7 +3743,7 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
         <div className="flex items-center gap-2 min-w-0">
           {typeBadge}
           {isHold && <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${BLOCKED_TONE.hold.chip}`}><Icon name="alert-triangle" size={10} className="inline-block align-[-0.125em]" /></span>}
-          <span className="text-sm text-fg-primary truncate flex-1">{row.data.title}</span>
+          <span className="text-sm text-fg-primary truncate flex-1" title={row.data.title}>{row.data.title}</span>
         </div>
         <div className="flex items-center gap-2 mt-1.5 flex-wrap">
           <div onClick={e => e.stopPropagation()}>
@@ -3790,7 +3790,7 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
     >
       <div className="w-12 shrink-0">{typeBadge}</div>
       <div className="flex-1 min-w-[200px] text-sm text-fg-primary truncate flex items-center gap-1.5">
-        <span className="truncate">{row.data.title}</span>
+        <span className="truncate" title={row.data.title}>{row.data.title}</span>
         {isHold && <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${BLOCKED_TONE.hold.chip}`}><Icon name="alert-triangle" size={10} className="inline-block align-[-0.125em]" /></span>}
       </div>
       <div className="w-[130px] shrink-0" onClick={e => e.stopPropagation()}>
@@ -5554,15 +5554,19 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       if (prev?.id === task.id && rightDetailMode === 'item') {
         setRightDetailMode('closed');
         if (isMobile && mobileShowDetailRef.current) setMobileShowDetail(false);
+        // P0-2: closing the detail must also drop the item from the URL.
+        history.replaceState(null, '', selectedProjectId ? hashPath(PAGE.WORK, selectedProjectId) : hashPath(PAGE.WORK));
         return null;
       }
       setRightDetailMode('item');
       setPanelWidthPref('auto');
       enterMobileDetail();
+      // P0-2: the open task lives in the URL (`#tasks/t/<id>/<projectId?>`).
+      history.replaceState(null, '', buildWorkTaskHash(task.id, task.projectId ?? undefined));
       return task;
     });
     setSelectedReq(null);
-  }, [isMobile, rightDetailMode, enterMobileDetail]);
+  }, [isMobile, rightDetailMode, enterMobileDetail, selectedProjectId]);
 
   const handleSelectReq = useCallback((req: RequirementInfo) => {
     setNavFocus('items');
@@ -5570,15 +5574,17 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       if (prev?.id === req.id && rightDetailMode === 'item') {
         setRightDetailMode('closed');
         if (isMobile && mobileShowDetailRef.current) setMobileShowDetail(false);
+        history.replaceState(null, '', selectedProjectId ? hashPath(PAGE.WORK, selectedProjectId) : hashPath(PAGE.WORK));
         return null;
       }
       setRightDetailMode('item');
       setPanelWidthPref('auto');
       enterMobileDetail();
+      history.replaceState(null, '', buildWorkReqHash(req.id, req.projectId ?? undefined));
       return req;
     });
     setSelectedTask(null);
-  }, [isMobile, rightDetailMode, enterMobileDetail]);
+  }, [isMobile, rightDetailMode, enterMobileDetail, selectedProjectId]);
 
   const handleCloseDetail = useCallback(() => {
     setSelectedTask(null);
@@ -5587,7 +5593,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     if (isMobile && mobileShowDetailRef.current) {
       setMobileShowDetail(false);
     }
-  }, [isMobile]);
+    history.replaceState(null, '', selectedProjectId ? hashPath(PAGE.WORK, selectedProjectId) : hashPath(PAGE.WORK));
+  }, [isMobile, selectedProjectId]);
 
   const selectedTaskRef = useRef(selectedTask);
   selectedTaskRef.current = selectedTask;
@@ -5793,6 +5800,10 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     setPanelWidthPref('auto');
     if (opts?.scrollToComments) setScrollToComments(true);
     enterMobileDetail();
+    // UX review 2026-12-21 P0-2: the open item lives in the URL, same dialect
+    // as Team chat (`#team/d/<convKey>`). replaceState — a click must not pile
+    // up history entries; Back/forward still walks the items opened before.
+    history.replaceState(null, '', buildWorkTaskHash(task.id, task.projectId ?? undefined));
   }, [enterMobileDetail]);
   const forceOpenReq = useCallback((req: RequirementInfo, opts?: { scrollToComments?: boolean }) => {
     setSelectedReq(req);
@@ -5802,6 +5813,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     setPanelWidthPref('auto');
     if (opts?.scrollToComments) setScrollToComments(true);
     enterMobileDetail();
+    history.replaceState(null, '', buildWorkReqHash(req.id, req.projectId ?? undefined));
   }, [enterMobileDetail]);
 
   /**
@@ -5933,14 +5945,21 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     history.replaceState(null, '', hashPath(PAGE.WORK));
   }, [l1Collapsed]);
 
-  // Initial project selection from hash / localStorage (runs once on mount)
+  // Initial project selection from hash / localStorage (runs once on mount).
+  // An item deep link (`#tasks/t/<id>`) is handled by the hashchange effect
+  // below (it dispatches itself), so only the project scope is resolved here.
   const didInitProject = useRef(false);
   useEffect(() => {
     if (didInitProject.current) return;
-    const hashParts = window.location.hash.slice(1).split('/');
-    if (resolvePageId(hashParts[0]) === PAGE.WORK && hashParts[1]) {
+    const route = parseWorkHash(window.location.hash);
+    if (route.pageIsWork && route.layer === 'item') {
+      // The item effect owns this URL; mark init done without rewriting scope.
       didInitProject.current = true;
-      selectProject(hashParts[1], { keepItemDetail: true });
+      return;
+    }
+    if (route.pageIsWork && route.projectId) {
+      didInitProject.current = true;
+      selectProject(route.projectId, { keepItemDetail: true });
       return;
     }
     const navProjectId = localStorage.getItem('markus_nav_projectId');
@@ -5978,13 +5997,51 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   const prevHashPageRef = useRef(resolvePageId(window.location.hash.slice(1).split('/')[0]));
   useEffect(() => {
     if (previewMode) return;
+    /**
+     * Open the item named in the URL (`#tasks/t/<id>` / `#tasks/r/<id>`).
+     * This is the single reader of the item part of the hash — the same
+     * `forceOpen*` writers that put it there, so refresh / Back / a shared
+     * link all land on the same detail panel (UX review 2026-12-21 P0-2).
+     */
+    const openHashItem = async (route: ReturnType<typeof parseWorkHash>) => {
+      if (route.layer !== 'item' || !route.itemId) return;
+      if (route.itemKind === 'task') {
+        let task = Object.values(boardRef.current).flat().find(t => t.id === route.itemId);
+        if (!task) {
+          try { task = (await api.tasks.get(route.itemId)).task; } catch { /* fall through to notFound */ }
+        }
+        if (task) {
+          ensureProjectVisible(task.projectId);
+          forceOpenTask(task);
+        } else {
+          msg(t('work:task.notFound', { id: route.itemId }));
+        }
+        return;
+      }
+      let req = allRequirementsRef.current.find(r => r.id === route.itemId);
+      if (!req) {
+        try { req = (await api.requirements.get(route.itemId)).requirement; } catch { /* ignore */ }
+      }
+      if (req) {
+        ensureProjectVisible(req.projectId);
+        forceOpenReq(req);
+      } else {
+        msg(t('work:task.notFound', { id: route.itemId }));
+      }
+    };
     const onHashChange = () => {
-      const parts = window.location.hash.slice(1).split('/');
-      const newPage = resolvePageId(parts[0]);
-      prevHashPageRef.current = newPage;
-      if (newPage !== PAGE.WORK) return;
-      if (parts[1]) {
-        selectProject(parts[1], { keepItemDetail: true });
+      const route = parseWorkHash(window.location.hash);
+      if (!route.pageIsWork) { prevHashPageRef.current = resolvePageId(window.location.hash.slice(1).split('/')[0]); return; }
+      prevHashPageRef.current = PAGE.WORK;
+      // Item deep link: `ensureProjectVisible` (called by openHashItem) already
+      // writes the project scope into the URL; do NOT pre-select the project
+      // here or the two writers race over the same hash.
+      if (route.layer === 'item') {
+        void openHashItem(route);
+        return;
+      }
+      if (route.projectId) {
+        selectProject(route.projectId, { keepItemDetail: true });
       } else {
         selectAllProjects({ keepItemDetail: true });
       }
@@ -6039,6 +6096,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     };
     window.addEventListener('markus:navigate', handler);
     window.addEventListener('hashchange', onHashChange);
+    // Deep link on first paint: a hashchange event does not fire for the URL
+    // the page mounted with, so run the same reader once (idempotent).
+    onHashChange();
     return () => { window.removeEventListener('markus:navigate', handler); window.removeEventListener('hashchange', onHashChange); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewMode]);
@@ -6876,7 +6936,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             </div>
           </div>
         ) : (
-        <div data-electron-drag className="flex items-center gap-3 px-6 h-14 shrink-0">
+        <div data-electron-drag className="electron-mac-top-safe flex items-center gap-3 px-6 pt-3 pb-3 min-h-14 shrink-0">
           {/* Toggle projects sidebar (L1) */}
           <button
             data-no-drag
@@ -6909,6 +6969,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                   rightDetailMode === 'project' ? 'bg-surface-overlay text-fg-primary' : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'
                 }`}
                 title={`${t('work:project.settingsTitle')} (⌘J)`}
+                aria-label={t('work:project.settingsTitle')}
               >
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
               </button>
@@ -6943,6 +7004,10 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
         </div>
         )}
+
+        {/* P1-7（review 2026-12-21）：每页一个 h1。Tasks 页此前只有项目名（h2），
+            没有页面标题；补一个视觉隐藏的 h1 给读屏与文档大纲。 */}
+        <h1 className="sr-only">{t('work:title')}</h1>
 
         {/* Team/agent filter bar — desktop only (hidden in workflows view) */}
         {!isMobile && boardType !== 'workflows' && (teamFilterItems.length > 0 || authUser?.id) && (projectTaskCount > 0 || filteredReqs.length > 0 || agentFilter.size > 0 || myTasksOnly) && (
@@ -7209,7 +7274,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                                   <span className="text-[10px] font-semibold text-purple-500 uppercase tracking-wide shrink-0">{t('work:task.requirementShort')}</span>
                                   <span className={`text-[10px] px-1.5 py-0.5 rounded-md shrink-0 ml-auto ${badge.cls}`}>{badge.label}</span>
                                 </div>
-                                <div className="text-[13px] font-medium leading-snug text-fg-primary line-clamp-2 mb-1">{req.title}</div>
+                                <div className="text-[13px] font-medium leading-snug text-fg-primary line-clamp-2 mb-1" title={req.title}>{req.title}</div>
                                 {req.description && <div className="text-[11px] text-fg-tertiary line-clamp-1 mb-1.5">{req.description}</div>}
                                 <div className="flex items-center justify-between mt-auto pt-1.5 border-t border-border-default/20">
                                   <div className="flex items-center gap-1.5">
@@ -7270,7 +7335,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                                   })()}
                                   {cardNeedsHuman && <span className={`text-[10px] px-1.5 py-0.5 rounded-md shrink-0 font-medium ${BLOCKED_TONE.hold.chip}`}><Icon name="alert-triangle" size={11} className="inline-block align-[-0.125em]" /></span>}
                                 </div>
-                                <div className="text-[13px] font-medium leading-snug text-fg-primary line-clamp-2 mb-1">{task.title}</div>
+                                <div className="text-[13px] font-medium leading-snug text-fg-primary line-clamp-2 mb-1" title={task.title}>{task.title}</div>
                                 {task.description && <div className="text-[11px] text-fg-tertiary line-clamp-1 mb-1.5">{task.description}</div>}
                                 {(taskProjName || taskReqTitle || (task.blockedBy && task.blockedBy.length > 0)) && (
                                   <div className="flex flex-wrap gap-1 mb-1.5">
@@ -8385,7 +8450,7 @@ export function RequirementDetailPanel({
                       return (
                         <div key={lt.id} onClick={() => onTaskClick?.(lt)} className={`flex items-center gap-2 bg-surface-elevated/60 rounded-lg px-3 py-2 ${onTaskClick ? 'cursor-pointer hover:bg-surface-elevated transition-colors' : ''}`}>
                           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[lt.status] ?? 'bg-gray-500'}`} />
-                          <span className="text-xs text-fg-secondary flex-1 truncate">{lt.title}</span>
+                          <span className="text-xs text-fg-secondary flex-1 truncate" title={lt.title}>{lt.title}</span>
                           {sb && <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${sb.cls}`}>{sb.label}</span>}
                         </div>
                       );
@@ -8418,7 +8483,7 @@ export function RequirementDetailPanel({
                     >
                       {depth > 0 && <span className="text-fg-muted text-[10px] shrink-0">↳</span>}
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[task.status] ?? 'bg-gray-500'}`} />
-                      <span className="text-xs text-fg-secondary flex-1 truncate">{task.title}</span>
+                      <span className="text-xs text-fg-secondary flex-1 truncate" title={task.title}>{task.title}</span>
                       {sb && <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${sb.cls}`}>{sb.label}</span>}
                     </div>
                     {children.map(c => renderNode(c, depth + 1))}

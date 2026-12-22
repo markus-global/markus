@@ -153,6 +153,7 @@ export function RightPanel({
   onSelectTab,
   onCloseTab,
   onNewTab,
+  emptyStateAction,
   fullscreen,
   onToggleFullscreen,
   onBrowserMeta,
@@ -186,6 +187,12 @@ export function RightPanel({
   onSelectTab?: (tabId: string) => void;
   onCloseTab?: (tabId: string) => void;
   onNewTab?: () => void;
+  /**
+   * P2-11（review 2026-12-21）：持久化 mode 的池 tabs=0 时（payload 非空但
+   * 没有可见标签）内容区是空白。给一个「打开 Terminal / Browser」的空态引导；
+   * 调用方传与 onNewTab 相同的动作，面板不造第二个事实源。
+   */
+  emptyStateAction?: () => void;
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
   onBrowserMeta?: (browserId: string, meta: { pageId?: number; url?: string; title?: string }) => void;
@@ -1064,7 +1071,7 @@ export function RightPanel({
             but must be bounds-synced only to the host below this header.
             没有 border-b：顶部图标行与主体之间不留横线，整个右栏只有左侧一条竖直分隔线
             （Owner 2026-11-28）。 */}
-        <header data-electron-drag className="relative z-20 h-10 shrink-0 flex items-center gap-1 pl-1.5 pr-1.5 bg-surface-primary">
+        <header data-electron-drag className="electron-mac-top-safe relative z-20 flex items-center gap-1 pl-1.5 pr-1.5 pt-3 pb-3 min-h-10 shrink-0 bg-surface-primary">
           {/* Mode switcher: Browser (globe) / Terminal (command) */}
           {onPanelModeChange && (
             <div data-no-drag className="shrink-0 flex items-center gap-0.5 pr-1 border-r border-border-default/60">
@@ -1323,8 +1330,11 @@ export function RightPanel({
               aria-label={t('common:collapsePanel', { defaultValue: 'Hide panel' })}
               className="w-7 h-7 flex items-center justify-center rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+              {/* Owner 2026-12-21：与聊天 header 的右栏开闭按钮同形（面板记号），
+                  两个按钮同形状——header 打开、面板关闭、互为镜像。 */}
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <path d="M15 4v16" />
               </svg>
             </button>
           </div>
@@ -1523,6 +1533,34 @@ export function RightPanel({
                   setSelectionToolbar({ x: sel.x, y: sel.y, text: sel.text });
                 }}
               />
+            </div>
+          )}
+
+          {/* P2-11（review 2026-12-21）：持久化 mode 的池 tabs=0 时（payload 非空
+              但没有可见标签）内容区是空白。给一个显式的空态引导按钮；动作由调用方
+              传入（与 onNewTab 同一动作），面板不造第二个事实源。 */}
+          {emptyStateAction && !tabs?.length && (
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-6">
+              <div className="w-12 h-12 rounded-xl bg-brand-500/15 text-brand-500 flex items-center justify-center">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                  <line x1="9" y1="9" x2="15" y2="15" /><line x1="15" y1="9" x2="9" y2="15" />
+                </svg>
+              </div>
+              <p className="text-sm text-fg-secondary">
+                {panelMode === 'terminal'
+                  ? t('common:noTerminalTabs', { defaultValue: 'No terminal tab open.' })
+                  : t('common:noBrowserTabs', { defaultValue: 'No browser tab open.' })}
+              </p>
+              <button
+                type="button"
+                onClick={emptyStateAction}
+                className="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium transition-colors"
+              >
+                {panelMode === 'terminal'
+                  ? t('common:openTerminalTab', { defaultValue: 'Open terminal' })
+                  : t('common:openBrowserTab', { defaultValue: 'Open browser' })}
+              </button>
             </div>
           )}
 

@@ -175,6 +175,14 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
   // 单槽 ref 表达不了 N 条并发流：abort「那个」流正是兄弟 tab 的 SSE 被误杀的
   // 根源。按会话 id 寻址后，abort 只可能命中目标会话自己的传输。
   const streamCtrlsRef = useRef<Map<string, AbortController>>(new Map());
+  /**
+   * 每会话「最新回合序号」（Owner 2026-12-22 打断 bug）：新回合开始时自增；
+   * 被打断的旧回合在 finally 里只有序号仍是最新时才收尾共享状态——
+   * 否则旧回合的收尾（applyLocalOptimistic(false) / clearStreamSession）晚会
+   * 把新回合刚写下的乐观流状态熄掉，新气泡就失去「输出中」效果。
+   */
+  const turnSeqRef = useRef(0);
+  const latestTurnSeqBySessionRef = useRef<Map<string, number>>(new Map());
   const reattachCtrlsRef = useRef<Map<string, AbortController>>(new Map());
   const dropStreamCtl = (ctl: AbortController | null) => {
     if (!ctl) return;
@@ -785,6 +793,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
     const { volatile, text, titleSource, chipSidecar, imagesToSend, fileNamesToSend, sendKey, replyCtx, options } = d;
       // direct — build an interleaved segment stream
       beginStream(sendKey);
+      const turnSeq = ++turnSeqRef.current;
       // ── 气泡身份 = 回合（2026-10-25 根因修复）──────────────────────────────
       // resume 是**同一个回合**的延续（看门狗重连、断流恢复、半截回复续写）。
       // 旧实现无条件 append 一个新 agent 气泡，于是每 resume 一次就多一个气泡：
@@ -800,6 +809,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       // Mutable session ID that gets resolved when session_start event arrives
       let streamSessionId: string | null = options?.sessionIdOverride
         ?? (volatile.activeSessionId === NEW_CHAT_PLACEHOLDER_ID ? null : (volatile.activeSessionId ?? null));
+      latestTurnSeqBySessionRef.current.set(streamSessionId ?? NEW_CHAT_PLACEHOLDER_ID, turnSeq);
       /** Definitive write target for THIS turn: the resolved session id, else the
        *  placeholder buffer (a brand-new turn before `session_start`). NEVER the
        *  currently viewed session — that default is exactly what let a late
@@ -864,6 +874,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           if (!sessionId) return;
           const prevStreamSessionId = streamSessionId;
           streamSessionId = sessionId;
+          latestTurnSeqBySessionRef.current.set(sessionId, turnSeq);
           // A new stream started in this session — clear any earlier user-stop.
           userStoppedSessionsRef.current.delete(sessionId);
           if (prevStreamSessionId !== sessionId) {
@@ -885,7 +896,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
                 prevStreamSessionId ?? NEW_CHAT_PLACEHOLDER_ID,
                 false,
               );
-              sessionStreamState.applyLocalOptimistic(volatile.selectedAgent, sessionId, true);
+              sessionStreamState.applyLocalOptimistic(volatile.selectedAgent, sessionId, true, agentMsgId);
             }
           }
           setStreamSession(sendKey, sessionId);
@@ -981,6 +992,7 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
           volatile.selectedAgent,
           streamSessionAtStart ?? NEW_CHAT_PLACEHOLDER_ID,
           true,
+          agentMsgId,
         );
       }
 
@@ -1385,16 +1397,24 @@ export function useChatStream(ctx: ChatStreamContext): ChatStreamApi {
       // streaming, and the two answers disagree: the sibling tab's bubble is a
       // gets swept (border + 输出中 die) while the backend keeps generating. The
       // unresolved turn can only ever own the placeholder mark, so release that.
-      clearStreamSession(sendKey, streamSessionId ?? NEW_CHAT_PLACEHOLDER_ID);
-      // Terminal: release the optimistic in-flight hint too. Without this the
-      // view would stay "streaming" for the rest of the turn's TTL and keep an
-      // empty bubble alive as if it were still the loading affordance.
-      if (volatile.selectedAgent) {
-        sessionStreamState.applyLocalOptimistic(
-          volatile.selectedAgent,
-          streamSessionId ?? NEW_CHAT_PLACEHOLDER_ID,
-          false,
-        );
+      // Owner 2026-12-22 打断 bug：本回合若已被同一会话的新回合取代（用户发新消息
+      // 打断），共享状态（流登记 / 乐观存活性）归新回合所有 —— 旧回合只做与自身
+      // 配对的账（endStream / decrementSending），不许把新回合的 streaming 熄掉。
+      const cleanupSessionKey = streamSessionId ?? NEW_CHAT_PLACEHOLDER_ID;
+      const stillLatestTurn = latestTurnSeqBySessionRef.current.get(cleanupSessionKey) === turnSeq;
+      if (stillLatestTurn) {
+        clearStreamSession(sendKey, cleanupSessionKey);
+        // Terminal: release the optimistic in-flight hint too. Without this the
+        // view would stay "streaming" for the rest of the turn's TTL and keep an
+        // empty bubble alive as if it were still the loading affordance.
+        if (volatile.selectedAgent) {
+          sessionStreamState.applyLocalOptimistic(
+            volatile.selectedAgent,
+            cleanupSessionKey,
+            false,
+            null,
+          );
+        }
       }
       endStream(sendKey);
       if ([...streamCtrlsRef.current.values()].includes(abortCtrl) || streamCtrlsRef.current.size === 0) {
