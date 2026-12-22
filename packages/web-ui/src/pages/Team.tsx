@@ -77,6 +77,7 @@ import {
   anchorStability,
   captureChatScrollAnchor,
   chatScrollMemory,
+  bottomIntentYields,
   INTENT_RETRY_MS,
   gotoAnchor,
   mayChangeViewportOwner,
@@ -2240,6 +2241,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       // 都会把 follow 重新武装，下一帧把用户刚看到的那条消息拽走。
       intentPending: pendingRestoreRef.current !== null,
     });
+    scrollDebug('follow:decision', {
+      decision,
+      takeover: userTakeoverRef.current,
+      gestureActive: gestureActive(),
+      gestureDirection: gestureDirectionRef.current,
+      distance: Math.round(distanceFromBottom(el)),
+      deltaScrollTop: Math.round(deltaScrollTop),
+      programmatic: opts?.programmatic ?? isProgrammaticScrollRef.current,
+      intentPending: pendingRestoreRef.current !== null,
+    });
     if (decision === 'handover') {
       pinChatScrollAway();
     } else if (decision === 'resume') {
@@ -2462,6 +2473,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     if (performance.now() < smoothUntilRef.current) return;
     const el = chatScrollRef.current;
     if (!el) return;
+    scrollDebug('follow:snap', { behavior, gen: scrollFollowGenRef.current });
 
     const gen = ++scrollFollowGenRef.current;
     const stillFollowing = () => gen === scrollFollowGenRef.current && mayFollow();
@@ -2615,7 +2627,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     //    —— 只有真的贴到底才算完成。行高是惰性测量的，一次写入常常落在真实底部之上，
     //    所以要跨几趟补齐（这就是旧链条存在的理由，不能退化成"写一次就完成"）。
     if (anchor.kind === 'bottom') {
+      // 用户已接管视口：进入视图时的「贴底」承诺作废 —— 释放意图、保住用户位置。
+      // 不让位的话：流式期间底部持续下移、稳定判定拖过整段输出，每一趟都
+      // resume + 贴底，用户上滑被逐帧拽回底部（Owner 2026-12-22 报障）。
+      if (bottomIntentYields({ takeover: userTakeoverRef.current })) {
+        scrollDebug('intent:bottom-yield', { priority: pending.priority });
+        pendingRestoreRef.current = null;
+        return true;
+      }
       if (mayChangeViewportOwner(pending.priority)) resumeChatScrollFollow();
+      scrollDebug('intent:bottom-write', { priority: pending.priority });
       el.scrollTop = el.scrollHeight;
       // 同样要**稳定**才算完成：行高是惰性测量的，一写入就“到底”不代表真实底部。
       const settledBottom = distanceFromBottom(el) <= 1;
