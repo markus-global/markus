@@ -58,7 +58,26 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 - `architecture-guard` 28/28 白名单 + 契约 35/35 ✓；`security-guard` ✓
 - 真机截图：等待 agent（Secretary）= 单行状态条 + 独白一行 + 折叠订阅；工作记录 = 标题单行 + Status 下拉 + 实体芯片单行。
 
-## 五、已知边界
+## 五、第二轮（Owner 17:05）：只显示有具体意义的 waiting
+
+**Owner 反馈**：「这个 waiting 很让人费解吧？到底在等啥？等人类对话消息？这不是废话吗。会不会等心跳唤醒呢。是不是应该只显示有具体意义的 waiting？」
+
+**判据（单点导出 `isConcreteWait` / `waitConditionSentence`，三个消费面共用）**：
+
+| 等待形态 | 显示？ | 理由 |
+|---|---|---|
+| `human_chat` + 有截止 | **隐藏** | 每个休息中 agent 的默认订阅条件，打印是废话；待命面（header 状态 + MindTab STANDBY 行）已覆盖 |
+| 具名唤醒源（`task_status_update` / `heartbeat` / `review_request` / `mention` / `a2a_message` / `system_event` / `callback_result` / `human_chat`+unbounded） | 显示 | 回答「具体等什么」；8 种已知源翻成人类话（`srcXxx` 键 × 7 语言），未知源回退原始插值 |
+| 仅截止（condition=null） | 显示 | 回答「最迟何时回来」 |
+| 无限期（unbounded） | 显示 + 标红 | 契约：never dress it as rest，无论源是什么 |
+
+消费面：`AgentWaitPanel`（概览）、`AgentWaitBadge`（header 信息按钮）、`Home.tsx` 副标题 `agentRuntimeSubtitle`——三处同判据，不各自发明。
+
+**测试**：`agentWait.test.ts` +10（isConcreteWait 四形态 / sourceType 透传 / 句解析回退）；`AgentWaitBadge.test.tsx` +3（human_chat 有截止隐藏 / human_chat 无限期仍渲染 / 未知源回退插值）。全量 2460 passed。
+
+**真机读数（8057）**：Secretary（human_chat+bounded）= 等待条整体消失，只剩 STANDBY 行；知识库建设专家（task_status_update）= `[Waiting] a task status change · Back by 12/18 16:24 · Auto-wake on expiry`。
+
+## 六、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。
