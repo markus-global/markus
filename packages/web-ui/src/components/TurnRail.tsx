@@ -22,18 +22,25 @@ export function TurnRail({
   activeIndex,
   onSelect,
   labelFor,
+  maxHeight = TURN_RAIL_MAX_HEIGHT,
 }: {
   turns: ChatTurn[];
   activeIndex: number;
   onSelect: (turn: ChatTurn) => void;
   /** 无障碍标签（第 n 轮）—— 文案由调用方用 t() 算好。 */
   labelFor: (n: number) => string;
+  /**
+   * 轨道最大高度 = 调用方按**可用纵向空间**（消息视口高）算好的预算（Owner 2026-12-22）。
+   * 默认 TURN_RAIL_MAX_HEIGHT；窗口矮时调用方把它调小，避免刻度盖到输入框上。
+   */
+  maxHeight?: number;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
 
-  const height = Math.min(TURN_RAIL_MAX_HEIGHT, Math.max(48, turns.length * TURN_TICK_SLOT));
+  // 空间不够（< 48px，连 3 条刻度都放不下）就不画轨，绝不溢出视口。
+  const height = Math.min(maxHeight, Math.max(48, turns.length * TURN_TICK_SLOT));
 
   // 当前轮次的刻度滚进视野（只随 activeIndex 变；用户自己滚轨道不触发）。
   useEffect(() => {
@@ -45,14 +52,15 @@ export function TurnRail({
     else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
   }, [activeIndex]);
 
-  // 单轮（或空）没有「切换」可言：不画轨。
-  if (turns.length < 2) return null;
+  // 单轮（或空）没有「切换」可言：不画轨；可用高度不足以画轨也不画。
+  if (turns.length < 2 || maxHeight < 48) return null;
 
   const contentHeight = turns.length * TURN_TICK_SLOT;
   const hovered = hover !== null ? turns[hover] : undefined;
   // 浮窗在滚动区外：按刻度在**可见窗口内**的位置算（扣掉 scrollTop），并夹回轨内。
+  const edge = Math.min(56, height / 2);
   const popoverTop = hover !== null
-    ? Math.min(height - 56, Math.max(56, hover * TURN_TICK_SLOT - scrollTop + TURN_TICK_SLOT / 2))
+    ? Math.min(height - edge, Math.max(edge, hover * TURN_TICK_SLOT - scrollTop + TURN_TICK_SLOT / 2))
     : 0;
 
   return (

@@ -49,7 +49,7 @@ import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { ChatChipPill } from '../components/ChatChipPill.tsx';
 import { ChatChipText } from '../components/ChatChipText.tsx';
 import { ScrollToBottomAffordance } from '../components/ScrollToBottomAffordance.tsx';
-import { TurnRail } from '../components/TurnRail.tsx';
+import { TurnRail, TURN_RAIL_MAX_HEIGHT } from '../components/TurnRail.tsx';
 import { parseNavChips, normalizeChip, isChipKind, type ChatChip } from '../lib/chatChips.ts';
 import { removeMentionTrigger } from '../lib/chatMention.ts';
 import {
@@ -2417,6 +2417,26 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // 左侧轮次轨只在桌面端、聊天 tab、≥2 轮时出现；它占左边 ~26px → 此时给消息区多留
   // 左侧内边距（pl-11=44px），让头像/名字/气泡整体右移，不再与刻度贴在一起（Owner 2026-12-22）。
   const showTurnRail = !isMobile && mainTab === 'chat' && chatTurns.length >= 2;
+  // 轨道的可视化高度与**可用纵向空间**成正比（Owner 2026-12-22）：测量消息视口高度
+  // （本来就不含输入框），轨道最多占 60%、封顶 TURN_RAIL_MAX_HEIGHT；轨道在消息视口
+  // 内垂直居中而不是整个 chat tab —— 短窗口下不会盖到输入框上。
+  const [chatViewportH, setChatViewportH] = useState(0);
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const measure = () => setChatViewportH(el.clientHeight);
+    measure();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    ro?.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [mainTab]);
+  const turnRailMaxHeight = chatViewportH > 0
+    ? Math.min(TURN_RAIL_MAX_HEIGHT, Math.floor(chatViewportH * 0.6))
+    : TURN_RAIL_MAX_HEIGHT;
   // 「当前所在轮次」= 渲染窗口里第一行与视口顶沿相交的那条消息所在的轮次。
   // virtualizer 的渲染窗口随滚动更新并触发重渲染，所以这里直接读即可，不另设滚动监听。
   const activeTurnIndex = (() => {
@@ -6231,12 +6251,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             悬停浮窗看该轮提问（一行）与回答前缀（三行）；点击平滑跳到该轮。
             桌面端才有；移动端宽屏不够放。 */}
         {showTurnRail && (
-          <div className="pointer-events-none absolute left-0.5 top-1/2 z-20 -translate-y-1/2">
+          <div
+            className="pointer-events-none absolute left-0.5 z-20 -translate-y-1/2"
+            style={{ top: chatViewportH > 0 ? chatViewportH / 2 : '50%' }}
+          >
             <TurnRail
               turns={chatTurns}
               activeIndex={activeTurnIndex}
               onSelect={onSelectTurn}
               labelFor={(n) => t('page.turnLabel', { n })}
+              maxHeight={turnRailMaxHeight}
             />
           </div>
         )}

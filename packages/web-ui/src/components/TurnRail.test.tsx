@@ -89,6 +89,23 @@ describe('TurnRail —— 轮次导航轨', () => {
     expect((ticks[59] as HTMLElement).style.top).toBe(`${59 * 14}px`);
   });
 
+  it('maxHeight 由可用纵向空间决定：矮窗口轨道随之变矮；空间不够就不画轨', () => {
+    const many = Array.from({ length: 60 }, (_, i) => [
+      { id: `u${i}`, sender: 'user' as const, text: `问题 ${i}` },
+      { id: `a${i}`, sender: 'agent' as const, text: `回答 ${i}` },
+    ]).flat();
+    const turns = buildChatTurns(many);
+    const { container, rerender } = render(
+      <TurnRail turns={turns} activeIndex={0} onSelect={() => {}} labelFor={(n) => `第 ${n} 轮`} maxHeight={140} />,
+    );
+    const nav = container.querySelector('[data-turn-rail]') as HTMLElement;
+    expect(nav.style.height).toBe('140px');
+
+    // 可用高度不足以画轨（<48px）→ 什么都不渲染，绝不溢出盖到输入框上
+    rerender(<TurnRail turns={turns} activeIndex={0} onSelect={() => {}} labelFor={(n) => `第 ${n} 轮`} maxHeight={40} />);
+    expect(container.querySelector('[data-turn-rail]')).toBeNull();
+  });
+
   it('浮窗是纯展示（pointer-events-none），不抢刻度 hover', () => {
     const turns = buildChatTurns(turnMessages);
     const { container } = render(
