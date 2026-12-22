@@ -530,6 +530,11 @@ function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailbox
       <AgentIdentityGroups
         agent={agent}
         tokensTodayText={fmtNum(resolveTokensToday(usageInfo, agent.state.tokensUsedToday))}
+        lifetimeStats={usageInfo ? {
+          totalTokens: fmtNum(usageInfo.totalTokens),
+          requests: String(usageInfo.requestCount),
+          toolCalls: String(usageInfo.toolCalls),
+        } : null}
         onModelChanged={onModelChanged}
       />
 
@@ -599,28 +604,14 @@ function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailbox
       {section === 'settings' && (
         <SectionPanel>
           {/* 用量 / 磁盘 / 清理。
-              【为什么重排】旧版是一排平铺 StatBox：累计 token、请求数、工具调用、总占用、
-              6 个目录桶 —— 不同量纲、不同来源、没有分组，而且**一进这组就去扫整个数据目录**
-              （`/api/system/storage` 遍历每个 agent，实测 1.4s / 60KB+）。现在：
-              · 只回答两个问题：「用了多少（累计）」「占了多少磁盘」；
+              【Owner 12-22 第十七轮】累计三数字（token / 请求 / 工具调用）已移入概览页
+              model usage 浮窗——「用了多少」跟「现在用什么模型」放一起。这里只留
+              「占了多少磁盘」与清理动作。
               · 磁盘改为**按需**读单个 agent 的目录（`/agents/:id/storage`，O(1 个 agent)），
                 默认不发起请求；
               · 桶数量降到 4 个，其余合一行（数据不丢，只是不抢位置）。 */}
           <div className="space-y-3">
             <div className="space-y-1">
-              <p className="text-[10px] text-fg-tertiary">{t('agent:profilePage.overview.lifetimeCaption')}</p>
-              {usageInfo ? (
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-                  <StatBox label={t('agent:profilePage.overview.labels.totalTokens')} value={fmtNum(usageInfo.totalTokens)} />
-                  <StatBox label={t('agent:profilePage.overview.labels.requests')} value={String(usageInfo.requestCount)} />
-                  <StatBox label={t('agent:profilePage.overview.labels.toolCalls')} value={String(usageInfo.toolCalls)} />
-                </div>
-              ) : (
-                <p className="text-xs text-fg-tertiary">{t('agent:profilePage.overview.sections.usage.empty')}</p>
-              )}
-            </div>
-
-            <div className="border-t border-border-subtle pt-2 space-y-1">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <span className="text-[10px] text-fg-tertiary">{t('agent:profilePage.overview.storageLabel', '磁盘占用')}</span>
                 {agentStorage ? (
@@ -2900,12 +2891,11 @@ function MindTab({ agentId, highlightId, agentStatus, canManageAgents }: { agent
                   <Icon name={mailboxTypeIcon(mind.currentFocus.type)} size={13} />{' '}
                   <span className="text-fg-primary font-medium">{focusDisplay.title}</span>
                   {focusDisplay.subtitle && <span className="text-fg-tertiary ml-1.5 text-xs">{focusDisplay.subtitle}</span>}
-                  <span className="text-fg-tertiary ml-2 text-xs">{t('agent:profilePage.mind.since', { time: new Date(mind.currentFocus.startedAt).toLocaleTimeString() })}</span>
                 </span>
                 {canManageAgents && (
                   <button
                     onClick={() => setCancelConfirmId(mind.currentFocus!.mailboxItemId)}
-                    className="px-2 py-0.5 text-[10px] font-medium rounded-md bg-red-500/15 text-red-500 hover:bg-red-500/25 transition-colors shrink-0"
+                    className="text-[10px] text-fg-tertiary hover:text-red-500 active:text-red-600 transition-colors shrink-0"
                   >
                     ✕ {t('agent:profilePage.mind.cancelCurrentBtn')}
                   </button>

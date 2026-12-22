@@ -145,7 +145,6 @@
         "message": "Un agent arrêté ne redémarre pas de lui-même : les réveils, les messages et « Tout relancer » des autres agents l'ignorent. Vous seul pouvez le redémarrer — ou répondre à sa propre demande d'approbation ou à sa question.",
         "confirm": "Arrêter"
       },
-      "lifetimeCaption": "Cumulé depuis la création de l'agent",
       "storageLabel": "Espace disque utilisé",
       "storageScanBtn": "Vérifier l'espace disque",
       "storageLoading": "Lecture…",
@@ -184,11 +183,6 @@
         "memory": {
           "title": "Mémoire",
           "hint": "Mémoire à long terme · observations · sessions"
-        },
-        "usage": {
-          "title": "Utilisation et stockage",
-          "hint": "Jetons cumulés · requêtes · espace disque",
-          "empty": "Aucune donnée d'utilisation pour l'instant"
         },
         "settings": {
           "title": "Paramètres",
@@ -505,7 +499,6 @@
       "decidingWaiting": "Choix de l'élément à traiter ({{count}} en file)…",
       "deliberationInProgress": "Délibération en cours",
       "batchDeliberating": "Regroupement",
-      "since": "depuis {{time}}",
       "refresh": "↻ Actualiser",
       "pauseBtn": "Mettre en pause",
       "continueBtn": "Continuer",

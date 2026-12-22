@@ -145,7 +145,6 @@
         "message": "Ein gestoppter Agent startet nicht von selbst wieder: Weckrufe anderer Agenten, Nachrichten und „Alle fortsetzen“ überspringen ihn. Nur du kannst ihn wieder starten — oder indem du seine eigene Freigabe bzw. Rückfrage beantwortest.",
         "confirm": "Stoppen"
       },
-      "lifetimeCaption": "Kumuliert seit dem Erstellen des Agenten",
       "storageLabel": "Speicherbelegung",
       "storageScanBtn": "Speicherbelegung prüfen",
       "storageLoading": "Wird gelesen…",
@@ -184,11 +183,6 @@
         "memory": {
           "title": "Memory",
           "hint": "Langzeitgedächtnis · Beobachtungen · Sitzungen"
-        },
-        "usage": {
-          "title": "Nutzung & Speicher",
-          "hint": "Tokens insgesamt · Anfragen · Speicherbelegung",
-          "empty": "Noch keine Nutzungsdaten"
         },
         "settings": {
           "title": "Einstellungen",
@@ -505,7 +499,6 @@
       "decidingWaiting": "Es wird entschieden, welches Element verarbeitet wird ({{count}} in der Warteschlange)…",
       "deliberationInProgress": "Abwägung läuft",
       "batchDeliberating": "Bündelung",
-      "since": "seit {{time}}",
       "refresh": "↻ Aktualisieren",
       "pauseBtn": "Pausieren",
       "continueBtn": "Weiter",

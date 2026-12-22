@@ -221,7 +221,6 @@
         "message": "Un agente detenido no se reinicia solo: los despertares de otros agentes, los mensajes y Reanudar todo lo omiten. Solo tú puedes iniciarlo de nuevo, o responder su propia aprobación/pregunta.",
         "confirm": "Detener"
       },
-      "lifetimeCaption": "Acumulado desde que se creó el agente",
       "storageLabel": "Uso de disco",
       "storageScanBtn": "Ver uso de disco",
       "storageLoading": "Leyendo…",
@@ -264,11 +263,6 @@
         "memory": {
           "title": "Memoria y latido",
           "hint": "Memoria a largo plazo · sesiones · ritmo de latido"
-        },
-        "usage": {
-          "title": "Uso y almacenamiento",
-          "hint": "Tokens de por vida · solicitudes · uso de disco",
-          "empty": "Aún no hay datos de uso"
         }
       },
       "storageBuckets": {
@@ -503,7 +497,6 @@
       "decidingWaiting": "Decidir qué punto procesar ({{count}} queued)…",
       "deliberationInProgress": "Deliberación en marcha",
       "batchDeliberating": "Procesando en lote",
-      "since": "desde entonces {{time}}",
       "refresh": "↻ Refresh",
       "pauseBtn": "Pausar",
       "continueBtn": "Continuar",

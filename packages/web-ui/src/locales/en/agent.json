@@ -145,7 +145,6 @@
         "message": "A stopped agent does not restart on its own: other agents' wakeups, messages and Resume All all skip it. Only you can start it again — or answering its own approval/question.",
         "confirm": "Stop"
       },
-      "lifetimeCaption": "Cumulative since the agent was created",
       "storageLabel": "Disk usage",
       "storageScanBtn": "Check disk usage",
       "storageLoading": "Reading…",
@@ -184,11 +183,6 @@
         "memory": {
           "title": "Memory",
           "hint": "Long-term memory · observations · sessions"
-        },
-        "usage": {
-          "title": "Usage & Storage",
-          "hint": "Lifetime tokens · requests · disk usage",
-          "empty": "No usage data yet"
         },
         "settings": {
           "title": "Settings",
@@ -505,7 +499,6 @@
       "decidingWaiting": "Deciding which item to process ({{count}} queued)…",
       "deliberationInProgress": "Deliberation in progress",
       "batchDeliberating": "Batching",
-      "since": "since {{time}}",
       "refresh": "↻ Refresh",
       "pauseBtn": "Pause",
       "continueBtn": "Continue",

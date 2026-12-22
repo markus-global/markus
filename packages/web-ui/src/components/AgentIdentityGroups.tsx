@@ -41,11 +41,15 @@ const DD_MONO_CLASS = 'text-right font-mono text-fg-secondary break-words font-m
 export function AgentIdentityGroups({
   agent,
   tokensTodayText,
+  lifetimeStats,
   onModelChanged,
 }: {
   agent: AgentDetail;
   /** 调用方解析好的「今日 token」文本（fmtNum(resolveTokensToday(...))），不在此重算。 */
   tokensTodayText: string;
+  /** Owner 12-22 第十七轮：累计用量（调用方格式化好的文本）→ 收进 model usage 浮窗，
+   *  Settings tab 不再平铺这三个数字。null = 用量未加载，浮窗不画空行。 */
+  lifetimeStats?: { totalTokens: string; requests: string; toolCalls: string } | null;
   /** 浮窗里改了 per-agent 模型绑定（Owner 12-22 第十四轮）→ 调用方重拉详情。 */
   onModelChanged?: () => void;
 }) {
@@ -283,6 +287,19 @@ export function AgentIdentityGroups({
               </dd>
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.tokensToday')}</dt>
               <dd className={DD_CLASS}>{tokensTodayText}</dd>
+              {/* Owner 12-22 第十七轮：累计用量从 Settings tab 收进这里——
+                  「用了多少」与「现在用什么模型」是同一个问题的两半。 */}
+              {lifetimeStats && (
+                <>
+                  <div className="col-span-2 border-t border-border-subtle my-0.5" />
+                  <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.totalTokens')}</dt>
+                  <dd className={DD_CLASS}>{lifetimeStats.totalTokens}</dd>
+                  <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.requests')}</dt>
+                  <dd className={DD_CLASS}>{lifetimeStats.requests}</dd>
+                  <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.toolCalls')}</dt>
+                  <dd className={DD_CLASS}>{lifetimeStats.toolCalls}</dd>
+                </>
+              )}
             </dl>
           </span>
         )}

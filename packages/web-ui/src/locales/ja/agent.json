@@ -145,7 +145,6 @@
         "message": "停止したエージェントは自動では再起動しません。他のエージェントからのウェイクアップ、メッセージ、「すべて再開」もこのエージェントを対象外にします。再開できるのはあなただけです — もしくは、このエージェント自身の承認・質問に回答した場合です。",
         "confirm": "停止"
       },
-      "lifetimeCaption": "エージェント作成からの累計",
       "storageLabel": "ディスク使用量",
       "storageScanBtn": "ディスク使用量を確認",
       "storageLoading": "読み込み中…",
@@ -184,11 +183,6 @@
         "memory": {
           "title": "メモリ",
           "hint": "長期メモリ · 観察 · セッション"
-        },
-        "usage": {
-          "title": "使用状況とストレージ",
-          "hint": "累計トークン · リクエスト · ディスク使用量",
-          "empty": "使用状況のデータはまだありません"
         },
         "settings": {
           "title": "設定",
@@ -505,7 +499,6 @@
       "decidingWaiting": "処理する項目を判断中（{{count}} 件がキュー待ち）…",
       "deliberationInProgress": "検討中",
       "batchDeliberating": "バッチ処理中",
-      "since": "{{time}} 以降",
       "refresh": "↻ 更新",
       "pauseBtn": "一時停止",
       "continueBtn": "続行",
