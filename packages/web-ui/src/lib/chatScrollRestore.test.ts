@@ -3,6 +3,7 @@ import {
   ChatScrollMemory,
   GOTO_ROW_INSET,
   anchorStability,
+  bottomIntentYields,
   captureChatScrollAnchor,
   gotoAnchor,
   mayChangeViewportOwner,
@@ -484,5 +485,15 @@ describe('mayChangeViewportOwner —— 谁能改变视口归属（userTakeover�
   it('restore 与 jump 能：一个是「进入视图的位置决定」，一个是用户明确接管', () => {
     expect(mayChangeViewportOwner('restore')).toBe(true);
     expect(mayChangeViewportOwner('jump')).toBe(true);
+  });
+});
+
+describe('bottomIntentYields —— 贴底意图在用户接管后让位', () => {
+  it('用户接管视口 → 让位：释放意图、保住用户位置（流式期间不再逐帧拽回底部）', () => {
+    expect(bottomIntentYields({ takeover: true })).toBe(true);
+  });
+
+  it('用户未接管 → 不让位：进入视图仍应贴底展示最新输出', () => {
+    expect(bottomIntentYields({ takeover: false })).toBe(false);
   });
 });

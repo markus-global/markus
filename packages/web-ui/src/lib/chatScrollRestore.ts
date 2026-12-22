@@ -405,3 +405,19 @@ export function planIntentPass(input: {
 export function mayChangeViewportOwner(priority: ScrollIntentPriority): boolean {
   return priority !== 'prepend';
 }
+
+/**
+ * 「进入视图贴底」意图 vs 用户接管：用户一旦接管视口，该意图的承诺
+ * （「把这个视图展示在最新输出上」）即作废 —— **释放意图、保住用户位置**。
+ *
+ * 为什么必须让位（Owner 2026-12-22 报障：流式输出时上滑看历史被拽回底部）：
+ * 意图链在每次新内容提交时重踢，直到「连续两趟贴底稳定」才释放。流式期间
+ * 行高惰性测量、底部持续下移，稳定判定会被拖过整段输出 —— 期间每一趟都
+ * `resumeChatScrollFollow()`（清掉接管）+ `scrollTop = scrollHeight`，用户刚
+ * 划上去的位置逐帧被拽回底部；等意图终于释放，用户已经「划不上去」了。
+ * 贴底意图服务的是「进入视图那一刻想看最新」；视图打开之后视口归谁，
+ * 由手势契约（chatScrollFollow）独占判定，意图不得再抢。
+ */
+export function bottomIntentYields(i: { takeover: boolean }): boolean {
+  return i.takeover;
+}

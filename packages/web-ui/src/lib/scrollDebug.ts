@@ -40,6 +40,10 @@ export function setScrollDebugForTest(enabled: boolean | null): void {
 
 export function scrollDebug(event: string, data?: Record<string, unknown>): void {
   if (!scrollDebugEnabled()) return;
+  const payload = { t: Math.round(performance.now()), ...(data ?? {}) };
   // eslint-disable-next-line no-console
-  console.info(`[scroll] ${event}`, { t: Math.round(performance.now()), ...(data ?? {}) });
+  console.info(`[scroll] ${event}`, payload);
+  // 机读通道：嵌入浏览器里 console 抓不全，测试/真机诊断读这个数组。
+  const w = window as unknown as { __scrollLog?: Array<{ event: string } & Record<string, unknown>> };
+  (w.__scrollLog ??= []).push({ event, ...payload });
 }
