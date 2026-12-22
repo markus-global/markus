@@ -195,4 +195,18 @@ describe('ToolLoopDetector', () => {
     expect(result.pattern).toBe('noProgress');
     expect(result.severity).toBe('critical');
   });
+
+  it('does not flag distinct successful file_edit hunks as no-progress', () => {
+    const d = new ToolLoopDetector();
+    // cs_304bd45381ec4631, 15:07-15:11: every successful file_edit returns the
+    // same 122-char success envelope; the edits themselves are all different.
+    for (let i = 0; i < 17; i++) {
+      d.record(
+        'file_edit',
+        { path: '/repo/SearchModal.tsx', old_string: `old ${i}`, new_string: `new ${i}` },
+        '{"status":"success","path":"/repo/SearchModal.tsx","replacements":1}',
+      );
+    }
+    expect(d.check().detected).toBe(false);
+  });
 });

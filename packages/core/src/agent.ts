@@ -6360,6 +6360,11 @@ export class Agent {
 
     // Per-turn reset: the end_turn signal never carries over between turns.
     this.endTurnRequested = false;
+    // Loop history is per-turn state. Without this reset a false critical on
+    // turn N carried its 30-entry window into every later turn: on 2026-12-21
+    // "继续" fired the detector after 13→15→17 file_edits without any new
+    // signal, so the user saw four consecutive empty "quick endings".
+    this.loopDetector.reset();
     // `scenario` 在类型上是必填的（见 HandleMessageOptions）；只有“整个 options 都没传”
     // 才会走到这个分支。生产路径全部经 `buildHandleOpts(...)` 或显式 scenario 表态，
     // 能落到这里的只剩「直接调 handleMessage 且一个字都不说」的调用方。
@@ -7136,6 +7141,8 @@ export class Agent {
     // stale flag) and resolved empty — which attention then dropped without
     // retry for human_chat items (silent reply loss, 2026-10-13).
     this.endTurnRequested = false;
+    // See handleMessage: loop-detector history must not leak across turns.
+    this.loopDetector.reset();
     // 流式入口只接人类（Team Chat 直聊）。
     this.humanFacing = true;
 

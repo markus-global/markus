@@ -1233,3 +1233,22 @@ describe('cognitive pipeline over handleMessage', () => {
     }
   });
 });
+
+describe('loop detector history is per-turn', () => {
+  it('is cleared before a new non-stream turn starts', async () => {
+    const agent = createAgent(makeMockRouter());
+    const detector = (agent as unknown as {
+      loopDetector: { record: (name: string, args: Record<string, unknown>, result: string) => void; getHistory: () => unknown[] };
+    }).loopDetector;
+    for (let i = 0; i < 12; i++) {
+      detector.record('file_edit', { path: 'x.ts', old_string: `old${i}`, new_string: `new${i}` }, '{"status":"success","path":"x.ts","replacements":1}');
+    }
+    expect(detector.getHistory().length).toBe(12);
+
+    await agent.handleMessage('new turn');
+
+    // The first turn's 12-file history must never be the reason the next turn
+    // is force-stopped (the 15:07→15:09→15:10→15:11 empty reply chain).
+    expect(detector.getHistory().length).toBe(0);
+  });
+});
