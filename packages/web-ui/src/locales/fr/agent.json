@@ -225,6 +225,7 @@
         "providerModel": "Provider / Modèle",
         "provider": "Provider",
         "source": "Source",
+        "editSource": "Modifier la source",
         "badgeAgentModel": "Spécifique à l'agent",
         "badgeSessionModel": "Surcharge de session",
         "followsGlobal": "Suit la valeur globale par défaut",
@@ -251,7 +252,9 @@
         "maxTokensRequest": "Jetons max/requête",
         "maxTokensDay": "Jetons max/jour",
         "provenance": "Origine",
-        "badgeGlobalModel": "Défaut global"
+        "badgeGlobalModel": "Défaut global",
+        "followGlobal": "Suivre le global",
+        "resetBinding": "Réinitialiser"
       },
       "systemDefault": "Valeur système par défaut",
       "custom": "Personnalisé",

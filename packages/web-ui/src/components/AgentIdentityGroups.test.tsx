@@ -156,6 +156,56 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     });
   });
 
+  it('Owner 12-22 第十四轮：Source 行编辑按钮 → 复用 ModelSelect 绑定；Reset 跟随全局', async () => {
+    vi.spyOn(api.modelCatalog, 'providerCatalog').mockResolvedValue({
+      providers: [{ id: 'deepseek', label: 'DeepSeek', envKey: 'DEEPSEEK_API_KEY', defaultModel: 'deepseek-v4-flash' }],
+    } as unknown as Awaited<ReturnType<typeof api.modelCatalog.providerCatalog>>);
+    const updateConfig = vi.spyOn(api.agents, 'updateConfig').mockResolvedValue({} as never);
+    const settingsResponse = () => new Response(JSON.stringify({
+      defaultProvider: 'deepseek',
+      routingDefaultModel: { provider: 'deepseek', model: 'deepseek-v4-flash' },
+      providers: { deepseek: { displayName: 'DeepSeek', configured: true, enabled: true, models: [{ id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' }] } },
+    }), { status: 200 });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/settings/llm')) return settingsResponse();
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    // ModelSelect 打开时自己 fetch 模型目录（不走 llmSettingsCache）
+    vi.spyOn(api.modelCatalog, 'getAll').mockResolvedValue({
+      models: [{ id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek V4 Flash', provider: 'deepseek' }],
+    } as never);
+    const onModelChanged = vi.fn();
+    const { container } = render(
+      <AgentIdentityGroups
+        agent={agent({ effectiveModel: { source: 'global' }, config: { orgId: 'my-org', llmConfig: { modelMode: 'default', primary: '' } } as unknown as AgentDetail['config'] })}
+        tokensTodayText="3.9M"
+        onModelChanged={onModelChanged}
+      />,
+    );
+    const card = container.querySelector('[data-identity-group="model"]') as HTMLElement;
+    fireEvent.click(card);
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-model-details]')).not.toBeNull();
+    });
+    // 点编辑按钮 → 出现 ModelSelect 触发器 + Reset（跟随全局）按钮
+    const editBtn = container.querySelector('[aria-label="编辑来源"]') as HTMLElement;
+    expect(editBtn).not.toBeNull();
+    fireEvent.click(editBtn);
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-source-reset]')).not.toBeNull();
+    });
+    const resetBtn = container.querySelector('[data-source-reset]') as HTMLElement;
+    // 点 Reset → 写跟随全局 + 通知调用方
+    fireEvent.click(resetBtn!);
+    await vi.waitFor(() => {
+      expect(updateConfig).toHaveBeenCalledWith('agt_abeef6136c2b5203d0b9b1e8d', {
+        llmConfig: { modelMode: 'default', primary: '', defaultModel: null },
+      });
+      expect(onModelChanged).toHaveBeenCalled();
+    });
+  });
+
   it('Escape 关闭浮窗', () => {
     const { container } = render(<AgentIdentityGroups agent={agent()} tokensTodayText="685.8K" />);
     fireEvent.click(container.querySelector('[data-identity-group="identity"]') as HTMLElement);

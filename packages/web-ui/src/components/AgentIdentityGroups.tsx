@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type AgentDetail } from '../api.ts';
 import { fetchLlmSettings } from '../lib/llmSettingsCache.ts';
+import { ModelSelect, type ModelOption } from './ModelSelect.tsx';
+import { notifyAgentModelChanged } from '../lib/agentModelSignals.ts';
 
 /**
  * Owner 12-22 第三轮：身份行「显示效果很差劲，应该分类——身份相关的、模型相关的；
@@ -39,10 +41,13 @@ const DD_MONO_CLASS = 'text-right font-mono text-fg-secondary break-words font-m
 export function AgentIdentityGroups({
   agent,
   tokensTodayText,
+  onModelChanged,
 }: {
   agent: AgentDetail;
   /** 调用方解析好的「今日 token」文本（fmtNum(resolveTokensToday(...))），不在此重算。 */
   tokensTodayText: string;
+  /** 浮窗里改了 per-agent 模型绑定（Owner 12-22 第十四轮）→ 调用方重拉详情。 */
+  onModelChanged?: () => void;
 }) {
   const { t } = useTranslation(['agent']);
   const [open, setOpen] = useState<GroupKind | null>(null);
@@ -60,6 +65,26 @@ export function AgentIdentityGroups({
    *  settings 路由的 defaultProvider / routingDefaultModel.provider；
    *  per-agent 绑定下来自 llmConfig.primary。 */
   const [globalProvider, setGlobalProvider] = useState<string | null>(null);
+  /** Owner 12-22 第十四轮：Source 行编辑按钮 → 复用 Settings 的 per-agent 模型绑定
+   *  （ModelSelect 下拉搜索 + Reset 跟随全局）。选项 = 已配置且启用的 provider。 */
+  const [editing, setEditing] = useState(false);
+  const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!editing) return;
+    fetchLlmSettings({ force: true })
+      .then(s => {
+        const opts: ModelOption[] = [];
+        for (const [name, p] of Object.entries(s.providers ?? {})) {
+          if (!p.configured || p.enabled === false) continue;
+          for (const m of p.models ?? []) {
+            opts.push({ provider: name, providerLabel: p.displayName ?? name, modelId: m.id, modelName: m.name ?? m.id });
+          }
+        }
+        setModelOptions(opts);
+      })
+      .catch(() => setModelOptions([]));
+  }, [editing]);
 
   useEffect(() => {
     if (globalModel !== null || agent.effectiveModel?.model) return;
@@ -141,6 +166,29 @@ export function AgentIdentityGroups({
   const modelValue = modelName
     ? <span className="font-mono">{modelName}</span>
     : <span className="text-fg-tertiary">{t('agent:profilePage.emDash')}</span>;
+  /** 当前绑定值（provider/modelId）；跟随全局 = 空串（ModelSelect 显示 placeholder）。 */
+  const llmConfig = agent.config?.llmConfig;
+  const bindingValue = llmConfig?.modelMode === 'custom' && llmConfig.primary && llmConfig.defaultModel
+    ? `${llmConfig.primary}/${llmConfig.defaultModel}`
+    : '';
+  const setBinding = async (option: ModelOption | null) => {
+    setSaving(true);
+    try {
+      if (option) {
+        await api.agents.updateConfig(agent.id, {
+          llmConfig: { modelMode: 'custom', primary: option.provider, defaultModel: option.modelId },
+        });
+      } else {
+        await api.agents.updateConfig(agent.id, {
+          llmConfig: { modelMode: 'default', primary: '', defaultModel: null },
+        });
+      }
+      setEditing(false);
+      notifyAgentModelChanged(agent.id);
+      onModelChanged?.();
+    } catch { /* 保持编辑态，调用方可重试 */ }
+    finally { setSaving(false); }
+  };
 
   return (
     <div ref={rootRef} className="flex flex-wrap gap-2" data-agent-identity-groups>
@@ -196,7 +244,41 @@ export function AgentIdentityGroups({
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.model')}</dt>
               <dd className={DD_CLASS}>{modelValue}</dd>
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.source')}</dt>
-              <dd className={DD_CLASS}>{sourceValue}</dd>
+              <dd className={`${DD_CLASS} inline-flex items-center justify-end gap-1.5`}>
+                {editing ? (
+                  <>
+                    <ModelSelect
+                      value={bindingValue}
+                      options={modelOptions}
+                      placeholder={t('agent:profilePage.overview.labels.followGlobal')}
+                      onChange={(_v, opt) => void setBinding(opt)}
+                    />
+                    <button
+                      type="button"
+                      data-source-reset
+                      disabled={saving}
+                      onClick={() => void setBinding(null)}
+                      className="shrink-0 px-2 py-1 text-[11px] border border-border-default rounded-lg hover:bg-surface-primary disabled:opacity-40 transition-colors"
+                    >
+                      {t('agent:profilePage.overview.labels.resetBinding')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span>{sourceValue}</span>
+                    <button
+                      type="button"
+                      aria-label={t('agent:profilePage.overview.labels.editSource')}
+                      onClick={() => setEditing(true)}
+                      className="shrink-0 p-1 rounded hover:bg-surface-primary text-fg-tertiary hover:text-fg-secondary transition-colors"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+                      </svg>
+                    </button>
+                  </>
+                )}
+              </dd>
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.tokensToday')}</dt>
               <dd className={DD_CLASS}>{tokensTodayText}</dd>
             </dl>

@@ -225,6 +225,7 @@
         "providerModel": "提供商 / 模型",
         "provider": "Provider",
         "source": "Source",
+        "editSource": "编辑来源",
         "badgeAgentModel": "智能体专属",
         "badgeSessionModel": "会话指定",
         "followsGlobal": "跟随全局默认",
@@ -251,7 +252,9 @@
         "maxTokensRequest": "单次最大 Token",
         "maxTokensDay": "每日最大 Token",
         "provenance": "来源",
-        "badgeGlobalModel": "全局默认"
+        "badgeGlobalModel": "全局默认",
+        "followGlobal": "跟随全局默认",
+        "resetBinding": "重置"
       },
       "systemDefault": "系统默认",
       "custom": "自定义",

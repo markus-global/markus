@@ -225,6 +225,7 @@
         "providerModel": "Provider / Model",
         "provider": "Provider",
         "source": "Source",
+        "editSource": "Edit source",
         "badgeAgentModel": "Agent-specific",
         "badgeSessionModel": "Session override",
         "followsGlobal": "Follows global default",
@@ -251,7 +252,9 @@
         "maxTokensRequest": "Max Tokens/Request",
         "maxTokensDay": "Max Tokens/Day",
         "provenance": "Provenance",
-        "badgeGlobalModel": "Global default"
+        "badgeGlobalModel": "Global default",
+        "followGlobal": "Follow global",
+        "resetBinding": "Reset"
       },
       "systemDefault": "System Default",
       "custom": "Custom",

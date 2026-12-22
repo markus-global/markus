@@ -157,6 +157,7 @@
         "providerModel": "Provider / Modelo",
         "provider": "Provider",
         "source": "Origen",
+        "editSource": "Editar origen",
         "badgeAgentModel": "Agente específico",
         "badgeSessionModel": "Anulación de la sesión",
         "followsGlobal": "Seguido por defecto global",
@@ -183,7 +184,9 @@
         "maxTokensRequest": "Max Tokens/Request",
         "maxTokensDay": "Max Tokens/Day",
         "provenance": "Procedencia",
-        "badgeGlobalModel": "Predeterminado global"
+        "badgeGlobalModel": "Predeterminado global",
+        "followGlobal": "Seguir global",
+        "resetBinding": "Restablecer"
       },
       "systemDefault": "Sistema predeterminado",
       "custom": "Personalizado",

@@ -225,6 +225,7 @@
         "providerModel": "プロバイダー / モデル",
         "provider": "プロバイダー",
         "source": "ソース",
+        "editSource": "ソースを編集",
         "badgeAgentModel": "エージェント固有",
         "badgeSessionModel": "セッションでの上書き",
         "followsGlobal": "グローバル既定に従う",
@@ -251,7 +252,9 @@
         "maxTokensRequest": "最大トークン/リクエスト",
         "maxTokensDay": "最大トークン/日",
         "provenance": "出所",
-        "badgeGlobalModel": "グローバル既定"
+        "badgeGlobalModel": "グローバル既定",
+        "followGlobal": "グローバルに従う",
+        "resetBinding": "リセット"
       },
       "systemDefault": "システム既定",
       "custom": "カスタム",

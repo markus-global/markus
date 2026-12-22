@@ -225,6 +225,7 @@
         "providerModel": "프로바이더 / 모델",
         "provider": "프로바이더",
         "source": "소스",
+        "editSource": "소스 편집",
         "badgeAgentModel": "에이전트 지정",
         "badgeSessionModel": "세션 재정의",
         "followsGlobal": "전역 기본값 사용",
@@ -251,7 +252,9 @@
         "maxTokensRequest": "요청당 최대 토큰",
         "maxTokensDay": "일일 최대 토큰",
         "provenance": "출처",
-        "badgeGlobalModel": "전역 기본"
+        "badgeGlobalModel": "전역 기본",
+        "followGlobal": "전역 따르기",
+        "resetBinding": "재설정"
       },
       "systemDefault": "시스템 기본값",
       "custom": "사용자 지정",

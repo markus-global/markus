@@ -181,7 +181,7 @@ export function AgentProfile({ agentId, onBack, inline, defaultTab, onSwipeBack,
       <div className="flex-1 overflow-y-auto bg-surface-primary">
         <div className="p-5">
           {bodyTabFor(effectiveTab) === 'overview' && (
-            <OverviewTab agent={agent} externalInfo={externalInfo} t={t} canManageAgents={canManageAgents} highlightMailboxId={highlightMailboxId} initialSection={sectionForTab(effectiveTab)} />
+            <OverviewTab agent={agent} externalInfo={externalInfo} t={t} canManageAgents={canManageAgents} highlightMailboxId={highlightMailboxId} initialSection={sectionForTab(effectiveTab)} onModelChanged={reload} />
           )}
           {bodyTabFor(effectiveTab) === 'deliverables' && <DeliverablesTab agentId={agentId} />}
         </div>
@@ -245,7 +245,7 @@ export function AgentProfile({ agentId, onBack, inline, defaultTab, onSwipeBack,
       </div>
       <div className="p-5" onTouchStart={isMobile ? profileSwipe.onTouchStart : undefined} onTouchEnd={isMobile ? profileSwipe.onTouchEnd : undefined}>
         {bodyTabFor(tab) === 'overview' && (
-          <OverviewTab agent={agent} externalInfo={externalInfo} t={t} canManageAgents={canManageAgents} highlightMailboxId={highlightMailboxId} initialSection={initialSection ?? localLegacySection} />
+          <OverviewTab agent={agent} externalInfo={externalInfo} t={t} canManageAgents={canManageAgents} highlightMailboxId={highlightMailboxId} initialSection={initialSection ?? localLegacySection} onModelChanged={reload} />
         )}
         {bodyTabFor(tab) === 'deliverables' && <DeliverablesTab agentId={agentId} />}
       </div>
@@ -350,7 +350,7 @@ function ActivityRow({ agentId, act, dotClass, expanded, onToggle }: {
   );
 }
 
-function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailboxId, initialSection }: { agent: AgentDetail; externalInfo?: ExternalAgentInfo | null; t: TFunction; canManageAgents: boolean; highlightMailboxId?: string; initialSection?: OverviewSectionId }) {
+function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailboxId, initialSection, onModelChanged }: { agent: AgentDetail; externalInfo?: ExternalAgentInfo | null; t: TFunction; canManageAgents: boolean; highlightMailboxId?: string; initialSection?: OverviewSectionId; onModelChanged?: () => void }) {
   const [usageInfo, setUsageInfo] = useState<AgentUsageInfo | null>(null);
   // 持久化活动历史（SQLite），不是内存里的「此刻在跑」。类型见 api.ts 的 ActivityRecord。
   const [recentActivities, setRecentActivities] = useState<ActivityRecord[]>([]);
@@ -530,6 +530,7 @@ function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailbox
       <AgentIdentityGroups
         agent={agent}
         tokensTodayText={fmtNum(resolveTokensToday(usageInfo, agent.state.tokensUsedToday))}
+        onModelChanged={onModelChanged}
       />
 
       {/* 运行时异常/进行中横幅。

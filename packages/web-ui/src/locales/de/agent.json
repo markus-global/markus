@@ -225,6 +225,7 @@
         "providerModel": "Provider / Modell",
         "provider": "Provider",
         "source": "Quelle",
+        "editSource": "Quelle bearbeiten",
         "badgeAgentModel": "Agent-spezifisch",
         "badgeSessionModel": "Sitzungs-Override",
         "followsGlobal": "Folgt dem globalen Standard",
@@ -251,7 +252,9 @@
         "maxTokensRequest": "Max. Tokens/Anfrage",
         "maxTokensDay": "Max. Tokens/Tag",
         "provenance": "Herkunft",
-        "badgeGlobalModel": "Globaler Standard"
+        "badgeGlobalModel": "Globaler Standard",
+        "followGlobal": "Globalverfolg",
+        "resetBinding": "Zurücksetzen"
       },
       "systemDefault": "Systemstandard",
       "custom": "Benutzerdefiniert",

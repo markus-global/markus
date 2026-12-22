@@ -166,11 +166,17 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 - 值字体比键明显：`DD_CLASS` / `DD_MONO_CLASS` 加 `font-medium`（真机读数 dd=500 / dt=400），两个弹窗共用。
 - 新 i18n 键 `provider` / `source`（7 语言）。
 
-## 十五、第十三轮（Owner 12-22 17:57）：identity 折叠态去创建时间
+## 十五、第十四轮（Owner 12-22 18:00）：Source 行编辑按钮
+
+**Owner 反馈**：「在 model usage 弹窗 source 的值后面，增加一个编辑按钮，点击后，复用模型设置页面里面，设置 agent 模型的能力，可以设置为跟随全局，或者具体下拉搜索」
+
+**改动**：Source 值后加编辑按钮（铅笔图标）→ 进入编辑态：复用 Settings 的 `ModelSelect`（下拉搜索，选项 = 已配置且启用的 provider 的模型目录）+ Reset 按钮（写 `modelMode:'default', primary:'', defaultModel:null`）。选具体模型写 `modelMode:'custom', primary, defaultModel`。保存后 `notifyAgentModelChanged` + 调用方 `reload()` 重拉详情。新 i18n 键 `editSource` / `followGlobal` / `resetBinding`（7 语言）。
+
+## 十四、第十三轮（Owner 12-22 17:57）：identity 折叠态去创建时间
 
 **Owner 反馈**：「identity 折叠态，不要显示创建时间」。折叠态摘要 = 角色模板 · 角色类型；创建时间（完整时间戳）仍进浮窗。
 
-## 十六、已知边界
+## 十七、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。
