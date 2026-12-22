@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type AgentDetail } from '../api.ts';
+import { fetchLlmSettings } from '../lib/llmSettingsCache.ts';
 
 /**
  * Owner 12-22 第三轮：身份行「显示效果很差劲，应该分类——身份相关的、模型相关的；
@@ -44,18 +45,33 @@ export function AgentIdentityGroups({
   const [open, setOpen] = useState<GroupKind | null>(null);
   const [pos, setPos] = useState<{ left: number; bottom?: number; top?: number }>({ left: 8, bottom: 8 });
   const rootRef = useRef<HTMLDivElement>(null);
-  /** 全局默认模型名：agent 详情只给 `effectiveModel.source='global'` 不给名字，
-   *  具体名 = provider catalog[llmConfig.primary].defaultModel。按需读取（与
-   *  「查看磁盘占用」同一模式），只在模型浮窗打开且详情缺名字时才拉。 */
+  /** 全局默认模型名：agent 详情只给 `effectiveModel.source='global'` 不给名字。
+   *  解析链（Owner 12-22 真机实证：global 路由下 agent 的 llmConfig.primary 为
+   *  空串，provider catalog 解析不出来）：
+   *  ① llmConfig.primary 非空 → provider catalog[primary].defaultModel；
+   *  ② 否则 → 全局路由 `/api/settings/llm` 的 routingDefaultModel.model
+   *    （缺 model 时回落 defaultProvider → catalog）。
+   *  走 llmSettingsCache（TTL + in-flight 去重），不新造第二个事实源。 */
   const [globalModel, setGlobalModel] = useState<string | null>(null);
 
-  // 折叠态需要模型名 → 挂载即按需解析（详情缺名字时）。
   useEffect(() => {
     if (globalModel !== null || agent.effectiveModel?.model) return;
     const primary = agent.config?.llmConfig?.primary;
-    if (!primary) return;
-    api.modelCatalog.providerCatalog()
-      .then(c => setGlobalModel(c.providers?.find(p => p.id === primary)?.defaultModel ?? null))
+    if (primary) {
+      api.modelCatalog.providerCatalog()
+        .then(c => setGlobalModel(c.providers?.find(p => p.id === primary)?.defaultModel ?? null))
+        .catch(() => setGlobalModel(null));
+      return;
+    }
+    fetchLlmSettings()
+      .then(s => {
+        const rd = s.routingDefaultModel;
+        if (rd?.model) { setGlobalModel(rd.model); return; }
+        const dp = s.defaultProvider;
+        if (!dp) { setGlobalModel(null); return; }
+        return api.modelCatalog.providerCatalog()
+          .then(c => setGlobalModel(c.providers?.find(p => p.id === dp)?.defaultModel ?? null));
+      })
       .catch(() => setGlobalModel(null));
   }, [agent.effectiveModel?.model, agent.config?.llmConfig?.primary, globalModel]);
 

@@ -124,7 +124,17 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 
 **测试**：折叠态用例改写（catalog mock → 断言折叠态含模型名 + 括号来源 + token）。真机读数：`Model Usage · deepseek-v4-flash（Global default） · Tokens Today 685.8K`。
 
-## 十、已知边界
+## 十、第七轮（Owner 12-22 17:44）：global 路由下模型名解析断链修复
+
+**Owner 反馈**（CTO 页截图）：「怎么仍然有问题？」——折叠态与浮窗都显示「Follows global default」，没有具体模型名。
+
+**根因（真机 fiber 实证）**：global 路由下 agent 的 `llmConfig.primary` 是**空串**（`ChatModelMenu` 的「跟随全局」重置路径写 `{modelMode:'default', primary:'', defaultModel:null}`），provider catalog 按 `primary` 解析直接落空 → 回落「Follows global default」。专利撰写专家能显示是因为它有 per-agent 绑定（primary=deepseek）。
+
+**修复**：解析链加第二级——`primary` 为空时读全局路由 `/api/settings/llm`（走既有 `llmSettingsCache`，TTL + in-flight 去重，不新造事实源）：`routingDefaultModel.model` → 缺 model 回落 `defaultProvider` → catalog。
+
+**测试**：+1 例（primary 空 + settings 路由 mock → 折叠态出模型名）。真机读数：CTO 页折叠态 `deepseek-v4-flash（Global default）· Tokens Today 3.9M`。
+
+## 十一、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。

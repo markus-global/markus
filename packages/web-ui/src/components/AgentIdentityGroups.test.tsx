@@ -117,6 +117,29 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     });
   });
 
+  it('Owner 12-22 真机回归：global 路由下 primary 为空 → 从全局路由解析模型名', async () => {
+    vi.spyOn(api.modelCatalog, 'providerCatalog').mockResolvedValue({
+      providers: [{ id: 'deepseek', label: 'DeepSeek', envKey: 'DEEPSEEK_API_KEY', defaultModel: 'deepseek-v4-flash' }],
+    } as unknown as Awaited<ReturnType<typeof api.modelCatalog.providerCatalog>>);
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/settings/llm')) {
+        return new Response(JSON.stringify({ defaultProvider: 'deepseek', routingDefaultModel: null }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const { container } = render(
+      <AgentIdentityGroups
+        agent={agent({ effectiveModel: { source: 'global' }, config: { orgId: 'my-org', llmConfig: { modelMode: 'default', primary: '' } } as unknown as AgentDetail['config'] })}
+        tokensTodayText="3.9M"
+      />,
+    );
+    const card = container.querySelector('[data-identity-group="model"]') as HTMLElement;
+    await vi.waitFor(() => {
+      expect(card.textContent).toContain('deepseek-v4-flash');
+    });
+  });
+
   it('Escape 关闭浮窗', () => {
     const { container } = render(<AgentIdentityGroups agent={agent()} tokensTodayText="685.8K" />);
     fireEvent.click(container.querySelector('[data-identity-group="identity"]') as HTMLElement);
