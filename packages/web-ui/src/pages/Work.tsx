@@ -17,7 +17,6 @@ import { PageLoading } from '../components/AsyncState.tsx';
 import { MilestonePanel } from '../components/MilestonePanel.tsx';
 import { MILESTONE_ALL, MILESTONE_NONE, resolveMilestoneScope, requirementInScope, taskInScope } from '../lib/milestoneScope.ts';
 import { resolveDetailSlots, type RightDetailMode } from '../lib/workDetailLayout.ts';
-import { resizedWidth } from '../lib/panelResize.ts';
 import { TaskScheduleFields } from '../components/TaskScheduleFields.tsx';
 import {
   type ScheduleDraft,
@@ -3296,6 +3295,19 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { t } = useTranslation(['work', 'common']);
 
+  // Native directory picker (desktop only) — same pattern as the knowledge base
+  // panel: the picker fills the path field, typing stays possible on web.
+  const canPickDir = typeof window !== 'undefined' && !!window.markusDesktop?.selectDirectory;
+  const [repoBrowseFailed, setRepoBrowseFailed] = useState(false);
+  const handleRepoBrowse = async () => {
+    try {
+      const dir = await window.markusDesktop?.selectDirectory?.(t('work:project.repoBrowseTitle'));
+      if (dir) { setNewRepoPath(dir); setRepoBrowseFailed(false); }
+    } catch {
+      setRepoBrowseFailed(true);
+    }
+  };
+
   const handleAddRepo = async () => {
     const path = newRepoPath.trim();
     if (!path) return;
@@ -3303,6 +3315,7 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
     await onUpdateProject({ repositories: repos } as Partial<ProjectInfo>);
     setNewRepoPath('');
     setNewRepoBranch('main');
+    setRepoBrowseFailed(false);
     setAddRepoOpen(false);
     onRefresh();
   };
@@ -3362,12 +3375,27 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
         ))}
         {addRepoOpen && (
           <div className="mt-2 space-y-2 p-3 bg-surface-elevated rounded-lg border border-border-default">
-            <input
-              value={newRepoPath}
-              onChange={e => setNewRepoPath(e.target.value)}
-              placeholder={t('work:project.repoPathPlaceholder')}
-              className="w-full px-2.5 py-1.5 text-xs bg-surface-primary border border-border-default rounded-md text-fg-primary placeholder:text-fg-tertiary"
-            />
+            <div className="flex gap-2">
+              <input
+                value={newRepoPath}
+                onChange={e => setNewRepoPath(e.target.value)}
+                placeholder={t('work:project.repoPathPlaceholder')}
+                className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-surface-primary border border-border-default rounded-md text-fg-primary placeholder:text-fg-tertiary"
+              />
+              {canPickDir && (
+                <button
+                  type="button"
+                  onClick={() => void handleRepoBrowse()}
+                  title={t('work:project.repoBrowse')}
+                  className="shrink-0 px-2.5 py-1.5 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-md transition-colors"
+                >
+                  {t('work:project.repoBrowse')}
+                </button>
+              )}
+            </div>
+            {repoBrowseFailed && (
+              <div className="text-[10px] text-red-500">{t('work:project.repoBrowseFailed')}</div>
+            )}
             <div className="flex gap-2">
               <input
                 value={newRepoBranch}
@@ -3414,7 +3442,7 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
  * It reuses ProjectSettingsPanel so there is exactly one definition of "what the
  * project detail shows" — the modal only owns the shell (backdrop, Esc, scroll).
  */
-function ProjectDetailModal({ project, tasks, requirements, agents, onClose, onDeleteProject, onUpdateProject }: {
+function ProjectDetailModal({ project, tasks, requirements, agents, onClose, onDeleteProject, onUpdateProject, milestoneSlot }: {
   project: ProjectInfo;
   tasks: TaskInfo[];
   requirements: RequirementInfo[];
@@ -3422,6 +3450,8 @@ function ProjectDetailModal({ project, tasks, requirements, agents, onClose, onD
   onClose: () => void;
   onDeleteProject: () => void;
   onUpdateProject: (data: Partial<ProjectInfo>) => Promise<void>;
+  /** Milestones card — only mounted by the caller when it is meaningful (see mount site). */
+  milestoneSlot?: ReactNode;
 }) {
   const { t } = useTranslation(['work', 'common']);
   useEffect(() => {
@@ -3463,8 +3493,45 @@ function ProjectDetailModal({ project, tasks, requirements, agents, onClose, onD
             onDeleteProject={onDeleteProject}
             onUpdateProject={onUpdateProject}
             onRefresh={() => { /* the modal re-reads from the parent's project list */ }}
+            milestoneSlot={milestoneSlot}
           />
         </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * Modal shell for the item details (Owner 2026-12-22): backdrop, Esc and the fixed
+ * height live here; the panel inside keeps its own header and scroller. `compact`
+ * drops the fixed height and the wide frame — used by the empty state.
+ *
+ * Height contract: the panel roots are `h-dvh` (mobile) / `h-full` (desktop), so the
+ * shell MUST give a definite height — full-screen sheet on mobile, 85dvh on desktop.
+ */
+function DetailModalShell({ children, onClose, ariaLabel, compact = false }: {
+  children: ReactNode;
+  onClose: () => void;
+  ariaLabel: string;
+  compact?: boolean;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div className={`fixed inset-0 bg-black/60 flex items-center justify-center z-50 ${compact ? 'p-3' : 'p-0 md:p-3'}`} onClick={onClose}>
+      <div
+        className={`bg-surface-secondary border border-border-default rounded-xl shadow-2xl flex flex-col w-full overflow-hidden ${compact ? 'max-w-md' : 'max-w-5xl'} ${compact ? '' : 'h-dvh md:h-[85dvh]'}`}
+        onClick={e => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={ariaLabel}
+      >
+        {children}
       </div>
     </div>,
     document.body,
@@ -5068,17 +5135,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   const layout = useLayout();
   const layoutLeftCollapsed = layout?.leftCollapsed ?? false;
 
-  const workContainerRef = useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = useState(0);
-  useEffect(() => {
-    const el = workContainerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([entry]) => setContainerWidth(entry.contentRect.width));
-    ro.observe(el);
-    setContainerWidth(el.clientWidth);
-    return () => ro.disconnect();
-  }, []);
-
   // L1 project sidebar — W1: collapse has ONE owner (LayoutContext rails
   // two-layer, consumed as layoutLeftCollapsed above). No local mirror, no
   // sync effect — the old pair let Work's toggle and the panel-transition
@@ -5087,42 +5143,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   const l1Collapsed = previewMode || isMobile ? false : layoutLeftCollapsed;
 
   const projectSidebar = useResizablePanel(L1_PANEL);
-
-  const RESIZE_HANDLE_W = 6;
-  const l1RailWidth = (!isMobile && !l1Collapsed) ? projectSidebar.width + RESIZE_HANDLE_W : 0;
-  const spaceForMainAndDetail = Math.max(0, (containerWidth || window.innerWidth) - l1RailWidth - RESIZE_HANDLE_W - 8);
-  const evenSplitWidth = Math.max(320, Math.round(spaceForMainAndDetail / 2));
-  const [panelWidthPref, setPanelWidthPref] = useState<number | 'auto'>('auto');
-  const maxDetailWidth = Math.max(320, spaceForMainAndDetail - 280);
-  const desiredDetailWidth = panelWidthPref === 'auto' ? Math.min(evenSplitWidth, maxDetailWidth) : panelWidthPref;
-  const effectiveDetailWidth = Math.max(320, Math.min(desiredDetailWidth, maxDetailWidth));
-  const effectiveDetailWidthRef = useRef(effectiveDetailWidth);
-  effectiveDetailWidthRef.current = effectiveDetailWidth;
-  const maxDetailWidthRef = useRef(maxDetailWidth);
-  maxDetailWidthRef.current = maxDetailWidth;
-  const onDetailResizeStart = useCallback((e: React.MouseEvent, side: 'left' | 'right' = 'right') => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = effectiveDetailWidthRef.current;
-    const onMove = (ev: MouseEvent) => {
-      // `side` is the panel's own anchored edge: the project detail panel sits left of the board,
-      // the item detail panel sits right of it. Both share one width, so the direction must come
-      // from which panel is being dragged — not from a hard-coded sign.
-      setPanelWidthPref(resizedWidth({
-        startWidth: startW, dx: ev.clientX - startX, side, min: 320, max: maxDetailWidthRef.current,
-      }));
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-  }, []);
 
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
   const mobileShowDetailRef = useRef(mobileShowDetail);
@@ -5328,23 +5348,11 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     [projects],
   );
 
-  const openProjectDetail = useCallback(() => {
-    if (!selectedProjectId) return;
-    setSelectedTask(null);
-    setSelectedReq(null);
-    setRightDetailMode('project');
-    setPanelWidthPref('auto');
-    if (isMobile) setMobileShowDetail(true);
-  }, [selectedProjectId, isMobile]);
-
+  /** ⌘J / mobile gear: the project detail is a MODAL now (Owner 2026-12-22) — toggle it. */
   const toggleProjectDetail = useCallback(() => {
-    if (rightDetailMode === 'project') {
-      setRightDetailMode('closed');
-      if (isMobile) setMobileShowDetail(false);
-      return;
-    }
-    openProjectDetail();
-  }, [rightDetailMode, openProjectDetail, isMobile]);
+    if (!selectedProjectId) return;
+    setProjectModalId(prev => (prev === selectedProjectId ? null : selectedProjectId));
+  }, [selectedProjectId]);
 
   useEffect(() => { projectFilterRef.current = projectFilter; }, [projectFilter]);
 
@@ -5506,7 +5514,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         return null;
       }
       setRightDetailMode('item');
-      setPanelWidthPref('auto');
       enterMobileDetail();
       // P0-2: the open task lives in the URL (`#tasks/t/<id>/<projectId?>`).
       history.replaceState(null, '', buildWorkTaskHash(task.id, task.projectId ?? undefined));
@@ -5525,7 +5532,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         return null;
       }
       setRightDetailMode('item');
-      setPanelWidthPref('auto');
       enterMobileDetail();
       history.replaceState(null, '', buildWorkReqHash(req.id, req.projectId ?? undefined));
       return req;
@@ -5744,7 +5750,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     setSelectedReq(null);
     setRightDetailMode('item');
     setNavFocus('items');
-    setPanelWidthPref('auto');
     if (opts?.scrollToComments) setScrollToComments(true);
     enterMobileDetail();
     // UX review 2026-12-21 P0-2: the open item lives in the URL, same dialect
@@ -5757,7 +5762,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     setSelectedTask(null);
     setRightDetailMode('item');
     setNavFocus('items');
-    setPanelWidthPref('auto');
     if (opts?.scrollToComments) setScrollToComments(true);
     enterMobileDetail();
     history.replaceState(null, '', buildWorkReqHash(req.id, req.projectId ?? undefined));
@@ -5867,9 +5871,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       setSelectedTask(null);
       setSelectedReq(null);
       // Owner 2026-12-22: clicking a project row now ONLY filters the board — the
-      // project detail moved to a modal (gear button). A previously open project
-      // panel closes; an open item detail is kept.
-      setRightDetailMode(prev => (prev === 'project' ? 'closed' : prev));
+      // project detail moved to a modal (gear button). An open item detail is kept.
     }
     history.replaceState(null, '', hashPath(PAGE.WORK, projectId));
   }, [l1Collapsed]);
@@ -5883,12 +5885,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     if (!opts?.keepItemDetail) {
       setSelectedTask(null);
       setSelectedReq(null);
-      // No single project — close project detail; keep empty shell if panel was open.
-      setRightDetailMode(prev => {
-        if (prev === 'closed') return prev;
-        if (prev === 'project') return 'closed';
-        return 'empty';
-      });
+      // No single project — drop to the empty shell if the item modal was open.
+      setRightDetailMode(prev => (prev === 'closed' ? prev : 'empty'));
     }
     history.replaceState(null, '', hashPath(PAGE.WORK));
   }, [l1Collapsed]);
@@ -6489,7 +6487,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       setSelectedReq(null);
     }
     setRightDetailMode('item');
-    setPanelWidthPref('auto');
     setNavFocus('items');
   }, []);
 
@@ -6502,7 +6499,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     }
     if (selectedTaskRef.current || selectedReqRef.current) {
       setRightDetailMode('item');
-      setPanelWidthPref('auto');
       setNavFocus('items');
       return;
     }
@@ -6514,29 +6510,20 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     setSelectedTask(null);
     setSelectedReq(null);
     setRightDetailMode('empty');
-    setPanelWidthPref('auto');
   }, [openItemDetail]);
 
-  // When L1 collapses: force items focus; if project detail open, switch to latest item.
+  // When L1 collapses: force items focus. The project detail is a modal now —
+  // collapsing the rail no longer has to move it anywhere.
   useEffect(() => {
     if (isMobile) return;
     if (l1Collapsed) {
       setNavFocus('items');
-      if (rightDetailModeRef.current === 'project') {
-        if (selectedTaskRef.current || selectedReqRef.current) {
-          setRightDetailMode('item');
-        } else {
-          const items = navigableItemsRef.current;
-          if (items.length > 0) openItemDetail(items[0]!);
-          else setRightDetailMode('closed');
-        }
-      }
     } else if (navFocusRef.current === 'items' && rightDetailModeRef.current === 'closed') {
       // keep items if user already tabbed; otherwise default projects when reopening L1
     } else if (!l1Collapsed && rightDetailModeRef.current === 'closed') {
       setNavFocus('projects');
     }
-  }, [l1Collapsed, isMobile, openItemDetail]);
+  }, [l1Collapsed, isMobile]);
 
   // Entering L1 from L0 (App H/L): expand project rail only on pane *entry* — never fight Cmd+B.
   const keyboardPane = layout?.keyboardPane ?? 'content';
@@ -6660,11 +6647,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         } else {
           const next = list[nextIdx - 1]!;
           selectProject(next.id);
-          if (rightDetailModeRef.current !== 'closed') {
-            setRightDetailMode('project');
-            setSelectedTask(null);
-            setSelectedReq(null);
-          }
           requestAnimationFrame(() => {
             document.querySelector(`[data-project-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' });
           });
@@ -6710,64 +6692,11 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     isMobile,
     mode: rightDetailMode,
     hasSelectedItem,
-    hasProject: !!selectedProject,
     mobileShowDetail,
   });
-  /** Any detail surface visible — used by the DAG view to reserve room. */
-  const hasDetail = showDetailSlot;
-  const dualDetail = !isMobile && !!(selectedTask && selectedReq) && rightDetailMode === 'item';
-  const showRightPanel = !isMobile ? hasDetail : mobileShowDetail;
-
-  /**
-   * The project detail panel — ONE definition, two mount points.
-   *
-   * Desktop: rendered to the LEFT of the board (Owner 2026-11-28: "open the detail panel on the
-   * left when a project is clicked"). Mobile: no L1 column exists, so it takes the detail slot.
-   * Defining it once keeps the two mount points from drifting.
-   *
-   * Mutual exclusion with the item detail is structural: selecting a task/requirement sets
-   * `rightDetailMode = 'item'`, which unmatches every branch below — at most 3 columns exist.
-   */
-  const projectDetailPanel = selectedProject ? (
-    <div className="flex-1 min-w-0 overflow-y-auto">
-      <div className="px-4 py-3 flex items-center gap-2 border-b border-border-default/60 sticky top-0 bg-surface-primary z-10">
-        <h3 className="text-sm font-semibold text-fg-primary truncate flex-1">{t('work:project.settingsTitle')}</h3>
-        <ProjectStatusChip
-          project={selectedProject}
-          onUpdateProject={async (data) => { await api.projects.update(selectedProject.id, data); refreshProjects(); }}
-          onRefresh={() => { refreshProjects(); }}
-        />
-        <button type="button" onClick={handleCloseDetail}
-          className="w-7 h-7 flex items-center justify-center rounded-md text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
-          aria-label={t('common:close')}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-        </button>
-      </div>
-      <ProjectSettingsPanel
-        project={selectedProject}
-        tasks={Object.values(board).flat().filter(t => t.projectId === selectedProject.id)}
-        requirements={allRequirements.filter(r => r.projectId === selectedProject.id)}
-        agents={agents}
-        onDeleteProject={() => handleDeleteProject(selectedProject.id)}
-        onUpdateProject={async (data) => { await api.projects.update(selectedProject.id, data); refreshProjects(); }}
-        onRefresh={() => { refreshProjects(); }}
-        milestoneSlot={
-          <MilestonePanel
-            projectId={selectedProject.id}
-            milestones={milestones}
-            selected={milestoneFilter}
-            onSelect={setMilestoneFilter}
-            onChanged={() => { void refreshMilestones(selectedProject.id); }}
-            onDeleted={(id) => { if (milestoneFilter === id) setMilestoneFilter(MILESTONE_ALL); }}
-            previewMode={previewMode}
-          />
-        }
-      />
-    </div>
-  ) : null;
 
   return (
-    <div ref={workContainerRef} className="flex-1 overflow-hidden flex bg-surface-primary">
+    <div className="flex-1 overflow-hidden flex bg-surface-primary">
       {/* ── L1 Projects sidebar (desktop) ── */}
       {!isMobile && (
         <ProjectSidebar
@@ -6807,8 +6736,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       <div
         data-keyboard-pane="content"
         onPointerDown={() => setNavFocus('items')}
-        className={`${isMobile ? 'flex-1 min-w-0' : dualDetail ? 'w-0 shrink-0 overflow-hidden' : 'flex-1 min-w-0'} overflow-hidden flex flex-col bg-surface-primary`}
-        style={isMobile && mobileShowDetail ? { display: 'none' } : undefined}
+        className="flex-1 min-w-0 overflow-hidden flex flex-col bg-surface-primary"
       >
         {/* Flash */}
         {flash && <div className="mx-6 mt-2 px-3 py-1.5 bg-green-500/15 text-green-600 text-xs rounded-lg">{flash}</div>}
@@ -6823,7 +6751,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                 <div className="flex items-center gap-1 min-w-0 flex-1">
                   <span className="text-sm font-semibold text-fg-primary truncate">{selectedProject.name}</span>
                   <button onClick={toggleProjectDetail}
-                    className={`w-6 h-6 flex items-center justify-center rounded-md transition-colors shrink-0 ${rightDetailMode === 'project' ? 'bg-surface-overlay text-fg-primary' : 'text-fg-tertiary'}`}>
+                    className={`w-6 h-6 flex items-center justify-center rounded-md transition-colors shrink-0 ${projectModalId === selectedProject.id ? 'bg-surface-overlay text-fg-primary' : 'text-fg-tertiary'}`}>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
                   </button>
                 </div>
@@ -7145,7 +7073,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             onDependencyChange={refreshBoard}
             selectedTaskId={selectedTask?.id}
             selectedReqId={selectedReq?.id}
-            hasDetailPanel={hasDetail}
             defaultExpandedNodeId={dagExpandReqId ?? (previewMode && selectedReq ? `req-${selectedReq.id}` : undefined)}
             previewMode={previewMode}
           />
@@ -7326,140 +7253,80 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       </div>
 
       {/* Resize handle — desktop only, when detail is open */}
-      {!isMobile && showDetailSlot && (
-        <div className="w-1.5 shrink-0 cursor-col-resize group relative flex items-center justify-center" onMouseDown={(e) => onDetailResizeStart(e, 'right')}>
-          <div className="w-px h-2/3 border-l border-dashed border-transparent group-hover:border-border-default group-active:border-fg-tertiary transition-colors" />
-        </div>
-      )}
-
-      {/* Detail panel(s) */}
-      {showDetailSlot && (
-        <div className={`${isMobile ? 'flex-1' : dualDetail ? 'flex-1' : 'shrink-0'} overflow-hidden min-w-0 flex border-l border-border-default/60`}
-          style={isMobile || dualDetail ? undefined : { width: effectiveDetailWidth }}>
-          {rightDetailMode === 'project' && projectDetailPanel ? (
-            projectDetailPanel
-          ) : rightDetailMode === 'empty' ? (
-            <div className="flex-1 flex items-center justify-center p-8">
-              <div className="max-w-xs w-full text-center space-y-3">
-                <div className="w-12 h-12 mx-auto rounded-xl bg-surface-elevated flex items-center justify-center">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-fg-tertiary"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 12h6" /></svg>
-                </div>
-                <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyDetailTitle', { defaultValue: 'No item selected' })}</h3>
-                <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyDetailHint', { defaultValue: 'Select a requirement or task from the list, or create one to get started.' })}</p>
-                <div className="flex items-center justify-center gap-2">
-                  <button onClick={openCreateReq} className="px-3 py-1.5 text-[11px] bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium">{t('work:task.newRequirement')}</button>
-                  <button onClick={() => { setTaskProjectId(selectedProjectId ?? ''); setShowCreateTask(true); }}
-                    className="px-3 py-1.5 text-[11px] border border-amber-500/60 text-amber-600 rounded-lg font-medium">{t('work:task.newTaskBtn')}</button>
-                </div>
-                <button type="button" onClick={handleCloseDetail} className="text-[11px] text-fg-tertiary hover:text-fg-secondary">{t('common:close')}</button>
+      {/* ── Item detail modals (Owner 2026-12-22): the right-side detail slot is gone —
+          task / requirement / empty details are modals on every viewport. The task wins
+          when both are selected; closing it reveals the requirement behind (old dual view). ── */}
+      {showDetailSlot && selectedTask ? (
+        <DetailModalShell onClose={handleCloseDetail} ariaLabel={selectedTask.title}>
+          <TaskDetailPanel
+            task={selectedTask}
+            agents={agents}
+            projects={projects}
+            requirements={allRequirements}
+            allTasks={Object.values(board).flat()}
+            users={users}
+            onClose={handleCloseTask}
+            onRefresh={handleTaskRefresh}
+            authUser={authUser}
+            scrollToComments={scrollToComments}
+            onScrollToCommentsDone={() => setScrollToComments(false)}
+            onReqClick={req => { setSelectedReq(req); setSelectedTask(null); setRightDetailMode('item'); }}
+            onProjectClick={toggleProjectFilter}
+          />
+        </DetailModalShell>
+      ) : showDetailSlot && selectedReq ? (
+        <DetailModalShell onClose={handleCloseDetail} ariaLabel={selectedReq.title}>
+          <RequirementDetailPanel
+            req={selectedReq}
+            agents={agents}
+            projects={projects}
+            allTasks={Object.values(board).flat()}
+            users={users}
+            onClose={handleCloseDetail}
+            onApprove={handleApproveReq}
+            onReject={id => { setRejectReqId(id); }}
+            onCancel={async id => { await handleDeleteReq(id); handleCloseDetail(); }}
+            onStatusChange={async (id, status) => {
+              try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
+            }}
+            scrollToComments={scrollToComments}
+            onScrollToCommentsDone={() => setScrollToComments(false)}
+            onRefresh={handleReqRefresh}
+            authUser={authUser}
+            onTaskClick={task => {
+              setSelectedTask(task);
+              setSelectedReq(null);
+              setRightDetailMode('item');
+              enterMobileDetail();
+            }}
+            onCreateTask={(reqId, projectId) => {
+              setTaskRequirementId(reqId);
+              if (projectId) setTaskProjectId(projectId);
+              setShowCreateTask(true);
+            }}
+            onProjectClick={toggleProjectFilter}
+            previewMode={previewMode}
+          />
+        </DetailModalShell>
+      ) : showDetailSlot ? (
+        <DetailModalShell onClose={handleCloseDetail} ariaLabel={t('work:task.emptyDetailTitle')} compact>
+          <div className="flex items-center justify-center p-8">
+            <div className="max-w-xs w-full text-center space-y-3">
+              <div className="w-12 h-12 mx-auto rounded-xl bg-surface-elevated flex items-center justify-center">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-fg-tertiary"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 12h6" /></svg>
               </div>
+              <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyDetailTitle', { defaultValue: 'No item selected' })}</h3>
+              <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyDetailHint', { defaultValue: 'Select a requirement or task from the list, or create one to get started.' })}</p>
+              <div className="flex items-center justify-center gap-2">
+                <button onClick={openCreateReq} className="px-3 py-1.5 text-[11px] bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium">{t('work:task.newRequirement')}</button>
+                <button onClick={() => { setTaskProjectId(selectedProjectId ?? ''); setShowCreateTask(true); }}
+                  className="px-3 py-1.5 text-[11px] border border-amber-500/60 text-amber-600 rounded-lg font-medium">{t('work:task.newTaskBtn')}</button>
+              </div>
+              <button type="button" onClick={handleCloseDetail} className="text-[11px] text-fg-tertiary hover:text-fg-secondary">{t('common:close')}</button>
             </div>
-          ) : dualDetail ? (
-            <>
-              <div className="flex-1 min-w-0 overflow-hidden">
-                <RequirementDetailPanel
-                  req={selectedReq!}
-                  agents={agents}
-                  projects={projects}
-                  allTasks={Object.values(board).flat()}
-                  users={users}
-                  onClose={() => { setSelectedReq(null); if (!selectedTask) handleCloseDetail(); }}
-                  onApprove={handleApproveReq}
-                  onReject={id => { setRejectReqId(id); }}
-                  onCancel={async id => { await handleDeleteReq(id); setSelectedReq(null); }}
-                  onStatusChange={async (id, status) => {
-                    try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
-                  }}
-                  onRefresh={handleReqRefresh}
-                  authUser={authUser}
-                  onTaskClick={task => { setSelectedTask(task); setRightDetailMode('item'); }}
-                  onCreateTask={(reqId, projectId) => {
-                    setTaskRequirementId(reqId);
-                    if (projectId) setTaskProjectId(projectId);
-                    setShowCreateTask(true);
-                  }}
-                  onProjectClick={toggleProjectFilter}
-                  previewMode={previewMode}
-                />
-              </div>
-              <div className="w-px shrink-0 bg-border-default" />
-              <div className="flex-1 min-w-0 overflow-hidden">
-                <TaskDetailPanel
-                  task={selectedTask!}
-                  agents={agents}
-                  projects={projects}
-                  requirements={allRequirements}
-                  allTasks={Object.values(board).flat()}
-                  users={users}
-                  onClose={handleCloseTask}
-                  onRefresh={handleTaskRefresh}
-                  authUser={authUser}
-                  scrollToComments={scrollToComments}
-                  onScrollToCommentsDone={() => setScrollToComments(false)}
-                  onReqClick={req => { setSelectedReq(prev => prev?.id === req.id ? null : req); setRightDetailMode('item'); }}
-                  onProjectClick={toggleProjectFilter}
-                />
-              </div>
-            </>
-          ) : selectedTask ? (
-            <TaskDetailPanel
-              task={selectedTask}
-              agents={agents}
-              projects={projects}
-              requirements={allRequirements}
-              allTasks={Object.values(board).flat()}
-              users={users}
-              onClose={handleCloseDetail}
-              onRefresh={handleTaskRefresh}
-              authUser={authUser}
-              scrollToComments={scrollToComments}
-              onScrollToCommentsDone={() => setScrollToComments(false)}
-              onReqClick={req => { setSelectedReq(req); setSelectedTask(null); setRightDetailMode('item'); }}
-              onProjectClick={toggleProjectFilter}
-            />
-          ) : selectedReq ? (
-            <RequirementDetailPanel
-              req={selectedReq}
-              agents={agents}
-              projects={projects}
-              allTasks={Object.values(board).flat()}
-              users={users}
-              onClose={handleCloseDetail}
-              onApprove={handleApproveReq}
-              onReject={id => { setRejectReqId(id); }}
-              onCancel={async id => { await handleDeleteReq(id); handleCloseDetail(); }}
-              onStatusChange={async (id, status) => {
-                try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
-              }}
-              scrollToComments={scrollToComments}
-              onScrollToCommentsDone={() => setScrollToComments(false)}
-              onRefresh={handleReqRefresh}
-              authUser={authUser}
-              onTaskClick={task => {
-                setSelectedTask(task);
-                setSelectedReq(null);
-                setRightDetailMode('item');
-                enterMobileDetail();
-              }}
-              onCreateTask={(reqId, projectId) => {
-                setTaskRequirementId(reqId);
-                if (projectId) setTaskProjectId(projectId);
-                setShowCreateTask(true);
-              }}
-              onProjectClick={toggleProjectFilter}
-              previewMode={previewMode}
-            />
-          ) : (
-            <div className="flex-1 flex items-center justify-center p-8">
-              <div className="max-w-xs w-full text-center space-y-3">
-                <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyDetailTitle')}</h3>
-                <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyDetailHint')}</p>
-                <button type="button" onClick={handleCloseDetail} className="text-[11px] text-fg-tertiary hover:text-fg-secondary">{t('common:close')}</button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+          </div>
+        </DetailModalShell>
+      ) : null}
 
       {showCreateProject && (
         <NewProjectModal
@@ -7482,6 +7349,19 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             onClose={() => setProjectModalId(null)}
             onDeleteProject={() => { handleDeleteProject(modalProject.id); setProjectModalId(null); }}
             onUpdateProject={async (data) => { await api.projects.update(modalProject.id, data); refreshProjects(); }}
+            // The milestone panel drives the BOARD's milestone filter, which is scoped to the
+            // selected project — it only makes sense while the modal shows that same project.
+            milestoneSlot={modalProject.id === selectedProjectId ? (
+              <MilestonePanel
+                projectId={selectedProjectId}
+                milestones={milestones}
+                selected={milestoneFilter}
+                onSelect={setMilestoneFilter}
+                onChanged={() => { void refreshMilestones(selectedProjectId); }}
+                onDeleted={(id) => { if (milestoneFilter === id) setMilestoneFilter(MILESTONE_ALL); }}
+                previewMode={previewMode}
+              />
+            ) : undefined}
           />
         );
       })()}
