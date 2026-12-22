@@ -177,18 +177,8 @@ export function AgentIdentityGroups({
         <span className="block text-[10px] font-medium uppercase tracking-wider text-fg-tertiary">
           {t('agent:profilePage.overview.modelUsageTitle')}
         </span>
-        {/* Owner 12-22 第六轮：折叠态 = 具体模型名（全局来源时括号说明）+ token 数；
-            完整字段（来源档 / 用量明细）进浮窗。 */}
-        <span className="mt-0.5 block text-xs text-fg-secondary truncate">
-          {modelName ? (
-            <span className="inline-flex items-baseline gap-1">
-              <span className="font-mono text-[11px]">{modelName}</span>
-              {isGlobalSource && <span className="text-fg-tertiary">（{modelSourceLabel}）</span>}
-            </span>
-          ) : (
-            t('agent:profilePage.overview.labels.followsGlobal')
-          )}
-        </span>
+        {/* Owner 12-22 第九轮：折叠态只显示 token 用量；模型名与来源档都进浮窗
+            （浮窗 = 模型名 + 括号来源 + token）。 */}
         <span className="mt-0.5 block text-[10px] text-fg-tertiary">
           {t('agent:profilePage.overview.labels.tokensToday')} {tokensTodayText}
         </span>

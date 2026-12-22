@@ -99,7 +99,7 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     expect(nameDd.className).not.toContain('font-mono');
   });
 
-  it('Owner 12-22 第六轮：折叠态 = 具体模型名（全局来源括号说明）+ token 数', async () => {
+  it('Owner 12-22 第九轮：折叠态只显示 token 用量；模型名与来源档都进浮窗', async () => {
     vi.spyOn(api.modelCatalog, 'providerCatalog').mockResolvedValue({
       providers: [{ id: 'deepseek', label: 'DeepSeek', envKey: 'DEEPSEEK_API_KEY', defaultModel: 'deepseek-v4-flash' }],
     } as unknown as Awaited<ReturnType<typeof api.modelCatalog.providerCatalog>>);
@@ -110,10 +110,17 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
       />,
     );
     const card = container.querySelector('[data-identity-group="model"]') as HTMLElement;
+    // 折叠态：只有 token 用量，无模型名、无来源档
+    expect(card.textContent).toContain('685.8K');
+    expect(card.textContent).not.toContain('deepseek-v4-flash');
+    expect(card.textContent).not.toContain('全局默认');
+    // 浮窗：模型名 + 括号来源 + token
+    fireEvent.click(card);
     await vi.waitFor(() => {
-      expect(card.textContent).toContain('deepseek-v4-flash');
-      expect(card.textContent).toContain('全局默认');
-      expect(card.textContent).toContain('685.8K');
+      const d = container.querySelector('[data-model-details]');
+      expect(d?.textContent).toContain('deepseek-v4-flash');
+      expect(d?.textContent).toContain('全局默认');
+      expect(d?.textContent).toContain('685.8K');
     });
   });
 
@@ -135,8 +142,10 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
       />,
     );
     const card = container.querySelector('[data-identity-group="model"]') as HTMLElement;
+    fireEvent.click(card);
     await vi.waitFor(() => {
-      expect(card.textContent).toContain('deepseek-v4-flash');
+      const d = container.querySelector('[data-model-details]');
+      expect(d?.textContent).toContain('deepseek-v4-flash');
     });
   });
 
