@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type DragEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient, ApiError, invalidateApiCache, type ProjectInfo, type TaskInfo, type AgentInfo, type TaskLogEntry, type TaskComment, type RequirementComment, type RequirementInfo, type HumanUserInfo, type RoundSummary, type AuthUser, type ActivityRecord, type StatusTransitionInfo, type WorkflowInfo, type WorkflowRunInfo, type WorkflowTemplateInfo, type MilestoneInfo } from '../api.ts';
 import { L1_PANEL } from '../lib/l1Panel.ts';
@@ -767,12 +768,6 @@ const PRIORITY_COLORS: Record<string, string> = {
   medium: TONE.neutral.border,
   low: TONE.neutral.border,
 };
-const PRIORITY_BADGE_CLS: Record<string, string> = {
-  low:    'bg-gray-500/15 text-fg-tertiary',
-  medium: 'bg-surface-overlay text-fg-secondary',
-  high:   'bg-surface-overlay text-fg-secondary font-semibold',
-  urgent: TONE.danger.chip,
-};
 // 需求徽章的显示集 = 状态机里**可作为流转目标**的全部状态，唯一来源 REQ_ALLOWED_TRANSITIONS
 // （镜像自 shared，契约测试锁死）。不再手维护第二份清单：旧的手写列表漏了 `blocked`，
 // 而流转菜单能切到 blocked → 菜单/徽章退回英文原值（Owner 2026-11-19 报）。
@@ -795,19 +790,12 @@ function buildSubStatusBadges(t: (key: string, opts?: Record<string, unknown>) =
     return acc;
   }, {} as Record<string, { label: string; cls: string }>);
 }
-function buildPriorityBadges(t: (key: string, opts?: Record<string, unknown>) => string): Record<string, { label: string; cls: string }> {
-  return (Object.keys(PRIORITY_BADGE_CLS) as string[]).reduce((acc, k) => {
-    acc[k] = { label: t(`work:priority.${k}`), cls: PRIORITY_BADGE_CLS[k]! };
-    return acc;
-  }, {} as Record<string, { label: string; cls: string }>);
-}
 function buildReqStatusBadges(t: (key: string, opts?: Record<string, unknown>) => string): Record<string, { label: string; cls: string }> {
   return (Object.keys(REQ_STATUS_BADGE_CLS) as string[]).reduce((acc, k) => {
     acc[k] = { label: t(`work:status.requirement.${k}`), cls: REQ_STATUS_BADGE_CLS[k]! };
     return acc;
   }, {} as Record<string, { label: string; cls: string }>);
 }
-const PRIORITY_CYCLE = ['low', 'medium', 'high', 'urgent'] as const;
 const TASK_STATUS_CYCLE = ['pending', 'in_progress', 'blocked', 'review', 'completed', 'failed', 'rejected', 'cancelled'] as const;
 const REQ_STATUS_CYCLE = ['pending', 'in_progress', 'blocked', 'completed', 'rejected', 'cancelled'] as const;
 
@@ -3212,20 +3200,23 @@ function TaskDetailPanel({
 
 // ─── Project Settings Panel ─────────────────────────────────────────────────────
 
-function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeleteProject, onUpdateProject, onRefresh, milestoneSlot, milestoneFilter, milestones }: {
+function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, onUpdateProject, onRefresh, milestoneSlot, milestoneFilter, milestones }: {
   project: ProjectInfo;
   tasks: TaskInfo[];
   requirements: RequirementInfo[];
-  agents: AgentInfo[];
+  agents?: AgentInfo[];
   onDeleteProject: () => void;
   onUpdateProject: (data: Partial<ProjectInfo>) => Promise<void>;
   onRefresh: () => void;
   /** Milestones rendered as a sibling card between project status and task stats. */
   milestoneSlot?: ReactNode;
-  /** Active milestone scope — the work-overview card counts inside it, never project-wide. */
-  milestoneFilter: string;
-  milestones: MilestoneInfo[];
+  /** Active milestone scope — the work-overview card counts inside it, never project-wide.
+   *  Omitted (modal) = whole-project scope. */
+  milestoneFilter?: string;
+  milestones?: MilestoneInfo[];
 }) {
+  const effMilestoneFilter = milestoneFilter ?? MILESTONE_ALL;
+  const effMilestones = milestones ?? [];
   const projTasks = useMemo(() => tasks.filter(t => t.projectId === project.id), [tasks, project.id]);
   const projReqs = useMemo(() => requirements.filter(r => r.projectId === project.id), [requirements, project.id]);
   /**
@@ -3233,13 +3224,16 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
    * requirements by `milestoneId`, tasks through their requirement. A second, panel-local
    * predicate would be a second definition of "what is in this milestone".
    */
-  const scope = useMemo(() => resolveMilestoneScope(projReqs, milestoneFilter), [projReqs, milestoneFilter]);
+  const scope = useMemo(() => resolveMilestoneScope(projReqs, effMilestoneFilter), [projReqs, effMilestoneFilter]);
   const scopedTasks = useMemo(() => (scope ? projTasks.filter(t => taskInScope(t, scope)) : projTasks), [projTasks, scope]);
   const scopedReqs = useMemo(() => (scope ? projReqs.filter(r => requirementInScope(r, scope)) : projReqs), [projReqs, scope]);
   /** The selected milestone (for the range label); its numbers come from the server. */
-  const activeMilestone = milestoneFilter !== MILESTONE_ALL && milestoneFilter !== MILESTONE_NONE
-    ? milestones.find(m => m.id === milestoneFilter)
+  const activeMilestone = effMilestoneFilter !== MILESTONE_ALL && effMilestoneFilter !== MILESTONE_NONE
+    ? effMilestones.find(m => m.id === effMilestoneFilter)
     : undefined;
+  /** Owner 2026-12-22: the modal passes no milestone slot — then the scope chip is
+   *  always "whole project" and rendering it would be noise. */
+  const hasMilestoneSlot = milestoneSlot != null;
   const stats = useMemo(() => {
     const s = { total: scopedTasks.length, completed: 0, inProgress: 0, inReview: 0, blocked: 0, pending: 0, failed: 0, reqs: scopedReqs.length, reqsDone: 0, reqsCancelled: 0 };
     for (const t of scopedTasks) {
@@ -3258,13 +3252,12 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
   }, [scopedTasks, scopedReqs]);
   /** Project-wide counts — only for statements about the whole project (e.g. delete confirm). */
   const projectStats = useMemo(() => ({ tasks: projTasks.length, reqs: projReqs.length }), [projTasks, projReqs]);
-  const assignedAgentIds = useMemo(() => new Set(projTasks.map(t => t.assignedAgentId).filter(Boolean)), [projTasks]);
-  const projAgents = useMemo(() => agents.filter(a => assignedAgentIds.has(a.id)), [agents, assignedAgentIds]);
 
   const [addRepoOpen, setAddRepoOpen] = useState(false);
   const [newRepoPath, setNewRepoPath] = useState('');
   const [newRepoBranch, setNewRepoBranch] = useState('main');
   const [statusUpdating, setStatusUpdating] = useState(false);
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { t } = useTranslation(['work', 'common']);
 
@@ -3275,6 +3268,7 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
   ];
 
   const handleStatusChange = async (newStatus: string) => {
+    setStatusMenuOpen(false);
     if (newStatus === project.status) return;
     setStatusUpdating(true);
     try {
@@ -3301,7 +3295,7 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
   };
 
   return (
-    <div className="p-5 space-y-5 max-w-3xl">
+    <div className="p-5 space-y-5">
       {/* Description + metadata */}
       <div className="space-y-3">
         <InlineEditableTextarea
@@ -3316,27 +3310,47 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
         </div>
       </div>
 
-      {/* Status toggle */}
-      <div className="bg-surface-elevated rounded-xl p-4">
-        <h4 className="text-xs font-semibold text-fg-secondary mb-3">{t('work:project.projectStatusHeading')}</h4>
-        <div className="flex gap-2">
-          {PROJECT_STATUSES.map(s => (
-            <button
-              key={s.value}
-              disabled={statusUpdating}
-              onClick={() => handleStatusChange(s.value)}
-              className={`flex-1 px-3 py-2 rounded-lg text-xs font-medium transition-all ${
-                project.status === s.value
-                  ? s.value === 'active' ? 'bg-green-500/15 text-green-600 ring-1 ring-green-500/30'
-                    : s.value === 'paused' ? 'bg-amber-500/15 text-amber-600 ring-1 ring-amber-500/30'
-                    : 'bg-gray-500/15 text-fg-tertiary ring-1 ring-gray-500/30'
-                  : 'bg-surface-elevated text-fg-tertiary hover:text-fg-secondary hover:bg-surface-overlay'
-              } ${statusUpdating ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
-            >
-              <div>{s.label}</div>
-              <div className="text-[10px] opacity-70 mt-0.5">{s.desc}</div>
-            </button>
-          ))}
+      {/* Status — ONE chip; the alternatives live in a popover (Owner 2026-12-22:
+          three always-visible buttons spent a whole card on one bit of state). */}
+      <div className="flex items-center gap-2">
+        <div className="relative">
+          <button
+            type="button"
+            disabled={statusUpdating}
+            onClick={() => setStatusMenuOpen(v => !v)}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+              project.status === 'active' ? 'bg-green-500/15 text-green-600 hover:ring-1 hover:ring-green-500/30'
+                : project.status === 'paused' ? 'bg-amber-500/15 text-amber-600 hover:ring-1 hover:ring-amber-500/30'
+                : 'bg-gray-500/15 text-fg-tertiary hover:ring-1 hover:ring-gray-500/30'
+            } ${statusUpdating ? 'opacity-50' : ''}`}
+            title={t('work:project.projectStatusHeading')}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${
+              project.status === 'active' ? 'bg-green-500' : project.status === 'paused' ? 'bg-amber-500' : 'bg-gray-500'
+            }`} />
+            {PROJECT_STATUSES.find(s => s.value === project.status)?.label ?? project.status}
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+          </button>
+          {statusMenuOpen && (
+            <>
+              <div className="fixed inset-0 z-40" onClick={() => setStatusMenuOpen(false)} />
+              <div className="absolute top-full left-0 mt-1.5 w-56 bg-surface-overlay border border-border-default rounded-lg shadow-xl z-50 py-1">
+                {PROJECT_STATUSES.map(s => (
+                  <button
+                    key={s.value}
+                    disabled={statusUpdating}
+                    onClick={() => void handleStatusChange(s.value)}
+                    className={`w-full text-left px-3 py-2 transition-colors ${
+                      project.status === s.value ? 'bg-surface-elevated' : 'hover:bg-surface-elevated/60'
+                    }`}
+                  >
+                    <div className="text-[11px] font-medium text-fg-primary">{s.label}</div>
+                    <div className="text-[10px] text-fg-tertiary mt-0.5">{s.desc}</div>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -3345,16 +3359,18 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
 
       {/* Work overview — tasks AND requirements of the CURRENT scope (project / milestone / unassigned) */}
       <div className="bg-surface-elevated rounded-xl p-4">
-        <div className="flex items-start justify-between gap-2 mb-3">
-          <h4 className="text-xs font-semibold text-fg-secondary">{t('work:project.workOverview')}</h4>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500 ring-1 ring-brand-500/30 truncate max-w-[65%]">
-            {milestoneFilter === MILESTONE_NONE
-              ? t('work:project.scopeUnassigned')
-              : activeMilestone
-                ? `${activeMilestone.name} · ${activeMilestone.progress?.done ?? 0}/${activeMilestone.progress?.total ?? 0}`
-                : t('work:project.scopeWholeProject')}
-          </span>
-        </div>
+        {hasMilestoneSlot && (
+          <div className="flex items-start justify-between gap-2 mb-3">
+            <h4 className="text-xs font-semibold text-fg-secondary">{t('work:project.workOverview')}</h4>
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500 ring-1 ring-brand-500/30 truncate max-w-[65%]">
+              {effMilestoneFilter === MILESTONE_NONE
+                ? t('work:project.scopeUnassigned')
+                : activeMilestone
+                  ? `${activeMilestone.name} · ${activeMilestone.progress?.done ?? 0}/${activeMilestone.progress?.total ?? 0}`
+                  : t('work:project.scopeWholeProject')}
+            </span>
+          </div>
+        )}
         <h5 className="text-[11px] font-medium text-fg-tertiary mb-2">{t('work:project.requirementsHeading')}</h5>
         <div className="grid grid-cols-4 gap-3">
           <StatCard label={t('work:project.statTotal')} value={stats.reqs} color="text-fg-primary" />
@@ -3384,25 +3400,8 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
         )}
       </div>
 
-      {/* Agents working on this project */}
-      {projAgents.length > 0 && (
-        <div className="bg-surface-elevated rounded-xl p-4">
-          <h4 className="text-xs font-semibold text-fg-secondary mb-3">{t('work:project.agentsHeading', { count: projAgents.length })}</h4>
-          <div className="flex flex-wrap gap-2">
-            {projAgents.map(a => {
-              const agentTasks = projTasks.filter(t => t.assignedAgentId === a.id);
-              const activeTasks = agentTasks.filter(t => !isTerminalStatus(t.status));
-              return (
-                <div key={a.id} className="flex items-center gap-2 px-3 py-2 bg-surface-elevated/60 rounded-lg">
-                  <span className={`w-2 h-2 rounded-full shrink-0 ${a.status === 'working' ? 'bg-blue-500' : a.status === 'idle' ? 'bg-green-500' : 'bg-gray-500'}`} />
-                  <span className="text-xs text-fg-secondary">{a.name}</span>
-                  <span className="text-[10px] text-fg-tertiary">{t('work:project.agentTaskCounts', { active: activeTasks.length, total: agentTasks.length })}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {/* Owner 2026-12-22: the "agents working on this project" card was removed —
+          the same information is one click away in the task rows (assignee column). */}
 
       {/* Repositories */}
       <div className="bg-surface-elevated rounded-xl p-4">
@@ -3477,6 +3476,68 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
   );
 }
 
+/**
+ * Project detail modal (Owner 2026-12-22): the gear button on a project row and the
+ * settings icon in the top bar both open THIS instead of the right-side panel.
+ * It reuses ProjectSettingsPanel so there is exactly one definition of "what the
+ * project detail shows" — the modal only owns the shell (backdrop, Esc, scroll).
+ */
+function ProjectDetailModal({ project, tasks, requirements, agents, onClose, onDeleteProject, onUpdateProject }: {
+  project: ProjectInfo;
+  tasks: TaskInfo[];
+  requirements: RequirementInfo[];
+  agents: AgentInfo[];
+  onClose: () => void;
+  onDeleteProject: () => void;
+  onUpdateProject: (data: Partial<ProjectInfo>) => Promise<void>;
+}) {
+  const { t } = useTranslation(['work', 'common']);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-3" onClick={onClose}>
+      <div
+        className="bg-surface-secondary border border-border-default rounded-xl shadow-2xl flex flex-col w-full max-w-2xl max-h-[85dvh]"
+        onClick={e => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('work:project.settingsTitle')}
+      >
+        <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-border-default/60 shrink-0">
+          <span className="w-7 h-7 rounded-md bg-brand-600 text-on-brand flex items-center justify-center text-[12px] font-bold shrink-0">
+            {project.name[0]?.toUpperCase() ?? '?'}
+          </span>
+          <h3 className="text-sm font-semibold text-fg-primary truncate flex-1">{project.name}</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-7 h-7 flex items-center justify-center rounded-md text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated transition-colors"
+            aria-label={t('common:close')}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <ProjectSettingsPanel
+            project={project}
+            tasks={tasks}
+            requirements={requirements}
+            agents={agents}
+            onDeleteProject={onDeleteProject}
+            onUpdateProject={onUpdateProject}
+            onRefresh={() => { /* the modal re-reads from the parent's project list */ }}
+          />
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function StatCard({ label, value, color }: { label: string; value: number; color: string }) {
   return (
     <div className="text-center py-2">
@@ -3506,7 +3567,6 @@ const REQ_DROP_STATUS: Record<string, string> = {
 
 // ─── Backlog Table View ─────────────────────────────────────────────────────────
 
-const PRIORITY_ORDER: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 const GROUP_ORDER: Record<string, number> = { failed: 0, todo: 1, in_progress: 2, review: 3, done: 4, closed: 5 };
 const GROUP_ACCENT: Record<string, string> = {
   failed: 'border-l-red-500 bg-red-500/5',
@@ -3698,13 +3758,15 @@ function QuickAddRow({
   );
 }
 
-function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onReqClick, onRowDragStart, onRowDragEnd, handleStatusChange, handlePriorityChange, selected, isMobile, blockedReason }: {
+function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onReqClick, onRowDragStart, onRowDragEnd, handleStatusChange, showProject, selected, isMobile, blockedReason }: {
   row: BacklogRow; idx: number; dragIdx: number | null;
   agentMap: Map<string, AgentInfo>; projMap: Map<string, ProjectInfo>;
   onTaskClick: (t: TaskInfo) => void; onReqClick: (r: RequirementInfo) => void;
   onRowDragStart: (e: React.DragEvent, idx: number) => void; onRowDragEnd: (e: React.DragEvent) => void;
   handleStatusChange: (row: BacklogRow, val: string) => Promise<void>;
-  handlePriorityChange: (row: BacklogRow, val: string) => Promise<void>;
+  /** Owner 2026-12-22: the project column only exists when the board is NOT
+   *  already filtered to one project (then every row would repeat it). */
+  showProject: boolean;
   selected?: boolean;
   isMobile?: boolean;
   /** 父级解析好的 blocked 缘由（带依赖查找）；非 task 行 / 非 blocked 为 undefined。 */
@@ -3713,9 +3775,7 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
   const { t } = useTranslation(['work', 'common']);
   const taskStatusBadges = useMemo(() => buildTaskStatusBadges(t), [t]);
   const reqStatusBadges = useMemo(() => buildReqStatusBadges(t), [t]);
-  const priorityBadges = useMemo(() => buildPriorityBadges(t), [t]);
   const status = row.data.status;
-  const priority = row.data.priority;
   const isHold = blockedReason === 'hold';
   // 闭态 chip 走词表（带缘由）；静态 taskStatusBadges 只留给切换菜单。
   const statusDisplay = row.kind === 'task' ? taskStatusChip(status, t, blockedReason) ?? undefined : undefined;
@@ -3759,20 +3819,13 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
               onSelect={val => void handleStatusChange(row, val)}
             />
           </div>
-          <div onClick={e => e.stopPropagation()}>
-            <TagPicker
-              value={priority}
-              options={PRIORITY_CYCLE.map(p => ({ value: p, label: priorityBadges[p]?.label ?? p, cls: priorityBadges[p]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))}
-              onSelect={val => void handlePriorityChange(row, val)}
-            />
-          </div>
           {assignee && (
             <span className="flex items-center gap-1 text-[10px]">
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[assignee.status] ?? 'bg-gray-500'}`} />
               <span className={`${AGENT_STATUS_TEXT[assignee.status] ?? 'text-fg-secondary'}`}>{assignee.name}</span>
             </span>
           )}
-          {proj?.name && <span className="text-[10px] text-brand-400/70 truncate max-w-[80px]">{proj.name}</span>}
+          {showProject && proj?.name && <span className="text-[10px] text-brand-400/70 truncate max-w-[80px]">{proj.name}</span>}
           <span className="text-[9px] text-fg-muted ml-auto">{relativeTime(row.data.updatedAt ?? '', t)}</span>
         </div>
       </div>
@@ -3789,7 +3842,9 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
       className={`flex items-center gap-2 px-6 py-2 border-b border-border-default/40 cursor-pointer transition-colors border-l-2 ${GROUP_ACCENT[row.group] ?? 'border-l-gray-700'} ${dragIdx === idx ? 'opacity-40' : ''} ${selected ? 'bg-brand-500/25 border-l-brand-500 ring-1 ring-inset ring-brand-500/35 hover:bg-brand-500/30' : 'hover:bg-surface-elevated/50'}`}
     >
       <div className="w-12 shrink-0">{typeBadge}</div>
-      <div className="flex-1 min-w-[200px] text-sm text-fg-primary truncate flex items-center gap-1.5">
+      {/* Owner 2026-12-22: the title cell flexes but never exceeds 1/3 of the app
+          window (the header caps it with the same max-w-[33vw]). */}
+      <div className="flex-1 min-w-0 max-w-[33vw] text-sm text-fg-primary truncate flex items-center gap-1.5">
         <span className="truncate" title={row.data.title}>{row.data.title}</span>
         {isHold && <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${BLOCKED_TONE.hold.chip}`}><Icon name="alert-triangle" size={10} className="inline-block align-[-0.125em]" /></span>}
       </div>
@@ -3806,13 +3861,6 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
           onSelect={val => void handleStatusChange(row, val)}
         />
       </div>
-      <div className="w-[100px] shrink-0" onClick={e => e.stopPropagation()}>
-        <TagPicker
-          value={priority}
-          options={PRIORITY_CYCLE.map(p => ({ value: p, label: priorityBadges[p]?.label ?? p, cls: priorityBadges[p]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))}
-          onSelect={val => void handlePriorityChange(row, val)}
-        />
-      </div>
       <div className="w-[120px] shrink-0 text-[11px] truncate">
         {assignee ? (
           <span className="flex items-center gap-1.5">
@@ -3823,13 +3871,15 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
           <span className="text-fg-muted">—</span>
         )}
       </div>
-      <div className="w-[120px] shrink-0 text-[11px] truncate">
-        {proj?.name ? (
-          <span className="text-brand-400/70">{proj.name}</span>
-        ) : (
-          <span className="text-fg-muted">—</span>
-        )}
-      </div>
+      {showProject && (
+        <div className="w-[120px] shrink-0 text-[11px] truncate">
+          {proj?.name ? (
+            <span className="text-brand-400/70">{proj.name}</span>
+          ) : (
+            <span className="text-fg-muted">—</span>
+          )}
+        </div>
+      )}
       <div className="w-[90px] shrink-0 text-[10px] text-fg-muted text-right">
         {relativeTime(row.data.updatedAt ?? '', t)}
       </div>
@@ -3837,11 +3887,13 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
   );
 }
 
-function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onReqClick, onRefresh, selectedTaskId, selectedReqId, onQuickCreateReq, onQuickCreateTask, onLoadMore, hasMore, loadingMore }: {
+function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn, onTaskClick, onReqClick, onRefresh, selectedTaskId, selectedReqId, onQuickCreateReq, onQuickCreateTask, onLoadMore, hasMore, loadingMore }: {
   tasks: TaskInfo[];
   requirements: RequirementInfo[];
   agents: AgentInfo[];
   projects: ProjectInfo[];
+  /** Owner 2026-12-22: hide the project column when the board is filtered to one project. */
+  hideProjectColumn?: boolean;
   onTaskClick: (t: TaskInfo) => void;
   onReqClick: (r: RequirementInfo) => void;
   onRefresh: () => void;
@@ -3856,7 +3908,6 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
 }) {
   const { t } = useTranslation(['work', 'common']);
   const isMobile = useIsMobile();
-  const [sortMode, setSortMode] = useState<'status' | 'priority'>('status');
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverGroup, setDragOverGroup] = useState<string | null>(null);
 
@@ -3883,23 +3934,16 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
       result.push({ kind: 'req', data: r, group, groupOrder: GROUP_ORDER[group] ?? 5 });
     }
 
-    if (sortMode === 'status') {
-      result.sort((a, b) => {
-        if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder;
-        const aT = new Date(a.data.updatedAt ?? 0).getTime();
-        const bT = new Date(b.data.updatedAt ?? 0).getTime();
-        return bT - aT;
-      });
-    } else {
-      const pA = (r: BacklogRow) => PRIORITY_ORDER[r.data.priority] ?? 2;
-      result.sort((a, b) => {
-        const pa = pA(a), pb = pA(b);
-        if (pa !== pb) return pa - pb;
-        return new Date(b.data.updatedAt ?? 0).getTime() - new Date(a.data.updatedAt ?? 0).getTime();
-      });
-    }
+    // Owner 2026-12-22: the priority sort mode was removed together with the
+    // priority column — grouping by status then updatedAt desc is the only order.
+    result.sort((a, b) => {
+      if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder;
+      const aT = new Date(a.data.updatedAt ?? 0).getTime();
+      const bT = new Date(b.data.updatedAt ?? 0).getTime();
+      return bT - aT;
+    });
     return result;
-  }, [tasks, requirements, sortMode]);
+  }, [tasks, requirements]);
 
   const handleStatusChange = async (row: BacklogRow, newStatus: string) => {
     try {
@@ -3907,17 +3951,6 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
         await api.tasks.updateStatus(row.data.id, newStatus);
       } else {
         await api.requirements.updateStatus(row.data.id, newStatus);
-      }
-      onRefresh();
-    } catch { /* */ }
-  };
-
-  const handlePriorityChange = async (row: BacklogRow, newPriority: string) => {
-    try {
-      if (row.kind === 'task') {
-        await api.tasks.update(row.data.id, { priority: newPriority });
-      } else {
-        await api.requirements.update(row.data.id, { priority: newPriority });
       }
       onRefresh();
     } catch { /* */ }
@@ -3982,7 +4015,6 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
     return { rowsByGroup: map, rowIndexMap: idxMap };
   }, [rows]);
   const visibleGroups = useMemo(() => {
-    if (sortMode !== 'status') return null;
     const dataGroups = new Set(rows.map(r => r.group));
     const groups: string[] = [];
     const seen = new Set<string>();
@@ -3990,7 +4022,7 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
     for (const g of ALWAYS_SHOW_GROUPS) { groups.push(g); seen.add(g); }
     for (const r of rows) { if (!seen.has(r.group)) { groups.push(r.group); seen.add(r.group); } }
     return groups;
-  }, [rows, sortMode]);
+  }, [rows]);
 
   return (
     <div
@@ -4003,27 +4035,26 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
         if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) onLoadMore();
       }}
     >
-      <div className={isMobile ? 'w-full' : 'w-fit min-w-full'}>
-      {/* Table header with integrated sort */}
+      {/* Owner 2026-12-22: the table no longer sizes itself to the content (`w-fit`)
+          — with the wide title column it stretched past the viewport. Fixed columns
+          + one flexible title cell keep the table exactly as wide as the view, and
+          the title never takes more than 1/3 of the whole app window. */}
+      <div className={isMobile ? 'w-full' : 'w-full'}>
+      {/* Table header */}
       {!isMobile && (
       <div className="flex items-center gap-2 px-6 py-2 border-b border-border-default text-[10px] font-semibold text-fg-tertiary uppercase tracking-wider sticky top-0 z-20 bg-surface-primary">
         <div className="w-12 shrink-0 text-fg-muted normal-case font-normal">{rows.length}</div>
-        <div className="flex-1 min-w-[200px]">{t('work:task.backlogTitle')}</div>
-        <button onClick={() => setSortMode('status')} className={`w-[130px] shrink-0 text-left flex items-center gap-1 transition-colors ${sortMode === 'status' ? 'text-brand-500' : 'hover:text-fg-secondary'}`}>
-          {t('work:filters.status')} {sortMode === 'status' && <span className="text-[8px]">▼</span>}
-        </button>
-        <button onClick={() => setSortMode('priority')} className={`w-[100px] shrink-0 text-left flex items-center gap-1 transition-colors ${sortMode === 'priority' ? 'text-brand-500' : 'hover:text-fg-secondary'}`}>
-          {t('work:filters.priority')} {sortMode === 'priority' && <span className="text-[8px]">▼</span>}
-        </button>
+        <div className="flex-1 min-w-0 max-w-[33vw]">{t('work:task.backlogTitle')}</div>
+        <div className="w-[130px] shrink-0">{t('work:filters.status')}</div>
         <div className="w-[120px] shrink-0">{t('work:filters.assignee')}</div>
-        <div className="w-[120px] shrink-0">{t('work:task.projectLabel')}</div>
+        {!hideProjectColumn && <div className="w-[120px] shrink-0">{t('work:task.projectLabel')}</div>}
         <div className="w-[90px] shrink-0 text-right">{t('work:task.backlogUpdated')}</div>
       </div>
       )}
 
       {/* Table body */}
       <div>
-        {sortMode === 'status' && visibleGroups ? (
+        {visibleGroups ? (
           visibleGroups.map(groupId => {
             const groupRows = rowsByGroup.get(groupId) ?? [];
             return (
@@ -4038,7 +4069,7 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
                   <span className="text-[10px] text-fg-tertiary">{groupCounts[groupId] ?? 0}</span>
                 </div>
                 {groupRows.map(row => (
-                  <BacklogRowView key={`${row.kind}-${row.data.id}`} row={row} idx={rowIndexMap.get(row) ?? 0} dragIdx={dragIdx} agentMap={agentMap} projMap={projMap} onTaskClick={onTaskClick} onReqClick={onReqClick} onRowDragStart={onRowDragStart} onRowDragEnd={onRowDragEnd} handleStatusChange={handleStatusChange} handlePriorityChange={handlePriorityChange} selected={row.kind === 'task' ? row.data.id === selectedTaskId : row.data.id === selectedReqId} isMobile={isMobile} blockedReason={row.kind === 'task' ? resolveBlockedReason(row.data) : undefined} />
+                  <BacklogRowView key={`${row.kind}-${row.data.id}`} row={row} idx={rowIndexMap.get(row) ?? 0} dragIdx={dragIdx} agentMap={agentMap} projMap={projMap} onTaskClick={onTaskClick} onReqClick={onReqClick} onRowDragStart={onRowDragStart} onRowDragEnd={onRowDragEnd} handleStatusChange={handleStatusChange} showProject={!hideProjectColumn} selected={row.kind === 'task' ? row.data.id === selectedTaskId : row.data.id === selectedReqId} isMobile={isMobile} blockedReason={row.kind === 'task' ? resolveBlockedReason(row.data) : undefined} />
                 ))}
                 {/* Quick-capture placeholder — pinned to the bottom of the 待办 group. */}
                 {groupId === 'todo' && (
@@ -4049,7 +4080,7 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
           })
         ) : (
           rows.map((row, idx) => (
-            <BacklogRowView key={`${row.kind}-${row.data.id}`} row={row} idx={idx} dragIdx={dragIdx} agentMap={agentMap} projMap={projMap} onTaskClick={onTaskClick} onReqClick={onReqClick} onRowDragStart={onRowDragStart} onRowDragEnd={onRowDragEnd} handleStatusChange={handleStatusChange} handlePriorityChange={handlePriorityChange} selected={row.kind === 'task' ? row.data.id === selectedTaskId : row.data.id === selectedReqId} isMobile={isMobile} blockedReason={row.kind === 'task' ? resolveBlockedReason(row.data) : undefined} />
+            <BacklogRowView key={`${row.kind}-${row.data.id}`} row={row} idx={idx} dragIdx={dragIdx} agentMap={agentMap} projMap={projMap} onTaskClick={onTaskClick} onReqClick={onReqClick} onRowDragStart={onRowDragStart} onRowDragEnd={onRowDragEnd} handleStatusChange={handleStatusChange} showProject={!hideProjectColumn} selected={row.kind === 'task' ? row.data.id === selectedTaskId : row.data.id === selectedReqId} isMobile={isMobile} blockedReason={row.kind === 'task' ? resolveBlockedReason(row.data) : undefined} />
           ))
         )}
         {loadingMore && (
@@ -5271,6 +5302,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
   // Create modals
   const [showCreateProject, setShowCreateProject] = useState(false);
+  /** Project detail modal (gear button). Pure UI state — not part of any route. */
+  const [projectModalId, setProjectModalId] = useState<string | null>(null);
 
   const [showCreateTask, setShowCreateTask] = useState(false);
   const [taskTitle, setTaskTitle] = useState('');
@@ -5919,9 +5952,10 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     if (!opts?.keepItemDetail) {
       setSelectedTask(null);
       setSelectedReq(null);
-      // Owner 2026-11-28: selecting a project means "look at this project", so its detail
-      // panel opens now. It is mutually exclusive with the item detail panel (max 3 columns).
-      setRightDetailMode('project');
+      // Owner 2026-12-22: clicking a project row now ONLY filters the board — the
+      // project detail moved to a modal (gear button). A previously open project
+      // panel closes; an open item detail is kept.
+      setRightDetailMode(prev => (prev === 'project' ? 'closed' : prev));
     }
     history.replaceState(null, '', hashPath(PAGE.WORK, projectId));
   }, [l1Collapsed]);
@@ -6834,12 +6868,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             setNavFocus('projects');
           }}
           onEditProject={(id) => {
-            selectProject(id);
-            // 编辑按钮 = 打开项目详情面板（selectProject 在 rightDetailMode==='closed' 时保持关闭，
-            // 此处强制切到 project 面板，绕过该守卫）
-            setSelectedTask(null);
-            setSelectedReq(null);
-            setRightDetailMode('project');
+            // Gear button = open the project detail MODAL. Selection/filter is not
+            // touched — the modal is a peek, not a navigation (Owner 2026-12-22).
+            setProjectModalId(id);
             setNavFocus('projects');
           }}
           onCreateProject={() => setShowCreateProject(true)}
@@ -6964,11 +6995,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                 className="text-sm font-semibold text-fg-primary"
               />
               <button
-                onClick={toggleProjectDetail}
-                className={`w-6 h-6 flex items-center justify-center rounded-md transition-colors ${
-                  rightDetailMode === 'project' ? 'bg-surface-overlay text-fg-primary' : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'
-                }`}
-                title={`${t('work:project.settingsTitle')} (⌘J)`}
+                onClick={() => setProjectModalId(selectedProject.id)}
+                className="w-6 h-6 flex items-center justify-center rounded-md text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated transition-colors"
+                title={t('work:project.settingsTitle')}
                 aria-label={t('work:project.settingsTitle')}
               >
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
@@ -7125,6 +7154,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             requirements={filteredReqs}
             agents={agents}
             projects={projects}
+            hideProjectColumn={!!selectedProjectId}
             onTaskClick={task => handleSelectTask(task)}
             onReqClick={req => handleSelectReq(req)}
             onRefresh={() => { refreshBoard(); refreshRequirements(); }}
@@ -7521,6 +7551,23 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
           onClose={() => setShowCreateProject(false)}
         />
       )}
+
+      {/* ── Project detail modal (gear button / top-bar settings icon) ── */}
+      {projectModalId && (() => {
+        const modalProject = projects.find(p => p.id === projectModalId);
+        if (!modalProject) return null;
+        return (
+          <ProjectDetailModal
+            project={modalProject}
+            tasks={Object.values(board).flat().filter(t => t.projectId === modalProject.id)}
+            requirements={allRequirements.filter(r => r.projectId === modalProject.id)}
+            agents={agents}
+            onClose={() => setProjectModalId(null)}
+            onDeleteProject={() => { handleDeleteProject(modalProject.id); setProjectModalId(null); }}
+            onUpdateProject={async (data) => { await api.projects.update(modalProject.id, data); refreshProjects(); }}
+          />
+        );
+      })()}
 
       {/* Nested quick-create: create a project without leaving the task/requirement dialog */}
       {inlineProjectFor && (
