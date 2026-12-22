@@ -6,6 +6,12 @@
   "close": "Schließen",
   "closeTab": "Tab schließen",
   "newTab": "Neuer Tab",
+  "folderPicker": {
+    "up": "Übergeordnet",
+    "empty": "Keine Unterordner",
+    "loadFailed": "Verzeichnis konnte nicht geladen werden",
+    "select": "Diesen Ordner wählen"
+  },
   "confirm": "Bestätigen",
   "ok": "OK",
   "error": "Fehler: {{message}}",

@@ -10,6 +10,7 @@ import type { DirectoryEntry } from '../api.ts';
 import { copyPlainText } from '../components/markdown-copy.ts';
 import { ArtifactPreview, type BuilderMode } from '../components/BuilderArtifact.tsx';
 import { DeliverableShareModal } from '../components/DeliverableShareModal.tsx';
+import { FolderPickerModal } from '../components/FolderPickerModal.tsx';
 import { SendToChatModal, shortForChip } from '../components/SendToChat.tsx';
 import { onScrollAnywhere, scrollMetrics } from '../lib/scrollMetrics.ts';
 import { createDeliverableShareService, canShareDeliverableFormat, type DeliverableShareRecord } from '../lib/deliverableShare.ts';
@@ -2021,12 +2022,15 @@ function KnowledgeBindModal({ projects, onClose, onBound }: { projects: ProjectI
   const [path, setPath] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const selectedProject = projects.find(p => p.id === projectId);
 
+  // Desktop: native dialog; web: in-app folder browser (FolderPickerModal).
   const canPickDir = typeof window !== 'undefined' && !!window.markusDesktop?.selectDirectory;
 
   const handleBrowse = async () => {
+    if (!canPickDir) { setPickerOpen(true); return; }
     try {
       const dir = await window.markusDesktop?.selectDirectory?.(t('bindBrowseTitle', { defaultValue: 'Select knowledge base directory' }));
       if (dir) setPath(dir);
@@ -2078,17 +2082,15 @@ function KnowledgeBindModal({ projects, onClose, onBound }: { projects: ProjectI
             placeholder={t('bindPathPlaceholder')}
             className="flex-1 min-w-0 px-2.5 py-2 text-xs bg-surface-primary border border-border-default rounded-lg text-fg-primary placeholder:text-fg-tertiary font-mono"
           />
-          {canPickDir && (
-            <button
-              type="button"
-              onClick={() => void handleBrowse()}
-              disabled={busy}
-              title={t('bindBrowse', { defaultValue: 'Browse…' })}
-              className="shrink-0 px-3 py-2 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-lg disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              {t('bindBrowse', { defaultValue: 'Browse…' })}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void handleBrowse()}
+            disabled={busy}
+            title={t('bindBrowse', { defaultValue: 'Browse…' })}
+            className="shrink-0 px-3 py-2 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-lg disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            {t('bindBrowse', { defaultValue: 'Browse…' })}
+          </button>
         </div>
 
         {selectedProject && (selectedProject.knowledgeBasePaths ?? []).length > 0 && (
@@ -2113,6 +2115,15 @@ function KnowledgeBindModal({ projects, onClose, onBound }: { projects: ProjectI
           </button>
         </div>
       </div>
+
+      {pickerOpen && (
+        <FolderPickerModal
+          initialPath={path.trim() || undefined}
+          title={t('bindBrowseTitle', { defaultValue: 'Select knowledge base directory' })}
+          onSelect={dir => { setPath(dir); setPickerOpen(false); }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { api, type DeliverableInfo, type ProjectInfo } from '../api.ts';
 import { navBus } from '../navBus.ts';
 import { PAGE } from '../routes.ts';
 import { ListLoading } from './AsyncState.tsx';
+import { FolderPickerModal } from './FolderPickerModal.tsx';
 
 /**
  * 项目详情「知识库」区块（需求 A / V2 架构）。
@@ -26,6 +27,7 @@ export function ProjectKnowledgePanel({ project, onUpdateProject }: {
   const [docs, setDocs] = useState<DeliverableInfo[]>([]);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [confirmRemovePath, setConfirmRemovePath] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const loadDocs = useCallback(async () => {
     if (!project.id) return;
@@ -67,11 +69,13 @@ export function ProjectKnowledgePanel({ project, onUpdateProject }: {
     await runSync(next);
   };
 
-  // Native directory picker (desktop only) — fills the path field so users
-  // never have to type/guess absolute paths; binding still happens on「绑定」.
+  // Directory picker: desktop uses the native dialog; web opens the in-app
+  // folder browser (FolderPickerModal). Either way it fills the path field;
+  // binding still happens on「绑定」.
   const canPickDir = typeof window !== 'undefined' && !!window.markusDesktop?.selectDirectory;
 
   const handleBrowse = async () => {
+    if (!canPickDir) { setPickerOpen(true); return; }
     try {
       const dir = await window.markusDesktop?.selectDirectory?.(t('work:project.kbBrowseTitle'));
       if (dir) setDraftPath(dir);
@@ -189,17 +193,15 @@ export function ProjectKnowledgePanel({ project, onUpdateProject }: {
             placeholder={t('work:project.kbPathPlaceholder')}
             className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-surface-primary border border-border-default rounded-md text-fg-primary placeholder:text-fg-tertiary font-mono"
           />
-          {canPickDir && (
-            <button
-              type="button"
-              onClick={() => void handleBrowse()}
-              disabled={syncing}
-              title={t('work:project.kbBrowse')}
-              className="shrink-0 px-2.5 py-1.5 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-md disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              {t('work:project.kbBrowse')}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void handleBrowse()}
+            disabled={syncing}
+            title={t('work:project.kbBrowse')}
+            className="shrink-0 px-2.5 py-1.5 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-md disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            {t('work:project.kbBrowse')}
+          </button>
           <button
             type="button"
             onClick={handleAddPath}
@@ -244,6 +246,15 @@ export function ProjectKnowledgePanel({ project, onUpdateProject }: {
           </div>
         )}
       </div>
+
+      {pickerOpen && (
+        <FolderPickerModal
+          initialPath={draftPath.trim() || undefined}
+          title={t('work:project.kbBrowseTitle')}
+          onSelect={dir => { setDraftPath(dir); setPickerOpen(false); }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   );
 }

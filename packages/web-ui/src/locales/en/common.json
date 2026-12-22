@@ -6,6 +6,12 @@
   "close": "Close",
   "closeTab": "Close tab",
   "newTab": "New Tab",
+  "folderPicker": {
+    "up": "Up",
+    "empty": "No subfolders",
+    "loadFailed": "Failed to load directory",
+    "select": "Select this folder"
+  },
   "confirm": "Confirm",
   "ok": "OK",
   "error": "Error: {{message}}",

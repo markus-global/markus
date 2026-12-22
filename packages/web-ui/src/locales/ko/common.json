@@ -6,6 +6,12 @@
   "close": "닫기",
   "closeTab": "탭 닫기",
   "newTab": "새 탭",
+  "folderPicker": {
+    "up": "상위",
+    "empty": "하위 폴더 없음",
+    "loadFailed": "디렉터리를 불러오지 못했습니다",
+    "select": "이 폴더 선택"
+  },
   "confirm": "확인",
   "ok": "확인",
   "error": "오류: {{message}}",

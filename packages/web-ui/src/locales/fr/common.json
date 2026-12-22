@@ -6,6 +6,12 @@
   "close": "Fermer",
   "closeTab": "Fermer l'onglet",
   "newTab": "Nouvel onglet",
+  "folderPicker": {
+    "up": "Supérieur",
+    "empty": "Aucun sous-dossier",
+    "loadFailed": "Échec du chargement du dossier",
+    "select": "Choisir ce dossier"
+  },
   "confirm": "Confirmer",
   "ok": "OK",
   "error": "Erreur : {{message}}",

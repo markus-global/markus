@@ -9,6 +9,7 @@ import { BLOCKED_TONE, taskStatusLabel, taskStatusChip } from '../lib/stateVocab
 import { deriveReviewSessions, activeReviewSession, hasLiveReview, type ReviewSession } from '../lib/taskReview.ts';
 import { TONE, taskTone, requirementTone } from '../lib/tone.ts';
 import { ConfirmModal } from '../components/ConfirmModal.tsx';
+import { FolderPickerModal } from '../components/FolderPickerModal.tsx';
 import { buildActivityTimeline } from '../lib/activityTimeline.ts';
 import { matchReviewActivities, isWithinReviewWindow } from '../lib/reviewActivities.ts';
 import { taskIsLive, type WorkUnitLivenessRow } from '../lib/workUnitLiveness.ts';
@@ -3295,11 +3296,13 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { t } = useTranslation(['work', 'common']);
 
-  // Native directory picker (desktop only) — same pattern as the knowledge base
-  // panel: the picker fills the path field, typing stays possible on web.
+  // Directory picker: desktop uses the native dialog; web opens the in-app
+  // folder browser (FolderPickerModal). Either way it fills the path field.
   const canPickDir = typeof window !== 'undefined' && !!window.markusDesktop?.selectDirectory;
   const [repoBrowseFailed, setRepoBrowseFailed] = useState(false);
+  const [repoPickerOpen, setRepoPickerOpen] = useState(false);
   const handleRepoBrowse = async () => {
+    if (!canPickDir) { setRepoPickerOpen(true); return; }
     try {
       const dir = await window.markusDesktop?.selectDirectory?.(t('work:project.repoBrowseTitle'));
       if (dir) { setNewRepoPath(dir); setRepoBrowseFailed(false); }
@@ -3382,16 +3385,14 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
                 placeholder={t('work:project.repoPathPlaceholder')}
                 className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-surface-primary border border-border-default rounded-md text-fg-primary placeholder:text-fg-tertiary"
               />
-              {canPickDir && (
-                <button
-                  type="button"
-                  onClick={() => void handleRepoBrowse()}
-                  title={t('work:project.repoBrowse')}
-                  className="shrink-0 px-2.5 py-1.5 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-md transition-colors"
-                >
-                  {t('work:project.repoBrowse')}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => void handleRepoBrowse()}
+                title={t('work:project.repoBrowse')}
+                className="shrink-0 px-2.5 py-1.5 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-md transition-colors"
+              >
+                {t('work:project.repoBrowse')}
+              </button>
             </div>
             {repoBrowseFailed && (
               <div className="text-[10px] text-red-500">{t('work:project.repoBrowseFailed')}</div>
@@ -3430,6 +3431,15 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
           confirmLabel={t('work:project.deleteProject')}
           onConfirm={() => { setConfirmDelete(false); onDeleteProject(); }}
           onCancel={() => setConfirmDelete(false)}
+        />
+      )}
+
+      {repoPickerOpen && (
+        <FolderPickerModal
+          initialPath={newRepoPath.trim() || undefined}
+          title={t('work:project.repoBrowseTitle')}
+          onSelect={dir => { setNewRepoPath(dir); setRepoBrowseFailed(false); setRepoPickerOpen(false); }}
+          onClose={() => setRepoPickerOpen(false)}
         />
       )}
     </div>
