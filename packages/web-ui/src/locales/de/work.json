@@ -42,6 +42,8 @@
     "repoBrowse": "Durchsuchen…",
     "repoBrowseTitle": "Repository-Ordner auswählen",
     "repoBrowseFailed": "Verzeichnisauswahl fehlgeschlagen",
+    "repoBrowseUnsupported": "Verzeichnisauswahl nicht verfügbar — Pfad bitte manuell eingeben",
+    "kbBrowseUnsupported": "Verzeichnisauswahl nicht verfügbar — Pfad bitte manuell eingeben",
     "kbHeading": "Wissensbasis",
     "kbOpenInDeliverables": "Im Deliverable ansehen",
     "kbSync": "Erneut synchronisieren",

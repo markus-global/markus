@@ -42,6 +42,8 @@
     "repoBrowse": "浏览…",
     "repoBrowseTitle": "选择仓库文件夹",
     "repoBrowseFailed": "目录选择失败",
+    "repoBrowseUnsupported": "无法唤起目录选择器，请手动输入路径",
+    "kbBrowseUnsupported": "无法唤起目录选择器，请手动输入路径",
     "kbHeading": "知识库",
     "kbOpenInDeliverables": "在产出物中查看",
     "kbSync": "重新同步",

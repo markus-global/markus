@@ -42,6 +42,8 @@
     "repoBrowse": "参照…",
     "repoBrowseTitle": "リポジトリのフォルダを選択",
     "repoBrowseFailed": "フォルダの選択に失敗",
+    "repoBrowseUnsupported": "フォルダ選択を利用できません — パスを手入力してください",
+    "kbBrowseUnsupported": "フォルダ選択を利用できません — パスを手入力してください",
     "kbHeading": "ナレッジベース",
     "kbOpenInDeliverables": "成果物で表示",
     "kbSync": "再同期",

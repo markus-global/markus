@@ -42,6 +42,8 @@
     "repoBrowse": "Parcourir…",
     "repoBrowseTitle": "Sélectionner le dossier du dépôt",
     "repoBrowseFailed": "Échec de la sélection du répertoire",
+    "repoBrowseUnsupported": "Sélecteur de dossier indisponible — saisissez le chemin manuellement",
+    "kbBrowseUnsupported": "Sélecteur de dossier indisponible — saisissez le chemin manuellement",
     "kbHeading": "Base de connaissances",
     "kbOpenInDeliverables": "Voir dans le livrable",
     "kbSync": "Resynchroniser",

@@ -42,6 +42,8 @@
     "repoBrowse": "Browse…",
     "repoBrowseTitle": "Select repository folder",
     "repoBrowseFailed": "Failed to pick directory",
+    "repoBrowseUnsupported": "Folder picker unavailable — type the path instead",
+    "kbBrowseUnsupported": "Folder picker unavailable — type the path instead",
     "kbHeading": "Knowledge Base",
     "kbOpenInDeliverables": "View in deliverable",
     "kbSync": "Re-sync",

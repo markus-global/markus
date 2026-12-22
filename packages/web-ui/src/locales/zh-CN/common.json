@@ -6,12 +6,6 @@
   "close": "关闭",
   "closeTab": "关闭标签",
   "newTab": "新建标签页",
-  "folderPicker": {
-    "up": "上级目录",
-    "empty": "没有子文件夹",
-    "loadFailed": "目录加载失败",
-    "select": "选择此文件夹"
-  },
   "confirm": "确认",
   "ok": "确定",
   "error": "错误：{{message}}",

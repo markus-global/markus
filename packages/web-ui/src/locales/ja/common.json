@@ -6,12 +6,6 @@
   "close": "閉じる",
   "closeTab": "タブを閉じる",
   "newTab": "新しいタブ",
-  "folderPicker": {
-    "up": "上の階層",
-    "empty": "サブフォルダなし",
-    "loadFailed": "ディレクトリを読み込めませんでした",
-    "select": "このフォルダを選択"
-  },
   "confirm": "確認",
   "ok": "OK",
   "error": "エラー: {{message}}",

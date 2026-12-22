@@ -42,6 +42,8 @@
     "repoBrowse": "Examinar…",
     "repoBrowseTitle": "Seleccionar carpeta del repositorio",
     "repoBrowseFailed": "Error al elegir el directorio",
+    "repoBrowseUnsupported": "Selector de carpeta no disponible — escribe la ruta manualmente",
+    "kbBrowseUnsupported": "Selector de carpeta no disponible — escribe la ruta manualmente",
     "kbHeading": "Base de conocimientos",
     "kbOpenInDeliverables": "View in deliverable",
     "kbSync": "Re-sync",

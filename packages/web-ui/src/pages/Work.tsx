@@ -9,7 +9,6 @@ import { BLOCKED_TONE, taskStatusLabel, taskStatusChip } from '../lib/stateVocab
 import { deriveReviewSessions, activeReviewSession, hasLiveReview, type ReviewSession } from '../lib/taskReview.ts';
 import { TONE, taskTone, requirementTone } from '../lib/tone.ts';
 import { ConfirmModal } from '../components/ConfirmModal.tsx';
-import { FolderPickerModal } from '../components/FolderPickerModal.tsx';
 import { buildActivityTimeline } from '../lib/activityTimeline.ts';
 import { matchReviewActivities, isWithinReviewWindow } from '../lib/reviewActivities.ts';
 import { taskIsLive, type WorkUnitLivenessRow } from '../lib/workUnitLiveness.ts';
@@ -3296,18 +3295,23 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { t } = useTranslation(['work', 'common']);
 
-  // Directory picker: desktop uses the native dialog; web opens the in-app
-  // folder browser (FolderPickerModal). Either way it fills the path field.
-  const canPickDir = typeof window !== 'undefined' && !!window.markusDesktop?.selectDirectory;
+  // Directory picker: desktop uses the native Electron dialog; web asks the
+  // server to raise the OS folder picker (/api/system/pick-directory).
   const [repoBrowseFailed, setRepoBrowseFailed] = useState(false);
-  const [repoPickerOpen, setRepoPickerOpen] = useState(false);
+  const [repoBrowseUnsupported, setRepoBrowseUnsupported] = useState(false);
   const handleRepoBrowse = async () => {
-    if (!canPickDir) { setRepoPickerOpen(true); return; }
     try {
-      const dir = await window.markusDesktop?.selectDirectory?.(t('work:project.repoBrowseTitle'));
-      if (dir) { setNewRepoPath(dir); setRepoBrowseFailed(false); }
+      const native = await window.markusDesktop?.selectDirectory?.(t('work:project.repoBrowseTitle'));
+      if (native !== undefined) {
+        if (native) { setNewRepoPath(native); setRepoBrowseFailed(false); setRepoBrowseUnsupported(false); }
+        return;
+      }
+      const r = await api.system.pickDirectory(t('work:project.repoBrowseTitle'));
+      if (r.ok && r.path) { setNewRepoPath(r.path); setRepoBrowseFailed(false); setRepoBrowseUnsupported(false); }
+      else if (r.unsupported) { setRepoBrowseFailed(false); setRepoBrowseUnsupported(true); }
     } catch {
       setRepoBrowseFailed(true);
+      setRepoBrowseUnsupported(false);
     }
   };
 
@@ -3319,6 +3323,7 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
     setNewRepoPath('');
     setNewRepoBranch('main');
     setRepoBrowseFailed(false);
+    setRepoBrowseUnsupported(false);
     setAddRepoOpen(false);
     onRefresh();
   };
@@ -3397,6 +3402,9 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
             {repoBrowseFailed && (
               <div className="text-[10px] text-red-500">{t('work:project.repoBrowseFailed')}</div>
             )}
+            {repoBrowseUnsupported && (
+              <div className="text-[10px] text-fg-tertiary">{t('work:project.repoBrowseUnsupported')}</div>
+            )}
             <div className="flex gap-2">
               <input
                 value={newRepoBranch}
@@ -3434,14 +3442,6 @@ function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, o
         />
       )}
 
-      {repoPickerOpen && (
-        <FolderPickerModal
-          initialPath={newRepoPath.trim() || undefined}
-          title={t('work:project.repoBrowseTitle')}
-          onSelect={dir => { setNewRepoPath(dir); setRepoBrowseFailed(false); setRepoPickerOpen(false); }}
-          onClose={() => setRepoPickerOpen(false)}
-        />
-      )}
     </div>
   );
 }

@@ -10,7 +10,6 @@ import type { DirectoryEntry } from '../api.ts';
 import { copyPlainText } from '../components/markdown-copy.ts';
 import { ArtifactPreview, type BuilderMode } from '../components/BuilderArtifact.tsx';
 import { DeliverableShareModal } from '../components/DeliverableShareModal.tsx';
-import { FolderPickerModal } from '../components/FolderPickerModal.tsx';
 import { SendToChatModal, shortForChip } from '../components/SendToChat.tsx';
 import { onScrollAnywhere, scrollMetrics } from '../lib/scrollMetrics.ts';
 import { createDeliverableShareService, canShareDeliverableFormat, type DeliverableShareRecord } from '../lib/deliverableShare.ts';
@@ -2022,18 +2021,20 @@ function KnowledgeBindModal({ projects, onClose, onBound }: { projects: ProjectI
   const [path, setPath] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [pickerOpen, setPickerOpen] = useState(false);
 
   const selectedProject = projects.find(p => p.id === projectId);
 
-  // Desktop: native dialog; web: in-app folder browser (FolderPickerModal).
-  const canPickDir = typeof window !== 'undefined' && !!window.markusDesktop?.selectDirectory;
-
+  // Desktop: native Electron dialog; web: server-raised OS folder picker.
   const handleBrowse = async () => {
-    if (!canPickDir) { setPickerOpen(true); return; }
     try {
-      const dir = await window.markusDesktop?.selectDirectory?.(t('bindBrowseTitle', { defaultValue: 'Select knowledge base directory' }));
-      if (dir) setPath(dir);
+      const native = await window.markusDesktop?.selectDirectory?.(t('bindBrowseTitle', { defaultValue: 'Select knowledge base directory' }));
+      if (native !== undefined) {
+        if (native) setPath(native);
+        return;
+      }
+      const r = await api.system.pickDirectory(t('bindBrowseTitle', { defaultValue: 'Select knowledge base directory' }));
+      if (r.ok && r.path) setPath(r.path);
+      else if (r.unsupported) setError(t('bindBrowseUnsupported', { defaultValue: 'Folder picker unavailable — type the path instead' }));
     } catch (err) {
       setError(String(err));
     }
@@ -2116,14 +2117,6 @@ function KnowledgeBindModal({ projects, onClose, onBound }: { projects: ProjectI
         </div>
       </div>
 
-      {pickerOpen && (
-        <FolderPickerModal
-          initialPath={path.trim() || undefined}
-          title={t('bindBrowseTitle', { defaultValue: 'Select knowledge base directory' })}
-          onSelect={dir => { setPath(dir); setPickerOpen(false); }}
-          onClose={() => setPickerOpen(false)}
-        />
-      )}
     </div>
   );
 }

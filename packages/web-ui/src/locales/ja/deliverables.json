@@ -26,6 +26,7 @@
   "bindPathPlaceholder": "ディレクトリのパス（「参照…」で選択）",
   "bindBrowse": "参照…",
   "bindBrowseTitle": "ナレッジベースのディレクトリを選択",
+  "bindBrowseUnsupported": "フォルダ選択を利用できません — パスを手入力してください",
   "bindCurrentPaths": "紐付け済み:",
   "bindSave": "紐付ける",
   "bindSaving": "保存して同期しています…",

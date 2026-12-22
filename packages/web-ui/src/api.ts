@@ -2298,6 +2298,9 @@ export const api = {
   system: {
     openPath: (path: string) =>
       request<{ ok: boolean }>('/system/open-path', { method: 'POST', body: JSON.stringify({ path }) }),
+    /** 系统文件夹选择器（web 端唤起 OS 对话框）；ok=false 表示取消或不支持。 */
+    pickDirectory: (title?: string) =>
+      request<{ ok: boolean; path?: string; cancelled?: boolean; unsupported?: boolean }>('/system/pick-directory', { method: 'POST', body: JSON.stringify({ title: title ?? '' }) }),
     storage: () => request<StorageInfo>('/system/storage'),
     // 只取部署常量（数据目录路径），不触发全目录扫描。需要路径、不需要体积明细时用它。
     info: () => request<{ dataDir: string }>('/system/info'),

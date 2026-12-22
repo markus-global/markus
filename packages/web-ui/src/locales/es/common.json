@@ -6,12 +6,6 @@
   "close": "Cerrar",
   "closeTab": "Cerrar ficha",
   "newTab": "Nueva pestaña",
-  "folderPicker": {
-    "up": "Superior",
-    "empty": "Sin subcarpetas",
-    "loadFailed": "Error al cargar el directorio",
-    "select": "Seleccionar esta carpeta"
-  },
   "confirm": "Confirmación",
   "ok": "OK",
   "error": "Error: {{message}}",
