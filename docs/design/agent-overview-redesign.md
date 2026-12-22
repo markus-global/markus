@@ -91,7 +91,21 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 
 **真机读数（8057，专利撰写专家）**：分类卡渲染 `Identity · 专利撰写专家 (Patent Writer) · ◆ Worker · Created 2026/5/25` + `Model & Usage · Follows global default · Tokens Today 685.8K`；身份浮窗含 Name / Role Template / Agent Role / 全 ID / Organization / Created。
 
-## 七、已知边界
+## 七、第四轮（Owner 12-22 17:25）：浮窗白底 / 折叠态去模型名 / 去 star / 去边框
+
+**Owner 反馈**：「弹窗背景色很丑。model & usage 里面应该显示具体的模型，括号说明这是全局模型。弹窗和里面并没有比非弹窗状态有更多信息？非弹窗状态不要显示模型名。管理者不要有 star 图标。两个部分不需要有边框。」
+
+**改动**：
+1. **浮窗白底**：`bg-surface-overlay`（浅色模式一团脏灰）→ `bg-surface-elevated`（白）+ 细边 + 阴影，与聊天浮层同一视觉语言。
+2. **折叠态去模型名**：模型卡折叠态只显示来源档（「全局默认」/「Agent 自定义」/「会话覆盖」）；具体模型名进浮窗。浮窗 = `deepseek-v4-flash（全局默认）`——**数据链**：agent 详情只给 `effectiveModel.source='global'` 不给名字，具体名 = `modelCatalog.providerCatalog()[llmConfig.primary].defaultModel`，按需读取（与「查看磁盘占用」同一模式）。
+3. **去 star**：`roles.managerDisplay` × 7 语言删 `★ ` 前缀（`◆ Worker` 保留——Owner 只点名管理者）。
+4. **去边框**：分类卡 `border-border-subtle` 删除，靠底色分层。
+
+**测试**：`AgentIdentityGroups.test.tsx` +2（catalog 解析全局模型 + 括号来源 / 折叠态不含模型名）。全量 2467 passed，tsc 绿。
+
+**真机读数（8057）**：折叠态 `Model & Usage · Global default · Tokens Today 685.8K`；浮窗 `Current Model deepseek-v4-flash（Global default）`。
+
+## 八、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AgentDetail } from '../api.ts';
+import { api, type AgentDetail } from '../api.ts';
 
 /**
  * Owner 12-22 第三轮：身份行「显示效果很差劲，应该分类——身份相关的、模型相关的；
@@ -17,10 +17,12 @@ import type { AgentDetail } from '../api.ts';
 
 type GroupKind = 'identity' | 'model';
 
+/** Owner 12-22 第四轮：卡片不要边框（靠底色分层）；浮窗不要灰底（overlay 在浅色
+ *  模式是一团脏灰）——改白底 + 细边 + 阴影，与聊天浮层同一视觉语言。 */
 const CARD_CLASS =
-  'group relative flex-1 min-w-[220px] text-left rounded-lg border border-border-subtle bg-surface-elevated px-3 py-2 transition-colors hover:border-brand-500/40 hover:bg-surface-overlay/60 cursor-pointer';
+  'group relative flex-1 min-w-[220px] text-left rounded-lg bg-surface-elevated px-3 py-2 transition-colors hover:bg-surface-overlay/60 cursor-pointer';
 const POPOVER_CLASS =
-  'fixed z-50 w-[min(340px,calc(100vw-16px))] rounded-xl border border-border-subtle bg-surface-overlay shadow-lg px-3.5 py-3';
+  'fixed z-50 w-[min(340px,calc(100vw-16px))] rounded-xl border border-border-default bg-surface-elevated shadow-lg px-3.5 py-3';
 const DL_CLASS = 'grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[11px] leading-5';
 const DT_CLASS = 'text-fg-tertiary whitespace-nowrap';
 const DD_CLASS = 'text-fg-secondary break-words';
@@ -37,6 +39,10 @@ export function AgentIdentityGroups({
   const [open, setOpen] = useState<GroupKind | null>(null);
   const [pos, setPos] = useState<{ left: number; bottom?: number; top?: number }>({ left: 8, bottom: 8 });
   const rootRef = useRef<HTMLDivElement>(null);
+  /** 全局默认模型名：agent 详情只给 `effectiveModel.source='global'` 不给名字，
+   *  具体名 = provider catalog[llmConfig.primary].defaultModel。按需读取（与
+   *  「查看磁盘占用」同一模式），只在模型浮窗打开且详情缺名字时才拉。 */
+  const [globalModel, setGlobalModel] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -73,6 +79,14 @@ export function AgentIdentityGroups({
         : { left, bottom: Math.max(8, window.innerHeight - rect.top + 6) };
     setPos(place);
     setOpen(kind);
+    if (kind === 'model' && globalModel === null && !agent.effectiveModel?.model) {
+      const primary = agent.config?.llmConfig?.primary;
+      if (primary) {
+        api.modelCatalog.providerCatalog()
+          .then(c => setGlobalModel(c.providers?.find(p => p.id === primary)?.defaultModel ?? null))
+          .catch(() => setGlobalModel(null));
+      }
+    }
   }
 
   const roleDisplay =
@@ -82,18 +96,19 @@ export function AgentIdentityGroups({
   const createdDate = agent.config?.createdAt
     ? new Date(agent.config.createdAt).toLocaleDateString()
     : t('agent:profilePage.emDash');
-  const modelNode = agent.effectiveModel?.model ? (
-    <span className="inline-flex items-center gap-1.5">
-      <span className="font-mono">{agent.effectiveModel.model}</span>
-      {agent.config?.llmConfig?.modelMode === 'custom' && agent.effectiveModel.source !== 'override' ? (
-        <span className="px-1.5 py-0.5 text-[10px] bg-brand-500/15 text-brand-500 rounded font-medium">
-          {t('agent:profilePage.overview.labels.badgeAgentModel')}
-        </span>
-      ) : agent.effectiveModel.source === 'override' ? (
-        <span className="px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-600 rounded font-medium">
-          {t('agent:profilePage.overview.labels.badgeSessionModel')}
-        </span>
-      ) : null}
+  /** 模型浮窗里的具体模型：详情缺名字时回落 catalog 解析（globalModel）。
+   *  括号说明来源：全局默认 / agent 自定义 / 会话覆盖。 */
+  const modelName = agent.effectiveModel?.model ?? globalModel;
+  const modelSourceLabel =
+    agent.config?.llmConfig?.modelMode === 'custom' && agent.effectiveModel?.source !== 'override'
+      ? t('agent:profilePage.overview.labels.badgeAgentModel')
+      : agent.effectiveModel?.source === 'override'
+        ? t('agent:profilePage.overview.labels.badgeSessionModel')
+        : t('agent:profilePage.overview.labels.badgeGlobalModel');
+  const modelDetailNode = modelName ? (
+    <span className="inline-flex items-center gap-1.5 flex-wrap">
+      <span className="font-mono">{modelName}</span>
+      <span className="text-fg-tertiary">（{modelSourceLabel}）</span>
     </span>
   ) : (
     <span className="text-fg-tertiary">{t('agent:profilePage.overview.labels.followsGlobal')}</span>
@@ -137,7 +152,13 @@ export function AgentIdentityGroups({
         <span className="block text-[10px] font-medium uppercase tracking-wider text-fg-tertiary">
           {t('agent:profilePage.overview.modelUsageTitle')}
         </span>
-        <span className="mt-0.5 block text-xs text-fg-secondary truncate">{modelNode}</span>
+        {/* Owner 12-22 第四轮：折叠态不显示模型名（模型名进浮窗）——折叠态的
+            信息增量只有「跟随全局 / 自定义」这一档，具体名字点开看。 */}
+        <span className="mt-0.5 block text-xs text-fg-secondary truncate">
+          {modelName
+            ? `${modelSourceLabel}`
+            : t('agent:profilePage.overview.labels.followsGlobal')}
+        </span>
         <span className="mt-0.5 block text-[10px] text-fg-tertiary">
           {t('agent:profilePage.overview.labels.tokensToday')} {tokensTodayText}
         </span>
@@ -148,7 +169,7 @@ export function AgentIdentityGroups({
             </span>
             <dl className={DL_CLASS} data-model-details>
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.model')}</dt>
-              <dd className={DD_CLASS}>{modelNode}</dd>
+              <dd className={DD_CLASS}>{modelDetailNode}</dd>
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.tokensToday')}</dt>
               <dd className={DD_CLASS}>{tokensTodayText}</dd>
             </dl>

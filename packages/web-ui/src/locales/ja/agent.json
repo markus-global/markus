@@ -123,7 +123,7 @@
     "never": "なし",
     "emDash": "—",
     "roles": {
-      "managerDisplay": "★ マネージャー",
+      "managerDisplay": "マネージャー",
       "workerDisplay": "◆ ワーカー",
       "worker": "ワーカー"
     },
@@ -247,7 +247,8 @@
         "fallback": "フォールバック",
         "maxTokensRequest": "最大トークン/リクエスト",
         "maxTokensDay": "最大トークン/日",
-        "provenance": "出所"
+        "provenance": "出所",
+        "badgeGlobalModel": "グローバル既定"
       },
       "systemDefault": "システム既定",
       "custom": "カスタム",

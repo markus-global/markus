@@ -123,7 +123,7 @@
     "never": "없음",
     "emDash": "—",
     "roles": {
-      "managerDisplay": "★ 매니저",
+      "managerDisplay": "매니저",
       "workerDisplay": "◆ 작업자",
       "worker": "작업자"
     },
@@ -247,7 +247,8 @@
         "fallback": "대체 모델",
         "maxTokensRequest": "요청당 최대 토큰",
         "maxTokensDay": "일일 최대 토큰",
-        "provenance": "출처"
+        "provenance": "출처",
+        "badgeGlobalModel": "전역 기본"
       },
       "systemDefault": "시스템 기본값",
       "custom": "사용자 지정",

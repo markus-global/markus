@@ -123,7 +123,7 @@
     "never": "Jamais",
     "emDash": "—",
     "roles": {
-      "managerDisplay": "★ Manager",
+      "managerDisplay": "Manager",
       "workerDisplay": "◆ Worker",
       "worker": "worker"
     },
@@ -247,7 +247,8 @@
         "fallback": "Repli",
         "maxTokensRequest": "Jetons max/requête",
         "maxTokensDay": "Jetons max/jour",
-        "provenance": "Origine"
+        "provenance": "Origine",
+        "badgeGlobalModel": "Défaut global"
       },
       "systemDefault": "Valeur système par défaut",
       "custom": "Personnalisé",

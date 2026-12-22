@@ -123,7 +123,7 @@
     "never": "Nunca",
     "emDash": "—",
     "roles": {
-      "managerDisplay": "★ Manager",
+      "managerDisplay": "Manager",
       "workerDisplay": "◆ Trabajador",
       "worker": "trabajador"
     },
@@ -179,7 +179,8 @@
         "fallback": "Fallback",
         "maxTokensRequest": "Max Tokens/Request",
         "maxTokensDay": "Max Tokens/Day",
-        "provenance": "Procedencia"
+        "provenance": "Procedencia",
+        "badgeGlobalModel": "Predeterminado global"
       },
       "systemDefault": "Sistema predeterminado",
       "custom": "Personalizado",

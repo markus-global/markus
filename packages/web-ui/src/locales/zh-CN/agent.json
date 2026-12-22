@@ -123,7 +123,7 @@
     "never": "从未",
     "emDash": "—",
     "roles": {
-      "managerDisplay": "★ 管理者",
+      "managerDisplay": "管理者",
       "workerDisplay": "◆ 工作者",
       "worker": "工作者"
     },
@@ -247,7 +247,8 @@
         "fallback": "备用",
         "maxTokensRequest": "单次最大 Token",
         "maxTokensDay": "每日最大 Token",
-        "provenance": "来源"
+        "provenance": "来源",
+        "badgeGlobalModel": "全局默认"
       },
       "systemDefault": "系统默认",
       "custom": "自定义",

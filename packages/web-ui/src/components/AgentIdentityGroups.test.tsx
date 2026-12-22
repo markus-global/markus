@@ -3,13 +3,13 @@
  * 断言用 `data-*` 结构事实（data-identity-group / data-identity-details），
  * 不用文案字面量当主锚点。
  */
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import React from 'react';
 import { fireEvent, render } from '@testing-library/react';
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { AgentIdentityGroups } from './AgentIdentityGroups.tsx';
-import type { AgentDetail } from '../api.ts';
+import { api, type AgentDetail } from '../api.ts';
 import zhAgent from '../locales/zh-CN/agent.json';
 
 beforeAll(async () => {
@@ -65,6 +65,32 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     expect(details).not.toBeNull();
     expect(details!.textContent).toContain('qwen4-35b-a3b');
     expect(details!.textContent).toContain('685.8K');
+  });
+
+  it('Owner 12-22 第四轮：详情缺模型名时，浮窗显示 catalog 解析出的全局模型 + 括号来源', async () => {
+    vi.spyOn(api.modelCatalog, 'providerCatalog').mockResolvedValue({
+      providers: [{ id: 'deepseek', label: 'DeepSeek', envKey: 'DEEPSEEK_API_KEY', defaultModel: 'deepseek-v4-flash' }],
+    } as unknown as Awaited<ReturnType<typeof api.modelCatalog.providerCatalog>>);
+    const { container } = render(
+      <AgentIdentityGroups
+        agent={agent({ effectiveModel: { source: 'global' }, config: { orgId: 'my-org', llmConfig: { modelMode: 'default', primary: 'deepseek' } } as unknown as AgentDetail['config'] })}
+        tokensTodayText="685.8K"
+      />,
+    );
+    fireEvent.click(container.querySelector('[data-identity-group="model"]') as HTMLElement);
+    await vi.waitFor(() => {
+      const d = container.querySelector('[data-model-details]');
+      expect(d?.textContent).toContain('deepseek-v4-flash');
+      expect(d?.textContent).toContain('全局默认');
+    });
+  });
+
+  it('折叠态模型卡不显示模型名（具体名进浮窗）', () => {
+    const { container } = render(
+      <AgentIdentityGroups agent={agent({ effectiveModel: { model: 'qwen4-35b-a3b', source: 'custom' } })} tokensTodayText="685.8K" />,
+    );
+    const card = container.querySelector('[data-identity-group="model"]') as HTMLElement;
+    expect(card.textContent).not.toContain('qwen4-35b-a3b');
   });
 
   it('Escape 关闭浮窗', () => {
