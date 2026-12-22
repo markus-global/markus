@@ -3525,7 +3525,7 @@ function DetailModalShell({ children, onClose, ariaLabel, compact = false }: {
   return createPortal(
     <div className={`fixed inset-0 bg-black/60 flex items-center justify-center z-50 ${compact ? 'p-3' : 'p-0 md:p-3'}`} onClick={onClose}>
       <div
-        className={`bg-surface-secondary border border-border-default rounded-xl shadow-2xl flex flex-col w-full overflow-hidden ${compact ? 'max-w-md' : 'max-w-5xl'} ${compact ? '' : 'h-dvh md:h-[85dvh]'}`}
+        className={`bg-surface-secondary border border-border-default rounded-xl shadow-2xl flex flex-col w-full overflow-hidden ${compact ? 'max-w-md' : 'max-w-2xl'} ${compact ? '' : 'h-dvh md:h-[85dvh]'}`}
         onClick={e => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
