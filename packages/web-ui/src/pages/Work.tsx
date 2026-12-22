@@ -3766,12 +3766,14 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
       className={`flex items-center gap-2 px-6 py-2 border-b border-border-default/40 cursor-pointer transition-colors border-l-2 ${GROUP_ACCENT[row.group] ?? 'border-l-gray-700'} ${dragIdx === idx ? 'opacity-40' : ''} ${selected ? 'bg-brand-500/25 border-l-brand-500 ring-1 ring-inset ring-brand-500/35 hover:bg-brand-500/30' : 'hover:bg-surface-elevated/50'}`}
     >
       <div className="w-12 shrink-0">{typeBadge}</div>
-      {/* Owner 2026-12-22: the title cell flexes but never exceeds 1/3 of the app
-          window (the header caps it with the same max-w-[33vw]). */}
-      <div className="flex-1 min-w-0 max-w-[33vw] text-sm text-fg-primary truncate flex items-center gap-1.5">
+      {/* Owner 2026-12-22: the title cell is capped at 1/3 of the app window
+          (the header caps it with the same max-w-[33vw]); the flexible filler
+          right of it keeps the fixed columns flush right. */}
+      <div className="min-w-0 max-w-[33vw] w-[520px] shrink-0 text-sm text-fg-primary truncate flex items-center gap-1.5">
         <span className="truncate" title={row.data.title}>{row.data.title}</span>
         {isHold && <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${BLOCKED_TONE.hold.chip}`}><Icon name="alert-triangle" size={10} className="inline-block align-[-0.125em]" /></span>}
       </div>
+      <div className="flex-1 min-w-[24px]"></div>
       <div className="w-[120px] shrink-0 text-[11px] truncate">
         {assignee ? (
           <span className="flex items-center gap-1.5">
@@ -3946,16 +3948,18 @@ function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn
         if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) onLoadMore();
       }}
     >
-      {/* Owner 2026-12-22: the table no longer sizes itself to the content (`w-fit`)
-          — with the wide title column it stretched past the viewport. Fixed columns
-          + one flexible title cell keep the table exactly as wide as the view, and
-          the title never takes more than 1/3 of the whole app window. */}
-      <div className={isMobile ? 'w-full' : 'w-full'}>
+      {/* Owner 2026-12-22 (revision): the table sizes to the content again
+          (`w-fit min-w-full` on the scroll container) so long titles can scroll
+          horizontally; the title column itself is capped at 1/3 of the app window
+          and the RIGHT edge keeps a flexible filler so the fixed columns stay
+          flush right instead of trailing dead space. */}
+      <div className={isMobile ? 'w-full' : 'w-fit min-w-full'}>
       {/* Table header */}
       {!isMobile && (
       <div className="flex items-center gap-2 px-6 py-2 border-b border-border-default text-[10px] font-semibold text-fg-tertiary uppercase tracking-wider sticky top-0 z-20 bg-surface-primary">
         <div className="w-12 shrink-0 text-fg-muted normal-case font-normal">{rows.length}</div>
-        <div className="flex-1 min-w-0 max-w-[33vw]">{t('work:task.backlogTitle')}</div>
+        <div className="min-w-0 max-w-[33vw] w-[520px] shrink-0">{t('work:task.backlogTitle')}</div>
+        <div className="flex-1 min-w-[24px]"></div>
         <div className="w-[120px] shrink-0">{t('work:filters.assignee')}</div>
         {!hideProjectColumn && <div className="w-[120px] shrink-0">{t('work:task.projectLabel')}</div>}
         <div className="w-[90px] shrink-0 text-right">{t('work:task.backlogUpdated')}</div>
