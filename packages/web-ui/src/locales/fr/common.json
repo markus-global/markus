@@ -956,7 +956,15 @@
     "escalationBounded": "À l'échéance, la plateforme le réveille et il continue de travailler.",
     "escalationUnbounded": "Aucune échéance : rien ne le réveille automatiquement. Seul un nouvel élément de la boîte aux lettres le fera — c'est le cas de la « mort silencieuse », que l'agent doit corriger lors de sa prochaine attente.",
     "rawTitle": "Enregistrements d'abonnement bruts",
-    "rawRecord": "Enregistrement {{n}}"
+    "rawRecord": "Enregistrement {{n}}",
+    "chipWaiting": "En attente",
+    "chipUnbounded": "Attente sans limite",
+    "deadlineMeta": "De retour avant {{time}}",
+    "deadlineAuto": "Réveil auto à l’expiration",
+    "unboundedOnly": "Pas de réveil auto — seul un nouveau mail",
+    "sinceMeta": "En attente depuis {{time}}",
+    "expandNote": "Déplier",
+    "collapseNote": "Replier"
   },
   "sessionCache": {
     "unknown": "Cette session n'a pas encore d'utilisation de jetons rapportée par le fournisseur (inconnu, pas un taux de réussite de 0 %)",

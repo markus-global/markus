@@ -606,7 +606,8 @@
       "unitConversation": "会话 {{id}}",
       "unitLoop": "决策循环（Loop）",
       "itemCount": "{{count}} 条",
-      "showMoreCount": "显示更多（还有 {{count}} 条）"
+      "showMoreCount": "显示更多（还有 {{count}} 条）",
+      "statusFilterLabel": "状态"
     },
     "sessionMessagesSubject": "会话消息",
     "noSessionMessages": "这个会话没有消息",

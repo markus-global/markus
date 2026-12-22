@@ -607,7 +607,8 @@
       "unitConversation": "Unterhaltung {{id}}",
       "unitLoop": "Entscheidungsschleife",
       "itemCount": "{{count}} Einträge",
-      "showMoreCount": "Mehr anzeigen ({{count}} verbleibend)"
+      "showMoreCount": "Mehr anzeigen ({{count}} verbleibend)",
+      "statusFilterLabel": "Status"
     },
     "sessionMessagesSubject": "Sitzungsnachrichten",
     "noSessionMessages": "Diese Sitzung enthält keine Nachrichten",

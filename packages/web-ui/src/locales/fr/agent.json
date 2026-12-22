@@ -607,7 +607,8 @@
       "unitConversation": "Conversation {{id}}",
       "unitLoop": "Boucle de décision",
       "itemCount": "{{count}} éléments",
-      "showMoreCount": "Afficher plus ({{count}} restants)"
+      "showMoreCount": "Afficher plus ({{count}} restants)",
+      "statusFilterLabel": "Statut"
     },
     "sessionMessagesSubject": "Messages de la session",
     "noSessionMessages": "Cette session ne contient aucun message",

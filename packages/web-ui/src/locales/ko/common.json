@@ -956,7 +956,15 @@
     "escalationBounded": "마감 시각에 플랫폼이 에이전트를 깨우고, 에이전트는 계속 작업합니다.",
     "escalationUnbounded": "마감이 없습니다: 자동으로 깨워 주는 것이 없습니다. 새 메일함 항목만이 깨울 수 있으며, 이는 조용히 멈추는 경우에 해당하므로 에이전트의 다음 대기에서 수정해야 합니다.",
     "rawTitle": "원본 구독 레코드",
-    "rawRecord": "레코드 {{n}}"
+    "rawRecord": "레코드 {{n}}",
+    "chipWaiting": "대기 중",
+    "chipUnbounded": "무기한 대기",
+    "deadlineMeta": "최迟 {{time}} 복귀",
+    "deadlineAuto": "만료 시 자동 깨움",
+    "unboundedOnly": "자동 깨움 없음——새 메일만",
+    "sinceMeta": "{{time}}부터 대기",
+    "expandNote": "펼치기",
+    "collapseNote": "접기"
   },
   "sessionCache": {
     "unknown": "이 세션에는 아직 프로바이더가 보고한 토큰 사용량이 없습니다(알 수 없음, 0% 적중률 아님)",

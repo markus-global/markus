@@ -607,7 +607,8 @@
       "unitConversation": "대화 {{id}}",
       "unitLoop": "결정 루프",
       "itemCount": "{{count}}개 항목",
-      "showMoreCount": "더 보기 ({{count}}개 남음)"
+      "showMoreCount": "더 보기 ({{count}}개 남음)",
+      "statusFilterLabel": "상태"
     },
     "sessionMessagesSubject": "세션 메시지",
     "noSessionMessages": "이 세션에는 메시지가 없습니다",

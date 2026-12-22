@@ -956,7 +956,15 @@
     "escalationBounded": "Al vencer el plazo la plataforma lo despierta y sigue trabajando.",
     "escalationUnbounded": "Sin plazo: nada lo despertará automáticamente. Solo un mensaje nuevo; es el caso de silencio permanente y debe corregirse.",
     "rawTitle": "Registros de suscripción",
-    "rawRecord": "Registro {{n}}"
+    "rawRecord": "Registro {{n}}",
+    "chipWaiting": "Esperando",
+    "chipUnbounded": "Espera sin límite",
+    "deadlineMeta": "De vuelta antes de {{time}}",
+    "deadlineAuto": "Despertar automático al vencer",
+    "unboundedOnly": "Sin despertar automático — solo correo nuevo",
+    "sinceMeta": "Esperando desde {{time}}",
+    "expandNote": "Expandir",
+    "collapseNote": "Contraer"
   },
   "sessionCache": {
     "unknown": "Esta sesión aún no tiene uso de tokens informado por el proveedor (desconocido, no es una tasa de acierto del 0 %)",

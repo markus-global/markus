@@ -559,11 +559,7 @@ function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailbox
           多出一个只有 padding 的空盒子。 */}
       {/* R9-3 等待呈现：agent 说「在等」时，界面必须能回答「在等什么、最迟什么时候回来」；
           无截止时间的等待在此标红为「无限期等待」，不显示成普通空闲。 */}
-      {agent.runtime?.wait && (
-        <div className="bg-surface-elevated rounded-xl px-4 py-3">
-          <AgentWaitPanel wait={agent.runtime.wait} records={agent.waits} />
-        </div>
-      )}
+      {agent.runtime?.wait && <AgentWaitPanel wait={agent.runtime.wait} records={agent.waits} />}
 
       {(agent.state.status === 'error' || (agent.state.status === 'working' && (activeN > 0 || queuedCount > 0 || agent.runtime?.activityLabel))) && (
       <div className="bg-surface-elevated rounded-xl px-4 py-3 space-y-3">
@@ -3059,10 +3055,33 @@ function MindTab({ agentId, highlightId, agentStatus, canManageAgents }: { agent
 
       {/* ── Mailbox History ── */}
       <section>
+        {/* 标题独占一行（旧版与筛选片同行 → 「WORK RECORD」折成两行）；
+            状态筛选从第二行芯片片收成一个下拉（8 片 × 两行 = 噪声），
+            实体芯片保留——它是工作记录的主轴。 */}
         <div className="flex items-center gap-2 mb-2">
-          <h3 className="text-xs font-medium text-fg-tertiary uppercase tracking-wider">{t('agent:profilePage.mind.mailboxHistory')}</h3>
-          <div className="flex gap-1 ml-auto flex-wrap">
-            {ENTITY_FILTER_KEYS.map(key => {
+          <h3 className="text-xs font-medium text-fg-tertiary uppercase tracking-wider whitespace-nowrap">{t('agent:profilePage.mind.mailboxHistory')}</h3>
+          <label className="ml-auto flex items-center gap-1.5 text-[10px] text-fg-tertiary">
+            {t('agent:profilePage.mind.statusFilterLabel')}
+            <select
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value)}
+              className="text-[11px] rounded-md border border-border-subtle bg-surface-elevated text-fg-secondary px-1.5 py-0.5 cursor-pointer"
+            >
+              {MAILBOX_STATUS_FILTERS.map(f => {
+                const cnt = f.key === 'all'
+                  ? Object.values(statusCounts).reduce((a, b) => a + b, 0)
+                  : statusCounts[f.key];
+                return (
+                  <option key={f.key} value={f.key}>
+                    {t(`agent:profilePage.mind.statusFilters.${f.key}`)}{cnt != null && cnt > 0 ? ` (${cnt})` : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+        </div>
+        <div className="flex gap-1 mb-2 flex-wrap">
+          {ENTITY_FILTER_KEYS.map(key => {
               const cnt = key === 'all'
                 ? Object.values(kindCounts).reduce((a, b) => a + b, 0)
                 : kindCounts[key];
@@ -3076,24 +3095,6 @@ function MindTab({ agentId, highlightId, agentStatus, canManageAgents }: { agent
                 >{t(`agent:profilePage.mind.entityFilters.${key}`)}{cnt != null && cnt > 0 && <span className="ml-1 opacity-60">{cnt}</span>}</button>
               );
             })}
-          </div>
-        </div>
-        <div className="flex gap-1 mb-2 flex-wrap">
-          {MAILBOX_STATUS_FILTERS.map(f => {
-            const sc = statusCounts;
-            const cnt = f.key === 'all'
-              ? Object.values(sc).reduce((a, b) => a + b, 0)
-              : sc[f.key];
-            return (
-              <button key={f.key} onClick={() => setStatusFilter(f.key)}
-                className={`px-2 py-0.5 text-[10px] rounded-md border transition-colors flex items-center gap-1 ${
-                  statusFilter === f.key
-                    ? 'bg-brand-500/20 border-brand-500/40 text-brand-300'
-                    : 'bg-surface-elevated border-border-subtle text-fg-secondary hover:bg-surface-overlay'
-                }`}
-              >{f.dot && <span className={`w-1.5 h-1.5 rounded-full ${f.dot}`} />}{t(`agent:profilePage.mind.statusFilters.${f.key}`)}{cnt != null && cnt > 0 && <span className="ml-1 opacity-60">{cnt}</span>}</button>
-            );
-          })}
         </div>
 
         {serverGroups.length === 0 && !loading && (

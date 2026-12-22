@@ -607,7 +607,8 @@
       "unitConversation": "会話 {{id}}",
       "unitLoop": "判断ループ",
       "itemCount": "{{count}} 件",
-      "showMoreCount": "もっと表示（残り {{count}} 件）"
+      "showMoreCount": "もっと表示（残り {{count}} 件）",
+      "statusFilterLabel": "状態"
     },
     "sessionMessagesSubject": "セッションのメッセージ",
     "noSessionMessages": "このセッションにメッセージはありません",

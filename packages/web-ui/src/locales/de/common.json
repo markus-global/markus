@@ -956,7 +956,15 @@
     "escalationBounded": "Zum Fristzeitpunkt weckt die Plattform es auf und es arbeitet weiter.",
     "escalationUnbounded": "Keine Frist: Nichts weckt es automatisch. Nur ein neuer Postfacheintrag tut das – das ist der Fall des stillen Ausfalls und sollte beim nächsten Warten des Agenten behoben werden.",
     "rawTitle": "Roh-Subskriptionsdaten",
-    "rawRecord": "Eintrag {{n}}"
+    "rawRecord": "Eintrag {{n}}",
+    "chipWaiting": "Wartet",
+    "chipUnbounded": "Unbegrenzte Wartezeit",
+    "deadlineMeta": "Zurück bis {{time}}",
+    "deadlineAuto": "Auto-Weck bei Ablauf",
+    "unboundedOnly": "Kein Auto-Weck — nur neue Mail",
+    "sinceMeta": "Wartet seit {{time}}",
+    "expandNote": "Ausklappen",
+    "collapseNote": "Einklappen"
   },
   "sessionCache": {
     "unknown": "Diese Sitzung hat noch keine vom Anbieter gemeldete Token-Nutzung (unbekannt, keine 0-%-Trefferrate)",
