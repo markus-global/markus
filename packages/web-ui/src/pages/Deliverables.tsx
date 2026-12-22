@@ -1150,17 +1150,20 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
         data-keyboard-pane="l1"
         className={`${isMobile ? 'flex-1 min-w-0' : 'shrink-0'} flex flex-col bg-surface-secondary rounded-xl m-1 mr-0 outline-none ${!isMobile && keyboardPane === 'l1' ? 'ring-1 ring-inset ring-brand-500/30' : ''}`}
         style={isMobile ? (mobileShowDetail ? { display: 'none' } : undefined) : sidebarCollapsed ? { display: 'none' } : { width: listPanel.width }}>
-        <div data-electron-drag className="electron-mac-top-safe p-4 space-y-3">
+        {/* -stack 变体（列头：header + 搜索框同列）：第一行中心对齐 logo 中心，
+            行规则见 index.css .electron-mac-top-safe-stack。 */}
+        <div data-electron-drag className="electron-mac-top-safe-stack flex flex-col p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               {isMobile && <MobileMenuButton />}
               {!isMobile && (
                 <button
                   onClick={() => setSidebarCollapsed(true)}
-                  className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 bg-brand-500/15 text-brand-500 hover:bg-brand-500/25"
+                  /* Owner 2026-12-22：栏开关不论开合一律灰色（与 L1/右栏同一规则）。 */
+                  className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
                   title={t('sidebar.collapse')}
                 >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                     <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
                     <line x1="9" y1="3" x2="9" y2="21" />
                   </svg>

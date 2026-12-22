@@ -28,6 +28,8 @@ interface MarkusDesktopAPI {
   getUpdateState?(): Promise<DesktopUpdateState>;
   /** Persist the chosen UI language for the desktop's own surfaces. */
   setUiLocale?(locale: string): Promise<string>;
+  /** Persist the chosen theme so the desktop splash follows it on next boot. */
+  setTheme?(theme: string): Promise<string | null>;
   checkForUpdates(): Promise<DesktopUpdateState>;
   /** Restart into the already-downloaded update. */
   installUpdate?(): Promise<{ ok: boolean; error?: string }>;

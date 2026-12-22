@@ -6936,7 +6936,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             </div>
           </div>
         ) : (
-        <div data-electron-drag className="electron-mac-top-safe flex items-center gap-3 px-6 pt-3 pb-3 min-h-14 shrink-0">
+        <div data-electron-drag className="electron-mac-top-safe flex items-center gap-3 px-6 pt-3 pb-3 shrink-0">
           {/* Toggle projects sidebar (L1) */}
           <button
             data-no-drag

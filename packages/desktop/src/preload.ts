@@ -42,6 +42,9 @@ contextBridge.exposeInMainWorld('markusDesktop', {
   /** Persist the user's language choice so the splash/menu/notifications follow it. */
   setUiLocale: (locale: string) => ipcRenderer.invoke('app:set-ui-locale', locale) as Promise<string>,
 
+  /** Persist the user's theme choice so the splash follows it on next boot. */
+  setTheme: (theme: string) => ipcRenderer.invoke('app:set-theme', theme) as Promise<string | null>,
+
   /**
    * Subscribe to update lifecycle changes. Returns an unsubscribe function —
    * without it every remount leaks an ipcRenderer listener.

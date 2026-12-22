@@ -31,6 +31,7 @@ import {
 } from './embedded-terminal.js';
 import { checkForUpdatesNow, getUpdateState, installUpdateNow } from './updater.js';
 import { setStoredUiLocale } from './ui-locale.js';
+import { setStoredTheme } from './ui-theme.js';
 
 export function setupIpcHandlers(): void {
   ipcMain.handle('app:get-version', () => {
@@ -118,6 +119,11 @@ export function setupIpcHandlers(): void {
   // The renderer owns the *choice*; the main process owns the *storage* because
   // it must know the language before any renderer exists (splash, menu).
   ipcMain.handle('app:set-ui-locale', (_event, locale: unknown) => setStoredUiLocale(locale));
+
+  // Same ownership split as the locale: the renderer owns the *choice*, the
+  // main process owns the *storage* — the splash is painted before any
+  // renderer exists and cannot read the renderer's localStorage.
+  ipcMain.handle('app:set-theme', (_event, theme: unknown) => setStoredTheme(theme));
 
   ipcMain.handle('app:set-login-item-settings', (_event, openAtLogin: boolean) => {
     try {

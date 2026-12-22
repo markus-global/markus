@@ -1071,7 +1071,7 @@ export function RightPanel({
             but must be bounds-synced only to the host below this header.
             没有 border-b：顶部图标行与主体之间不留横线，整个右栏只有左侧一条竖直分隔线
             （Owner 2026-11-28）。 */}
-        <header data-electron-drag className="electron-mac-top-safe relative z-20 flex items-center gap-1 pl-1.5 pr-1.5 pt-3 pb-3 min-h-10 shrink-0 bg-surface-primary">
+        <header data-electron-drag className="electron-mac-top-safe relative z-20 flex items-center gap-1 pl-1.5 pr-1.5 pt-3 pb-3 shrink-0 bg-surface-primary">
           {/* Mode switcher: Browser (globe) / Terminal (command) */}
           {onPanelModeChange && (
             <div data-no-drag className="shrink-0 flex items-center gap-0.5 pr-1 border-r border-border-default/60">
@@ -1331,10 +1331,12 @@ export function RightPanel({
               className="w-7 h-7 flex items-center justify-center rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
             >
               {/* Owner 2026-12-21：与聊天 header 的右栏开闭按钮同形（面板记号），
-                  两个按钮同形状——header 打开、面板关闭、互为镜像。 */}
+                  两个按钮同形状——header 打开、面板关闭、互为镜像。
+                  Owner 2026-12-22：header 开关字形统一为 18×18 + 右分隔线后，
+                  此按钮同形跟随；尺寸保持本行口径（w-7 h-7 / 14px，与模式按钮一致）。 */}
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <path d="M15 4v16" />
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                <line x1="15" y1="3" x2="15" y2="21" />
               </svg>
             </button>
           </div>

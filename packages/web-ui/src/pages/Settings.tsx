@@ -1299,9 +1299,9 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
       {/* Settings Sidebar — on macOS Electron this is the window edge (main app
           sidebar is hidden), so the header must clear traffic lights. */}
       <aside data-keyboard-pane="l1" className={`hidden md:flex flex-col w-56 shrink-0 border-r border-border-default bg-surface-secondary overflow-y-auto ${l1Focused ? 'ring-1 ring-inset ring-brand-500/30' : ''}`}>
-        {/* Owner 2026-12-21：统一顶部留白口径——electron-mac-top-safe + pt-3/pb-3 + min-h-14，
+        {/* Owner 2026-12-21：统一顶部留白口径——electron-mac-top-safe + pt-3/pb-3（行高单点在 index.css），
             与主页/工作/设置/各侧栏同一节奏（原来只有 pt-4/pb-2，且无最小高度）。 */}
-        <div data-electron-drag className="electron-mac-top-safe px-3 pt-3 pb-3 min-h-14">
+        <div data-electron-drag className="electron-mac-top-safe px-3 pt-3 pb-3">
           <button
             data-no-drag
             onClick={() => { navBus.leaveSettings(); }}

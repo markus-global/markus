@@ -138,6 +138,7 @@ import {
   type MainTab, AGENT_TABS, TEAM_TAB_SET, tabLabel, tabIcon, isProfileTab,
 } from './tabDefs.ts';
 import { useResizablePanel } from '../hooks/useResizablePanel.ts';
+import { CHAT_COLUMN } from '../lib/chatColumn.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useUnreadCounts, useAgentUnread } from '../hooks/useUnreadCounts.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
@@ -5393,17 +5394,20 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             <div className="flex flex-col">
               {/* Row 1: L1/L2 toggle + avatar + name/desc + action buttons.
                   Owner 2026-12-21：顶部留白与主侧栏 header 同一口径
-                  （electron-mac-top-safe + pt/pb-3 + min-h-14），并且整行的
+                  （electron-mac-top-safe + pt/pb-3；行高单点在 index.css），并且整行的
                   空白区域都是拖动区——中段名字块不再整体 no-drag。 */}
-              <div data-electron-drag className="electron-mac-top-safe flex items-center px-4 pt-3 pb-3 min-h-14 gap-2.5">
+              <div data-electron-drag className="electron-mac-top-safe flex items-center px-4 pt-3 pb-3 gap-2.5">
                 {/* Expand sidebars button — shown when sidebars are collapsed */}
                 {layoutLeftCollapsed && !isMobile && (
                   <button
                     onClick={() => layout?.setLeftCollapsed(false)}
+                    /* Owner 2026-12-22 (round 2): rail toggles carry NO brand
+                       emphasis in either state — quiet gray everywhere, same
+                       footprint as the collapse button (w-8 h-8, stroke 1.5). */
                     className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
                     title={t('page.toggleSidebar')}
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                       <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
                       <line x1="9" y1="3" x2="9" y2="21" />
                     </svg>
@@ -5598,16 +5602,22 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                     </button>
                   )}
                   {/* Owner 2026-12-21：右栏打开时这个按钮消失——关闭动作移到
-                      右栏自己的右上角（同一个面板图标，见 RightPanel 关闭按钮）。 */}
+                      右栏自己的右上角（同一个面板图标，见 RightPanel 关闭按钮）。
+                      Owner 2026-12-22 (round 2)：开关两态都不带主题色，灰色 +
+                      与 L1 开关同尺寸（见按钮内注释）。 */}
                   {!isMobile && layout && !rightPanelPayload && (
                     <button
                       onClick={() => layout.toggleRightPanel()}
-                      className={`p-1.5 rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated`}
+                      /* Owner 2026-12-22 (round 2): no brand in either state;
+                         footprint unified with the L1 toggle (w-8 h-8 button,
+                         16px svg, 18×18 glyph, stroke 1.5) — the divider sits
+                         on the RIGHT side to mirror the panel being toggled. */
+                      className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
                       title={t('page.rightPanelToggle', { defaultValue: 'Toggle side panel' })}
                     >
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                        <rect x="3" y="4" width="18" height="16" rx="2" />
-                        <path d="M15 4v16" />
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                        <line x1="15" y1="3" x2="15" y2="21" />
                       </svg>
                     </button>
                   )}
@@ -6289,7 +6299,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         {/* Pending user-input / notify_user cards for this direct-chat session */}
         {chatMode === 'direct' && (userInputApprovals.length > 0 || toolApprovals.length > 0 || sessionNotifyCards.length > 0) && (
           <div className={`${isMobile ? 'px-3' : 'px-5'} pb-1 shrink-0 ${isEmptyChat ? '' : chatRightReserve}`}>
-            <div className={`${isMobile ? '' : 'max-w-3xl mx-auto'} flex flex-col gap-1.5`}>
+            <div className={`${isMobile ? '' : `${CHAT_COLUMN.widthClass} mx-auto`} flex flex-col gap-1.5`}>
               {userInputApprovals.map(a => (
                 <button
                   key={a.id}
@@ -6422,7 +6432,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
           <div className={`bg-surface-primary border border-border-default shadow-lg shadow-black/10 ${
             isMobile
               ? `${compactComposer ? 'rounded-2xl p-2' : 'rounded-2xl p-3'}`
-              : `${compactComposer ? 'rounded-2xl p-2' : 'rounded-2xl p-3'} max-w-3xl mx-auto`
+              : `${compactComposer ? 'rounded-2xl p-2' : 'rounded-2xl p-3'} ${CHAT_COLUMN.widthClass} mx-auto`
           }`}>
           {mentionDropdown && allMentionItems.length > 0 && (
             <div className="absolute bottom-full left-4 mb-1 bg-surface-elevated border border-border-default rounded-lg shadow-xl overflow-hidden z-10 max-h-64 max-w-xs w-72 overflow-y-auto">
@@ -6737,11 +6747,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             refreshKey={`${visibleMessages.length}:${sending ? 1 : 0}:${lastAgentMsgId ?? ''}`}
           />
           {/* Shift+Enter hint — only while the user is typing (any composer mode).
-              Shares the composer box's `max-w-3xl mx-auto` wrapper so it lines up
-              with the input's right edge, not the chat column's (which is far
-              wider whenever the right panel is closed). */}
+              Shares the composer box's width wrapper (CHAT_COLUMN token) so it
+              lines up with the input's right edge, not the chat column's (which
+              is far wider whenever the right panel is closed). */}
           {(input.trim() || pendingImages.length > 0) && (
-            <div className={`mt-0.5 flex justify-end px-1 pointer-events-none select-none ${isMobile ? '' : 'max-w-3xl mx-auto'}`}>
+            <div className={`mt-0.5 flex justify-end px-1 pointer-events-none select-none ${isMobile ? '' : `${CHAT_COLUMN.widthClass} mx-auto`}`}>
               <span className="text-[10px] text-fg-tertiary/80">{t('common:shiftEnterHint')}</span>
             </div>
           )}
