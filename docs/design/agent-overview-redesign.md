@@ -192,7 +192,15 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 
 **文案瘦身（18:40，commit:0bd31532c）**：7 语言同步——`injectionLine` →「Prompt budget / 注入预算」；`injectionOmittedHint` →「{{count}} sections not inlined (still searchable) / {{count}} 段未内联（仍可检索）」；`detailsToggle` →「Details / 明细」；`organizePrefillHint` 整键删除（按钮自说明，零残余）。
 
-## 十七、已知边界
+## 十七、第十七轮（Owner 12-22 18:55）：工作记录去噪 + 累计用量入浮窗
+
+**Owner 反馈**：①「工作记录这里很乱，优化一下」；②「settings tab 中的这些数字，移到之前的 model usage 弹窗中」。
+
+**注意力行去噪**：删 `since {{time}}` 尾巴（7 语言 `mind.since` 键零残余）；Cancel 从红底胶囊改安静文本钮（`text-fg-tertiary hover:text-red-500`）——行内只剩「状态徽章 + 焦点标题 + 一个可点动作」。
+
+**累计用量入浮窗**：Settings 的 Cumulative StatBox 三数字（Total Tokens / Requests / Tool Calls）移入 model usage 浮窗，Tokens Today 下加分隔线成「累计」组；Settings 只留磁盘占用与清理动作。`lifetimeCaption` / `sections.usage.*` 键 7 语言零残余删除。真机截图实证：浮窗 7 行、Settings 无累计块。
+
+## 十八、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。
