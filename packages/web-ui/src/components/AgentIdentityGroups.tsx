@@ -247,12 +247,14 @@ export function AgentIdentityGroups({
               <dd className={`${DD_CLASS} inline-flex items-center justify-end gap-1.5`}>
                 {editing ? (
                   <>
-                    <ModelSelect
-                      value={bindingValue}
-                      options={modelOptions}
-                      placeholder={t('agent:profilePage.overview.labels.followGlobal')}
-                      onChange={(_v, opt) => void setBinding(opt)}
-                    />
+                    <div className="w-[150px] min-w-0">
+                      <ModelSelect
+                        value={bindingValue}
+                        options={modelOptions}
+                        placeholder={t('agent:profilePage.overview.labels.followGlobal')}
+                        onChange={(_v, opt) => void setBinding(opt)}
+                      />
+                    </div>
                     <button
                       type="button"
                       data-source-reset

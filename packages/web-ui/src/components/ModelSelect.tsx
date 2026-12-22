@@ -146,7 +146,7 @@ export function ModelSelect({ value, options, placeholder, onChange }: Props) {
         {displayValue}
       </button>
       {open && (
-        <div className="absolute right-0 z-50 mt-1 w-[min(320px,calc(100vw-24px))] min-w-[240px] max-h-[280px] bg-surface-elevated border border-border-default rounded-lg shadow-xl overflow-hidden flex flex-col">
+        <div className="absolute right-0 z-50 mt-1 w-[min(320px,calc(100vw-24px))] max-h-[280px] bg-surface-elevated border border-border-default rounded-lg shadow-xl overflow-hidden flex flex-col">
           <div className="p-1.5 border-b border-border-default">
             <input
               ref={inputRef}
