@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AgentWaitRecord, AgentWaitSummary } from '../api.ts';
-import { isConcreteWait, waitConditionSentence, waitPresentation } from '../lib/agentWait.ts';
+import type { AgentWaitSummary } from '../api.ts';
+import { isConcreteWait, waitPresentation } from '../lib/agentWait.ts';
 
 /**
  * R9-3 — the compact wait strip.
@@ -13,18 +13,17 @@ import { isConcreteWait, waitConditionSentence, waitPresentation } from '../lib/
  *  · 第一行 = 状态 chip + 结构化条件 + 截止时间 + 唤醒方式 + （右侧）等待起点。
  *    条件与截止时间**同源取自后端**（`waitPresentation`），不做第二套推导。
  *  · 第二行 = agent 的备注独白：唯一的人类语言解释，保留但钳到 2 行，可展开。
- *  · 第三行 = 原始订阅记录：默认折叠的 disclosure，订阅 id 不进 DOM。
+ *  · 原始订阅记录不渲染（Owner 12-22 第三轮）：排障层留在 API（agent.waits），
+ *    界面只回答「在等什么 / 何时回来」；订阅 id 依旧不进 DOM。
  *
  * 无限期等待仍标红（`unbounded` 直接来自记录）：「说在等然后静默死亡」是这条
  * 需求要杀死的失败模式，红色语义不降级。
  */
 export function AgentWaitPanel({
   wait,
-  records,
   className,
 }: {
   wait?: AgentWaitSummary | null;
-  records?: AgentWaitRecord[] | null;
   className?: string;
 }) {
   const { t } = useTranslation(['common']);
@@ -33,14 +32,8 @@ export function AgentWaitPanel({
   if (!p || !isConcreteWait(p)) return null;
   const tt = t as unknown as (key: string, opts?: Record<string, unknown>) => string;
   const unbounded = p.kind === 'unbounded';
-  const raw = Array.isArray(records) ? records : [];
   const note = p.note ?? '';
   const noteClamped = note.length > 140;
-
-  function conditionText(r: { condition: AgentWaitRecord['condition'] }): string {
-    const s = waitConditionSentence(r.condition?.sourceType);
-    return tt(s.key, s.params);
-  }
 
   return (
     <section
@@ -104,29 +97,8 @@ export function AgentWaitPanel({
         </div>
       )}
 
-      {/* 第三行：原始订阅记录——默认折叠；id 只活在 payload 里。 */}
-      {raw.length > 0 && (
-        <details data-wait-raw="true" className="mt-1.5">
-          <summary className="cursor-pointer text-[10px] text-fg-tertiary hover:text-fg-secondary">
-            {tt('common:agentWait.rawTitle')} · {raw.length}
-          </summary>
-          <ul className="mt-1 space-y-1">
-            {raw.map((r, i) => (
-              <li key={`${r.since}-${i}`} data-wait-record={i} className="text-[10px] text-fg-tertiary">
-                <span className="text-fg-secondary">
-                  {tt('common:agentWait.rawRecord', { n: i + 1 })}
-                </span>
-                {' · '}
-                {conditionText(r)}
-                {' · '}
-                {r.unbounded
-                  ? tt('common:agentWait.panelNoDeadline')
-                  : new Date(r.expiresAt as string).toLocaleString()}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      {/* Owner 12-22 第三轮：原始订阅记录不再渲染——排障层留在 API（agent.waits），
+          界面只回答「在等什么 / 何时回来」。id 依旧不进 DOM（结构上 summary 不带 id）。 */}
     </section>
   );
 }

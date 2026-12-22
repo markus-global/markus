@@ -9,6 +9,7 @@ import { PAGE } from '../routes.ts';
 import { ExecEntryRow, StreamingText, filterCompletedStarts, attachSubagentLogsToEntries, type ExecEntry, type ToolCallInfo, type ExecutionStreamEntryUI } from '../components/ExecutionTimeline.tsx';
 import { PageLoading } from '../components/AsyncState.tsx';
 import { AgentWaitPanel } from '../components/AgentWaitPanel.tsx';
+import { AgentIdentityGroups } from '../components/AgentIdentityGroups.tsx';
 import { taskLogToStreamEntry, activityLogToStreamEntry } from '../api.ts';
 import { RunningWorkUnits } from '../components/RunningWorkUnits.tsx';
 import { isActivityLive, liveRefSet } from '../lib/workUnitLiveness.ts';
@@ -524,33 +525,12 @@ function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailbox
 
   return (
     <div className="space-y-4">
-      {/* Compact identity row */}
-      <div className="bg-surface-elevated rounded-xl px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-1.5">
-        <KV label={t('agent:profilePage.overview.labels.roleTemplate')}>{agent.role}</KV>
-        <KV label={t('agent:profilePage.overview.labels.agentRole')}>
-          <span className={agent.agentRole === 'manager' ? 'text-amber-600' : 'text-blue-600'}>{agent.agentRole === 'manager' ? t('agent:profilePage.roles.managerDisplay') : t('agent:profilePage.roles.workerDisplay')}</span>
-        </KV>
-        <KV label={t('agent:profilePage.overview.labels.agentId')} mono>{agent.id}</KV>
-        <KV label={t('agent:profilePage.overview.labels.model')}>
-          {agent.effectiveModel?.model
-            ? <span className="inline-flex items-center gap-1.5">
-                <span className="font-mono">{agent.effectiveModel.model}</span>
-                {agent.config?.llmConfig?.modelMode === 'custom' && agent.effectiveModel.source !== 'override'
-                  ? <span className="px-1.5 py-0.5 text-[10px] bg-brand-500/15 text-brand-500 rounded font-medium">{t('agent:profilePage.overview.labels.badgeAgentModel')}</span>
-                  : agent.effectiveModel.source === 'override'
-                    ? <span className="px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-600 rounded font-medium">{t('agent:profilePage.overview.labels.badgeSessionModel')}</span>
-                    : null}
-              </span>
-            : <span className="text-fg-tertiary">{t('agent:profilePage.overview.labels.followsGlobal')}</span>}
-        </KV>
-        {/* 「今日 token」与创建时间同一行：两者都是「这个 agent 是谁 / 今天干了多少」的
-            身份级事实。原先它躲在下面那张「运行时」卡里，读的时候要跨两处对眼神。
-            【为什么用 KV 而不是 StatBox】这一行是「标签在上/值在下」的身份信息流，
-            StatBox 是「大数字在前/小标签在后」的计数器语法 —— 两种语法混在同一行里，
-            读者会以为 token 是另一个层级的对象。同一行只能有一种排版语法。 */}
-        <KV label={t('agent:profilePage.overview.labels.tokensToday')}>{fmtNum(resolveTokensToday(usageInfo, agent.state.tokensUsedToday))}</KV>
-        <KV label={t('agent:profilePage.overview.labels.created')}>{agent.config?.createdAt ? new Date(agent.config.createdAt).toLocaleDateString() : t('agent:profilePage.emDash')}</KV>
-      </div>
+      {/* 身份 / 模型分类卡 + 点击浮窗（Owner 12-22 第三轮：旧版六个 KV 平铺一行，
+          折行后读不出分类；完整字段收进浮窗，折叠态只留一行人类可读摘要）。 */}
+      <AgentIdentityGroups
+        agent={agent}
+        tokensTodayText={fmtNum(resolveTokensToday(usageInfo, agent.state.tokensUsedToday))}
+      />
 
       {/* 运行时异常/进行中横幅。
           【为什么这里没有统计行】「今日 token」已上移到顶部身份行；「进行中任务」计数与
@@ -559,7 +539,7 @@ function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailbox
           多出一个只有 padding 的空盒子。 */}
       {/* R9-3 等待呈现：agent 说「在等」时，界面必须能回答「在等什么、最迟什么时候回来」；
           无截止时间的等待在此标红为「无限期等待」，不显示成普通空闲。 */}
-      {agent.runtime?.wait && <AgentWaitPanel wait={agent.runtime.wait} records={agent.waits} />}
+      {agent.runtime?.wait && <AgentWaitPanel wait={agent.runtime.wait} />}
 
       {(agent.state.status === 'error' || (agent.state.status === 'working' && (activeN > 0 || queuedCount > 0 || agent.runtime?.activityLabel))) && (
       <div className="bg-surface-elevated rounded-xl px-4 py-3 space-y-3">

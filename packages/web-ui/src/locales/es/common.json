@@ -955,8 +955,6 @@
     "panelEscalation": "Qué pasa después",
     "escalationBounded": "Al vencer el plazo la plataforma lo despierta y sigue trabajando.",
     "escalationUnbounded": "Sin plazo: nada lo despertará automáticamente. Solo un mensaje nuevo; es el caso de silencio permanente y debe corregirse.",
-    "rawTitle": "Registros de suscripción",
-    "rawRecord": "Registro {{n}}",
     "chipWaiting": "Esperando",
     "chipUnbounded": "Espera sin límite",
     "deadlineMeta": "De vuelta antes de {{time}}",

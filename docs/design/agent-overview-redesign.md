@@ -77,7 +77,21 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 
 **真机读数（8057）**：Secretary（human_chat+bounded）= 等待条整体消失，只剩 STANDBY 行；知识库建设专家（task_status_update）= `[Waiting] a task status change · Back by 12/18 16:24 · Auto-wake on expiry`。
 
-## 六、已知边界
+## 六、第三轮（Owner 12-22 17:15）：raw 删除 + 身份/模型分类 + 点击浮窗
+
+**Owner 反馈**：「等待里面，没必要显示 raw 吧？另外这些内容的显示效果也很差劲。应该分类吧。身份相关的，模型相关的。然后点击可以显示一个小浮窗，展示更完整的信息。类似聊天输入框底部的会话统计数据那样。」
+
+**改动**：
+1. **raw 层删除**：`AgentWaitPanel` 不再渲染原始订阅记录（`records` prop 一并移除）；排障层留在 API（`agent.waits`），界面只回答「在等什么 / 何时回来」。`common.agentWait.rawTitle/rawRecord` 两键 × 7 语言删除（已无消费方）。
+2. **身份行分类**：旧版六个 KV 平铺一行（折行后读不出分类）→ 新组件 `AgentIdentityGroups`：两张分类卡（**身份** / **模型与用量**），折叠态 = 类别标签 + 一行人类可读摘要（角色 · 类型 · 创建日期；模型 · 今日 token）。
+3. **点击浮窗**：与 `SessionUsageFooter` 同一交互模式——定位卡片、Escape / 外部点击关闭、再点收起；完整字段（全 ID / 组织 / 完整时间戳）进浮窗。浮窗锚上方，上方放不下改锚下方（真机读数：cardTop=109 → placedBelow=true、inViewport=true）。
+4. **不造第二事实源**：token 文本由调用方解析后传入；组件只读 `agent`。
+
+**测试**：`AgentIdentityGroups.test.tsx` 新建 4 例（两卡渲染 / 身份浮窗开合含全 ID / 模型浮窗含模型与 token / Escape 关闭）；`AgentWaitBadge.test.tsx` raw 用例改为「raw 层不再渲染且 id 不进 DOM」。全量 2465 passed，`tsc --noEmit -p packages/web-ui` 绿。
+
+**真机读数（8057，专利撰写专家）**：分类卡渲染 `Identity · 专利撰写专家 (Patent Writer) · ◆ Worker · Created 2026/5/25` + `Model & Usage · Follows global default · Tokens Today 685.8K`；身份浮窗含 Name / Role Template / Agent Role / 全 ID / Organization / Created。
+
+## 七、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。

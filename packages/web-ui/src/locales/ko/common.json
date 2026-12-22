@@ -955,8 +955,6 @@
     "panelEscalation": "다음에 일어나는 일",
     "escalationBounded": "마감 시각에 플랫폼이 에이전트를 깨우고, 에이전트는 계속 작업합니다.",
     "escalationUnbounded": "마감이 없습니다: 자동으로 깨워 주는 것이 없습니다. 새 메일함 항목만이 깨울 수 있으며, 이는 조용히 멈추는 경우에 해당하므로 에이전트의 다음 대기에서 수정해야 합니다.",
-    "rawTitle": "원본 구독 레코드",
-    "rawRecord": "레코드 {{n}}",
     "chipWaiting": "대기 중",
     "chipUnbounded": "무기한 대기",
     "deadlineMeta": "최迟 {{time}} 복귀",

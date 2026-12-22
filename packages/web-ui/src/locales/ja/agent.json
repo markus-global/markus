@@ -129,6 +129,7 @@
     },
     "overview": {
       "identity": "基本情報",
+      "modelUsageTitle": "モデルと使用量",
       "connectionStatus": "接続ステータス",
       "externalAgentDetails": "外部エージェントの詳細",
       "syncContextTitle": "同期コンテキスト（同期サイクルごとに受信）",

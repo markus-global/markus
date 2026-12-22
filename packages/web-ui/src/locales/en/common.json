@@ -955,8 +955,6 @@
     "panelEscalation": "What happens next",
     "escalationBounded": "At the deadline the platform wakes it and it keeps working.",
     "escalationUnbounded": "No deadline: nothing wakes it automatically. Only a new mailbox item will — this is the silent-death case and should be fixed by the agent's next wait.",
-    "rawTitle": "Raw subscription records",
-    "rawRecord": "Record {{n}}",
     "chipWaiting": "Waiting",
     "chipUnbounded": "Unbounded wait",
     "deadlineMeta": "Back by {{time}}",

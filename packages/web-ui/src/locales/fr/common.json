@@ -955,8 +955,6 @@
     "panelEscalation": "Ce qui se passe ensuite",
     "escalationBounded": "À l'échéance, la plateforme le réveille et il continue de travailler.",
     "escalationUnbounded": "Aucune échéance : rien ne le réveille automatiquement. Seul un nouvel élément de la boîte aux lettres le fera — c'est le cas de la « mort silencieuse », que l'agent doit corriger lors de sa prochaine attente.",
-    "rawTitle": "Enregistrements d'abonnement bruts",
-    "rawRecord": "Enregistrement {{n}}",
     "chipWaiting": "En attente",
     "chipUnbounded": "Attente sans limite",
     "deadlineMeta": "De retour avant {{time}}",

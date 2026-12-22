@@ -12,7 +12,7 @@ import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { AgentWaitBadge } from './AgentWaitBadge.tsx';
 import { AgentWaitPanel } from './AgentWaitPanel.tsx';
-import type { AgentWaitRecord, AgentWaitSummary } from '../api.ts';
+import type { AgentWaitSummary } from '../api.ts';
 import zhCommon from '../locales/zh-CN/common.json';
 
 beforeAll(async () => {
@@ -38,18 +38,7 @@ function wait(over: Partial<AgentWaitSummary> = {}): AgentWaitSummary {
   };
 }
 
-function record(over: Partial<AgentWaitRecord> = {}): AgentWaitRecord {
-  return {
-    id: 'sub_mx44f0x2_2',
-    condition: { sourceType: 'human_chat' },
-    since: '2026-12-04T12:00:00.000Z',
-    expiresAt: '2026-12-04T20:00:00.000Z',
-    unbounded: false,
-    once: true,
-    note: '等审批结果',
-    ...over,
-  };
-}
+
 
 describe('AgentWaitBadge — 一眼层（信息按钮）', () => {
   it('有截止时间：按钮本身不带长文案，信息在悬停提示里，点击回调被调用', () => {
@@ -99,7 +88,7 @@ describe('AgentWaitBadge — 一眼层（信息按钮）', () => {
 
 describe('AgentWaitPanel — 展开层 + 原始层', () => {
   it('展开层给出原因/条件/最迟时间/升级路径，同源取自后端 deadline', () => {
-    const { container } = render(<AgentWaitPanel wait={wait()} records={[record()]} />);
+    const { container } = render(<AgentWaitPanel wait={wait()} />);
     const panel = container.querySelector('[data-agent-wait-panel]')!;
     expect(panel.getAttribute('data-agent-wait-panel')).toBe('bounded');
     expect(panel.querySelector('[data-wait-field="what"]')!.textContent).toContain('等审批结果');
@@ -112,46 +101,29 @@ describe('AgentWaitPanel — 展开层 + 原始层', () => {
   });
 
   it('证伪：把后端 deadline 改坏，界面读数随之变化（不是硬编码/第二套判据）', () => {
-    const a = render(<AgentWaitPanel wait={wait()} records={[record()]} />);
-    const b = render(
-      <AgentWaitPanel
-        wait={wait({ expiresAt: '2026-12-07T09:15:00.000Z' })}
-        records={[record({ expiresAt: '2026-12-07T09:15:00.000Z' })]}
-      />,
-    );
+    const a = render(<AgentWaitPanel wait={wait()} />);
+    const b = render(<AgentWaitPanel wait={wait({ expiresAt: '2026-12-07T09:15:00.000Z' })} />);
     const da = a.container.querySelector('[data-wait-field="deadline"]')!.textContent;
     const db = b.container.querySelector('[data-wait-field="deadline"]')!.textContent;
     expect(da).not.toBe(db);
   });
 
   it('Owner 12-22：human_chat 有截止的面板整体隐藏；未知源回退原始插值', () => {
-    const hidden = render(<AgentWaitPanel wait={wait({ condition: { sourceType: 'human_chat' } })} records={[record()]} />);
+    const hidden = render(<AgentWaitPanel wait={wait({ condition: { sourceType: 'human_chat' } })} />);
     expect(hidden.container.querySelector('[data-agent-wait-panel]')).toBeNull();
-    const shown = render(
-      <AgentWaitPanel wait={wait({ condition: { sourceType: 'weird_type' } })} records={[record({ condition: { sourceType: 'weird_type' } })]} />,
-    );
+    const shown = render(<AgentWaitPanel wait={wait({ condition: { sourceType: 'weird_type' } })} />);
     expect(shown.container.querySelector('[data-wait-field="condition"]')!.textContent).toContain('weird_type');
   });
 
-  it('原始层列出订阅记录，但默认界面不出现订阅 id', () => {
-    const { container } = render(
-      <AgentWaitPanel wait={wait()} records={[record(), record({ id: 'sub_other_9', note: '旧等待' })]} />,
-    );
-    const raw = container.querySelector('[data-wait-raw]')!;
-    expect(raw).not.toBeNull();
-    expect(container.querySelectorAll('[data-wait-record]').length).toBe(2);
-    // 结构事实：id 从未进入 DOM
+  it('Owner 12-22 第三轮：原始订阅层不再渲染，且 id 依旧不进 DOM', () => {
+    const { container } = render(<AgentWaitPanel wait={wait()} />);
+    expect(container.querySelector('[data-agent-wait-panel]')).not.toBeNull();
+    expect(container.querySelector('[data-wait-raw]')).toBeNull();
     expect(container.innerHTML).not.toContain('sub_mx44f0x2_2');
-    expect(container.innerHTML).not.toContain('sub_other_9');
   });
 
   it('无截止时间：面板标红且升级路径说明「不会自动唤醒」', () => {
-    const { container } = render(
-      <AgentWaitPanel
-        wait={wait({ expiresAt: null, unbounded: true })}
-        records={[record({ expiresAt: null, unbounded: true })]}
-      />,
-    );
+    const { container } = render(<AgentWaitPanel wait={wait({ expiresAt: null, unbounded: true })} />);
     const panel = container.querySelector('[data-agent-wait-panel]')!;
     expect(panel.getAttribute('data-agent-wait-panel')).toBe('unbounded');
     expect(panel.textContent).toContain('无截止时间');
