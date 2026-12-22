@@ -200,7 +200,15 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 
 **累计用量入浮窗**：Settings 的 Cumulative StatBox 三数字（Total Tokens / Requests / Tool Calls）移入 model usage 浮窗，Tokens Today 下加分隔线成「累计」组；Settings 只留磁盘占用与清理动作。`lifetimeCaption` / `sections.usage.*` 键 7 语言零残余删除。真机截图实证：浮窗 7 行、Settings 无累计块。
 
-## 十八、已知边界
+## 十八、第十八轮（Owner 12-22 19:00）：Provider 行破折号
+
+**Owner 反馈**：「本地模型没有 provider 吗，不合理。」
+
+**根因**：provider 与 model 解析塞在同一个 effect，以「model 已解析」提前 return——per-agent 绑定的 agent（`effectiveModel.model` 一开始就有值）永远走不进解析链，Provider 行只剩破折号。
+
+**修复**：provider 解析拆成独立 effect（primary 非空 → 直接用；否则全局路由 defaultProvider）。回归测试：custom 绑定 + 详情带模型名 → Provider 行含 primary。真机读数：`qwen4-local`。全量 2471 绿。
+
+## 十九、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。
