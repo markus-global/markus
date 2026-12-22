@@ -158,4 +158,32 @@ describe('compaction actually frees the replayed context', () => {
     expect(after.length).toBeLessThan(60);
     expect(after[after.length - 1]!.content).toBe('u-1000');
   });
+
+  it('derives the message-count cap from the 1M window instead of firing at 1000 messages', () => {
+    const session = store.createSession('agt_window_1m');
+    for (let i = 0; i < 1_000; i++) {
+      store.appendMessage(session.id, { role: 'user', content: `u-${i}` });
+    }
+    // The 2026-12-22 r124 reading: 1000 messages were only 17.6% of a 1M window.
+    store.recordReportedInputTokens(session.id, {
+      tokens: 171_720,
+      messageCount: 1_000,
+      contextWindow: 1_000_000,
+      outputReserve: 32_768,
+    });
+    store.appendMessage(session.id, { role: 'user', content: 'u-1000' });
+
+    // Old flat cap: this append had compacted to ~40 messages. Derived cap:
+    // floor(800000 / 171720 * 1000) = 4658, so 1001 is still well below it.
+    expect(store.getRecentMessages(session.id, 10_000)).toHaveLength(1_001);
+
+    for (let i = 1_001; i < 4_658; i++) {
+      store.appendMessage(session.id, { role: 'user', content: `u-${i}` });
+    }
+    expect(store.getRecentMessages(session.id, 10_000)).toHaveLength(4_658);
+    store.appendMessage(session.id, { role: 'user', content: 'u-4658' });
+    const after = store.getRecentMessages(session.id, 10_000);
+    expect(after.length).toBeLessThan(60);
+    expect(after[after.length - 1]!.content).toBe('u-4658');
+  });
 });

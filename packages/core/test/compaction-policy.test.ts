@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { LLMMessage } from '@markus/shared';
 import {
   COMPACTION_DEFAULT_HEADROOM_TOKENS,
+  deriveMessageCountCap,
   resolveCompactionPolicy,
   selectBalancedCutoff,
   selectRetainedTailStart,
@@ -67,6 +68,24 @@ describe('selectRetainedTailStart', () => {
 
   it('returns 0 for empty input (nothing to compact)', () => {
     expect(selectRetainedTailStart([], 500, counter)).toBe(0);
+  });
+});
+
+describe('deriveMessageCountCap', () => {
+  it('converts the window token threshold using observed tokens per message', () => {
+    const reading = { tokens: 171_720, messageCount: 1_000 };
+    // 1M window: threshold = min(800k, 1M-32768-65536) = 800k.
+    expect(deriveMessageCountCap(800_000, reading, 1_000)).toBe(4_658);
+    // Same reading on a 262k window → threshold 163,840 → a proportionally
+    // smaller cap, instead of the old flat 1000 for every model.
+    expect(deriveMessageCountCap(163_840, reading, 1_000)).toBe(954);
+  });
+
+  it('falls back only when there is no usable reading or threshold', () => {
+    expect(deriveMessageCountCap(800_000, undefined, 1_000)).toBe(1_000);
+    expect(deriveMessageCountCap(800_000, { tokens: 0, messageCount: 10 }, 1_000)).toBe(1_000);
+    expect(deriveMessageCountCap(800_000, { tokens: 100, messageCount: 0 }, 1_000)).toBe(1_000);
+    expect(deriveMessageCountCap(0, { tokens: 100, messageCount: 10 }, 1_000)).toBe(1_000);
   });
 });
 

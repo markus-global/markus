@@ -79,6 +79,36 @@ export function resolveCompactionPolicy(
 }
 
 /**
+ * Translate the window's token-pressure threshold into an equivalent
+ * message-count safety ceiling using the latest provider reading.
+ *
+ * A fixed count cap does not scale with the model window: 1000 messages was
+ * 17.6% of a 1M-token window on 2026-12-22 and still triggered compaction,
+ * invalidating the cached prefix for no token-pressure reason. If the last
+ * reading says `reportedTokens` covered `reportedMessageCount` messages, then
+ * the same threshold is reached at roughly
+ * `thresholdTokens / (reportedTokens / reportedMessageCount)` messages.
+ *
+ * `fallback` preserves the old storage backstop only until the first
+ * provider reading (with its window) is available.
+ */
+export function deriveMessageCountCap(
+  thresholdTokens: number,
+  reading: { tokens: number; messageCount: number } | undefined,
+  fallback: number,
+): number {
+  if (
+    Number.isFinite(thresholdTokens) && thresholdTokens > 0
+    && reading
+    && Number.isFinite(reading.tokens) && reading.tokens > 0
+    && Number.isFinite(reading.messageCount) && reading.messageCount > 0
+  ) {
+    return Math.max(1, Math.floor((thresholdTokens / reading.tokens) * reading.messageCount));
+  }
+  return Math.max(1, Math.floor(fallback));
+}
+
+/**
  * Index of the first message to keep verbatim when retaining `retainTokens`.
  *
  * Mirrors DSH `selectCompactableRange`: walk the priced nodes from the tail
