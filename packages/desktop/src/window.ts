@@ -64,6 +64,27 @@ function saveWindowState(win: BrowserWindow): void {
   } catch { /* best-effort */ }
 }
 
+/**
+ * Debounced persistence for geometry changes (Owner 2026-12-22 bug: resize →
+ * Cmd+Q → relaunch lost the new size). The old design saved ONLY in the
+ * 'close' handler, but the quit path used `win.destroy()`, which skips 'close'
+ * entirely (Electron 35 docs) — so the file went stale (mtime frozen at Dec 15
+ * while the user resized daily). Saving on a trailing debounce of 'resize' /
+ * 'move' also survives crashes and force-exits, and the quit-path fix in
+ * main.ts (close() before destroy()) makes the quit itself persist too.
+ */
+const SAVE_DEBOUNCE_MS = 500;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleSaveWindowState(win: BrowserWindow): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    if (win.isDestroyed()) return;
+    saveWindowState(win);
+  }, SAVE_DEBOUNCE_MS);
+}
+
 function isStateVisible(state: WindowState): boolean {
   const displays = screen.getAllDisplays();
   return displays.some(display => {
@@ -120,6 +141,11 @@ export function createMainWindow(show = true): BrowserWindow {
   if (show && state.isMaximized) {
     mainWindow.maximize();
   }
+
+  // Geometry changes persist on a trailing debounce — see scheduleSaveWindowState.
+  const win = mainWindow;
+  win.on('resize', () => scheduleSaveWindowState(win));
+  win.on('move', () => scheduleSaveWindowState(win));
 
   // Close = hide to tray (keep backend). Explicit Quit sets isAppQuitting.
   mainWindow.on('close', (event) => {

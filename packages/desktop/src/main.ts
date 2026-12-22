@@ -433,7 +433,14 @@ app.on('before-quit', (event) => {
   safe('destroy-window', () => {
     const win = getMainWindow();
     if (win && !win.isDestroyed()) {
-      win.destroy();
+      // close() — NOT destroy() — so the window's 'close' handler runs and
+      // persists the window state. destroy() skips 'close' entirely (Electron
+      // 35 docs), which is why Cmd+Q never saved resized bounds and the state
+      // file went stale. isAppQuitting() is already true above, so the
+      // handler saves without hiding-to-tray. destroy() stays as the fallback
+      // for a page-level beforeunload that would defer close().
+      win.close();
+      if (!win.isDestroyed()) win.destroy();
     }
   });
   safe('notification-bridge', () => stopNotificationBridge());

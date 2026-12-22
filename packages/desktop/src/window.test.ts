@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type * as WindowModuleNs from './window.js';
 
 /**
@@ -8,12 +8,13 @@ import type * as WindowModuleNs from './window.js';
  */
 const fsMock = vi.hoisted(() => ({
   stateFile: null as string | null, // null = no state file (first launch)
+  writes: [] as string[],           // every writeFileSync payload, in order
 }));
 
 vi.mock('node:fs', () => ({
   existsSync: (p: string) => (p.endsWith('window-state.json') ? fsMock.stateFile !== null : true),
   readFileSync: () => fsMock.stateFile ?? '',
-  writeFileSync: () => undefined,
+  writeFileSync: (_p: string, data: string) => fsMock.writes.push(data),
   mkdirSync: () => undefined,
 }));
 
@@ -30,6 +31,8 @@ type MockWin = {
   calls: string[];
   url: string;
   visible: boolean;
+  bounds: { x: number; y: number; width: number; height: number };
+  handlers: Record<string, (event?: { preventDefault: () => void }) => void>;
   webContents: { getURL: () => string };
   isVisible: () => boolean;
   isMinimized: () => boolean;
@@ -42,7 +45,8 @@ type MockWin = {
   focus: () => void;
   maximize: () => void;
   loadURL: (url: string) => void;
-  on: () => void;
+  on: (event: string, fn: (event?: { preventDefault: () => void }) => void) => void;
+  emit: (event: string) => void;
   setMenuBarVisibility: () => void;
 };
 
@@ -58,19 +62,22 @@ function makeMockWindow(): MockWin {
     calls: [],
     url: BACKEND,
     visible: true,
+    bounds: { x: 0, y: 0, width: 1280, height: 800 },
+    handlers: {},
     webContents: { getURL: () => win.url },
     isVisible: () => win.visible,
     isMinimized: () => false,
     isDestroyed: () => false,
     isMaximized: () => false,
-    getBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+    getBounds: () => win.bounds,
     show: () => win.calls.push('show'),
     hide: () => win.calls.push('hide'),
     restore: () => win.calls.push('restore'),
     focus: () => win.calls.push('focus'),
     maximize: () => win.calls.push('maximize'),
     loadURL: (url: string) => win.calls.push(`loadURL:${url}`),
-    on: () => undefined,
+    on: (event, fn) => { win.handlers[event] = fn; },
+    emit: (event) => win.handlers[event]?.({ preventDefault: () => win.calls.push('preventDefault') }),
     setMenuBarVisibility: () => undefined,
   };
   return win;
@@ -214,5 +221,68 @@ describe('first-launch window size', () => {
     api.restore(BACKEND);
 
     expect(createdOpts[0]).toMatchObject({ width: 1382, height: 916 });
+  });
+});
+
+/**
+ * Geometry persistence (Owner 2026-12-22 bug: resize → quit → relaunch lost
+ * the new size). The quit path used win.destroy(), which skips the 'close'
+ * event where the only save used to live — the state file froze at Dec 15.
+ * Fix: trailing-debounced saves on resize/move (window.ts) + close() before
+ * destroy() on quit (main.ts). These tests guard the window.ts half.
+ */
+describe('window state persistence', () => {
+  beforeEach(() => {
+    created = [];
+    createdOpts = [];
+    fsMock.stateFile = null;
+    fsMock.writes = [];
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('resize persists the new bounds after the debounce, not before', async () => {
+    const api = await freshModule();
+    api.restore(BACKEND);
+    const win = created[0]!;
+
+    win.bounds = { x: 10, y: 20, width: 1600, height: 1000 };
+    win.emit('resize');
+    expect(fsMock.writes).toHaveLength(0); // debounced — nothing yet
+
+    vi.advanceTimersByTime(500);
+    expect(fsMock.writes).toHaveLength(1);
+    expect(JSON.parse(fsMock.writes[0]!)).toMatchObject({ width: 1600, height: 1000, x: 10, y: 20 });
+  });
+
+  it('move persists too, and rapid changes collapse into ONE write (trailing)', async () => {
+    const api = await freshModule();
+    api.restore(BACKEND);
+    const win = created[0]!;
+
+    win.bounds = { x: 1, y: 1, width: 1400, height: 900 };
+    win.emit('move');
+    vi.advanceTimersByTime(200);
+    win.bounds = { x: 2, y: 2, width: 1500, height: 950 };
+    win.emit('move'); // restarts the debounce
+    vi.advanceTimersByTime(500);
+
+    expect(fsMock.writes).toHaveLength(1);
+    expect(JSON.parse(fsMock.writes[0]!)).toMatchObject({ width: 1500, height: 950 });
+  });
+
+  it('close still saves immediately (hide-to-tray path unchanged)', async () => {
+    const api = await freshModule();
+    api.restore(BACKEND);
+    const win = created[0]!;
+
+    win.bounds = { x: 5, y: 6, width: 1300, height: 850 };
+    win.emit('close');
+
+    expect(fsMock.writes).toHaveLength(1); // synchronous, no timer needed
+    expect(JSON.parse(fsMock.writes[0]!)).toMatchObject({ width: 1300, height: 850 });
   });
 });
