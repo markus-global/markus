@@ -113,7 +113,18 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 
 **测试**：+1 例（所有 dd `text-right`；ID 行含 font-mono、Name 行不含）。真机 computed 读数：6 行值全 `textAlign=right`，仅 ID 行 `fontFamily` 等宽。
 
-## 九、已知边界
+## 九、第六轮（Owner 12-22 17:32）：标题改 Model Usage + 折叠态 = 模型名（全局括号说明）+ token
+
+**Owner 反馈**：「model & usage 改为 model usage。默认不显示模型名，只显示 token 数量，弹窗才显示完整信息。不要显示 global default，而应该显示具体的模型的名字，如果是 global default，在括号中说明即可。」
+
+**改动**：
+1. `modelUsageTitle` × 7 语言 → 「Model Usage / 模型用量」。
+2. 折叠态 = **具体模型名**（等宽小字）+ 全局来源时括号说明（（全局默认））+ token 数；来源档本身不再单独占一行。catalog 解析从「点开才拉」改为**挂载即按需拉**（折叠态需要名字）。
+3. 浮窗仍给完整信息：模型名 + 来源档 + token。
+
+**测试**：折叠态用例改写（catalog mock → 断言折叠态含模型名 + 括号来源 + token）。真机读数：`Model Usage · deepseek-v4-flash（Global default） · Tokens Today 685.8K`。
+
+## 十、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。

@@ -129,7 +129,7 @@
     },
     "overview": {
       "identity": "身份",
-      "modelUsageTitle": "模型与用量",
+      "modelUsageTitle": "模型用量",
       "connectionStatus": "连接状态",
       "externalAgentDetails": "外部智能体详情",
       "syncContextTitle": "同步上下文（每个同步周期接收）",

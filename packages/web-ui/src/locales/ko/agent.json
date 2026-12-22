@@ -129,7 +129,7 @@
     },
     "overview": {
       "identity": "식별 정보",
-      "modelUsageTitle": "모델 및 사용량",
+      "modelUsageTitle": "모델 사용량",
       "connectionStatus": "연결 상태",
       "externalAgentDetails": "외부 에이전트 상세",
       "syncContextTitle": "동기화 컨텍스트 (매 동기화 주기마다 수신)",

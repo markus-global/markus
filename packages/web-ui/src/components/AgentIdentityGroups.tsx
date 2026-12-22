@@ -47,6 +47,16 @@ export function AgentIdentityGroups({
    *  「查看磁盘占用」同一模式），只在模型浮窗打开且详情缺名字时才拉。 */
   const [globalModel, setGlobalModel] = useState<string | null>(null);
 
+  // 折叠态需要模型名 → 挂载即按需解析（详情缺名字时）。
+  useEffect(() => {
+    if (globalModel !== null || agent.effectiveModel?.model) return;
+    const primary = agent.config?.llmConfig?.primary;
+    if (!primary) return;
+    api.modelCatalog.providerCatalog()
+      .then(c => setGlobalModel(c.providers?.find(p => p.id === primary)?.defaultModel ?? null))
+      .catch(() => setGlobalModel(null));
+  }, [agent.effectiveModel?.model, agent.config?.llmConfig?.primary, globalModel]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -82,14 +92,6 @@ export function AgentIdentityGroups({
         : { left, bottom: Math.max(8, window.innerHeight - rect.top + 6) };
     setPos(place);
     setOpen(kind);
-    if (kind === 'model' && globalModel === null && !agent.effectiveModel?.model) {
-      const primary = agent.config?.llmConfig?.primary;
-      if (primary) {
-        api.modelCatalog.providerCatalog()
-          .then(c => setGlobalModel(c.providers?.find(p => p.id === primary)?.defaultModel ?? null))
-          .catch(() => setGlobalModel(null));
-      }
-    }
   }
 
   const roleDisplay =
@@ -102,12 +104,14 @@ export function AgentIdentityGroups({
   /** 模型浮窗里的具体模型：详情缺名字时回落 catalog 解析（globalModel）。
    *  括号说明来源：全局默认 / agent 自定义 / 会话覆盖。 */
   const modelName = agent.effectiveModel?.model ?? globalModel;
-  const modelSourceLabel =
-    agent.config?.llmConfig?.modelMode === 'custom' && agent.effectiveModel?.source !== 'override'
-      ? t('agent:profilePage.overview.labels.badgeAgentModel')
-      : agent.effectiveModel?.source === 'override'
-        ? t('agent:profilePage.overview.labels.badgeSessionModel')
-        : t('agent:profilePage.overview.labels.badgeGlobalModel');
+  const isCustom = agent.config?.llmConfig?.modelMode === 'custom' && agent.effectiveModel?.source !== 'override';
+  const isOverride = agent.effectiveModel?.source === 'override';
+  const isGlobalSource = !isCustom && !isOverride;
+  const modelSourceLabel = isCustom
+    ? t('agent:profilePage.overview.labels.badgeAgentModel')
+    : isOverride
+      ? t('agent:profilePage.overview.labels.badgeSessionModel')
+      : t('agent:profilePage.overview.labels.badgeGlobalModel');
   const modelDetailNode = modelName ? (
     <span className="inline-flex items-center gap-1.5 flex-wrap justify-end">
       <span className="font-mono text-[10px]">{modelName}</span>
@@ -155,12 +159,17 @@ export function AgentIdentityGroups({
         <span className="block text-[10px] font-medium uppercase tracking-wider text-fg-tertiary">
           {t('agent:profilePage.overview.modelUsageTitle')}
         </span>
-        {/* Owner 12-22 第四轮：折叠态不显示模型名（模型名进浮窗）——折叠态的
-            信息增量只有「跟随全局 / 自定义」这一档，具体名字点开看。 */}
+        {/* Owner 12-22 第六轮：折叠态 = 具体模型名（全局来源时括号说明）+ token 数；
+            完整字段（来源档 / 用量明细）进浮窗。 */}
         <span className="mt-0.5 block text-xs text-fg-secondary truncate">
-          {modelName
-            ? `${modelSourceLabel}`
-            : t('agent:profilePage.overview.labels.followsGlobal')}
+          {modelName ? (
+            <span className="inline-flex items-baseline gap-1">
+              <span className="font-mono text-[11px]">{modelName}</span>
+              {isGlobalSource && <span className="text-fg-tertiary">（{modelSourceLabel}）</span>}
+            </span>
+          ) : (
+            t('agent:profilePage.overview.labels.followsGlobal')
+          )}
         </span>
         <span className="mt-0.5 block text-[10px] text-fg-tertiary">
           {t('agent:profilePage.overview.labels.tokensToday')} {tokensTodayText}

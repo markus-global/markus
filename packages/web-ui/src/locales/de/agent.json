@@ -129,7 +129,7 @@
     },
     "overview": {
       "identity": "Identität",
-      "modelUsageTitle": "Modell & Nutzung",
+      "modelUsageTitle": "Modell Nutzung",
       "connectionStatus": "Verbindungsstatus",
       "externalAgentDetails": "Details zum externen Agenten",
       "syncContextTitle": "Sync-Kontext (wird bei jedem Sync-Zyklus empfangen)",

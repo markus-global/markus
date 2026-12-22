@@ -99,12 +99,22 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     expect(nameDd.className).not.toContain('font-mono');
   });
 
-  it('折叠态模型卡不显示模型名（具体名进浮窗）', () => {
+  it('Owner 12-22 第六轮：折叠态 = 具体模型名（全局来源括号说明）+ token 数', async () => {
+    vi.spyOn(api.modelCatalog, 'providerCatalog').mockResolvedValue({
+      providers: [{ id: 'deepseek', label: 'DeepSeek', envKey: 'DEEPSEEK_API_KEY', defaultModel: 'deepseek-v4-flash' }],
+    } as unknown as Awaited<ReturnType<typeof api.modelCatalog.providerCatalog>>);
     const { container } = render(
-      <AgentIdentityGroups agent={agent({ effectiveModel: { model: 'qwen4-35b-a3b', source: 'custom' } })} tokensTodayText="685.8K" />,
+      <AgentIdentityGroups
+        agent={agent({ effectiveModel: { source: 'global' }, config: { orgId: 'my-org', llmConfig: { modelMode: 'default', primary: 'deepseek' } } as unknown as AgentDetail['config'] })}
+        tokensTodayText="685.8K"
+      />,
     );
     const card = container.querySelector('[data-identity-group="model"]') as HTMLElement;
-    expect(card.textContent).not.toContain('qwen4-35b-a3b');
+    await vi.waitFor(() => {
+      expect(card.textContent).toContain('deepseek-v4-flash');
+      expect(card.textContent).toContain('全局默认');
+      expect(card.textContent).toContain('685.8K');
+    });
   });
 
   it('Escape 关闭浮窗', () => {
