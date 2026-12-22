@@ -91,10 +91,26 @@ export function AgentIdentityGroups({
   }, [editing]);
 
   useEffect(() => {
+    // Owner 12-22 第十八轮：provider 解析**独立于** model 解析。旧写法把两者塞在
+    // 一个 effect 里、以「model 已解析」提前 return —— 于是 per-agent 绑定
+    // （effectiveModel.model 一开始就有值）的 agent 永远走不进解析链，Provider
+    // 行只剩破折号（本地模型 qwen4-local 明明有 provider）。
+    const primary = agent.config?.llmConfig?.primary;
+    if (primary) { setGlobalProvider(primary); return; }
+    let cancelled = false;
+    fetchLlmSettings()
+      .then(s => {
+        const rd = s.routingDefaultModel;
+        if (!cancelled) setGlobalProvider(rd?.provider ?? s.defaultProvider ?? null);
+      })
+      .catch(() => { /* 保持 null → 破折号 */ });
+    return () => { cancelled = true; };
+  }, [agent.config?.llmConfig?.primary]);
+
+  useEffect(() => {
     if (globalModel !== null || agent.effectiveModel?.model) return;
     const primary = agent.config?.llmConfig?.primary;
     if (primary) {
-      setGlobalProvider(primary);
       api.modelCatalog.providerCatalog()
         .then(c => setGlobalModel(c.providers?.find(p => p.id === primary)?.defaultModel ?? null))
         .catch(() => setGlobalModel(null));
@@ -104,7 +120,6 @@ export function AgentIdentityGroups({
       .then(s => {
         const rd = s.routingDefaultModel;
         const provider = rd?.provider ?? s.defaultProvider ?? null;
-        setGlobalProvider(provider);
         if (rd?.model) { setGlobalModel(rd.model); return; }
         if (!provider) { setGlobalModel(null); return; }
         return api.modelCatalog.providerCatalog()

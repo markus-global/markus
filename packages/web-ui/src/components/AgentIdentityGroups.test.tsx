@@ -125,6 +125,24 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     });
   });
 
+  it('Owner 12-22 第十八轮：per-agent 绑定且详情已带模型名 → Provider 行仍解析出 primary（不再破折号）', async () => {
+    const { container } = render(
+      <AgentIdentityGroups
+        agent={agent({
+          effectiveModel: { model: 'qwen4-35b-a3b-uncensored', source: 'override' },
+          config: { orgId: 'my-org', llmConfig: { modelMode: 'custom', primary: 'qwen4-local', defaultModel: 'qwen4-35b-a3b-uncensored' } } as unknown as AgentDetail['config'],
+        })}
+        tokensTodayText="204.0M"
+      />,
+    );
+    const card = container.querySelector('[data-identity-group="model"]') as HTMLElement;
+    fireEvent.click(card);
+    await vi.waitFor(() => {
+      const d = container.querySelector('[data-model-details]');
+      expect(d?.textContent).toContain('qwen4-local');
+    });
+  });
+
   it('Owner 12-22 真机回归：global 路由下 primary 为空 → 从全局路由解析模型名', async () => {
     vi.spyOn(api.modelCatalog, 'providerCatalog').mockResolvedValue({
       providers: [{ id: 'deepseek', label: 'DeepSeek', envKey: 'DEEPSEEK_API_KEY', defaultModel: 'deepseek-v4-flash' }],
