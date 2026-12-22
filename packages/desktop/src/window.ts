@@ -6,6 +6,26 @@ import { isAppQuitting } from './app-lifecycle.js';
 
 const STATE_FILE = join(homedir(), '.markus', 'window-state.json');
 
+const MIN_WIDTH = 800;
+const MIN_HEIGHT = 600;
+
+/**
+ * First-launch window size (no saved state yet): 80% × 82% of the primary
+ * display's WORK AREA (minus menu bar / Dock), clamped to the minimums.
+ *
+ * Owner 2026-12-22: the old absolute 1280×800 default ignored the screen —
+ * ~60% of a 13" laptop but ~25% of a 4K display. A ratio of the work area
+ * scales with the screen; the resulting ~1.6:1 also suits this app's wide
+ * three-column layout better than a golden-ratio aesthetic number would.
+ * x/y stay unset so Electron centers the window by default.
+ */
+export function defaultWindowSize(workArea: { width: number; height: number }): { width: number; height: number } {
+  return {
+    width: Math.max(Math.round(workArea.width * 0.8), MIN_WIDTH),
+    height: Math.max(Math.round(workArea.height * 0.82), MIN_HEIGHT),
+  };
+}
+
 interface WindowState {
   x?: number;
   y?: number;
@@ -17,10 +37,15 @@ interface WindowState {
 function loadWindowState(): WindowState {
   try {
     if (existsSync(STATE_FILE)) {
-      return JSON.parse(readFileSync(STATE_FILE, 'utf-8'));
+      const state = JSON.parse(readFileSync(STATE_FILE, 'utf-8')) as WindowState;
+      // A stored state without usable dimensions (hand-edited file) must not
+      // collapse the window to Electron's 800×600 default — fall through.
+      if (typeof state.width === 'number' && state.width > 0 && typeof state.height === 'number' && state.height > 0) {
+        return state;
+      }
     }
   } catch { /* use defaults */ }
-  return { width: 1280, height: 800 };
+  return defaultWindowSize(screen.getPrimaryDisplay().workAreaSize);
 }
 
 function saveWindowState(win: BrowserWindow): void {
@@ -60,8 +85,8 @@ export function createMainWindow(show = true): BrowserWindow {
   const windowOpts: Electron.BrowserWindowConstructorOptions = {
     width: state.width,
     height: state.height,
-    minWidth: 800,
-    minHeight: 600,
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
     show,
     // Windows/Linux: keep Menu.setApplicationMenu for accelerators (Ctrl+R, etc.)
     // but hide the native File/Edit/View bar — it looks like a legacy desktop app.
