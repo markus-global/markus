@@ -91,7 +91,7 @@ export interface ProjectServiceBridge {  listProjects(orgId?: string): Array<{
     name: string;
     description: string;
     status: string;
-    repositories: Array<{ localPath: string; defaultBranch: string; role: string }>;
+    repositories: Array<{ localPath: string; defaultBranch?: string; role: string }>;
     teamIds: string[];
     governancePolicy?: { enabled: boolean; defaultTier: string };
     knowledgeBasePaths?: string[];
@@ -119,7 +119,7 @@ export interface ProjectToolsContext {
     name: string;
     description: string;
     status: string;
-    repositories: Array<{ localPath: string; defaultBranch: string; role: string }>;
+    repositories: Array<{ localPath: string; defaultBranch?: string; role: string }>;
     teamIds: string[];
     governancePolicy?: { enabled: boolean; defaultTier: string };
     knowledgeBasePaths?: string[];
@@ -235,7 +235,7 @@ export function createProjectTools(ctx: ProjectToolsContext): AgentToolHandler[]
                       status: project.status,
                       repositories: (project.repositories ?? []).map(r => ({
                         path: r.localPath,
-                        branch: r.defaultBranch,
+                        ...(r.defaultBranch ? { branch: r.defaultBranch } : {}),
                         role: r.role,
                       })),
                       teamIds: project.teamIds ?? [],
@@ -255,7 +255,7 @@ export function createProjectTools(ctx: ProjectToolsContext): AgentToolHandler[]
                       status: info.status,
                       repositories: (info.repositories ?? []).map(r => ({
                         path: r.localPath,
-                        branch: r.defaultBranch,
+                        ...(r.defaultBranch ? { branch: r.defaultBranch } : {}),
                         role: r.role,
                       })),
                       teamIds: info.teamIds ?? [],
@@ -329,10 +329,10 @@ export function createProjectTools(ctx: ProjectToolsContext): AgentToolHandler[]
                           type: 'object',
                           properties: {
                             localPath: { type: 'string', description: 'Local filesystem path to the repository' },
-                            defaultBranch: { type: 'string', description: 'Default branch name (e.g. main)' },
+                            defaultBranch: { type: 'string', description: 'Default branch name (e.g. main) — optional; falls back to the repo current branch' },
                             role: { type: 'string', enum: ['primary', 'secondary'], description: 'Role of this repository' },
                           },
-                          required: ['localPath', 'defaultBranch', 'role'],
+                          required: ['localPath', 'role'],
                         },
                         description: 'Full list of repositories (replaces existing). Requires approval.',
                       },

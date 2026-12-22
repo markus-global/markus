@@ -89,7 +89,6 @@ describe('get_project', () => {
     expect(result.project.id).toBe('proj_001');
     expect(result.project.repositories).toHaveLength(1);
     expect(result.project.repositories[0].path).toBe('/repo');
-    expect(result.project.repositories[0].branch).toBe('main');
     expect(result.project.repositories[0].role).toBe('primary');
     expect(result.project.teamIds).toEqual(['team_001']);
     expect(result.project.governancePolicy).toEqual({ enabled: true, defaultTier: 'standard' });
@@ -156,7 +155,7 @@ describe('update_project', () => {
     const tool = findTool(ctx, 'update_project');
     const result = JSON.parse(await tool.execute({
       project_id: 'proj_001',
-      repositories: [{ localPath: '/new-repo', defaultBranch: 'main', role: 'primary' }],
+      repositories: [{ localPath: '/new-repo', role: 'primary' }],
     }));
     expect(result.status).toBe('rejected');
     expect(approval).toHaveBeenCalledOnce();

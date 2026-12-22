@@ -12,8 +12,6 @@
     "noTeamsAvailable": "사용 가능한 팀이 없습니다",
     "repositoryUrl": "위치 또는 디렉터리",
     "repositoryPlaceholder": "로컬 디렉터리(/Users/me/app) 또는 Git URL(https://github.com/org/repo)",
-    "branch": "브랜치",
-    "branchPlaceholder": "main",
     "createProject": "프로젝트 만들기",
     "failedToCreate": "프로젝트를 만들지 못했습니다",
     "settings": "설정",

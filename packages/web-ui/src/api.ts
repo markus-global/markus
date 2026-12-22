@@ -356,7 +356,7 @@ export interface ProjectInfo {  id: string;
   name: string;
   description?: string;
   status: string;
-  repositories?: Array<{ url?: string; localPath?: string; defaultBranch: string; role?: 'primary' | 'secondary' }>;
+  repositories?: Array<{ url?: string; localPath?: string; defaultBranch?: string; role?: 'primary' | 'secondary' }>;
   teamIds: string[];
   /** Human user id who created the project, when known */
   createdBy?: string;

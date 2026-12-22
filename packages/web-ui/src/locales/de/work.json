@@ -12,8 +12,6 @@
     "noTeamsAvailable": "Keine Teams verfügbar",
     "repositoryUrl": "Ort oder Verzeichnis",
     "repositoryPlaceholder": "Lokales Verzeichnis (/Users/me/app) oder Git-URL (https://github.com/org/repo)",
-    "branch": "Branch",
-    "branchPlaceholder": "main",
     "createProject": "Projekt erstellen",
     "failedToCreate": "Projekt konnte nicht erstellt werden",
     "settings": "Einstellungen",

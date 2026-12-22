@@ -12,8 +12,6 @@
     "noTeamsAvailable": "利用可能なチームはありません",
     "repositoryUrl": "場所またはディレクトリ",
     "repositoryPlaceholder": "ローカルディレクトリ（/Users/me/app）または Git URL（https://github.com/org/repo）",
-    "branch": "ブランチ",
-    "branchPlaceholder": "main",
     "createProject": "プロジェクトを作成",
     "failedToCreate": "プロジェクトの作成に失敗しました",
     "settings": "設定",

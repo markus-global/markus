@@ -12,8 +12,6 @@
     "noTeamsAvailable": "暂无可用团队",
     "repositoryUrl": "项目地址或目录",
     "repositoryPlaceholder": "本地目录（/Users/me/app）或 Git 地址（https://github.com/org/repo）",
-    "branch": "分支",
-    "branchPlaceholder": "main",
     "createProject": "创建项目",
     "failedToCreate": "创建项目失败",
     "settings": "设置",

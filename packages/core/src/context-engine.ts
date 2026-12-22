@@ -816,7 +816,7 @@ export class ContextEngine {
     environment?: EnvironmentProfile;
     projectContext?: {
       project: { id: string; name: string; description: string; status: string };
-      repositories?: Array<{ localPath: string; defaultBranch: string; role: string }>;
+      repositories: Array<{ localPath: string; defaultBranch?: string; role: string }> | undefined;
       governanceRules?: string;
       teamRole?: string;
     };
@@ -1506,7 +1506,7 @@ export class ContextEngine {
       if (repositories?.length) {
         for (const repo of repositories) {
           dynamic.push(
-            `- Repository: \`${repo.localPath}\` (${repo.role}, default branch: \`${repo.defaultBranch}\`)`
+            `- Repository: \`${repo.localPath}\` (${repo.role}${repo.defaultBranch ? `, default branch: \`${repo.defaultBranch}\`` : ''})`
           );
         }
       }
