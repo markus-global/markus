@@ -1847,8 +1847,11 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
         </div>
       </div>
 
-      {/* Resize handle */}
-      {onResizeStart && (
+      {/* Resize handle — hidden with the sidebar (Owner 2026-12-22): the
+          handle is a SIBLING of the hidden pane, so without this guard the
+          collapsed L1 left a stray 1px divider between it and the main area.
+          Same guard as ProjectSidebar. */}
+      {!hidden && onResizeStart && (
         <div
           className="w-1.5 cursor-col-resize touch-none shrink-0 group relative z-10 flex items-stretch justify-center"
           onPointerDown={onResizeStart}
