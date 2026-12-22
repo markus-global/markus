@@ -125,9 +125,6 @@ export function AgentIdentityGroups({
     agent.agentRole === 'manager'
       ? t('agent:profilePage.roles.managerDisplay')
       : t('agent:profilePage.roles.workerDisplay');
-  const createdDate = agent.config?.createdAt
-    ? new Date(agent.config.createdAt).toLocaleDateString()
-    : t('agent:profilePage.emDash');
   /** 模型浮窗里的具体模型：详情缺名字时回落 catalog 解析（globalModel）。
    *  括号说明来源：全局默认 / agent 自定义 / 会话覆盖。 */
   const modelName = agent.effectiveModel?.model ?? globalModel;
@@ -153,7 +150,7 @@ export function AgentIdentityGroups({
           {t('agent:profilePage.overview.identity')}
         </span>
         <span className="mt-0.5 block text-xs text-fg-secondary truncate">
-          {agent.role} · {roleDisplay} · {t('agent:profilePage.overview.labels.created')} {createdDate}
+          {agent.role} · {roleDisplay}
         </span>
         {open === 'identity' && (
           <span className={POPOVER_CLASS} style={{ left: pos.left, bottom: pos.bottom, top: pos.top }} onClick={e => e.stopPropagation()}>
