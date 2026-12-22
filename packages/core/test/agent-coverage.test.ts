@@ -470,6 +470,48 @@ describe('callbacks, hooks, and helpers', () => {
     expect(llm['tokensUsed']).toBeUndefined();
   });
 
+  it('records the resolved provider for default-mode llm_request audit rows', async () => {
+    const router = makeMockRouter();
+    const agent = createAgent(router, {
+      config: { llmConfig: { modelMode: 'default', primary: '' } },
+    });
+    const auditEvents: Array<Record<string, unknown>> = [];
+    agent.setAuditCallback((event) => auditEvents.push(event as unknown as Record<string, unknown>));
+
+    await agent.handleMessage('default route audit');
+
+    const llm = auditEvents.find((e) => e['type'] === 'llm_request')!;
+    expect(llm['routeLabel']).toBe('test/test-model');
+    expect(llm['provider']).toBe('test');
+  });
+
+  it('rebases the old model window before append so a switch to a larger window cannot compact early', async () => {
+    const router = makeMockRouter();
+    router.getModelContextWindow = () => 1_000_000;
+    const agent = createAgent(router);
+    const memory = agent.getMemory();
+    const session = memory.createSession(agent.id);
+    for (let i = 0; i < 20; i++) {
+      memory.appendMessage(session.id, {
+        role: i % 2 ? 'assistant' : 'user',
+        content: 'x'.repeat(15_000),
+      });
+    }
+    // Previous (262k-window) model was already past its compaction threshold.
+    memory.recordReportedInputTokens(session.id, {
+      tokens: 200_000,
+      messageCount: 20,
+      contextWindow: 262_144,
+      outputReserve: 32_768,
+    });
+
+    await agent.handleMessage('switch to the 1M window', undefined, undefined, { sessionId: session.id });
+
+    // Without the window rebase, appendMessage → checkAndCompact would have
+    // compacted this transcript back to the 40-message tail.
+    expect(memory.getRecentMessages(session.id, Number.MAX_SAFE_INTEGER).length).toBeGreaterThan(20);
+  });
+
   it('fires escalation callback when configured', async () => {
     const agent = createAgent(makeMockRouter());
     const escalate = vi.fn();
