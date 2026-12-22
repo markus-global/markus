@@ -154,6 +154,7 @@
         "agentId": "Agente ID",
         "organization": "Organización",
         "model": "Modelo actual",
+        "providerModel": "Provider / Modelo",
         "badgeAgentModel": "Agente específico",
         "badgeSessionModel": "Anulación de la sesión",
         "followsGlobal": "Seguido por defecto global",

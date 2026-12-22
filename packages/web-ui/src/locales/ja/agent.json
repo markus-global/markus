@@ -222,6 +222,7 @@
         "agentId": "エージェント ID",
         "organization": "組織",
         "model": "現在のモデル",
+        "providerModel": "プロバイダー / モデル",
         "badgeAgentModel": "エージェント固有",
         "badgeSessionModel": "セッションでの上書き",
         "followsGlobal": "グローバル既定に従う",

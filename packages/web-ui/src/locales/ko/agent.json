@@ -222,6 +222,7 @@
         "agentId": "에이전트 ID",
         "organization": "조직",
         "model": "현재 모델",
+        "providerModel": "프로바이더 / 모델",
         "badgeAgentModel": "에이전트 지정",
         "badgeSessionModel": "세션 재정의",
         "followsGlobal": "전역 기본값 사용",

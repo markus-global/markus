@@ -148,7 +148,15 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 - 浮窗 Current Model = **提供商展示名 + 模型名（等宽）+（来源档）**。提供商名解析：per-agent 绑定 → catalog label；global 路由 → settings payload 的 `providers[provider].displayName`（`rd.model` 分支不拉 catalog 也能显示——第一版真机曾显示裸 id `deepseek`，根因是该分支提前 return 没建 label map）。
 - 字体纪律统一：浮窗全部 12px 正文级；label 弱色、值正文色；**只有机器标识（Agent ID / 模型名）用等宽**，提供商 / 人名 / 来源档一律常规字体。真机 computed 读数：`DeepSeek` mono=false、`deepseek-v4-flash` mono=true、fontSize=12px。
 
-## 十三、已知边界
+## 十三、第十一轮（Owner 12-22 17:50）：provider/model 斜杠 + 折叠态字体
+
+**Owner 反馈**：「折叠态的 token 用量，字体有问题吧？不要叫 current model，改为 provider/model，后面的值也用斜杠连接。提供商就用 raw id」
+
+**改动**：
+- 折叠态 token 行字体 `text-[10px] text-fg-tertiary` → `text-xs text-fg-secondary`（与身份卡摘要行同级，真机读数 12px）。
+- 浮窗 label `Current Model` → `Provider / Model`（新键 `providerModel`，7 语言全进）；值 = `rawId/modelName` 斜杠连接（等宽，机器标识），删掉 displayName 解析（label map 整套移除）。
+
+## 十四、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。

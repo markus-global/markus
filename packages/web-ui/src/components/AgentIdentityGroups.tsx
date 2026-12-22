@@ -59,24 +59,14 @@ export function AgentIdentityGroups({
    *  settings 路由的 defaultProvider / routingDefaultModel.provider；
    *  per-agent 绑定下来自 llmConfig.primary。 */
   const [globalProvider, setGlobalProvider] = useState<string | null>(null);
-  /** provider id → catalog label（浮窗显示提供商展示名）。 */
-  const [providerCatalogLabel, setProviderCatalogLabel] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (globalModel !== null || agent.effectiveModel?.model) return;
-    const labelMap = (cs: { providers?: Array<{ id: string; label?: string; defaultModel: string }> }) => {
-      const m: Record<string, string> = {};
-      for (const p of cs.providers ?? []) if (p.label) m[p.id] = p.label;
-      return m;
-    };
     const primary = agent.config?.llmConfig?.primary;
     if (primary) {
       setGlobalProvider(primary);
       api.modelCatalog.providerCatalog()
-        .then(c => {
-          setProviderCatalogLabel(labelMap(c));
-          setGlobalModel(c.providers?.find(p => p.id === primary)?.defaultModel ?? null);
-        })
+        .then(c => setGlobalModel(c.providers?.find(p => p.id === primary)?.defaultModel ?? null))
         .catch(() => setGlobalModel(null));
       return;
     }
@@ -85,18 +75,10 @@ export function AgentIdentityGroups({
         const rd = s.routingDefaultModel;
         const provider = rd?.provider ?? s.defaultProvider ?? null;
         setGlobalProvider(provider);
-        // settings payload 自带 provider 展示名（displayName）——rd.model 分支
-        // 不再拉 catalog 也能显示提供商名（Owner 12-22 真机：曾显示裸 id）。
-        if (provider && s.providers?.[provider]?.displayName) {
-          setProviderCatalogLabel({ [provider]: s.providers[provider].displayName! });
-        }
         if (rd?.model) { setGlobalModel(rd.model); return; }
         if (!provider) { setGlobalModel(null); return; }
         return api.modelCatalog.providerCatalog()
-          .then(c => {
-            setProviderCatalogLabel(labelMap(c));
-            setGlobalModel(c.providers?.find(p => p.id === provider)?.defaultModel ?? null);
-          });
+          .then(c => setGlobalModel(c.providers?.find(p => p.id === provider)?.defaultModel ?? null));
       })
       .catch(() => setGlobalModel(null));
   }, [agent.effectiveModel?.model, agent.config?.llmConfig?.primary, globalModel]);
@@ -156,14 +138,12 @@ export function AgentIdentityGroups({
     : isOverride
       ? t('agent:profilePage.overview.labels.badgeSessionModel')
       : t('agent:profilePage.overview.labels.badgeGlobalModel');
-  /** 提供商展示名：catalog 的 label 优先，缺了回落 provider id。 */
-  const providerLabel = globalProvider
-    ? (providerCatalogLabel?.[globalProvider] ?? globalProvider)
-    : null;
+  /** Owner 12-22 第十一轮：提供商用 raw id，与模型名斜杠连接（机器标识，等宽）。 */
   const modelDetailNode = modelName ? (
     <span className="inline-flex items-center gap-1.5 flex-wrap justify-end">
-      {providerLabel && <span>{providerLabel}</span>}
-      <span className="font-mono">{modelName}</span>
+      <span className="font-mono">
+        {globalProvider ? `${globalProvider}/${modelName}` : modelName}
+      </span>
       <span className="text-fg-tertiary">（{modelSourceLabel}）</span>
     </span>
   ) : (
@@ -210,7 +190,7 @@ export function AgentIdentityGroups({
         </span>
         {/* Owner 12-22 第九轮：折叠态只显示 token 用量；模型名与来源档都进浮窗
             （浮窗 = 模型名 + 括号来源 + token）。 */}
-        <span className="mt-0.5 block text-[10px] text-fg-tertiary">
+        <span className="mt-0.5 block text-xs text-fg-secondary truncate">
           {t('agent:profilePage.overview.labels.tokensToday')} {tokensTodayText}
         </span>
         {open === 'model' && (
@@ -219,7 +199,7 @@ export function AgentIdentityGroups({
               {t('agent:profilePage.overview.modelUsageTitle')}
             </span>
             <dl className={DL_CLASS} data-model-details>
-              <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.model')}</dt>
+              <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.providerModel')}</dt>
               <dd className={DD_CLASS}>{modelDetailNode}</dd>
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.tokensToday')}</dt>
               <dd className={DD_CLASS}>{tokensTodayText}</dd>

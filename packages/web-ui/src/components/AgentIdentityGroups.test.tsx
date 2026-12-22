@@ -114,12 +114,11 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     expect(card.textContent).toContain('685.8K');
     expect(card.textContent).not.toContain('deepseek-v4-flash');
     expect(card.textContent).not.toContain('全局默认');
-    // 浮窗：提供商 + 模型名 + 括号来源 + token
+    // 浮窗：provider/model 斜杠连接（raw id）+ 括号来源 + token
     fireEvent.click(card);
     await vi.waitFor(() => {
       const d = container.querySelector('[data-model-details]');
-      expect(d?.textContent).toContain('DeepSeek');
-      expect(d?.textContent).toContain('deepseek-v4-flash');
+      expect(d?.textContent).toContain('deepseek/deepseek-v4-flash');
       expect(d?.textContent).toContain('全局默认');
       expect(d?.textContent).toContain('685.8K');
     });
@@ -150,9 +149,7 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     fireEvent.click(card);
     await vi.waitFor(() => {
       const d = container.querySelector('[data-model-details]');
-      expect(d?.textContent).toContain('deepseek-v4-flash');
-      // 提供商展示名来自 settings payload（rd.model 分支不拉 catalog）
-      expect(d?.textContent).toContain('DeepSeek');
+      expect(d?.textContent).toContain('deepseek/deepseek-v4-flash');
     });
   });
 

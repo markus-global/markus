@@ -222,6 +222,7 @@
         "agentId": "Agent ID",
         "organization": "Organization",
         "model": "Current Model",
+        "providerModel": "Provider / Model",
         "badgeAgentModel": "Agent-specific",
         "badgeSessionModel": "Session override",
         "followsGlobal": "Follows global default",
