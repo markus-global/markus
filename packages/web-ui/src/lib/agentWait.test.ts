@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { AgentWaitSummary } from '../api.ts';
-import { formatWaitDeadline, waitPresentation } from './agentWait.ts';
+import { formatWaitDeadline, isConcreteWait, waitConditionSentence, waitPresentation } from './agentWait.ts';
 
 /**
  * R9-3 — presentation derivation. The two acceptance-critical properties:
@@ -56,6 +56,45 @@ describe('waitPresentation', () => {
     const p = waitPresentation(summary({ unbounded: true, expiresAt: '2026-12-04T20:00:00.000Z' }))!;
     expect(p.kind).toBe('unbounded');
     expect(p.expiresAt).toBeNull();
+  });
+
+  it('carries the raw sourceType so surfaces can gate on meaning', () => {
+    expect(waitPresentation(summary())!.sourceType).toBe('human_chat');
+    expect(waitPresentation(summary({ condition: null }))!.sourceType).toBeUndefined();
+  });
+});
+
+describe('isConcreteWait — Owner 12-22：只显示有具体意义的等待', () => {
+  it('human_chat + 有截止 = 默认待命废话 → false', () => {
+    expect(isConcreteWait(waitPresentation(summary())!)).toBe(false);
+  });
+
+  it('具名唤醒源（任务状态 / 心跳）→ true', () => {
+    expect(isConcreteWait(waitPresentation(summary({ condition: { sourceType: 'task_status_update' } }))!)).toBe(true);
+    expect(isConcreteWait(waitPresentation(summary({ condition: { sourceType: 'heartbeat' } }))!)).toBe(true);
+  });
+
+  it('仅截止等待回答「何时回来」→ true', () => {
+    expect(isConcreteWait(waitPresentation(summary({ condition: null }))!)).toBe(true);
+  });
+
+  it('无限期无论源是什么都保持响亮 → true', () => {
+    expect(isConcreteWait(waitPresentation(summary({ expiresAt: null, unbounded: true }))!)).toBe(true);
+  });
+});
+
+describe('waitConditionSentence — 已知源翻人类话，未知源回退插值', () => {
+  it('已知源 → 专属键，无插值参数', () => {
+    expect(waitConditionSentence('task_status_update').key).toBe('common:agentWait.srcTaskStatusUpdate');
+    expect(waitConditionSentence('heartbeat').key).toBe('common:agentWait.srcHeartbeat');
+    expect(waitConditionSentence('heartbeat').params).toBeUndefined();
+  });
+
+  it('未知源 → 原始插值；无源 → 仅截止句', () => {
+    const unknown = waitConditionSentence('weird_type');
+    expect(unknown.key).toBe('common:agentWait.conditionMailboxType');
+    expect(unknown.params).toEqual({ sourceType: 'weird_type' });
+    expect(waitConditionSentence(undefined).key).toBe('common:agentWait.conditionDeadlineOnly');
   });
 
   it('condition comes from the structured field; a named condition passes its sourceType', () => {

@@ -123,12 +123,13 @@
     "never": "从未",
     "emDash": "—",
     "roles": {
-      "managerDisplay": "★ 管理者",
+      "managerDisplay": "管理者",
       "workerDisplay": "◆ 工作者",
       "worker": "工作者"
     },
     "overview": {
       "identity": "身份",
+      "modelUsageTitle": "模型用量",
       "connectionStatus": "连接状态",
       "externalAgentDetails": "外部智能体详情",
       "syncContextTitle": "同步上下文（每个同步周期接收）",
@@ -144,7 +145,6 @@
         "message": "停止后它不会自行启动：其他 Agent 的唤醒、消息、全部恢复都会跳过它。只有你手动启动，或回答它自己的审批/提问，才会恢复。",
         "confirm": "停止"
       },
-      "lifetimeCaption": "自 Agent 创建以来累计",
       "storageLabel": "磁盘占用",
       "storageScanBtn": "查看磁盘占用",
       "storageLoading": "读取中…",
@@ -184,11 +184,6 @@
           "title": "记忆",
           "hint": "长期记忆 · 观察 · 会话"
         },
-        "usage": {
-          "title": "用量与存储",
-          "hint": "累计 Token · 请求数 · 磁盘占用",
-          "empty": "暂无用量数据"
-        },
         "settings": {
           "title": "设置",
           "hint": "ROLE / POLICIES 配置 · 用量与存储"
@@ -221,6 +216,10 @@
         "agentId": "智能体 ID",
         "organization": "组织",
         "model": "当前模型",
+        "providerModel": "提供商 / 模型",
+        "provider": "Provider",
+        "source": "Source",
+        "editSource": "编辑来源",
         "badgeAgentModel": "智能体专属",
         "badgeSessionModel": "会话指定",
         "followsGlobal": "跟随全局默认",
@@ -246,7 +245,10 @@
         "fallback": "备用",
         "maxTokensRequest": "单次最大 Token",
         "maxTokensDay": "每日最大 Token",
-        "provenance": "来源"
+        "provenance": "来源",
+        "badgeGlobalModel": "全局默认",
+        "followGlobal": "跟随全局默认",
+        "resetBinding": "重置"
       },
       "systemDefault": "系统默认",
       "custom": "自定义",
@@ -375,12 +377,11 @@
       "stateDraft": "未判断",
       "organizeCta": "让 Agent 整理记忆",
       "organizePrefill": "你的 knowledge.md 已超出预算（{{used}}/{{limit}} 字符，{{pct}}%）。请整理：合并同类段落、删掉已被新结论取代的条目，只留可复用的结论；过程与流水不要留在策展区。整理前先把打算删/合并的清单给我看。",
-      "organizePrefillHint": "会跳到聊天并预填指令，发送与否由你决定",
-      "detailsToggle": "明细（磁盘策展区 · 观察缓冲 · 归档）",
-      "injectionLine": "本轮注入（prompt 预算）",
+      "detailsToggle": "明细",
+      "injectionLine": "注入预算",
       "curatedLine": "磁盘策展区（超预算会无损归档）",
       "observationLine": "观察缓冲（不注入）",
-      "injectionOmittedHint": "已有 {{count}} 段因超出注入上限而未内联（仍可按需检索）",
+      "injectionOmittedHint": "{{count}} 段未内联（仍可检索）",
       "loading": "正在加载记忆…",
       "loadFailed": "加载记忆数据失败",
       "recent": "最近（{{count}}）",
@@ -497,7 +498,6 @@
       "decidingWaiting": "决策中 — 正在分拣 {{count}} 个待处理项…",
       "deliberationInProgress": "正在深度分拣",
       "batchDeliberating": "批量分拣中",
-      "since": "自 {{time}} 起",
       "refresh": "↻ 刷新",
       "pauseBtn": "暂停",
       "continueBtn": "继续",
@@ -606,7 +606,8 @@
       "unitConversation": "会话 {{id}}",
       "unitLoop": "决策循环（Loop）",
       "itemCount": "{{count}} 条",
-      "showMoreCount": "显示更多（还有 {{count}} 条）"
+      "showMoreCount": "显示更多（还有 {{count}} 条）",
+      "statusFilterLabel": "状态"
     },
     "sessionMessagesSubject": "会话消息",
     "noSessionMessages": "这个会话没有消息",

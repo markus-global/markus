@@ -123,12 +123,13 @@
     "never": "Nunca",
     "emDash": "—",
     "roles": {
-      "managerDisplay": "★ Manager",
+      "managerDisplay": "Manager",
       "workerDisplay": "◆ Trabajador",
       "worker": "trabajador"
     },
     "overview": {
       "identity": "Identidad",
+      "modelUsageTitle": "Uso del modelo",
       "connectionStatus": "Estado de conexión",
       "externalAgentDetails": "Detalles del agente externo",
       "syncContextTitle": "Sync Context (recibido cada ciclo de sincronización)",
@@ -153,6 +154,10 @@
         "agentId": "Agente ID",
         "organization": "Organización",
         "model": "Modelo actual",
+        "providerModel": "Provider / Modelo",
+        "provider": "Provider",
+        "source": "Origen",
+        "editSource": "Editar origen",
         "badgeAgentModel": "Agente específico",
         "badgeSessionModel": "Anulación de la sesión",
         "followsGlobal": "Seguido por defecto global",
@@ -178,7 +183,10 @@
         "fallback": "Fallback",
         "maxTokensRequest": "Max Tokens/Request",
         "maxTokensDay": "Max Tokens/Day",
-        "provenance": "Procedencia"
+        "provenance": "Procedencia",
+        "badgeGlobalModel": "Predeterminado global",
+        "followGlobal": "Seguir global",
+        "resetBinding": "Restablecer"
       },
       "systemDefault": "Sistema predeterminado",
       "custom": "Personalizado",
@@ -213,7 +221,6 @@
         "message": "Un agente detenido no se reinicia solo: los despertares de otros agentes, los mensajes y Reanudar todo lo omiten. Solo tú puedes iniciarlo de nuevo, o responder su propia aprobación/pregunta.",
         "confirm": "Detener"
       },
-      "lifetimeCaption": "Acumulado desde que se creó el agente",
       "storageLabel": "Uso de disco",
       "storageScanBtn": "Ver uso de disco",
       "storageLoading": "Leyendo…",
@@ -256,11 +263,6 @@
         "memory": {
           "title": "Memoria y latido",
           "hint": "Memoria a largo plazo · sesiones · ritmo de latido"
-        },
-        "usage": {
-          "title": "Uso y almacenamiento",
-          "hint": "Tokens de por vida · solicitudes · uso de disco",
-          "empty": "Aún no hay datos de uso"
         }
       },
       "storageBuckets": {
@@ -376,12 +378,11 @@
       "stateDraft": "Sin evaluar",
       "organizeCta": "Pedir al agente que ordene la memoria",
       "organizePrefill": "Tu knowledge.md supera el presupuesto ({{used}}/{{limit}} caracteres, {{pct}}%). Por favor ordénala: fusiona secciones duplicadas, elimina entradas sustituidas por conclusiones nuevas y conserva solo conclusiones reutilizables; no dejes procesos ni registros en el área curada. Muéstrame primero la lista de lo que piensas borrar/fusionar.",
-      "organizePrefillHint": "Salta al chat y rellena la petición: tú decides si enviarla",
-      "detailsToggle": "Detalles (región curada · búfer de observaciones · archivo)",
-      "injectionLine": "Inyectado en este turno (presupuesto del prompt)",
+      "detailsToggle": "Detalles",
+      "injectionLine": "Presupuesto del prompt",
       "curatedLine": "Región curada en disco (si supera el presupuesto se archiva sin pérdida)",
       "observationLine": "Búfer de observaciones (no se inyecta)",
-      "injectionOmittedHint": "{{count}} sección(es) no se incluyeron por superar el límite de inyección (siguen siendo consultables)",
+      "injectionOmittedHint": "{{count}} secciones sin incluir (siguen siendo consultables)",
       "loading": "Cargando memoria...",
       "loadFailed": "No se pudieron cargar los datos de memoria",
       "recent": "Recientes ({{count}})",
@@ -496,7 +497,6 @@
       "decidingWaiting": "Decidir qué punto procesar ({{count}} queued)…",
       "deliberationInProgress": "Deliberación en marcha",
       "batchDeliberating": "Procesando en lote",
-      "since": "desde entonces {{time}}",
       "refresh": "↻ Refresh",
       "pauseBtn": "Pausar",
       "continueBtn": "Continuar",
@@ -607,7 +607,8 @@
       "unitConversation": "Conversación {{id}}",
       "unitLoop": "Bucle de decisión",
       "itemCount": "{{count}} elementos",
-      "showMoreCount": "Mostrar más (quedan {{count}})"
+      "showMoreCount": "Mostrar más (quedan {{count}})",
+      "statusFilterLabel": "Estado"
     },
     "sessionMessagesSubject": "Mensajes de la sesión",
     "noSessionMessages": "Esta sesión no tiene mensajes",

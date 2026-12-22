@@ -123,12 +123,13 @@
     "never": "Nie",
     "emDash": "—",
     "roles": {
-      "managerDisplay": "★ Manager",
+      "managerDisplay": "Manager",
       "workerDisplay": "◆ Worker",
       "worker": "Worker"
     },
     "overview": {
       "identity": "Identität",
+      "modelUsageTitle": "Modell Nutzung",
       "connectionStatus": "Verbindungsstatus",
       "externalAgentDetails": "Details zum externen Agenten",
       "syncContextTitle": "Sync-Kontext (wird bei jedem Sync-Zyklus empfangen)",
@@ -144,7 +145,6 @@
         "message": "Ein gestoppter Agent startet nicht von selbst wieder: Weckrufe anderer Agenten, Nachrichten und „Alle fortsetzen“ überspringen ihn. Nur du kannst ihn wieder starten — oder indem du seine eigene Freigabe bzw. Rückfrage beantwortest.",
         "confirm": "Stoppen"
       },
-      "lifetimeCaption": "Kumuliert seit dem Erstellen des Agenten",
       "storageLabel": "Speicherbelegung",
       "storageScanBtn": "Speicherbelegung prüfen",
       "storageLoading": "Wird gelesen…",
@@ -184,11 +184,6 @@
           "title": "Memory",
           "hint": "Langzeitgedächtnis · Beobachtungen · Sitzungen"
         },
-        "usage": {
-          "title": "Nutzung & Speicher",
-          "hint": "Tokens insgesamt · Anfragen · Speicherbelegung",
-          "empty": "Noch keine Nutzungsdaten"
-        },
         "settings": {
           "title": "Einstellungen",
           "hint": "ROLE-/POLICIES-Konfiguration · Nutzung & Speicher"
@@ -221,6 +216,10 @@
         "agentId": "Agent-ID",
         "organization": "Organisation",
         "model": "Aktuelles Modell",
+        "providerModel": "Provider / Modell",
+        "provider": "Provider",
+        "source": "Quelle",
+        "editSource": "Quelle bearbeiten",
         "badgeAgentModel": "Agent-spezifisch",
         "badgeSessionModel": "Sitzungs-Override",
         "followsGlobal": "Folgt dem globalen Standard",
@@ -246,7 +245,10 @@
         "fallback": "Fallback",
         "maxTokensRequest": "Max. Tokens/Anfrage",
         "maxTokensDay": "Max. Tokens/Tag",
-        "provenance": "Herkunft"
+        "provenance": "Herkunft",
+        "badgeGlobalModel": "Globaler Standard",
+        "followGlobal": "Globalverfolg",
+        "resetBinding": "Zurücksetzen"
       },
       "systemDefault": "Systemstandard",
       "custom": "Benutzerdefiniert",
@@ -376,12 +378,11 @@
       "stateDraft": "Unbewertet",
       "organizeCta": "Agent bitten, das Memory aufzuräumen",
       "organizePrefill": "Deine knowledge.md liegt über dem Budget ({{used}}/{{limit}} Zeichen, {{pct}} %). Bitte räume sie auf: doppelte Abschnitte zusammenführen, durch neuere Schlussfolgerungen überholte Einträge entfernen, nur wiederverwendbare Schlussfolgerungen behalten; Prozess und Logs nicht im kuratierten Bereich lassen. Zeig mir zuerst die Liste dessen, was du löschen oder zusammenführen willst.",
-      "organizePrefillHint": "Springt zum Chat und füllt die Anfrage vor — du entscheidest, ob sie gesendet wird",
-      "detailsToggle": "Details (kuratierter Bereich · Beobachtungspuffer · Archiv)",
-      "injectionLine": "In diesem Durchgang injiziert (Prompt-Budget)",
+      "detailsToggle": "Details",
+      "injectionLine": "Prompt-Budget",
       "curatedLine": "Kuratierter Bereich auf der Festplatte (Überschuss wird verlustfrei archiviert)",
       "observationLine": "Beobachtungspuffer (nicht injiziert)",
-      "injectionOmittedHint": "{{count}} Abschnitt(e) wurden nicht eingefügt, weil sie das Injektionslimit überschreiten (weiterhin durchsuchbar)",
+      "injectionOmittedHint": "{{count}} Abschnitte nicht injiziert (weiterhin durchsuchbar)",
       "loading": "Memory wird geladen...",
       "loadFailed": "Memory-Daten konnten nicht geladen werden",
       "recent": "Aktuell ({{count}})",
@@ -498,7 +499,6 @@
       "decidingWaiting": "Es wird entschieden, welches Element verarbeitet wird ({{count}} in der Warteschlange)…",
       "deliberationInProgress": "Abwägung läuft",
       "batchDeliberating": "Bündelung",
-      "since": "seit {{time}}",
       "refresh": "↻ Aktualisieren",
       "pauseBtn": "Pausieren",
       "continueBtn": "Weiter",
@@ -607,7 +607,8 @@
       "unitConversation": "Unterhaltung {{id}}",
       "unitLoop": "Entscheidungsschleife",
       "itemCount": "{{count}} Einträge",
-      "showMoreCount": "Mehr anzeigen ({{count}} verbleibend)"
+      "showMoreCount": "Mehr anzeigen ({{count}} verbleibend)",
+      "statusFilterLabel": "Status"
     },
     "sessionMessagesSubject": "Sitzungsnachrichten",
     "noSessionMessages": "Diese Sitzung enthält keine Nachrichten",

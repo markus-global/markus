@@ -9,6 +9,7 @@ import { PAGE } from '../routes.ts';
 import { ExecEntryRow, StreamingText, filterCompletedStarts, attachSubagentLogsToEntries, type ExecEntry, type ToolCallInfo, type ExecutionStreamEntryUI } from '../components/ExecutionTimeline.tsx';
 import { PageLoading } from '../components/AsyncState.tsx';
 import { AgentWaitPanel } from '../components/AgentWaitPanel.tsx';
+import { AgentIdentityGroups } from '../components/AgentIdentityGroups.tsx';
 import { taskLogToStreamEntry, activityLogToStreamEntry } from '../api.ts';
 import { RunningWorkUnits } from '../components/RunningWorkUnits.tsx';
 import { isActivityLive, liveRefSet } from '../lib/workUnitLiveness.ts';
@@ -180,7 +181,7 @@ export function AgentProfile({ agentId, onBack, inline, defaultTab, onSwipeBack,
       <div className="flex-1 overflow-y-auto bg-surface-primary">
         <div className="p-5">
           {bodyTabFor(effectiveTab) === 'overview' && (
-            <OverviewTab agent={agent} externalInfo={externalInfo} t={t} canManageAgents={canManageAgents} highlightMailboxId={highlightMailboxId} initialSection={sectionForTab(effectiveTab)} />
+            <OverviewTab agent={agent} externalInfo={externalInfo} t={t} canManageAgents={canManageAgents} highlightMailboxId={highlightMailboxId} initialSection={sectionForTab(effectiveTab)} onModelChanged={reload} />
           )}
           {bodyTabFor(effectiveTab) === 'deliverables' && <DeliverablesTab agentId={agentId} />}
         </div>
@@ -244,7 +245,7 @@ export function AgentProfile({ agentId, onBack, inline, defaultTab, onSwipeBack,
       </div>
       <div className="p-5" onTouchStart={isMobile ? profileSwipe.onTouchStart : undefined} onTouchEnd={isMobile ? profileSwipe.onTouchEnd : undefined}>
         {bodyTabFor(tab) === 'overview' && (
-          <OverviewTab agent={agent} externalInfo={externalInfo} t={t} canManageAgents={canManageAgents} highlightMailboxId={highlightMailboxId} initialSection={initialSection ?? localLegacySection} />
+          <OverviewTab agent={agent} externalInfo={externalInfo} t={t} canManageAgents={canManageAgents} highlightMailboxId={highlightMailboxId} initialSection={initialSection ?? localLegacySection} onModelChanged={reload} />
         )}
         {bodyTabFor(tab) === 'deliverables' && <DeliverablesTab agentId={agentId} />}
       </div>
@@ -349,7 +350,7 @@ function ActivityRow({ agentId, act, dotClass, expanded, onToggle }: {
   );
 }
 
-function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailboxId, initialSection }: { agent: AgentDetail; externalInfo?: ExternalAgentInfo | null; t: TFunction; canManageAgents: boolean; highlightMailboxId?: string; initialSection?: OverviewSectionId }) {
+function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailboxId, initialSection, onModelChanged }: { agent: AgentDetail; externalInfo?: ExternalAgentInfo | null; t: TFunction; canManageAgents: boolean; highlightMailboxId?: string; initialSection?: OverviewSectionId; onModelChanged?: () => void }) {
   const [usageInfo, setUsageInfo] = useState<AgentUsageInfo | null>(null);
   // 持久化活动历史（SQLite），不是内存里的「此刻在跑」。类型见 api.ts 的 ActivityRecord。
   const [recentActivities, setRecentActivities] = useState<ActivityRecord[]>([]);
@@ -524,33 +525,18 @@ function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailbox
 
   return (
     <div className="space-y-4">
-      {/* Compact identity row */}
-      <div className="bg-surface-elevated rounded-xl px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-1.5">
-        <KV label={t('agent:profilePage.overview.labels.roleTemplate')}>{agent.role}</KV>
-        <KV label={t('agent:profilePage.overview.labels.agentRole')}>
-          <span className={agent.agentRole === 'manager' ? 'text-amber-600' : 'text-blue-600'}>{agent.agentRole === 'manager' ? t('agent:profilePage.roles.managerDisplay') : t('agent:profilePage.roles.workerDisplay')}</span>
-        </KV>
-        <KV label={t('agent:profilePage.overview.labels.agentId')} mono>{agent.id}</KV>
-        <KV label={t('agent:profilePage.overview.labels.model')}>
-          {agent.effectiveModel?.model
-            ? <span className="inline-flex items-center gap-1.5">
-                <span className="font-mono">{agent.effectiveModel.model}</span>
-                {agent.config?.llmConfig?.modelMode === 'custom' && agent.effectiveModel.source !== 'override'
-                  ? <span className="px-1.5 py-0.5 text-[10px] bg-brand-500/15 text-brand-500 rounded font-medium">{t('agent:profilePage.overview.labels.badgeAgentModel')}</span>
-                  : agent.effectiveModel.source === 'override'
-                    ? <span className="px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-600 rounded font-medium">{t('agent:profilePage.overview.labels.badgeSessionModel')}</span>
-                    : null}
-              </span>
-            : <span className="text-fg-tertiary">{t('agent:profilePage.overview.labels.followsGlobal')}</span>}
-        </KV>
-        {/* 「今日 token」与创建时间同一行：两者都是「这个 agent 是谁 / 今天干了多少」的
-            身份级事实。原先它躲在下面那张「运行时」卡里，读的时候要跨两处对眼神。
-            【为什么用 KV 而不是 StatBox】这一行是「标签在上/值在下」的身份信息流，
-            StatBox 是「大数字在前/小标签在后」的计数器语法 —— 两种语法混在同一行里，
-            读者会以为 token 是另一个层级的对象。同一行只能有一种排版语法。 */}
-        <KV label={t('agent:profilePage.overview.labels.tokensToday')}>{fmtNum(resolveTokensToday(usageInfo, agent.state.tokensUsedToday))}</KV>
-        <KV label={t('agent:profilePage.overview.labels.created')}>{agent.config?.createdAt ? new Date(agent.config.createdAt).toLocaleDateString() : t('agent:profilePage.emDash')}</KV>
-      </div>
+      {/* 身份 / 模型分类卡 + 点击浮窗（Owner 12-22 第三轮：旧版六个 KV 平铺一行，
+          折行后读不出分类；完整字段收进浮窗，折叠态只留一行人类可读摘要）。 */}
+      <AgentIdentityGroups
+        agent={agent}
+        tokensTodayText={fmtNum(resolveTokensToday(usageInfo, agent.state.tokensUsedToday))}
+        lifetimeStats={usageInfo ? {
+          totalTokens: fmtNum(usageInfo.totalTokens),
+          requests: String(usageInfo.requestCount),
+          toolCalls: String(usageInfo.toolCalls),
+        } : null}
+        onModelChanged={onModelChanged}
+      />
 
       {/* 运行时异常/进行中横幅。
           【为什么这里没有统计行】「今日 token」已上移到顶部身份行；「进行中任务」计数与
@@ -559,11 +545,7 @@ function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailbox
           多出一个只有 padding 的空盒子。 */}
       {/* R9-3 等待呈现：agent 说「在等」时，界面必须能回答「在等什么、最迟什么时候回来」；
           无截止时间的等待在此标红为「无限期等待」，不显示成普通空闲。 */}
-      {agent.runtime?.wait && (
-        <div className="bg-surface-elevated rounded-xl px-4 py-3">
-          <AgentWaitPanel wait={agent.runtime.wait} records={agent.waits} />
-        </div>
-      )}
+      {agent.runtime?.wait && <AgentWaitPanel wait={agent.runtime.wait} />}
 
       {(agent.state.status === 'error' || (agent.state.status === 'working' && (activeN > 0 || queuedCount > 0 || agent.runtime?.activityLabel))) && (
       <div className="bg-surface-elevated rounded-xl px-4 py-3 space-y-3">
@@ -622,28 +604,14 @@ function OverviewTab({ agent, externalInfo, t, canManageAgents, highlightMailbox
       {section === 'settings' && (
         <SectionPanel>
           {/* 用量 / 磁盘 / 清理。
-              【为什么重排】旧版是一排平铺 StatBox：累计 token、请求数、工具调用、总占用、
-              6 个目录桶 —— 不同量纲、不同来源、没有分组，而且**一进这组就去扫整个数据目录**
-              （`/api/system/storage` 遍历每个 agent，实测 1.4s / 60KB+）。现在：
-              · 只回答两个问题：「用了多少（累计）」「占了多少磁盘」；
+              【Owner 12-22 第十七轮】累计三数字（token / 请求 / 工具调用）已移入概览页
+              model usage 浮窗——「用了多少」跟「现在用什么模型」放一起。这里只留
+              「占了多少磁盘」与清理动作。
               · 磁盘改为**按需**读单个 agent 的目录（`/agents/:id/storage`，O(1 个 agent)），
                 默认不发起请求；
               · 桶数量降到 4 个，其余合一行（数据不丢，只是不抢位置）。 */}
           <div className="space-y-3">
             <div className="space-y-1">
-              <p className="text-[10px] text-fg-tertiary">{t('agent:profilePage.overview.lifetimeCaption')}</p>
-              {usageInfo ? (
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-                  <StatBox label={t('agent:profilePage.overview.labels.totalTokens')} value={fmtNum(usageInfo.totalTokens)} />
-                  <StatBox label={t('agent:profilePage.overview.labels.requests')} value={String(usageInfo.requestCount)} />
-                  <StatBox label={t('agent:profilePage.overview.labels.toolCalls')} value={String(usageInfo.toolCalls)} />
-                </div>
-              ) : (
-                <p className="text-xs text-fg-tertiary">{t('agent:profilePage.overview.sections.usage.empty')}</p>
-              )}
-            </div>
-
-            <div className="border-t border-border-subtle pt-2 space-y-1">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <span className="text-[10px] text-fg-tertiary">{t('agent:profilePage.overview.storageLabel', '磁盘占用')}</span>
                 {agentStorage ? (
@@ -1615,43 +1583,71 @@ export function MemoryTab({ agentId }: { agentId: string }) {
     : null;
   const pctText = (pct: number) => (pct >= 90 ? 'text-red-500 font-medium' : pct >= 70 ? 'text-amber-600 font-medium' : 'text-fg-tertiary');
   const pctBar = (pct: number) => (pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-amber-500' : 'bg-brand-500');
+  /** Owner 12-22 第十六轮：记忆健康卡重设计——紧凑统计行 + 细进度条 + 状态色点，
+   *  告警/整理动作收进一条状态行；不再整卡平铺红字与按钮。 */
+  const healthTight = (injectionPct ?? 0) >= 90;
+  const healthWarm = !healthTight && ((injectionPct ?? 0) >= 70 || (curatedPct ?? 0) >= 70);
 
   return (
     <div className="space-y-4">
       {(data.curatedChars != null || data.injectedChars != null) && (
         <Card title={t('agent:profilePage.memoryTab.healthTitle', '记忆健康（knowledge.md）')}>
-          <div className="space-y-2">
-            {/* ① 注入轴：数字与进度条**同一对数字**（本轮注入 / 本轮注入上限）。 */}
+          <div className="space-y-2.5">
+            {/* ① 注入轴：紧凑统计行（标签 + 数字 + 细条），数字与条同一对数字。 */}
             {injectionPct != null && (
-              <>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-fg-secondary">
-                    {t('agent:profilePage.memoryTab.injectionLine', '本轮注入（prompt 预算）')}
-                    <span className="text-fg-tertiary"> {t('agent:profilePage.memoryTab.charsOfCap', { used: data.injectedChars ?? 0, cap: data.injectionCapChars ?? 0 })}</span>
-                  </span>
-                  <span className={pctText(injectionPct)}>{Math.round(injectionPct)}%</span>
-                </div>
-                <div className="h-1.5 rounded-full bg-surface-overlay overflow-hidden">
+              <div className="flex items-center gap-3">
+                <span className="shrink-0 text-[11px] text-fg-tertiary">
+                  {t('agent:profilePage.memoryTab.injectionLine', '注入预算')}
+                </span>
+                <span className="shrink-0 text-xs tabular-nums text-fg-secondary">
+                  {(data.injectedChars ?? 0).toLocaleString()} / {(data.injectionCapChars ?? 0).toLocaleString()}
+                </span>
+                <div className="h-1 flex-1 rounded-full bg-surface-overlay overflow-hidden">
                   <div className={`h-full rounded-full ${pctBar(injectionPct)}`} style={{ width: `${Math.min(100, injectionPct)}%` }} />
                 </div>
+                <span className={`shrink-0 text-xs tabular-nums ${pctText(injectionPct)}`}>{Math.round(injectionPct)}%</span>
+              </div>
+            )}
+            {/* ② 状态行：色点 + 一句结论；吃紧时才出现整理动作。 */}
+            {(healthTight || healthWarm || (data.injectionOmittedCount ?? 0) > 0) && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+                <span className={`inline-block h-1.5 w-1.5 rounded-full ${healthTight ? 'bg-red-500' : healthWarm ? 'bg-amber-500' : 'bg-fg-tertiary/50'}`} />
                 {(data.injectionOmittedCount ?? 0) > 0 && (
-                  <div className="text-[10px] text-amber-600">
+                  <span className={healthTight ? 'text-red-600' : 'text-amber-600'}>
                     {t('agent:profilePage.memoryTab.injectionOmittedHint', {
                       count: data.injectionOmittedCount ?? 0,
-                      defaultValue: '已有 {{count}} 段因超出注入上限而未内联（仍可按需检索）',
+                      defaultValue: '已有 {{count}} 段未内联（仍可检索）',
                     })}
-                  </div>
+                  </span>
                 )}
-              </>
+                {(healthTight || (curatedPct ?? 0) >= 70) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navBus.navigate(PAGE.TEAM, {
+                          agentId,
+                          preferMain: '1',
+                          prefillMessage: t('agent:profilePage.memoryTab.organizePrefill', {
+                            used: data.curatedChars ?? 0,
+                            limit: data.curatedCap ?? 0,
+                            pct: Math.round(curatedPct ?? 0),
+                            defaultValue: '你的 knowledge.md 已超出预算（{{used}}/{{limit}} 字符，{{pct}}%）。请整理：合并同类段落、删掉已被新结论取代的条目，只留可复用的结论；过程与流水不要留在策展区。整理前先把打算删/合并的清单给我看。',
+                          }),
+                        });
+                      }}
+                      className="ml-1 px-2 py-0.5 rounded-md border border-border-default text-fg-secondary hover:text-fg-primary hover:border-brand-500/40 transition-colors"
+                    >
+                      {t('agent:profilePage.memoryTab.organizeCta', '让 Agent 整理记忆')}
+                    </button>
+                  </>
+                )}
+              </div>
             )}
-            {/* 其余三个预算与计数：**默认收起**。
-                这个板块只回答一个问题：「现在要不要整理？」——那就只有一根条、一句结论、
-                一个动作。磁盘策展区 / 观察缓冲 / 计数是「查」而不是「看」的东西，
-                平铺出来就是三个不同量纲的数字抢视线（Owner 2026-11-18：“这个板块是不是
-                太复杂了”）。 */}
+            {/* 其余三个预算与计数：**默认收起**。 */}
             <details className="text-[10px] text-fg-tertiary">
               <summary className="cursor-pointer select-none hover:text-fg-secondary">
-                {t('agent:profilePage.memoryTab.detailsToggle', '明细（磁盘策展区 · 观察缓冲 · 归档）')}
+                {t('agent:profilePage.memoryTab.detailsToggle', '明细')}
               </summary>
               <div className="mt-1.5 space-y-1">
                 {curatedPct != null && (
@@ -1680,34 +1676,6 @@ export function MemoryTab({ agentId }: { agentId: string }) {
                 </div>
               </div>
             </details>
-            {/* 一个动作，一个判据：**任一轴吃紧**就该整理了——
-                注入吃紧 = 这轮有段没进 prompt；磁盘吃紧 = 接下来会被归档。
-                两句解释文案全部删掉：明细里 104% 旁边的标签已经说完了。 */}
-            {((injectionPct ?? 0) >= 90 || (curatedPct ?? 0) >= 70) && (
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    navBus.navigate(PAGE.TEAM, {
-                      agentId,
-                      preferMain: '1',
-                      prefillMessage: t('agent:profilePage.memoryTab.organizePrefill', {
-                        used: data.curatedChars ?? 0,
-                        limit: data.curatedCap ?? 0,
-                        pct: Math.round(curatedPct ?? 0),
-                        defaultValue: '你的 knowledge.md 已超出预算（{{used}}/{{limit}} 字符，{{pct}}%）。请整理：合并同类段落、删掉已被新结论取代的条目，只留可复用的结论；过程与流水不要留在策展区。整理前先把打算删/合并的清单给我看。',
-                      }),
-                    });
-                  }}
-                  className="text-[11px] px-2 py-1 rounded border border-border-default text-fg-secondary hover:text-fg-primary hover:border-brand-500/40"
-                >
-                  {t('agent:profilePage.memoryTab.organizeCta', '让 Agent 整理记忆')}
-                </button>
-                <span className="text-[10px] text-fg-tertiary">
-                  {t('agent:profilePage.memoryTab.organizePrefillHint', '会跳到聊天并预填指令，发送与否由你决定')}
-                </span>
-              </div>
-            )}
           </div>
         </Card>
       )}
@@ -2923,12 +2891,11 @@ function MindTab({ agentId, highlightId, agentStatus, canManageAgents }: { agent
                   <Icon name={mailboxTypeIcon(mind.currentFocus.type)} size={13} />{' '}
                   <span className="text-fg-primary font-medium">{focusDisplay.title}</span>
                   {focusDisplay.subtitle && <span className="text-fg-tertiary ml-1.5 text-xs">{focusDisplay.subtitle}</span>}
-                  <span className="text-fg-tertiary ml-2 text-xs">{t('agent:profilePage.mind.since', { time: new Date(mind.currentFocus.startedAt).toLocaleTimeString() })}</span>
                 </span>
                 {canManageAgents && (
                   <button
                     onClick={() => setCancelConfirmId(mind.currentFocus!.mailboxItemId)}
-                    className="px-2 py-0.5 text-[10px] font-medium rounded-md bg-red-500/15 text-red-500 hover:bg-red-500/25 transition-colors shrink-0"
+                    className="text-[10px] text-fg-tertiary hover:text-red-500 active:text-red-600 transition-colors shrink-0"
                   >
                     ✕ {t('agent:profilePage.mind.cancelCurrentBtn')}
                   </button>
@@ -3059,10 +3026,33 @@ function MindTab({ agentId, highlightId, agentStatus, canManageAgents }: { agent
 
       {/* ── Mailbox History ── */}
       <section>
+        {/* 标题独占一行（旧版与筛选片同行 → 「WORK RECORD」折成两行）；
+            状态筛选从第二行芯片片收成一个下拉（8 片 × 两行 = 噪声），
+            实体芯片保留——它是工作记录的主轴。 */}
         <div className="flex items-center gap-2 mb-2">
-          <h3 className="text-xs font-medium text-fg-tertiary uppercase tracking-wider">{t('agent:profilePage.mind.mailboxHistory')}</h3>
-          <div className="flex gap-1 ml-auto flex-wrap">
-            {ENTITY_FILTER_KEYS.map(key => {
+          <h3 className="text-xs font-medium text-fg-tertiary uppercase tracking-wider whitespace-nowrap">{t('agent:profilePage.mind.mailboxHistory')}</h3>
+          <label className="ml-auto flex items-center gap-1.5 text-[10px] text-fg-tertiary">
+            {t('agent:profilePage.mind.statusFilterLabel')}
+            <select
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value)}
+              className="text-[11px] rounded-md border border-border-subtle bg-surface-elevated text-fg-secondary px-1.5 py-0.5 cursor-pointer"
+            >
+              {MAILBOX_STATUS_FILTERS.map(f => {
+                const cnt = f.key === 'all'
+                  ? Object.values(statusCounts).reduce((a, b) => a + b, 0)
+                  : statusCounts[f.key];
+                return (
+                  <option key={f.key} value={f.key}>
+                    {t(`agent:profilePage.mind.statusFilters.${f.key}`)}{cnt != null && cnt > 0 ? ` (${cnt})` : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+        </div>
+        <div className="flex gap-1 mb-2 flex-wrap">
+          {ENTITY_FILTER_KEYS.map(key => {
               const cnt = key === 'all'
                 ? Object.values(kindCounts).reduce((a, b) => a + b, 0)
                 : kindCounts[key];
@@ -3076,24 +3066,6 @@ function MindTab({ agentId, highlightId, agentStatus, canManageAgents }: { agent
                 >{t(`agent:profilePage.mind.entityFilters.${key}`)}{cnt != null && cnt > 0 && <span className="ml-1 opacity-60">{cnt}</span>}</button>
               );
             })}
-          </div>
-        </div>
-        <div className="flex gap-1 mb-2 flex-wrap">
-          {MAILBOX_STATUS_FILTERS.map(f => {
-            const sc = statusCounts;
-            const cnt = f.key === 'all'
-              ? Object.values(sc).reduce((a, b) => a + b, 0)
-              : sc[f.key];
-            return (
-              <button key={f.key} onClick={() => setStatusFilter(f.key)}
-                className={`px-2 py-0.5 text-[10px] rounded-md border transition-colors flex items-center gap-1 ${
-                  statusFilter === f.key
-                    ? 'bg-brand-500/20 border-brand-500/40 text-brand-300'
-                    : 'bg-surface-elevated border-border-subtle text-fg-secondary hover:bg-surface-overlay'
-                }`}
-              >{f.dot && <span className={`w-1.5 h-1.5 rounded-full ${f.dot}`} />}{t(`agent:profilePage.mind.statusFilters.${f.key}`)}{cnt != null && cnt > 0 && <span className="ml-1 opacity-60">{cnt}</span>}</button>
-            );
-          })}
         </div>
 
         {serverGroups.length === 0 && !loading && (

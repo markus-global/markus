@@ -123,12 +123,13 @@
     "never": "なし",
     "emDash": "—",
     "roles": {
-      "managerDisplay": "★ マネージャー",
+      "managerDisplay": "マネージャー",
       "workerDisplay": "◆ ワーカー",
       "worker": "ワーカー"
     },
     "overview": {
       "identity": "基本情報",
+      "modelUsageTitle": "モデル使用量",
       "connectionStatus": "接続ステータス",
       "externalAgentDetails": "外部エージェントの詳細",
       "syncContextTitle": "同期コンテキスト（同期サイクルごとに受信）",
@@ -144,7 +145,6 @@
         "message": "停止したエージェントは自動では再起動しません。他のエージェントからのウェイクアップ、メッセージ、「すべて再開」もこのエージェントを対象外にします。再開できるのはあなただけです — もしくは、このエージェント自身の承認・質問に回答した場合です。",
         "confirm": "停止"
       },
-      "lifetimeCaption": "エージェント作成からの累計",
       "storageLabel": "ディスク使用量",
       "storageScanBtn": "ディスク使用量を確認",
       "storageLoading": "読み込み中…",
@@ -184,11 +184,6 @@
           "title": "メモリ",
           "hint": "長期メモリ · 観察 · セッション"
         },
-        "usage": {
-          "title": "使用状況とストレージ",
-          "hint": "累計トークン · リクエスト · ディスク使用量",
-          "empty": "使用状況のデータはまだありません"
-        },
         "settings": {
           "title": "設定",
           "hint": "ROLE / POLICIES の設定 · 使用状況とストレージ"
@@ -221,6 +216,10 @@
         "agentId": "エージェント ID",
         "organization": "組織",
         "model": "現在のモデル",
+        "providerModel": "プロバイダー / モデル",
+        "provider": "プロバイダー",
+        "source": "ソース",
+        "editSource": "ソースを編集",
         "badgeAgentModel": "エージェント固有",
         "badgeSessionModel": "セッションでの上書き",
         "followsGlobal": "グローバル既定に従う",
@@ -246,7 +245,10 @@
         "fallback": "フォールバック",
         "maxTokensRequest": "最大トークン/リクエスト",
         "maxTokensDay": "最大トークン/日",
-        "provenance": "出所"
+        "provenance": "出所",
+        "badgeGlobalModel": "グローバル既定",
+        "followGlobal": "グローバルに従う",
+        "resetBinding": "リセット"
       },
       "systemDefault": "システム既定",
       "custom": "カスタム",
@@ -376,12 +378,11 @@
       "stateDraft": "未評価",
       "organizeCta": "エージェントにメモリの整理を依頼",
       "organizePrefill": "あなたの knowledge.md は上限を超えています（{{used}}/{{limit}} 文字、{{pct}}%）。整理してください: 重複するセクションを統合し、新しい結論に置き換わった項目を削除し、再利用できる結論だけを残してください。手順やログはキュレーション領域に入れないでください。まず削除・統合する予定の一覧を見せてください。",
-      "organizePrefillHint": "チャットに移動してリクエストを事前入力します — 送信するかどうかはあなたが決めます",
-      "detailsToggle": "詳細（キュレーション領域 · 観察バッファー · アーカイブ）",
-      "injectionLine": "このターンで注入された内容（プロンプト予算）",
+      "detailsToggle": "詳細",
+      "injectionLine": "プロンプト予算",
       "curatedLine": "ディスク上のキュレーション領域（上限超過分はロスレスでアーカイブ）",
       "observationLine": "観察バッファー（注入されません）",
-      "injectionOmittedHint": "{{count}} 件のセクションは注入上限を超えたためインライン化されませんでした（検索は可能）",
+      "injectionOmittedHint": "{{count}} 件未インライン（検索可能）",
       "loading": "メモリを読み込み中...",
       "loadFailed": "メモリデータの読み込みに失敗しました",
       "recent": "最近（{{count}}）",
@@ -498,7 +499,6 @@
       "decidingWaiting": "処理する項目を判断中（{{count}} 件がキュー待ち）…",
       "deliberationInProgress": "検討中",
       "batchDeliberating": "バッチ処理中",
-      "since": "{{time}} 以降",
       "refresh": "↻ 更新",
       "pauseBtn": "一時停止",
       "continueBtn": "続行",
@@ -607,7 +607,8 @@
       "unitConversation": "会話 {{id}}",
       "unitLoop": "判断ループ",
       "itemCount": "{{count}} 件",
-      "showMoreCount": "もっと表示（残り {{count}} 件）"
+      "showMoreCount": "もっと表示（残り {{count}} 件）",
+      "statusFilterLabel": "状態"
     },
     "sessionMessagesSubject": "セッションのメッセージ",
     "noSessionMessages": "このセッションにメッセージはありません",

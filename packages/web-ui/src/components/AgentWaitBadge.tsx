@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import type { AgentWaitSummary } from '../api.ts';
-import { waitLabel, waitPresentation } from '../lib/agentWait.ts';
+import { isConcreteWait, waitLabel, waitPresentation } from '../lib/agentWait.ts';
 
 /**
  * R9-3 eye layer — the default status surface answer to "在等什么、最迟什么时候回来".
@@ -24,7 +24,7 @@ export function AgentWaitBadge({
 }) {
   const { t } = useTranslation(['common']);
   const p = waitPresentation(wait);
-  if (!p) return null;
+  if (!p || !isConcreteWait(p)) return null;
   const label = waitLabel(p, t as unknown as (key: string, opts?: Record<string, unknown>) => string);
   const unbounded = p.kind === 'unbounded';
   return (

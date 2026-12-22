@@ -123,12 +123,13 @@
     "never": "Jamais",
     "emDash": "—",
     "roles": {
-      "managerDisplay": "★ Manager",
+      "managerDisplay": "Manager",
       "workerDisplay": "◆ Worker",
       "worker": "worker"
     },
     "overview": {
       "identity": "Identité",
+      "modelUsageTitle": "Usage modèle",
       "connectionStatus": "État de la connexion",
       "externalAgentDetails": "Détails de l'agent externe",
       "syncContextTitle": "Contexte de synchronisation (reçu à chaque cycle)",
@@ -144,7 +145,6 @@
         "message": "Un agent arrêté ne redémarre pas de lui-même : les réveils, les messages et « Tout relancer » des autres agents l'ignorent. Vous seul pouvez le redémarrer — ou répondre à sa propre demande d'approbation ou à sa question.",
         "confirm": "Arrêter"
       },
-      "lifetimeCaption": "Cumulé depuis la création de l'agent",
       "storageLabel": "Espace disque utilisé",
       "storageScanBtn": "Vérifier l'espace disque",
       "storageLoading": "Lecture…",
@@ -184,11 +184,6 @@
           "title": "Mémoire",
           "hint": "Mémoire à long terme · observations · sessions"
         },
-        "usage": {
-          "title": "Utilisation et stockage",
-          "hint": "Jetons cumulés · requêtes · espace disque",
-          "empty": "Aucune donnée d'utilisation pour l'instant"
-        },
         "settings": {
           "title": "Paramètres",
           "hint": "Configuration ROLE / POLICIES · utilisation et stockage"
@@ -221,6 +216,10 @@
         "agentId": "ID de l'agent",
         "organization": "Organisation",
         "model": "Modèle actuel",
+        "providerModel": "Provider / Modèle",
+        "provider": "Provider",
+        "source": "Source",
+        "editSource": "Modifier la source",
         "badgeAgentModel": "Spécifique à l'agent",
         "badgeSessionModel": "Surcharge de session",
         "followsGlobal": "Suit la valeur globale par défaut",
@@ -246,7 +245,10 @@
         "fallback": "Repli",
         "maxTokensRequest": "Jetons max/requête",
         "maxTokensDay": "Jetons max/jour",
-        "provenance": "Origine"
+        "provenance": "Origine",
+        "badgeGlobalModel": "Défaut global",
+        "followGlobal": "Suivre le global",
+        "resetBinding": "Réinitialiser"
       },
       "systemDefault": "Valeur système par défaut",
       "custom": "Personnalisé",
@@ -376,12 +378,11 @@
       "stateDraft": "Non évalué",
       "organizeCta": "Demander à l'agent de ranger sa mémoire",
       "organizePrefill": "Ton knowledge.md dépasse le budget ({{used}}/{{limit}} caractères, {{pct}} %). Merci de le ranger : fusionne les sections en doublon, supprime les entrées remplacées par des conclusions plus récentes, ne garde que les conclusions réutilisables ; tiens le processus et les journaux hors de la zone sélectionnée. Montre-moi d'abord la liste de ce que tu prévois de supprimer ou de fusionner.",
-      "organizePrefillHint": "Ouvre le chat et préremplit la demande — c'est vous qui décidez de l'envoyer",
-      "detailsToggle": "Détails (zone sélectionnée · tampon d'observations · archive)",
-      "injectionLine": "Injecté à ce tour (budget d'invite)",
+      "detailsToggle": "Détails",
+      "injectionLine": "Budget d'invite",
       "curatedLine": "Zone sélectionnée sur disque (ce qui dépasse le budget est archivé sans perte)",
       "observationLine": "Tampon d'observations (non injecté)",
-      "injectionOmittedHint": "{{count}} section(s) n'ont pas été intégrées car elles dépassent le plafond d'injection (toujours consultables)",
+      "injectionOmittedHint": "{{count}} sections non intégrées (toujours consultables)",
       "loading": "Chargement de la mémoire...",
       "loadFailed": "Impossible de charger les données de mémoire",
       "recent": "Récent ({{count}})",
@@ -498,7 +499,6 @@
       "decidingWaiting": "Choix de l'élément à traiter ({{count}} en file)…",
       "deliberationInProgress": "Délibération en cours",
       "batchDeliberating": "Regroupement",
-      "since": "depuis {{time}}",
       "refresh": "↻ Actualiser",
       "pauseBtn": "Mettre en pause",
       "continueBtn": "Continuer",
@@ -607,7 +607,8 @@
       "unitConversation": "Conversation {{id}}",
       "unitLoop": "Boucle de décision",
       "itemCount": "{{count}} éléments",
-      "showMoreCount": "Afficher plus ({{count}} restants)"
+      "showMoreCount": "Afficher plus ({{count}} restants)",
+      "statusFilterLabel": "Statut"
     },
     "sessionMessagesSubject": "Messages de la session",
     "noSessionMessages": "Cette session ne contient aucun message",
