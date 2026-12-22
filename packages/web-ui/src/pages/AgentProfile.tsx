@@ -1606,7 +1606,7 @@ export function MemoryTab({ agentId }: { agentId: string }) {
             {injectionPct != null && (
               <div className="flex items-center gap-3">
                 <span className="shrink-0 text-[11px] text-fg-tertiary">
-                  {t('agent:profilePage.memoryTab.injectionLine', '本轮注入（prompt 预算）')}
+                  {t('agent:profilePage.memoryTab.injectionLine', '注入预算')}
                 </span>
                 <span className="shrink-0 text-xs tabular-nums text-fg-secondary">
                   {(data.injectedChars ?? 0).toLocaleString()} / {(data.injectionCapChars ?? 0).toLocaleString()}
@@ -1625,7 +1625,7 @@ export function MemoryTab({ agentId }: { agentId: string }) {
                   <span className={healthTight ? 'text-red-600' : 'text-amber-600'}>
                     {t('agent:profilePage.memoryTab.injectionOmittedHint', {
                       count: data.injectionOmittedCount ?? 0,
-                      defaultValue: '已有 {{count}} 段因超出注入上限而未内联（仍可按需检索）',
+                      defaultValue: '已有 {{count}} 段未内联（仍可检索）',
                     })}
                   </span>
                 )}
@@ -1649,9 +1649,6 @@ export function MemoryTab({ agentId }: { agentId: string }) {
                     >
                       {t('agent:profilePage.memoryTab.organizeCta', '让 Agent 整理记忆')}
                     </button>
-                    <span className="text-fg-tertiary">
-                      {t('agent:profilePage.memoryTab.organizePrefillHint', '会跳到聊天并预填指令，发送与否由你决定')}
-                    </span>
                   </>
                 )}
               </div>
@@ -1659,7 +1656,7 @@ export function MemoryTab({ agentId }: { agentId: string }) {
             {/* 其余三个预算与计数：**默认收起**。 */}
             <details className="text-[10px] text-fg-tertiary">
               <summary className="cursor-pointer select-none hover:text-fg-secondary">
-                {t('agent:profilePage.memoryTab.detailsToggle', '明细（磁盘策展区 · 观察缓冲 · 归档）')}
+                {t('agent:profilePage.memoryTab.detailsToggle', '明细')}
               </summary>
               <div className="mt-1.5 space-y-1">
                 {curatedPct != null && (
