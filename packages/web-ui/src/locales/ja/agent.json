@@ -223,6 +223,8 @@
         "organization": "組織",
         "model": "現在のモデル",
         "providerModel": "プロバイダー / モデル",
+        "provider": "プロバイダー",
+        "source": "ソース",
         "badgeAgentModel": "エージェント固有",
         "badgeSessionModel": "セッションでの上書き",
         "followsGlobal": "グローバル既定に従う",

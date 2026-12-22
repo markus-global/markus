@@ -223,6 +223,8 @@
         "organization": "Organisation",
         "model": "Modèle actuel",
         "providerModel": "Provider / Modèle",
+        "provider": "Provider",
+        "source": "Source",
         "badgeAgentModel": "Spécifique à l'agent",
         "badgeSessionModel": "Surcharge de session",
         "followsGlobal": "Suit la valeur globale par défaut",

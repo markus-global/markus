@@ -32,8 +32,9 @@ const POPOVER_CLASS =
  *  只有机器标识（Agent ID / 模型名）用等宽，其余一律常规字体。 */
 const DL_CLASS = 'grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs leading-5 items-baseline';
 const DT_CLASS = 'text-fg-tertiary whitespace-nowrap';
-const DD_CLASS = 'text-right text-fg-secondary break-words';
-const DD_MONO_CLASS = 'text-right font-mono text-fg-secondary break-words';
+/** 值比键更明显：正文色 + 中等字重（Owner 12-22 第十二轮）。 */
+const DD_CLASS = 'text-right text-fg-secondary break-words font-medium';
+const DD_MONO_CLASS = 'text-right font-mono text-fg-secondary break-words font-medium';
 
 export function AgentIdentityGroups({
   agent,
@@ -130,25 +131,19 @@ export function AgentIdentityGroups({
   /** 模型浮窗里的具体模型：详情缺名字时回落 catalog 解析（globalModel）。
    *  括号说明来源：全局默认 / agent 自定义 / 会话覆盖。 */
   const modelName = agent.effectiveModel?.model ?? globalModel;
-  const isCustom = agent.config?.llmConfig?.modelMode === 'custom' && agent.effectiveModel?.source !== 'override';
+  const isCustom = agent.config?.llmConfig?.modelMode === 'custom';
   const isOverride = agent.effectiveModel?.source === 'override';
-  const isGlobalSource = !isCustom && !isOverride;
-  const modelSourceLabel = isCustom
+  /** Owner 12-22 第十二轮：浮窗四行 Provider / Model / Source / Tokens Today；
+   *  source 值 = 全局默认 / 智能体专属（会话覆盖归智能体专属）。 */
+  const sourceValue = isCustom || isOverride
     ? t('agent:profilePage.overview.labels.badgeAgentModel')
-    : isOverride
-      ? t('agent:profilePage.overview.labels.badgeSessionModel')
-      : t('agent:profilePage.overview.labels.badgeGlobalModel');
-  /** Owner 12-22 第十一轮：提供商用 raw id，与模型名斜杠连接（机器标识，等宽）。 */
-  const modelDetailNode = modelName ? (
-    <span className="inline-flex items-center gap-1.5 flex-wrap justify-end">
-      <span className="font-mono">
-        {globalProvider ? `${globalProvider}/${modelName}` : modelName}
-      </span>
-      <span className="text-fg-tertiary">（{modelSourceLabel}）</span>
-    </span>
-  ) : (
-    <span className="text-fg-tertiary">{t('agent:profilePage.overview.labels.followsGlobal')}</span>
-  );
+    : t('agent:profilePage.overview.labels.badgeGlobalModel');
+  const providerValue = globalProvider
+    ? <span className="font-mono">{globalProvider}</span>
+    : <span className="text-fg-tertiary">{t('agent:profilePage.emDash')}</span>;
+  const modelValue = modelName
+    ? <span className="font-mono">{modelName}</span>
+    : <span className="text-fg-tertiary">{t('agent:profilePage.emDash')}</span>;
 
   return (
     <div ref={rootRef} className="flex flex-wrap gap-2" data-agent-identity-groups>
@@ -199,8 +194,12 @@ export function AgentIdentityGroups({
               {t('agent:profilePage.overview.modelUsageTitle')}
             </span>
             <dl className={DL_CLASS} data-model-details>
-              <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.providerModel')}</dt>
-              <dd className={DD_CLASS}>{modelDetailNode}</dd>
+              <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.provider')}</dt>
+              <dd className={DD_CLASS}>{providerValue}</dd>
+              <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.model')}</dt>
+              <dd className={DD_CLASS}>{modelValue}</dd>
+              <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.source')}</dt>
+              <dd className={DD_CLASS}>{sourceValue}</dd>
               <dt className={DT_CLASS}>{t('agent:profilePage.overview.labels.tokensToday')}</dt>
               <dd className={DD_CLASS}>{tokensTodayText}</dd>
             </dl>

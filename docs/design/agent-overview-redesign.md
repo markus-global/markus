@@ -156,6 +156,16 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 - 折叠态 token 行字体 `text-[10px] text-fg-tertiary` → `text-xs text-fg-secondary`（与身份卡摘要行同级，真机读数 12px）。
 - 浮窗 label `Current Model` → `Provider / Model`（新键 `providerModel`，7 语言全进）；值 = `rawId/modelName` 斜杠连接（等宽，机器标识），删掉 displayName 解析（label map 整套移除）。
 
+## 十四、第十二轮（Owner 12-22 17:55）：浮窗四行 + 值比键明显
+
+**Owner 反馈**：「弹窗分成四行，provider，model，source，tokens today。source 的值就是 global 或者 agent specific。identity 弹窗和 model usage 弹窗，值的字体应该比键的字体更明显」
+
+**改动**：
+- 浮窗四行：Provider（raw id，等宽）/ Model（模型名，等宽）/ Source（全局默认 / 智能体专属）/ Tokens Today。删掉 providerModel 合行与括号来源。
+- Source 判定：`modelMode='custom'` 或会话覆盖 → 智能体专属；否则全局默认。
+- 值字体比键明显：`DD_CLASS` / `DD_MONO_CLASS` 加 `font-medium`（真机读数 dd=500 / dt=400），两个弹窗共用。
+- 新 i18n 键 `provider` / `source`（7 语言）。
+
 ## 十四、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。

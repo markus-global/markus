@@ -105,7 +105,7 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     } as unknown as Awaited<ReturnType<typeof api.modelCatalog.providerCatalog>>);
     const { container } = render(
       <AgentIdentityGroups
-        agent={agent({ effectiveModel: { source: 'global' }, config: { orgId: 'my-org', llmConfig: { modelMode: 'default', primary: 'deepseek' } } as unknown as AgentDetail['config'] })}
+        agent={agent({ effectiveModel: { source: 'global' }, config: { orgId: 'my-org', llmConfig: { modelMode: 'custom', primary: 'deepseek', defaultModel: 'deepseek-v4-flash' } } as unknown as AgentDetail['config'] })}
         tokensTodayText="685.8K"
       />,
     );
@@ -114,12 +114,13 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     expect(card.textContent).toContain('685.8K');
     expect(card.textContent).not.toContain('deepseek-v4-flash');
     expect(card.textContent).not.toContain('全局默认');
-    // 浮窗：provider/model 斜杠连接（raw id）+ 括号来源 + token
+    // 浮窗四行：Provider / Model / Source / Tokens Today
     fireEvent.click(card);
     await vi.waitFor(() => {
       const d = container.querySelector('[data-model-details]');
-      expect(d?.textContent).toContain('deepseek/deepseek-v4-flash');
-      expect(d?.textContent).toContain('全局默认');
+      expect(d?.textContent).toContain('deepseek');
+      expect(d?.textContent).toContain('deepseek-v4-flash');
+      expect(d?.textContent).toContain('智能体专属');
       expect(d?.textContent).toContain('685.8K');
     });
   });
@@ -149,7 +150,9 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     fireEvent.click(card);
     await vi.waitFor(() => {
       const d = container.querySelector('[data-model-details]');
-      expect(d?.textContent).toContain('deepseek/deepseek-v4-flash');
+      expect(d?.textContent).toContain('deepseek');
+      expect(d?.textContent).toContain('deepseek-v4-flash');
+      expect(d?.textContent).toContain('全局默认');
     });
   });
 

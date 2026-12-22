@@ -155,6 +155,8 @@
         "organization": "Organización",
         "model": "Modelo actual",
         "providerModel": "Provider / Modelo",
+        "provider": "Provider",
+        "source": "Origen",
         "badgeAgentModel": "Agente específico",
         "badgeSessionModel": "Anulación de la sesión",
         "followsGlobal": "Seguido por defecto global",
