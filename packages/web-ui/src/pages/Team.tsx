@@ -2172,12 +2172,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
    */
   const syncScrollAffordance = useCallback(() => {
     const el = chatScrollRef.current;
-    // 用户接管（不跟随）时，只要内容可滚动就必须给出恢复入口 —— 不看离底距离。
-    // 旧实现只按「半屏」判：上滑后又回到底部不足半屏时既没恢复跟随、按钮也不出现，
-    // 视口被锁死且没有任何回头路（Owner W42）。`following` 是这条规则的第二输入。
-    setShowScrollBtn(
-      el ? shouldShowScrollAffordance(el, { following: !userTakeoverRef.current }) : false,
-    );
+    // 只看离底距离（≥ 半个视口才给）——接管（不跟随）状态也不无条件亮（Owner 2026-12-22：
+    // 「离开一点点就马上出现」太吵）。死锁由「滚回底部恢复跟随」与「新消息拉大距离」兜住。
+    setShowScrollBtn(el ? shouldShowScrollAffordance(el) : false);
   }, []);
 
   const gestureActive = useCallback(() => performance.now() < gestureUntilRef.current, []);

@@ -254,30 +254,27 @@ describe('窗口化方向 —— 残留上滑不能永久压制跟随', () => {
 });
 
 /**
- * 「回到底部」的恢复入口：用户接管（不跟随）时必须可见。
- *
- * 旧实现只按「离底半屏」判，用户上滑后又回到底部不足半屏时既没恢复跟随、按钮也不出现
- * → 视口被锁死、没有回头路。修法：`following: false` 时只要可滚动就给按钮。
+ * 「回到底部」只看距离（Owner 2026-12-22）：接管（不跟随）状态也不得因「接管」而无条件
+ * 亮按钮——稍微上滑一点就弹按钮太吵；半屏以内保持安静，离开半屏以上才出现。
  */
-describe('shouldShowScrollAffordance —— 不跟随时必须给恢复入口', () => {
+describe('shouldShowScrollAffordance —— 接管也不短路，仍按半屏阈值', () => {
   const viewport = (clientHeight: number, distance: number) => ({
     scrollHeight: 10_000,
     clientHeight,
     scrollTop: 10_000 - clientHeight - distance,
   });
 
-  it('接管 + 可滚动 + 离底不足半屏 → 仍然显示（旧实现漏给 = 无恢复入口）', () => {
-    expect(shouldShowScrollAffordance(viewport(800, 0), { following: false })).toBe(true);
-    expect(shouldShowScrollAffordance(viewport(800, 40), { following: false })).toBe(true);
-    expect(shouldShowScrollAffordance(viewport(800, 399), { following: false })).toBe(true);
+  it('可滚动 + 离底不足半屏 → 不显示（「稍微离开一点就出现」= 回归）', () => {
+    expect(shouldShowScrollAffordance(viewport(800, 0))).toBe(false);
+    expect(shouldShowScrollAffordance(viewport(800, 40))).toBe(false);
+    expect(shouldShowScrollAffordance(viewport(800, 399))).toBe(false);
   });
 
-  it('跟随中（following: true）→ 仍按半屏阈值（不噪声）', () => {
-    expect(shouldShowScrollAffordance(viewport(800, 40), { following: true })).toBe(false);
-    expect(shouldShowScrollAffordance(viewport(800, 401), { following: true })).toBe(true);
+  it('离底超过半屏 → 显示', () => {
+    expect(shouldShowScrollAffordance(viewport(800, 401))).toBe(true);
   });
 
-  it('接管但内容不可滚动 → 不给（没有“下面”可回）', () => {
-    expect(shouldShowScrollAffordance({ scrollHeight: 500, clientHeight: 500, scrollTop: 0 }, { following: false })).toBe(false);
+  it('内容不可滚动 → 不给（没有“下面”可回）', () => {
+    expect(shouldShowScrollAffordance({ scrollHeight: 500, clientHeight: 500, scrollTop: 0 })).toBe(false);
   });
 });
