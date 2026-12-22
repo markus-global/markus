@@ -5401,10 +5401,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 {layoutLeftCollapsed && !isMobile && (
                   <button
                     onClick={() => layout?.setLeftCollapsed(false)}
-                    className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
+                    /* Owner 2026-12-22: rail HIDDEN ⇒ the restore button carries
+                       the brand emphasis (inverse of the in-sidebar collapse
+                       button, which is gray while the rail is visible). */
+                    className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 bg-brand-500/15 text-brand-500 hover:bg-brand-500/25"
                     title={t('page.toggleSidebar')}
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                       <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
                       <line x1="9" y1="3" x2="9" y2="21" />
                     </svg>
@@ -5599,11 +5602,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                     </button>
                   )}
                   {/* Owner 2026-12-21：右栏打开时这个按钮消失——关闭动作移到
-                      右栏自己的右上角（同一个面板图标，见 RightPanel 关闭按钮）。 */}
+                      右栏自己的右上角（同一个面板图标，见 RightPanel 关闭按钮）。
+                      Owner 2026-12-22：右栏隐藏 ⇒ 恢复按钮主题色（与 L1 展开
+                      按钮同一规则）；右栏可见时隐藏按钮是灰色（RightPanel ×）。 */}
                   {!isMobile && layout && !rightPanelPayload && (
                     <button
                       onClick={() => layout.toggleRightPanel()}
-                      className={`p-1.5 rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated`}
+                      className={`p-1.5 rounded-md transition-colors bg-brand-500/15 text-brand-500 hover:bg-brand-500/25`}
                       title={t('page.rightPanelToggle', { defaultValue: 'Toggle side panel' })}
                     >
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
