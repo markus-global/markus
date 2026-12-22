@@ -176,7 +176,15 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 
 **改动**：Source 值后加编辑按钮（铅笔图标）→ 进入编辑态：复用 Settings 的 `ModelSelect`（下拉搜索，选项 = 已配置且启用的 provider 的模型目录）+ Reset 按钮（写 `modelMode:'default', primary:'', defaultModel:null`）。选具体模型写 `modelMode:'custom', primary, defaultModel`。保存后 `notifyAgentModelChanged` + 调用方 `reload()` 重拉详情。新 i18n 键 `editSource` / `followGlobal` / `resetBinding`（7 语言）。
 
-## 十五、已知边界
+## 十五、第十五轮（Owner 12-22 18:05）：模型选择下拉右侧溢出
+
+**Owner 反馈**：「模型选择弹窗有可能右侧溢出屏幕，修复一下」。
+
+**根因**：`ModelSelect` 下拉 `absolute` 无对齐 → 默认左对齐触发器，窄触发器 + 宽下拉（min-w 240）在靠右位置溢出视口。
+
+**改动**：下拉改 `right-0`（右对齐触发器）+ `w-[min(320px,calc(100vw-24px))] min-w-[240px]`（宽度封顶在视口内）。真机读数：viewport 979px，下拉 right=902 = 触发器 right，无溢出。Settings 页同款下拉一并受益。
+
+## 十六、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。
