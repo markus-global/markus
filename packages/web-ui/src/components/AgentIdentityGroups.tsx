@@ -28,10 +28,12 @@ const POPOVER_CLASS =
   'fixed z-50 w-[min(340px,calc(100vw-16px))] rounded-xl border border-border-default bg-surface-elevated shadow-lg px-3.5 py-3 select-text';
 /** Owner 12-22 第五轮：值靠右对齐；不同内容字体有区别——ID / 模型名 = 等宽
  *  小字号（机器标识），人名 / 角色 / 日期 = 常规正文色（人类内容）。 */
-const DL_CLASS = 'grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[11px] leading-5 items-baseline';
+/** Owner 12-22 第十轮：浮窗字体统一 12px 正文级——label 弱色、值正文色；
+ *  只有机器标识（Agent ID / 模型名）用等宽，其余一律常规字体。 */
+const DL_CLASS = 'grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs leading-5 items-baseline';
 const DT_CLASS = 'text-fg-tertiary whitespace-nowrap';
 const DD_CLASS = 'text-right text-fg-secondary break-words';
-const DD_MONO_CLASS = 'text-right font-mono text-[10px] text-fg-secondary break-words';
+const DD_MONO_CLASS = 'text-right font-mono text-fg-secondary break-words';
 
 export function AgentIdentityGroups({
   agent,
@@ -53,24 +55,48 @@ export function AgentIdentityGroups({
    *    （缺 model 时回落 defaultProvider → catalog）。
    *  走 llmSettingsCache（TTL + in-flight 去重），不新造第二个事实源。 */
   const [globalModel, setGlobalModel] = useState<string | null>(null);
+  /** 模型提供商：浮窗要显示「提供商 · 模型」。global 路由下提供商来自
+   *  settings 路由的 defaultProvider / routingDefaultModel.provider；
+   *  per-agent 绑定下来自 llmConfig.primary。 */
+  const [globalProvider, setGlobalProvider] = useState<string | null>(null);
+  /** provider id → catalog label（浮窗显示提供商展示名）。 */
+  const [providerCatalogLabel, setProviderCatalogLabel] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (globalModel !== null || agent.effectiveModel?.model) return;
+    const labelMap = (cs: { providers?: Array<{ id: string; label?: string; defaultModel: string }> }) => {
+      const m: Record<string, string> = {};
+      for (const p of cs.providers ?? []) if (p.label) m[p.id] = p.label;
+      return m;
+    };
     const primary = agent.config?.llmConfig?.primary;
     if (primary) {
+      setGlobalProvider(primary);
       api.modelCatalog.providerCatalog()
-        .then(c => setGlobalModel(c.providers?.find(p => p.id === primary)?.defaultModel ?? null))
+        .then(c => {
+          setProviderCatalogLabel(labelMap(c));
+          setGlobalModel(c.providers?.find(p => p.id === primary)?.defaultModel ?? null);
+        })
         .catch(() => setGlobalModel(null));
       return;
     }
     fetchLlmSettings()
       .then(s => {
         const rd = s.routingDefaultModel;
+        const provider = rd?.provider ?? s.defaultProvider ?? null;
+        setGlobalProvider(provider);
+        // settings payload 自带 provider 展示名（displayName）——rd.model 分支
+        // 不再拉 catalog 也能显示提供商名（Owner 12-22 真机：曾显示裸 id）。
+        if (provider && s.providers?.[provider]?.displayName) {
+          setProviderCatalogLabel({ [provider]: s.providers[provider].displayName! });
+        }
         if (rd?.model) { setGlobalModel(rd.model); return; }
-        const dp = s.defaultProvider;
-        if (!dp) { setGlobalModel(null); return; }
+        if (!provider) { setGlobalModel(null); return; }
         return api.modelCatalog.providerCatalog()
-          .then(c => setGlobalModel(c.providers?.find(p => p.id === dp)?.defaultModel ?? null));
+          .then(c => {
+            setProviderCatalogLabel(labelMap(c));
+            setGlobalModel(c.providers?.find(p => p.id === provider)?.defaultModel ?? null);
+          });
       })
       .catch(() => setGlobalModel(null));
   }, [agent.effectiveModel?.model, agent.config?.llmConfig?.primary, globalModel]);
@@ -130,9 +156,14 @@ export function AgentIdentityGroups({
     : isOverride
       ? t('agent:profilePage.overview.labels.badgeSessionModel')
       : t('agent:profilePage.overview.labels.badgeGlobalModel');
+  /** 提供商展示名：catalog 的 label 优先，缺了回落 provider id。 */
+  const providerLabel = globalProvider
+    ? (providerCatalogLabel?.[globalProvider] ?? globalProvider)
+    : null;
   const modelDetailNode = modelName ? (
     <span className="inline-flex items-center gap-1.5 flex-wrap justify-end">
-      <span className="font-mono text-[10px]">{modelName}</span>
+      {providerLabel && <span>{providerLabel}</span>}
+      <span className="font-mono">{modelName}</span>
       <span className="text-fg-tertiary">（{modelSourceLabel}）</span>
     </span>
   ) : (

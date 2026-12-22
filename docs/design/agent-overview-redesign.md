@@ -140,7 +140,15 @@ bounded 不再用橙色大底（稳态不是警报），只留 chip 的琥珀色
 
 **改动**：折叠态 = 标题 + `Tokens Today <n>`，仅此两行；模型名、来源档（全局默认/自定义/会话覆盖）全部收进浮窗。浮窗不变：模型名 + 括号来源 + token。测试同步改写（折叠态断言无模型名无来源档；浮窗断言全量）。
 
-## 十二、已知边界
+## 十二、第十轮（Owner 12-22 17:49）：浮窗加提供商 + 字体统一
+
+**Owner 反馈**：「弹窗里面，只有模型名吗，应该还有模型提供商。另外，注意所有的字体效果」
+
+**改动**：
+- 浮窗 Current Model = **提供商展示名 + 模型名（等宽）+（来源档）**。提供商名解析：per-agent 绑定 → catalog label；global 路由 → settings payload 的 `providers[provider].displayName`（`rd.model` 分支不拉 catalog 也能显示——第一版真机曾显示裸 id `deepseek`，根因是该分支提前 return 没建 label map）。
+- 字体纪律统一：浮窗全部 12px 正文级；label 弱色、值正文色；**只有机器标识（Agent ID / 模型名）用等宽**，提供商 / 人名 / 来源档一律常规字体。真机 computed 读数：`DeepSeek` mono=false、`deepseek-v4-flash` mono=true、fontSize=12px。
+
+## 十三、已知边界
 
 - 等待条与下方 MindTab 的「AGENT STANDBY」状态行仍有语义重叠（前者 = 等待记录，后者 = 注意力循环状态）。两者同源不同层，本轮未合并；若 Owner 认为仍冗余，下一步把 MindTab 状态行收进等待条或反之。
 - 状态筛选改 `<select>` 后，芯片的色点语义（红 = 退信等）只在 option 文本里丢失——下拉展开不可见色点。计数保留。

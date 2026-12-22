@@ -114,10 +114,11 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     expect(card.textContent).toContain('685.8K');
     expect(card.textContent).not.toContain('deepseek-v4-flash');
     expect(card.textContent).not.toContain('全局默认');
-    // 浮窗：模型名 + 括号来源 + token
+    // 浮窗：提供商 + 模型名 + 括号来源 + token
     fireEvent.click(card);
     await vi.waitFor(() => {
       const d = container.querySelector('[data-model-details]');
+      expect(d?.textContent).toContain('DeepSeek');
       expect(d?.textContent).toContain('deepseek-v4-flash');
       expect(d?.textContent).toContain('全局默认');
       expect(d?.textContent).toContain('685.8K');
@@ -131,7 +132,11 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/api/settings/llm')) {
-        return new Response(JSON.stringify({ defaultProvider: 'deepseek', routingDefaultModel: null }), { status: 200 });
+        return new Response(JSON.stringify({
+          defaultProvider: 'deepseek',
+          routingDefaultModel: { provider: 'deepseek', model: 'deepseek-v4-flash' },
+          providers: { deepseek: { displayName: 'DeepSeek' } },
+        }), { status: 200 });
       }
       return new Response('{}', { status: 200 });
     }) as unknown as typeof fetch;
@@ -146,6 +151,8 @@ describe('AgentIdentityGroups — 分类卡 + 浮窗', () => {
     await vi.waitFor(() => {
       const d = container.querySelector('[data-model-details]');
       expect(d?.textContent).toContain('deepseek-v4-flash');
+      // 提供商展示名来自 settings payload（rd.model 分支不拉 catalog）
+      expect(d?.textContent).toContain('DeepSeek');
     });
   });
 
