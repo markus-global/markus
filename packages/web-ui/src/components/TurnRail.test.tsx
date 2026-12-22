@@ -1,0 +1,76 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { TurnRail } from './TurnRail.tsx';
+import { buildChatTurns } from '../lib/chatTurns.ts';
+
+const turnMessages = [
+  { id: 'u1', sender: 'user', text: '第一个问题' },
+  { id: 'a1', sender: 'agent', text: '第一个回答' },
+  { id: 'u2', sender: 'user', text: '第二个问题' },
+  { id: 'a2', sender: 'agent', text: '第二个回答的内容很长很长' },
+  { id: 'u3', sender: 'user', text: '第三个问题' },
+  { id: 'a3', sender: 'agent', text: '第三个回答' },
+];
+
+describe('TurnRail —— 轮次导航轨', () => {
+  it('少于两轮不渲染轨道', () => {
+    const turns = buildChatTurns(turnMessages.slice(0, 2));
+    const { container } = render(
+      <TurnRail turns={turns} activeIndex={0} onSelect={() => {}} labelFor={(n) => `第 ${n} 轮`} />,
+    );
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('每轮一个刻度，当前轮次带 aria-current', () => {
+    const turns = buildChatTurns(turnMessages);
+    const { container } = render(
+      <TurnRail turns={turns} activeIndex={1} onSelect={() => {}} labelFor={(n) => `第 ${n} 轮`} />,
+    );
+    const ticks = container.querySelectorAll('[data-turn-tick]');
+    expect(ticks.length).toBe(3);
+    expect(ticks[1]!.getAttribute('aria-current')).toBe('true');
+    expect(ticks[0]!.getAttribute('aria-current')).toBeNull();
+    expect(ticks[2]!.getAttribute('aria-label')).toBe('第 3 轮');
+  });
+
+  it('点击刻度触发 onSelect（带上该轮数据）', () => {
+    const turns = buildChatTurns(turnMessages);
+    const onSelect = vi.fn();
+    const { container } = render(
+      <TurnRail turns={turns} activeIndex={0} onSelect={onSelect} labelFor={(n) => `第 ${n} 轮`} />,
+    );
+    fireEvent.click(container.querySelectorAll('[data-turn-tick]')[2]!);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0]![0]).toMatchObject({ anchorMessageId: 'u3', question: '第三个问题' });
+  });
+
+  it('悬停显示浮窗：用户问题一行 + agent 回答三行（line-clamp-3）', () => {
+    const turns = buildChatTurns(turnMessages);
+    const { container } = render(
+      <TurnRail turns={turns} activeIndex={0} onSelect={() => {}} labelFor={(n) => `第 ${n} 轮`} />,
+    );
+    expect(container.querySelector('[data-turn-rail-popover]')).toBeNull();
+    fireEvent.mouseEnter(container.querySelectorAll('[data-turn-tick]')[1]!);
+    const pop = container.querySelector('[data-turn-rail-popover]');
+    expect(pop).toBeTruthy();
+    expect(pop!.textContent).toContain('第二个问题');
+    expect(pop!.textContent).toContain('第二个回答的内容很长很长');
+    // 用户问题那行是 truncate（单行）；回答那块是 line-clamp-3（三行）
+    const q = pop!.querySelector('.truncate');
+    expect(q?.textContent).toBe('第二个问题');
+    expect(pop!.querySelector('.line-clamp-3')?.textContent).toBe('第二个回答的内容很长很长');
+    // 移出轨道 → 浮窗消失
+    fireEvent.mouseLeave(container.querySelector('[data-turn-rail]')!);
+    expect(container.querySelector('[data-turn-rail-popover]')).toBeNull();
+  });
+
+  it('浮窗是纯展示（pointer-events-none），不抢刻度 hover', () => {
+    const turns = buildChatTurns(turnMessages);
+    const { container } = render(
+      <TurnRail turns={turns} activeIndex={0} onSelect={() => {}} labelFor={(n) => `第 ${n} 轮`} />,
+    );
+    fireEvent.mouseEnter(container.querySelectorAll('[data-turn-tick]')[0]!);
+    const pop = container.querySelector('[data-turn-rail-popover]')!;
+    expect(pop.className).toContain('pointer-events-none');
+  });
+});

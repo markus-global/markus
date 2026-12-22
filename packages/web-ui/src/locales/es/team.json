@@ -507,7 +507,8 @@
     "findNext": "Coincidencia siguiente (Enter)",
     "findClose": "Cerrar búsqueda",
     "findTruncated": "Demasiadas coincidencias: mostrando las primeras {{count}}",
-    "jumpingToMessage": "Saltando al mensaje…"
+    "jumpingToMessage": "Saltando al mensaje…",
+    "turnLabel": "Turno {{n}}"
   },
   "chatModel": {
     "title": "Modelo",

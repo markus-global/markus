@@ -49,6 +49,7 @@ import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { ChatChipPill } from '../components/ChatChipPill.tsx';
 import { ChatChipText } from '../components/ChatChipText.tsx';
 import { ScrollToBottomAffordance } from '../components/ScrollToBottomAffordance.tsx';
+import { TurnRail } from '../components/TurnRail.tsx';
 import { parseNavChips, normalizeChip, isChipKind, type ChatChip } from '../lib/chatChips.ts';
 import { removeMentionTrigger } from '../lib/chatMention.ts';
 import {
@@ -91,6 +92,7 @@ import {
 import { chatDraftMemory } from '../lib/chatDraftMemory.ts';
 import { onAgentModelChanged } from '../lib/agentModelSignals.ts';
 import { shouldPaintStreamingBubble } from '../lib/streamLiveness.ts';
+import { buildChatTurns, turnIndexForMessage, type ChatTurn } from '../lib/chatTurns.ts';
 import {
   sessionStreamState,
   useAgentSessionStreaming,
@@ -2409,6 +2411,20 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     return false;
   };
 
+  // ── 轮次导航轨（Owner 2026-12-22）：左侧显示轮次、当前轮次、点击跳转 ──────────
+  // 轮次口径唯一在 lib/chatTurns（一轮 = 一条用户消息 + 其后的 agent 回复）。
+  const chatTurns = useMemo(() => buildChatTurns(visibleMessages), [visibleMessages]);
+  // 「当前所在轮次」= 渲染窗口里第一行与视口顶沿相交的那条消息所在的轮次。
+  // virtualizer 的渲染窗口随滚动更新并触发重渲染，所以这里直接读即可，不另设滚动监听。
+  const activeTurnIndex = (() => {
+    if (chatTurns.length === 0) return -1;
+    const items = chatVirtualizer.getVirtualItems();
+    if (items.length === 0) return chatTurns.length - 1;
+    const top = chatVirtualizer.scrollOffset ?? 0;
+    const anchorItem = items.find(it => it.end > top + 8) ?? items[items.length - 1]!;
+    return turnIndexForMessage(chatTurns, anchorItem.index);
+  })();
+
   // NOTE: Do NOT call chatVirtualizer.measure() on message changes.
   // measureElement uses ResizeObserver internally (v3+) which automatically
   // detects height changes in rendered items. Calling measure() resets ALL
@@ -2911,6 +2927,56 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const jumpToMessageById = useCallback((messageId: string) => {
     void jumpToMessage(messageId);
   }, [jumpToMessage]);
+
+  /**
+   * 点击轮次轨：先做一段短促的平滑滚动到该轮起点（looks 像「丝滑切换」），
+   * 落位后交给「跳到某条消息」那条滚动意图（jumpToMessage）按真实行高收敛正位。
+   * 动画期间：pin 住视口（贴底循环/流式增长不得拽走），并标 programmatic；
+   * 用户中途自己滚了（gestureActive）就立刻让位。
+   */
+  const turnScrollRafRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (turnScrollRafRef.current !== null) cancelAnimationFrame(turnScrollRafRef.current);
+  }, []);
+  const onSelectTurn = useCallback((turn: ChatTurn) => {
+    const el = chatScrollRef.current;
+    const key = activeScrollKeyRef.current;
+    if (!el || !key) return;
+    if (turnScrollRafRef.current !== null) {
+      cancelAnimationFrame(turnScrollRafRef.current);
+      turnScrollRafRef.current = null;
+    }
+    const index = visibleMessagesRef.current.findIndex(m => m.id === turn.anchorMessageId);
+    const off = index >= 0 ? chatVirtualizer.getOffsetForIndex(index, 'start') : undefined;
+    if (!off) { void jumpToMessage(turn.anchorMessageId); return; }
+    // 与 gotoAnchor 同口径：行顶落在视口内缩 inset 处。
+    const targetTop = Math.max(0, off[0] + gotoAnchor(turn.anchorMessageId).delta);
+    clearPendingScrollRestore();
+    pinChatScrollAway();
+    const startTop = el.scrollTop;
+    const dist = targetTop - startTop;
+    if (Math.abs(dist) < 4) { void jumpToMessage(turn.anchorMessageId); return; }
+    const duration = Math.min(320, Math.max(140, Math.sqrt(Math.abs(dist)) * 8));
+    const t0 = performance.now();
+    isProgrammaticScrollRef.current = true;
+    const step = (now: number) => {
+      turnScrollRafRef.current = null;
+      if (gestureActive()) { // 用户中途自己滚了 → 让位，不抢
+        isProgrammaticScrollRef.current = false;
+        return;
+      }
+      const p = Math.min(1, (now - t0) / duration);
+      const eased = 1 - (1 - p) ** 3;
+      el.scrollTop = startTop + dist * eased;
+      if (p < 1) {
+        turnScrollRafRef.current = window.requestAnimationFrame(step);
+        return;
+      }
+      isProgrammaticScrollRef.current = false;
+      void jumpToMessage(turn.anchorMessageId);
+    };
+    turnScrollRafRef.current = window.requestAnimationFrame(step);
+  }, [chatVirtualizer, clearPendingScrollRestore, gestureActive, jumpToMessage, pinChatScrollAway]);
 
   // 遮罩超过 20s 自动收起：pendingFocus 的等待条件（会话列表未到等）可能永远
   // 不满足，不能让转圈永久挂在页面上。
@@ -6157,6 +6223,20 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             }}
           />
         </div>
+
+        {/* 轮次导航轨（Owner 2026-12-22）：聊天区左侧，显示轮次 + 当前轮次；
+            悬停浮窗看该轮提问（一行）与回答前缀（三行）；点击平滑跳到该轮。
+            桌面端才有；移动端宽屏不够放。 */}
+        {!isMobile && mainTab === 'chat' && chatTurns.length >= 2 && (
+          <div className="pointer-events-none absolute left-0.5 top-1/2 z-20 -translate-y-1/2">
+            <TurnRail
+              turns={chatTurns}
+              activeIndex={activeTurnIndex}
+              onSelect={onSelectTurn}
+              labelFor={(n) => t('page.turnLabel', { n })}
+            />
+          </div>
+        )}
 
         {/* Avatar popover */}
         {avatarPopover && (() => {

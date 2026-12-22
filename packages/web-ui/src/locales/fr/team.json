@@ -515,7 +515,8 @@
     "findNext": "Correspondance suivante (Entrée)",
     "findClose": "Fermer la recherche",
     "findTruncated": "Trop de correspondances — affichage des {{count}} premières",
-    "jumpingToMessage": "Saut vers le message…"
+    "jumpingToMessage": "Saut vers le message…",
+    "turnLabel": "Tour {{n}}"
   },
   "chatModel": {
     "title": "Modèle",

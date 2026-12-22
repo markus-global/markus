@@ -515,7 +515,8 @@
     "findNext": "下一处（Enter）",
     "findClose": "关闭查找",
     "findTruncated": "匹配过多，仅显示前 {{count}} 条",
-    "jumpingToMessage": "正在跳转到消息…"
+    "jumpingToMessage": "正在跳转到消息…",
+    "turnLabel": "第 {{n}} 轮"
   },
   "chatModel": {
     "title": "模型",

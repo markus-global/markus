@@ -515,7 +515,8 @@
     "findNext": "Nächster Treffer (Enter)",
     "findClose": "Suche schließen",
     "findTruncated": "Zu viele Treffer — die ersten {{count}} werden angezeigt",
-    "jumpingToMessage": "Springe zur Nachricht…"
+    "jumpingToMessage": "Springe zur Nachricht…",
+    "turnLabel": "Runde {{n}}"
   },
   "chatModel": {
     "title": "Modell",

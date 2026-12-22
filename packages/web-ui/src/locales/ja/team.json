@@ -515,7 +515,8 @@
     "findNext": "次の一致（Enter）",
     "findClose": "検索を閉じる",
     "findTruncated": "一致が多すぎます — 最初の {{count}} 件を表示しています",
-    "jumpingToMessage": "メッセージへ移動中…"
+    "jumpingToMessage": "メッセージへ移動中…",
+    "turnLabel": "{{n}} ターン目"
   },
   "chatModel": {
     "title": "モデル",
