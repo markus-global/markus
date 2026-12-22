@@ -1568,7 +1568,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
           w-px bg-border-default（与右栏分割线同一表达）。 */}
       <div data-keyboard-pane="l1" className={`bg-surface-primary flex flex-col ${width != null ? 'shrink-0' : 'flex-1 min-w-0'}`} style={hidden ? { display: 'none' } : width != null ? { width } : undefined}>
         {/* Header with title + manage button */}
-        <div data-electron-drag className="electron-mac-top-safe flex items-center px-4 pt-3 pb-3 min-h-14 shrink-0 gap-2">
+        <div data-electron-drag className="electron-mac-top-safe flex items-center px-4 pt-3 pb-3 shrink-0 gap-2">
           {isMobile && <MobileMenuButton />}
           {!isMobile && onCollapse && (
             <button

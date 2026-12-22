@@ -5394,17 +5394,17 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             <div className="flex flex-col">
               {/* Row 1: L1/L2 toggle + avatar + name/desc + action buttons.
                   Owner 2026-12-21：顶部留白与主侧栏 header 同一口径
-                  （electron-mac-top-safe + pt/pb-3 + min-h-14），并且整行的
+                  （electron-mac-top-safe + pt/pb-3；行高单点在 index.css），并且整行的
                   空白区域都是拖动区——中段名字块不再整体 no-drag。 */}
-              <div data-electron-drag className="electron-mac-top-safe flex items-center px-4 pt-3 pb-3 min-h-14 gap-2.5">
+              <div data-electron-drag className="electron-mac-top-safe flex items-center px-4 pt-3 pb-3 gap-2.5">
                 {/* Expand sidebars button — shown when sidebars are collapsed */}
                 {layoutLeftCollapsed && !isMobile && (
                   <button
                     onClick={() => layout?.setLeftCollapsed(false)}
-                    /* Owner 2026-12-22: rail HIDDEN ⇒ the restore button carries
-                       the brand emphasis (inverse of the in-sidebar collapse
-                       button, which is gray while the rail is visible). */
-                    className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 bg-brand-500/15 text-brand-500 hover:bg-brand-500/25"
+                    /* Owner 2026-12-22 (round 2): rail toggles carry NO brand
+                       emphasis in either state — quiet gray everywhere, same
+                       footprint as the collapse button (w-8 h-8, stroke 1.5). */
+                    className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
                     title={t('page.toggleSidebar')}
                   >
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -5603,17 +5603,21 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   )}
                   {/* Owner 2026-12-21：右栏打开时这个按钮消失——关闭动作移到
                       右栏自己的右上角（同一个面板图标，见 RightPanel 关闭按钮）。
-                      Owner 2026-12-22：右栏隐藏 ⇒ 恢复按钮主题色（与 L1 展开
-                      按钮同一规则）；右栏可见时隐藏按钮是灰色（RightPanel ×）。 */}
+                      Owner 2026-12-22 (round 2)：开关两态都不带主题色，灰色 +
+                      与 L1 开关同尺寸（见按钮内注释）。 */}
                   {!isMobile && layout && !rightPanelPayload && (
                     <button
                       onClick={() => layout.toggleRightPanel()}
-                      className={`p-1.5 rounded-md transition-colors bg-brand-500/15 text-brand-500 hover:bg-brand-500/25`}
+                      /* Owner 2026-12-22 (round 2): no brand in either state;
+                         footprint unified with the L1 toggle (w-8 h-8 button,
+                         16px svg, 18×18 glyph, stroke 1.5) — the divider sits
+                         on the RIGHT side to mirror the panel being toggled. */
+                      className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors shrink-0 text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
                       title={t('page.rightPanelToggle', { defaultValue: 'Toggle side panel' })}
                     >
-                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                        <rect x="3" y="4" width="18" height="16" rx="2" />
-                        <path d="M15 4v16" />
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                        <line x1="15" y1="3" x2="15" y2="21" />
                       </svg>
                     </button>
                   )}

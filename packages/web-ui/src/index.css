@@ -781,8 +781,11 @@ html.electron-darwin {
    * 顶部内容区起点（Owner 2026-12-22）：与左侧 Markus 图标顶齐平 = 45px。
    * 推导：侧栏头 min-h = 3.5rem(56) + titlebar(40) = 96；padding-top 40 + padding-bottom 14
    * → 内容区 42px，32px 的 logo 居中 → logo 顶 = 40 + (42-32)/2 = 45px。
-   * 之前 top-safe 用 titlebar + 0.75rem = 52px，比 logo 顶低 7px（「顶部留白太多」）。
-   * 仅 macOS Electron 生效；Windows / 浏览器无 titlebar 偏移，pt-3 = 12px 时两边已经齐平。
+   * 现在只供「堆叠式」头行（-stack 变体，如 Deliverables L1 列头）使用：
+   * 列内第一行 32px 按钮顶 = 45 ⇒ 中心 61 = logo 中心。
+   * 单行头行不再用它（见下方 .electron-mac-top-safe 行规则：pt = titlebar 40
+   * + 42px 内容带 ⇒ 行中心 61 = logo 中心，Owner 2026-12-22「中心线和 logo
+   * 纵向中心对齐、顶部留白太多」）。
    */
   --electron-mac-top-content: calc(var(--electron-mac-titlebar) + 5px);
 }
@@ -810,9 +813,28 @@ html.electron-darwin .electron-mac-sidebar-header {
   min-height: calc(3.5rem + var(--electron-mac-titlebar));
 }
 /* Generic top safe inset for edge panels without the shared header class.
-   Adds titlebar clearance on top of the element's own padding (e.g. pt-4). */
+   单行头行（Owner 2026-12-22「中心线和 logo 纵向中心对齐、顶部留白太多」）：
+   pt = titlebar(40) + 内容带 42px（与 L1 侧栏头内容带同口径）⇒ 行中心
+   = 40 + 21 = 61 = logo 中心（logo 顶 45 + 16）。旧口径 pt = 45 + 行高 56：
+   单行内容中心 61 碰巧对，但双行名字块（43px）把行中心顶到 66.5，比 logo
+   中心低 5.5px。min-height 94 = 40 + 42 + 12(pb-3)：内容矮于带时内容区恰为
+   42、行内元素居中于带；内容高于带时行自然变高、内容仍在行内居中。 */
 html.electron-darwin .electron-mac-top-safe {
-  padding-top: var(--electron-mac-top-content) !important;
+  padding-top: var(--electron-mac-titlebar) !important;
+  min-height: calc(var(--electron-mac-titlebar) + 54px) !important; /* 54 = 42 内容带 + 12 pb */
+}
+/* 堆叠式头行（-stack，如 Deliverables L1 列头：header + 搜索框同列）：
+   列内第一行是 32px 按钮，pt = 45（logo 顶）⇒ 第一行中心 61 = logo 中心；
+   列整体不设内容带。Deliverables 的面板带 m-1（4px 外边距），按钮会被推到
+   65——这里补回 4px（pt 41），让第一行中心回到 61。 */
+html.electron-darwin .electron-mac-top-safe-stack {
+  padding-top: calc(var(--electron-mac-top-content) - 4px) !important;
+}
+/* 浏览器 / Windows：无 titlebar 偏移，pt-3 = 12 + 内容带 32 ⇒ 按钮中心 28 =
+   logo 中心（L1 侧栏头展开态 h-14，logo 中心 28）。单点行高在此，各行不再
+   硬编码 min-h。 */
+.electron-mac-top-safe {
+  min-height: 3.5rem;
 }
 
 @property --border-angle {

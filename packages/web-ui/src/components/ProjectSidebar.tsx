@@ -57,7 +57,7 @@ export function ProjectSidebar({
         className="bg-surface-primary flex flex-col shrink-0 border-r border-border-default/60"
         style={hidden ? { display: 'none' } : width != null ? { width } : undefined}
       >
-        <div data-electron-drag className="electron-mac-top-safe flex items-center px-3 pt-3 pb-3 min-h-14 shrink-0 gap-2">
+        <div data-electron-drag className="electron-mac-top-safe flex items-center px-3 pt-3 pb-3 shrink-0 gap-2">
           {onCollapse && (
             <button
               type="button"
