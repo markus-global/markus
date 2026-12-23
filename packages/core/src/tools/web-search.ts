@@ -77,6 +77,7 @@ export const WebSearchTool: AgentToolHandler = {
       { name: 'Brave', fn: searchBrave, configured: () => on('brave') && !!process.env['BRAVE_SEARCH_API_KEY'] },
       { name: 'Exa', fn: searchExa, configured: () => on('exa') && !!process.env['EXA_API_KEY'] },
       { name: 'Bocha', fn: searchBocha, configured: () => on('bocha') && !!process.env['BOCHA_API_KEY'] },
+      { name: 'Keenable', fn: searchKeenable, configured: () => on('keenable') && !!process.env['KEENABLE_API_KEY'] },
     ];
     const markusConfigured =
       on('markus')
@@ -431,6 +432,39 @@ async function searchBocha(query: string, maxResults: number): Promise<SearchRes
   }));
 }
 
+// ── Keenable backend ────────────────────────────────────────────────────────
+
+async function searchKeenable(query: string, maxResults: number): Promise<SearchResult[]> {
+  const apiKey = process.env['KEENABLE_API_KEY'];
+  if (!apiKey) throw new Error('KEENABLE_API_KEY not configured');
+
+  let res: Response;
+  try {
+    res = await proxyFetch('https://api.keenable.ai/v1/search', {
+      method: 'POST',
+      headers: {
+        'X-API-Key': apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ query, num_results: maxResults }),
+    });
+  } catch (err: unknown) {
+    throw new Error(`Network error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+
+  const data = (await res.json()) as {
+    results?: Array<{ title: string; url: string; snippet?: string }>;
+  };
+
+  return (data.results ?? []).slice(0, maxResults).map(r => ({
+    title: r.title,
+    url: r.url,
+    snippet: r.snippet ?? '',
+  }));
+}
+
 // ── Markus Cloud search (OpenRouter member key, client-direct) ─────────────
 
 export type MarkusSearchProviderId = 'bocha' | 'tavily';
@@ -631,6 +665,7 @@ const TEST_BACKENDS: Record<string, (query: string, maxResults: number) => Promi
   brave: searchBrave,
   exa: searchExa,
   bocha: searchBocha,
+  keenable: searchKeenable,
   markus: searchMarkus,
 };
 

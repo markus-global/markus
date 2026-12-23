@@ -42,6 +42,7 @@ describe('WebSearchTool', () => {
     delete process.env['BRAVE_SEARCH_API_KEY'];
     delete process.env['EXA_API_KEY'];
     delete process.env['BOCHA_API_KEY'];
+    delete process.env['KEENABLE_API_KEY'];
     delete process.env['MARKUS_SEARCH_URL'];
     delete process.env['MARKUS_HUB_URL'];
     delete process.env['MARKUS_HUB_TOKEN'];
@@ -525,5 +526,63 @@ describe('WebSearchTool', () => {
     const result = await WebSearchTool.execute({ query: 'test' });
     const parsed = JSON.parse(result);
     expect(parsed.status).toBe('success');
+  });
+
+  it('uses Keenable when KEENABLE_API_KEY is set', async () => {
+    delete process.env['SERPER_API_KEY'];
+    delete process.env['TAVILY_API_KEY'];
+    delete process.env['BING_SEARCH_API_KEY'];
+    delete process.env['GOOGLE_SEARCH_API_KEY'];
+    delete process.env['SERPAPI_API_KEY'];
+    delete process.env['BRAVE_SEARCH_API_KEY'];
+    delete process.env['EXA_API_KEY'];
+    delete process.env['BOCHA_API_KEY'];
+    process.env['MARKUS_SEARCH_ENABLED'] = '0';
+    process.env['KEENABLE_API_KEY'] = 'kn_test_key';
+
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: [
+          { title: 'Keenable Docs', url: 'https://docs.keenable.ai', snippet: 'Web search API for AI agents' },
+        ],
+      }),
+      text: async () => '',
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const result = await WebSearchTool.execute({ query: 'keenable api', maxResults: 3 });
+    const parsed = JSON.parse(result);
+    expect(parsed.status).toBe('success');
+    expect(parsed.results).toEqual([
+      { title: 'Keenable Docs', url: 'https://docs.keenable.ai', snippet: 'Web search API for AI agents' },
+    ]);
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://api.keenable.ai/v1/search',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'X-API-Key': 'kn_test_key' }),
+        body: JSON.stringify({ query: 'keenable api', num_results: 3 }),
+      }),
+    );
+  });
+
+  it('probes Keenable via testSearchProvider', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: [
+          { title: 'Hello World', url: 'https://example.com', snippet: 'Sample result' },
+        ],
+      }),
+      text: async () => '',
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    const res = await testSearchProvider('keenable', { KEENABLE_API_KEY: 'kn_probe_key' });
+    expect(res.ok).toBe(true);
+    expect(res.count).toBe(1);
+    expect(res.sample).toEqual({ title: 'Hello World', url: 'https://example.com' });
   });
 });
