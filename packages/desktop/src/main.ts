@@ -120,9 +120,110 @@ async function waitForBackendHealth(url: string, attempts = 30): Promise<void> {
   throw new Error(`Backend health check failed at ${url}`);
 }
 
-// Single instance lock — prevent multiple instances. Without the lock, a second
-// process must not run whenReady (it would race for port 8056 / windows).
+// ── Startup instrumentation ─────────────────────────────────────────────────
+// T0 = main module evaluation ≈ process start. Every phase below logs its
+// offset so one launch attributes the whole "click → UI" span (the backend's
+// own [timing] marks only cover startServerCore onwards).
+const T0 = Date.now();
+const elapsed = (label: string): void => {
+  console.log(`[main] +${String(Date.now() - T0).padStart(5)}ms ${label}`);
+};
+
+// ── Splash buffering ────────────────────────────────────────────────────────
+// The backend chain starts at MODULE scope now (see bootPromise below) — i.e.
+// before the splash window exists. Stage updates that arrive too early are
+// buffered as SOURCE (step id / en+zh pair, never rendered text) and replayed
+// after the splash loads, so the copy is rendered with the locale re-resolved
+// once `app` is ready (module-scope getUiLocale() may fall back to 'en' when
+// app.getLocale() is not available yet).
+type SplashMsg = { kind: 'step'; step: string } | { kind: 'text'; en: string; zh: string };
+let pendingSplash: SplashMsg | null = null;
+
+// Splash copy is owned HERE, keyed by the stage id the backend reports: the
+// backend's own `message` strings are English diagnostics and belong in the
+// log, not on screen (SPLASH_COPY table, shared/locale.ts).
+let currentUiLocale = getUiLocale();
+const splashStageText = (step: string): string => splashStatus(currentUiLocale, step);
+const t = (en: string, zh: string): string => (currentUiLocale === 'zh-CN' ? zh : en);
+
+const updateSplash = (msg: SplashMsg): Promise<void> => {
+  const w = getMainWindow();
+  if (w && !w.isDestroyed()) {
+    const text = msg.kind === 'step' ? splashStageText(msg.step) : t(msg.en, msg.zh);
+    return w.webContents.executeJavaScript(
+      `document.getElementById('status')&&(document.getElementById('status').textContent=${JSON.stringify(text)})`,
+    ).catch(() => {});
+  }
+  pendingSplash = msg;
+  return Promise.resolve();
+};
+
+// ── Eager backend boot ──────────────────────────────────────────────────────
+// The WHOLE probe → decide → start chain runs at module scope so it overlaps
+// Electron's own boot (app-ready typically lands ~1-2s after process start;
+// measured 2026-12-23: backend's first log line arrived ~1.4s after the
+// process existed). Nothing in the chain needs `app`: config, SQLite, and the
+// API server are pure node. The two app-dependent pieces are handled:
+//   - MARKUS_TEMPLATES_DIR is set here (app.getAppPath() works pre-ready),
+//     before the chain can read templates;
+//   - the chromium proxy applier needs `app` for session.setProxy, so it is
+//     wrapped with an isReady() guard — installEgress runs ~3s into the chain,
+//     long after app-ready in practice, and a skipped sync is re-driven by the
+//     OS-proxy watcher anyway.
+const templatesDir = join(app.getAppPath().replace('app.asar', 'app.asar.unpacked'), 'dist', 'templates');
+process.env['MARKUS_TEMPLATES_DIR'] = templatesDir;
+setChromiumProxyApplier((p) => (app.isReady() ? applyEmbeddedBrowserProxy(p) : Promise.resolve()));
+
+type BackendInstance = Awaited<ReturnType<typeof startMarkusBackend>>;
+
+// Single instance lock FIRST: a losing second instance quits at once and must
+// not run a backend chain that is about to be torn down.
 const gotLock = app.requestSingleInstanceLock();
+
+const bootPromise = gotLock
+  ? (async (): Promise<BackendInstance | null> => {
+  elapsed('boot chain start (eager, overlaps Electron boot)');
+  const port = 8056;
+  const health = await probeHealth(backendUrl);
+  const action = decideBackendAction(health, APP_VERSION);
+
+  if (action === 'reuse') {
+    console.log('[main] reusing existing Markus server (version:', health.version, ', app:', APP_VERSION, ')');
+    void updateSplash({ kind: 'text', en: 'Connecting to running server...', zh: '正在连接已运行的服务...' });
+    setProtocolBackendUrl(backendUrl);
+    backendReady = true;
+    return null;
+  }
+
+  if (action === 'takeover') {
+    console.log('[main] old Markus server detected (', health.version, '→', APP_VERSION, '), restarting...');
+    void updateSplash({ kind: 'text', en: 'Restarting server (upgrading)...', zh: '正在重启服务（升级中）...' });
+    await stopPortProcess(port);
+  }
+
+  // 开库前的自愈（探测 → 备份 → 重建 → 校验 → 替换）全部发生在 startMarkusBackend 里。
+  // 大库重建会阻塞主进程数分钟 —— 先把话说明白，别让用户对着不动的界面猜。
+  void updateSplash({
+    kind: 'text',
+    en: 'Checking database… (a large database may take a few minutes on first upgrade)',
+    zh: '正在检查数据库…（大库首次升级可能需要几分钟，请勿关闭）',
+  });
+  await new Promise(resolve => setTimeout(resolve, 150));
+  const instance = await startMarkusBackend({
+    // Only the step id crosses the boundary: the message is backend English
+    // diagnostics and belongs in the log, not on screen.
+    onProgress: (step) => { void updateSplash({ kind: 'step', step }); },
+  });
+  elapsed('backend ready');
+  return instance;
+})()
+  : Promise.resolve(null);
+// Attach a handler NOW so a rejection that lands before whenReady awaits it is
+// not an unhandledRejection; the `await bootPromise` below still observes it.
+bootPromise.catch(() => { /* surfaced in whenReady */ });
+
+// Without the lock, a second process must not run whenReady (it would race
+// for port 8056 / windows).
 if (!gotLock) {
   app.quit();
 } else {
@@ -134,20 +235,18 @@ if (!gotLock) {
   });
 
 app.whenReady().then(async () => {
-  console.log('[main] app ready, appPath:', app.getAppPath());
-  // Set templates dir — unpacked from asar so fs.lstat/readdir work
-  const templatesDir = join(app.getAppPath().replace('app.asar', 'app.asar.unpacked'), 'dist', 'templates');
-  process.env['MARKUS_TEMPLATES_DIR'] = templatesDir;
-  console.log('[main] MARKUS_TEMPLATES_DIR:', templatesDir);
+  elapsed('app ready');
+  // Re-resolve the locale NOW: app.getLocale() only works once the app is
+  // ready, and the module-scope read may have fallen back to 'en' for a user
+  // with no stored choice. Everything rendered from here on (splash subtitle
+  // and tips, replayed stage updates, error copy) uses the fresh value.
+  currentUiLocale = getUiLocale();
 
   registerProtocol();
   setupIpcHandlers();
-  // One "network proxy" setting, one meaning: drive the embedded browser's session
-  // from the same egress policy the backend installs for fetch/undici. Without this
-  // the right panel kept routing direct while every agent request went via proxy
-  // (and vice versa after a change) — the setting looked applied but only half was.
-  // Registered here, not at module load: setProxy needs `app` to be ready.
-  setChromiumProxyApplier(applyEmbeddedBrowserProxy);
+  // The chromium proxy applier is registered at MODULE scope (the backend
+  // chain can reach installEgress before app-ready) and carries its own
+  // isReady() guard — one setting, one meaning, no re-registration here.
   void ensureWindowsShortcuts();
 
   // Downloads (chat images, Chrome extension zip from Settings, …) are left to
@@ -163,9 +262,8 @@ app.whenReady().then(async () => {
     || (() => { try { return app.getLoginItemSettings().wasOpenedAsHidden; } catch { return false; } })();
 
   // Show splash / loading window while backend starts
-  console.log('[main] creating window...', { startHidden });
   const win = createMainWindow(!startHidden);
-  console.log('[main] window created, loading splash...');
+  elapsed('window created, loading splash');
   
   win.webContents.on('did-fail-load', (_e, code, desc, url) => {
     console.error('[main] did-fail-load:', code, desc, url);
@@ -186,40 +284,27 @@ app.whenReady().then(async () => {
   const splashTheme = resolveSplashTheme(getStoredTheme());
   try {
     await win.loadFile(splashPath, splashTheme ? { query: { theme: splashTheme } } : undefined);
-    console.log('[main] splash loaded from file');
+    elapsed('splash loaded');
   } catch (err) {
     console.error('[main] splash loadFile error:', err);
   }
   if (!startHidden) win.show();
+  elapsed('splash shown');
 
-  // Start backend — or reuse the running server when it is equal/newer.
-  // Takeover rule lives in version-compare.ts: only a provably OLDER server
-  // is stopped; equal/newer/unknown versions are always reused.
-  // ONE resolver for the whole desktop (shared/locale.ts): stored user choice →
-  // OS locale → English. The web UI follows the same rule, so the splash, menu,
-  // notifications and app can no longer disagree about the user's language.
-  const uiLocale = getUiLocale();
-  const splashCopy = SPLASH_COPY[uiLocale];
-  const t = (en: string, zh: string) => (uiLocale === 'zh-CN' ? zh : en);
-
-  const updateSplash = (msg: string) => {
-    return win.webContents.executeJavaScript(
-      `document.getElementById('status')&&(document.getElementById('status').textContent=${JSON.stringify(msg)})`,
-    ).catch(() => {});
-  };
-
-  // Splash copy is owned HERE, keyed by the stage id the backend reports.
+  // Replay whatever the eager boot chain reported before the splash existed
+  // (buffered as SOURCE at module scope; rendered here with the fresh locale).
   //
-  // The backend's own `message` strings are English diagnostics —
-  // "services ready on :8056", "server ready at http://…" — and forwarding them
-  // straight to the splash is how the screen ended up half-translated ("数字劳动力
-  // 平台" above an English line) while leaking an internal port the user can
-  // neither use nor act on. Diagnostics stay in the startup log; the user sees
-  // this table, written in one place.
-  // Splash copy comes from SPLASH_COPY (shared), and splash.html ships with no
-  // words of its own — it cannot disagree with the app the way it used to when
-  // it picked a language on its own while the backend injected English.
-  const splashStageText = (step: string): string => splashStatus(uiLocale, step);
+  // The backend's own `message` strings are English diagnostics — they belong
+  // in the startup log, not on screen. The splash copy lives in SPLASH_COPY
+  // (shared/locale.ts), keyed by stage id, and splash.html ships with no words
+  // of its own — it cannot disagree with the app.
+  if (pendingSplash) {
+    const msg = pendingSplash;
+    pendingSplash = null;
+    void updateSplash(msg);
+  }
+
+  const splashCopy = SPLASH_COPY[currentUiLocale];
   await win.webContents.executeJavaScript(`(() => {
     const sub = document.getElementById('sub');
     if (sub) sub.textContent = ${JSON.stringify(splashCopy.subtitle)};
@@ -228,34 +313,15 @@ app.whenReady().then(async () => {
     }
   })()`).catch(() => {});
 
+  // The probe → decide → start chain has been running since MODULE scope, so
+  // by the time the splash is painted it is usually already listening or
+  // nearly done — this await normally resolves at once. THAT is the saving:
+  // the boot cost is paid in parallel with Electron's own startup instead of
+  // after it. Takeover rule lives in version-compare.ts: only a provably
+  // OLDER server is stopped; equal/newer/unknown versions are always reused.
   try {
-    const port = 8056;
-    const health = await probeHealth(backendUrl);
-    const action = decideBackendAction(health, APP_VERSION);
-
-    if (action === 'reuse') {
-      console.log('[main] reusing existing Markus server (version:', health.version, ', app:', APP_VERSION, ')');
-      updateSplash(t('Connecting to running server...', '正在连接已运行的服务...'));
-      setProtocolBackendUrl(backendUrl);
-      backendReady = true;
-    } else {
-      if (action === 'takeover') {
-        console.log('[main] old Markus server detected (', health.version, '→', APP_VERSION, '), restarting...');
-        updateSplash(t('Restarting server (upgrading)...', '正在重启服务（升级中）...'));
-        await stopPortProcess(port);
-      }
-      // 开库前的自愈（探测 → 备份 → 重建 → 校验 → 替换）全部发生在 startMarkusBackend 里。
-      // 大库重建会阻塞主进程数分钟 —— 先把话说明白，别让用户对着不动的界面猜。
-      await updateSplash(t(
-        'Checking database… (a large database may take a few minutes on first upgrade)',
-        '正在检查数据库…（大库首次升级可能需要几分钟，请勿关闭）',
-      ));
-      await new Promise(resolve => setTimeout(resolve, 150));
-      const instance = await startMarkusBackend({
-        // Only the step id crosses the boundary: the message is backend English
-        // diagnostics and belongs in the log, not on screen.
-        onProgress: (step) => updateSplash(splashStageText(step)),
-      });
+    const instance = await bootPromise;
+    if (instance) {
       backendUrl = instance.url;
       setProtocolBackendUrl(backendUrl);
       backendReady = true;
@@ -285,6 +351,7 @@ app.whenReady().then(async () => {
     // start() now awaits listen, but still retry health before loading the UI
     // so a slow bind / antivirus delay cannot flash a failed page.
     await waitForBackendHealth(backendUrl);
+    elapsed('UI loading');
     // Prefer a deep-link target queued during splash (markus://install, etc.).
     const launchUrl = consumePendingLaunchUrl() ?? backendUrl;
     win.loadURL(launchUrl);
