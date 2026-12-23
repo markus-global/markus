@@ -77,11 +77,14 @@ export interface SessionCacheMetrics {
   /** Summed tool_end duration (ms) for the activity dialog's tool-time row. */
   toolMs: number;
   /**
-   * Provider generation-phase tokens/sec when generation duration is reported;
-   * otherwise usage-reported output / usage-reported wall time. null = unknown.
+   * Latest-turn speed: provider generation-phase tokens/sec when generation
+   * duration is reported for that turn; otherwise usage-reported output /
+   * usage-reported wall time of the latest turn. Session-wide totals are
+   * intentionally NOT averaged here (models can differ across turns).
+   * null = unknown (e.g. the latest turn had no usage report).
    */
   tokensPerSec: number | null;
-  /** Which timing produced tokensPerSec. */
+  /** Which timing produced the latest-turn tokensPerSec. */
   tokensPerSecBasis?: 'generation' | 'request' | null;
   /** Prompt-side tokens (provider-aware) + output tokens for the session. */
   totalTokens: number;
@@ -112,6 +115,9 @@ export interface InheritedUsage {
   contextUsedPct: number | null;
   contextUsedTokens: number | null;
   routes: string[];
+  /** Latest-turn speed at the time the snapshot was taken; absent in old snapshots. */
+  tokensPerSec?: number | null;
+  tokensPerSecBasis?: 'generation' | 'request' | null;
 }
 
 export function snapshotInheritedUsage(m: SessionCacheMetrics): InheritedUsage {
@@ -133,6 +139,8 @@ export function snapshotInheritedUsage(m: SessionCacheMetrics): InheritedUsage {
     contextUsedPct: m.contextUsedPct ?? null,
     contextUsedTokens: m.contextUsedTokens ?? null,
     routes: [...(m.routes ?? [])],
+    tokensPerSec: m.tokensPerSec ?? null,
+    tokensPerSecBasis: m.tokensPerSecBasis ?? null,
   };
 }
 
@@ -144,9 +152,11 @@ export function metricsFromInheritedUsage(
   const cacheHitRate = s.cacheHitSamples > 0 && s.promptTokensTotal > 0
     ? Math.min(1, s.cacheReadReported / s.promptTokensTotal)
     : null;
-  const tokensPerSec = s.durationMs > 0
-    ? Math.round((s.outputTokens / (s.durationMs / 1000)) * 10) / 10
-    : null;
+  const tokensPerSec = s.tokensPerSec !== undefined
+    ? s.tokensPerSec
+    : (s.durationMs > 0
+      ? Math.round((s.outputTokens / (s.durationMs / 1000)) * 10) / 10
+      : null);
   return {
     sessionId,
     llmCalls: s.llmCalls,
@@ -167,6 +177,7 @@ export function metricsFromInheritedUsage(
     durationMs: s.durationMs,
     toolMs: s.toolMs,
     tokensPerSec,
+    tokensPerSecBasis: s.tokensPerSecBasis ?? (tokensPerSec !== null ? 'request' : null),
     totalTokens: s.promptTokensTotal + s.outputTokens,
   };
 }
@@ -201,6 +212,20 @@ export function inheritedUsageOf(metadata: unknown): InheritedUsage | null {
     routes: Array.isArray(r['routes'])
       ? r['routes'].filter((v): v is string => typeof v === 'string' && v.length > 0)
       : [],
+    // Keep the field absent for pre-latest-turn snapshots: metricsFromInheritedUsage
+    // then falls back to its legacy total-duration calculation.
+    ...('tokensPerSec' in r
+      ? {
+          tokensPerSec: typeof r['tokensPerSec'] === 'number' && Number.isFinite(r['tokensPerSec'])
+            ? r['tokensPerSec'] : null,
+        }
+      : {}),
+    ...('tokensPerSecBasis' in r
+      ? {
+          tokensPerSecBasis: r['tokensPerSecBasis'] === 'generation' || r['tokensPerSecBasis'] === 'request'
+            ? r['tokensPerSecBasis'] : null,
+        }
+      : {}),
   };
 }
 
@@ -231,9 +256,16 @@ export function mergeInheritedUsage(
   const durationMs = (base.durationMs ?? 0) + inherited.durationMs;
   const toolMs = (base.toolMs ?? 0) + inherited.toolMs;
   const routes = [...new Set([...(base.routes ?? []), ...(inherited.routes ?? [])])];
-  const tokensPerSec = durationMs > 0
-    ? Math.round((outputTokens / (durationMs / 1000)) * 10) / 10
-    : null;
+  // Speed is the latest own turn (or the inherited latest turn when the branch
+  // has no calls of its own yet); do not average it across the merged history.
+  const tokensPerSec = base.llmCalls > 0
+    ? base.tokensPerSec ?? null
+    : inherited.tokensPerSec ?? (inherited.durationMs > 0
+      ? Math.round((inherited.outputTokens / (inherited.durationMs / 1000)) * 10) / 10
+      : null);
+  const tokensPerSecBasis = base.llmCalls > 0
+    ? base.tokensPerSecBasis ?? null
+    : inherited.tokensPerSecBasis ?? (tokensPerSec !== null ? 'request' : null);
   return {
     ...base,
     llmCalls,
@@ -253,6 +285,7 @@ export function mergeInheritedUsage(
     toolMs,
     routes,
     tokensPerSec,
+    tokensPerSecBasis,
     totalTokens: promptTokensTotal + outputTokens,
   };
 }
@@ -287,6 +320,8 @@ interface LlmRow {
   created_at: string | null;
   duration_ms?: number | null;
   generation_duration_ms?: number | null;
+  /** Work unit (turn round) this request belongs to; used to scope TPS to the latest turn. */
+  work_unit_ref?: string | null;
 }
 
 function num(v: unknown): number {
@@ -312,6 +347,20 @@ export function promptSide(
   return denom > 0 ? denom : 0;
 }
 
+/**
+ * Provider name for the denominator shape. Default-routing agents record a
+ * resolved `routeLabel` but leave `provider` empty (getEffectiveProvider()
+ * returns undefined until the router resolves it). Recover the provider prefix
+ * for those rows so Anthropic cache denominators stay provider-aware.
+ */
+function providerOfRow(r: LlmRow): string | null {
+  if (r.provider) return r.provider;
+  const label = (r.route_label ?? '').trim();
+  if (!label) return null;
+  const slash = label.indexOf('/');
+  return slash > 0 ? label.slice(0, slash) : label;
+}
+
 /** 纯聚合：把一批 `llm_request` 行折成一个会话读数（无副作用，便于单测）。 */
 export function aggregateSessionCache(
   sessionId: string,
@@ -334,8 +383,19 @@ export function aggregateSessionCache(
   let durationMs = 0;
   let reportedDurationMs = 0;
   let generationDurationMs = 0;
-  let generationOutputTokens = 0;
   const routes = new Set<string>();
+  // TPS is a "how fast is it answering now" reading: scope it to the latest
+  // turn (work unit) only. Averaging over the whole session mixes models and
+  // leaves the old model's generation timing dominating forever after a switch.
+  let latestTurnRef: string | null = null;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const ref = rows[i]?.work_unit_ref;
+    if (ref) { latestTurnRef = ref; break; }
+  }
+  let turnOutputTokens = 0;
+  let turnReportedDurationMs = 0;
+  let turnGenerationDurationMs = 0;
+  let turnGenerationOutputTokens = 0;
 
   for (const r of rows) {
     llmCalls += 1;
@@ -353,6 +413,7 @@ export function aggregateSessionCache(
     outputTokens += num(r.output);
     cacheReadTokens += read;
     cacheWriteTokens += write;
+    const inLatestTurn = latestTurnRef === null || r.work_unit_ref === latestTurnRef;
     if (r.created_at && (!lastLlmAt || r.created_at > lastLlmAt)) lastLlmAt = r.created_at;
     if (r.context_window !== null && r.context_window !== undefined) contextWindow = num(r.context_window);
     if (promptReported && r.context_used_pct !== null && r.context_used_pct !== undefined) contextUsedPct = num(r.context_used_pct);
@@ -370,26 +431,34 @@ export function aggregateSessionCache(
     const rowGenerationMs = num(r.generation_duration_ms);
     if (rowGenerationMs > 0 && num(r.output) > 0) {
       generationDurationMs += rowGenerationMs;
-      generationOutputTokens += num(r.output);
+    }
+    if (inLatestTurn) {
+      turnOutputTokens += num(r.output);
+      turnReportedDurationMs += num(r.duration_ms);
+      if (rowGenerationMs > 0 && num(r.output) > 0) {
+        turnGenerationDurationMs += rowGenerationMs;
+        turnGenerationOutputTokens += num(r.output);
+      }
     }
     cacheReadReported += read;
-    promptTokensTotal += promptSide(r.provider, prompt, read, write);
+    promptTokensTotal += promptSide(providerOfRow(r), prompt, read, write);
   }
 
   const cacheHitRate = cacheHitSamples > 0 && promptTokensTotal > 0
     ? Math.min(1, cacheReadReported / promptTokensTotal)
     : null;
-  // Use generation-phase timing when the provider gave it; otherwise use the
-  // wall time of usage-reported calls only. Legacy rows with missing usage have
-  // 0 output but real duration — including them made 2 轮 101 步 show 17 tok/s
-  // instead of the reported-only 79 tok/s (4548 output / 57.6 s vs / 269.8 s).
+  // Scope the speed reading to the latest turn. Use generation-phase timing
+  // when that turn's provider gave it; otherwise use the wall time of its
+  // usage-reported calls only. Legacy rows without work_unit_ref fall back to
+  // the whole session (their order is all we have). Session totals such as
+  // durationMs / outputTokens stay cumulative.
   let tokensPerSec: number | null = null;
   let tokensPerSecBasis: 'generation' | 'request' | null = null;
-  if (generationDurationMs > 0 && generationOutputTokens > 0) {
-    tokensPerSec = Math.round((generationOutputTokens / (generationDurationMs / 1000)) * 10) / 10;
+  if (turnGenerationDurationMs > 0 && turnGenerationOutputTokens > 0) {
+    tokensPerSec = Math.round((turnGenerationOutputTokens / (turnGenerationDurationMs / 1000)) * 10) / 10;
     tokensPerSecBasis = 'generation';
-  } else if (reportedDurationMs > 0 && outputTokens > 0) {
-    tokensPerSec = Math.round((outputTokens / (reportedDurationMs / 1000)) * 10) / 10;
+  } else if (turnReportedDurationMs > 0 && turnOutputTokens > 0) {
+    tokensPerSec = Math.round((turnOutputTokens / (turnReportedDurationMs / 1000)) * 10) / 10;
     tokensPerSecBasis = 'request';
   }
 
@@ -432,6 +501,7 @@ const SELECT_SESSION_LLM_ROWS = `
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
          json_extract(l.metadata, '$.durationMs')         AS duration_ms,
          json_extract(l.metadata, '$.generationDurationMs') AS generation_duration_ms,
+         w.ref                                            AS work_unit_ref,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id
@@ -452,6 +522,7 @@ const SELECT_MESSAGE_LLM_ROWS = `
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
          json_extract(l.metadata, '$.durationMs')         AS duration_ms,
          json_extract(l.metadata, '$.generationDurationMs') AS generation_duration_ms,
+         w.ref                                            AS work_unit_ref,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id
@@ -490,6 +561,7 @@ const SELECT_MESSAGE_LLM_ROWS_BY_REF = `
          json_extract(l.metadata, '$.contextUsedPct')     AS context_used_pct,
          json_extract(l.metadata, '$.durationMs')         AS duration_ms,
          json_extract(l.metadata, '$.generationDurationMs') AS generation_duration_ms,
+         w.ref                                            AS work_unit_ref,
          l.created_at                                     AS created_at
     FROM agent_activity_logs l
     JOIN agent_activities a ON a.id = l.activity_id

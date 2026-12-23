@@ -985,7 +985,7 @@
     "turnsSteps": "{{turns}} 轮 {{steps}} 步",
     "statsTitle": "{{turns}} 轮对话 · {{steps}} 次 LLM 调用",
     "tokPerSec": "{{tps}} tok/s",
-    "speedTitle": "输出速度：优先用 provider 报告的生成阶段耗时，否则用已上报调用的 LLM 请求总时长",
+    "speedTitle": "最新轮次的输出速度：优先用 provider 报告的生成阶段耗时，否则用该轮已上报调用的 LLM 请求总时长",
     "totalTok": "{{total}} tok",
     "usageTitle": "本会话累计 token 用量（输入 + 输出）",
     "cacheHit": "缓存命中 {{pct}}%",

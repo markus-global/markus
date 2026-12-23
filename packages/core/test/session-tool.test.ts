@@ -227,6 +227,25 @@ describe('session_compact', () => {
     expect(res.summary).toBe('');
   });
 
+  it('flushedCount:0 with remaining>keep_last is reported as no_balanced_cut, not within_keep_last', async () => {
+    const repo = {
+      getSession: vi.fn(() => makeSession({ agentId: 'agt-A' })),
+      listSessionsPaginated: vi.fn(() => ({ sessions: [], total: 0, page: 1, pageSize: 20, hasMore: false })),
+      countMessagesByAgent: vi.fn(() => 0),
+    };
+    const compactor = {
+      compactOnDemand: vi.fn(() => ({ summary: '', flushedCount: 0, remaining: 931, found: true })),
+    };
+    const ctx = makeCtx({ chatSessionRepo: repo as never, compactor });
+    const res = JSON.parse(await createSessionTool(ctx).execute({ operation: 'compact', session_id: 'cs-1' }));
+    expect(res.status).toBe('ok');
+    expect(res.flushedCount).toBe(0);
+    expect(res.remaining).toBe(931);
+    expect(res.skipped).toBe(true);
+    expect(res.reason).toBe('no_balanced_cut');
+    expect(res.note).toContain('NOT a within_keep_last no-op');
+  });
+
   it('repo 找到会话但 compactor 报 found:false → status:error（区分「失败」与「无需压缩」）', async () => {
     const repo = {
       getSession: vi.fn(() => makeSession({ agentId: 'agt-A' })),

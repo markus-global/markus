@@ -76,7 +76,7 @@ import { writeFileAtomic } from '../atomic-write.js';
 import { isSyntheticMessage } from '../turn-boundary.js';
 import { buildSlotSegment, buildSummarySegment, sanitizeSlotKey, type SlotEntry } from '../context-slot.js';
 import { DEFAULT_COMPACT_KEEP_LAST } from '../context-budget.js';
-import { resolveCompactionPolicy, selectBalancedCutoff, selectRetainedTailStart } from '../compaction-policy.js';
+import { deriveMessageCountCap, resolveCompactionPolicy, selectBalancedCutoff, selectRetainedTailStart } from '../compaction-policy.js';
 import { formatCompactionAnchorLine } from '../compaction-summary.js';
 import { getDefaultTokenCounter } from '../token-counter.js';
 // DR5 — the injection measurement must be the injector's own, so the store imports the
@@ -2304,37 +2304,46 @@ export class MemoryStore implements IMemoryStore {
     // ── Compaction (lossy, deliberate): the safety valve ─────────────────
     //
     // Two independent pressures can trip it:
-    //   1. count — the storage-capacity backstop (1000 messages);
+    //   1. count — a backstop whose ceiling is derived from the model window's
+    //      token threshold and the latest measured tokens/message;
     //   2. provider-reported tokens — 80% of the model window. The count cap
     //      alone let the 2026-12-19 transcript hit 560k tokens and still kept
     //      500 message objects (=437k tokens) after compaction.
     const reading = session.lastReportedInput;
     const window = reading?.contextWindow;
-    // Keep a small tail, not half the cap. `DEFAULT_COMPACT_KEEP_LAST` is the
-    // same 40 used by explicit `session compact`; 500 kept messages can still
-    // carry hundreds of thousands of reasoning/tool tokens and make the
-    // "compaction" a no-op for the next call.
-    const countKeepLast = Math.min(
-      Math.floor(MemoryStore.SESSION_MESSAGE_CAP / 2),
-      DEFAULT_COMPACT_KEEP_LAST,
-    );
-    let keepLast = countKeepLast;
-    const overCount = session.messages.length > MemoryStore.SESSION_MESSAGE_CAP;
     let policy: ReturnType<typeof resolveCompactionPolicy> | undefined;
     let overTokens = false;
     if (reading && typeof window === 'number' && window > 0) {
       policy = resolveCompactionPolicy(window, reading.outputReserve ?? 0);
       overTokens = reading.tokens >= policy.thresholdTokens;
-      if (overTokens) {
-        // DSH retention: the newest `retainTokens` worth of messages, not a
-        // fixed message count. `computeSafeCutoff` still snaps to a tool pair.
-        const keepFrom = selectRetainedTailStart(
-          session.messages,
-          policy.retainTokens,
-          getDefaultTokenCounter(),
-        );
-        keepLast = Math.max(1, session.messages.length - keepFrom);
-      }
+    }
+    // A flat 1000-message cap fired on 2026-12-22 at 17.6% of a 1M window,
+    // invalidating the prefix cache for a ~12k-token cold call without any
+    // token-pressure reason. Derive the equivalent count ceiling from the
+    // window's own token threshold: threshold / (reported tokens / messages).
+    // The old flat cap remains only as the no-reading fallback.
+    const messageCountCap = Math.max(
+      DEFAULT_COMPACT_KEEP_LAST * 2,
+      policy
+        ? deriveMessageCountCap(policy.thresholdTokens, reading, MemoryStore.SESSION_MESSAGE_CAP)
+        : MemoryStore.SESSION_MESSAGE_CAP,
+    );
+    // Keep a small tail, not half the cap. `DEFAULT_COMPACT_KEEP_LAST` is the
+    // same 40 used by explicit `session compact`; 500 kept messages can still
+    // carry hundreds of thousands of reasoning/tool tokens and make the
+    // "compaction" a no-op for the next call.
+    const countKeepLast = Math.min(Math.floor(messageCountCap / 2), DEFAULT_COMPACT_KEEP_LAST);
+    let keepLast = countKeepLast;
+    const overCount = session.messages.length > messageCountCap;
+    if (overTokens && policy) {
+      // DSH retention: the newest `retainTokens` worth of messages, not a
+      // fixed message count. `computeSafeCutoff` still snaps to a tool pair.
+      const keepFrom = selectRetainedTailStart(
+        session.messages,
+        policy.retainTokens,
+        getDefaultTokenCounter(),
+      );
+      keepLast = Math.max(1, session.messages.length - keepFrom);
     }
     if (!overCount && !overTokens) return;
     if (overTokens && keepLast >= session.messages.length) {
@@ -2351,7 +2360,7 @@ export class MemoryStore implements IMemoryStore {
       reason: overTokens ? 'token-pressure' : 'message-count',
       messageCount: session.messages.length,
       keepLast,
-      cap: MemoryStore.SESSION_MESSAGE_CAP,
+      cap: messageCountCap,
       reportedTokens: reading?.tokens ?? null,
       contextWindow: window ?? null,
       thresholdTokens: policy?.thresholdTokens ?? null,
@@ -2364,12 +2373,10 @@ export class MemoryStore implements IMemoryStore {
   }
 
   /**
-   * Message-count ceiling for ONE stored session.
-   *
-   * Derived from the platform's single shared ceiling instead of a second number:
-   * `SESSION_STORAGE_COMPACT_TRIGGER` (2 000) is the absolute trigger and the
-   * cap is half of it (1 000). `keepLast` is capped by the shared
-   * `DEFAULT_COMPACT_KEEP_LAST` (40), so keep < cap < trigger still holds.
+   * Fallback message-count ceiling used only until the first provider reading
+   * (with its context window) exists. Once there is a reading, the ceiling is
+   * derived from this window's token threshold and observed tokens/message —
+   * see `deriveMessageCountCap` and `checkAndCompact`.
    */
   private static readonly SESSION_MESSAGE_CAP = Math.floor(SESSION_STORAGE_COMPACT_TRIGGER / 2);
 

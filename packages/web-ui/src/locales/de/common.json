@@ -985,7 +985,7 @@
     "turnsSteps": "{{turns}} Runden {{steps}} Schritte",
     "statsTitle": "{{turns}} Gesprächsrunden · {{steps}} LLM-Aufrufe",
     "tokPerSec": "{{tps}} tok/s",
-    "speedTitle": "Ausgabegeschwindigkeit: vom Provider gemeldete Generierungsdauer, sonst Dauer der gemeldeten LLM-Anfragen",
+    "speedTitle": "Ausgabegeschwindigkeit der letzten Runde: vom Provider gemeldete Generierungsdauer, sonst Dauer der gemeldeten LLM-Anfragen dieser Runde",
     "totalTok": "{{total}} tok",
     "usageTitle": "Gesamte Tokens dieser Sitzung (Eingabe + Ausgabe)",
     "cacheHit": "Cache-Treffer {{pct}} %",

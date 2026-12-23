@@ -928,8 +928,10 @@ export const LLM_CIRCUIT_RESET_RATE_LIMIT_MS = 30 * 1000;
 // hint (e.g. OpenRouter key credit ceiling). Proactively compact before the
 // window is full so long sessions stay under OR afford (~30–40k), not 80k+.
 
-/** Permanent storage compact trigger (message count). Below this, keep the
- *  full transcript on disk. Token packing is handled per LLM call. */
+/** Fallback message-count compaction ceiling before provider usage exists.
+ *  Once a reading with a context window is available, MemoryStore derives the
+ *  live ceiling from `resolveCompactionPolicy`'s token threshold and observed
+ *  tokens/message (`deriveMessageCountCap`) instead of this fixed count. */
 export const SESSION_STORAGE_COMPACT_TRIGGER = 2_000;
 
 /**

@@ -985,7 +985,7 @@
     "turnsSteps": "{{turns}} ターン {{steps}} ステップ",
     "statsTitle": "{{turns}} ターンの会話 · {{steps}} 回の LLM 呼び出し",
     "tokPerSec": "{{tps}} tok/s",
-    "speedTitle": "出力速度：provider が報告した生成フェーズの時間、なければ usage が報告された LLM リクエスト時間",
+    "speedTitle": "最新ターンの出力速度：プロバイダーが報告した生成フェーズの時間、なければそのターンの usage が報告された LLM リクエスト時間",
     "totalTok": "{{total}} tok",
     "usageTitle": "このセッションの合計トークン使用量（入力 + 出力）",
     "cacheHit": "キャッシュヒット {{pct}}%",

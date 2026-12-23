@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { LLMMessage } from '@markus/shared';
 import {
   COMPACTION_DEFAULT_HEADROOM_TOKENS,
+  deriveMessageCountCap,
   resolveCompactionPolicy,
   selectBalancedCutoff,
   selectRetainedTailStart,
@@ -70,6 +71,24 @@ describe('selectRetainedTailStart', () => {
   });
 });
 
+describe('deriveMessageCountCap', () => {
+  it('converts the window token threshold using observed tokens per message', () => {
+    const reading = { tokens: 171_720, messageCount: 1_000 };
+    // 1M window: threshold = min(800k, 1M-32768-65536) = 800k.
+    expect(deriveMessageCountCap(800_000, reading, 1_000)).toBe(4_658);
+    // Same reading on a 262k window → threshold 163,840 → a proportionally
+    // smaller cap, instead of the old flat 1000 for every model.
+    expect(deriveMessageCountCap(163_840, reading, 1_000)).toBe(954);
+  });
+
+  it('falls back only when there is no usable reading or threshold', () => {
+    expect(deriveMessageCountCap(800_000, undefined, 1_000)).toBe(1_000);
+    expect(deriveMessageCountCap(800_000, { tokens: 0, messageCount: 10 }, 1_000)).toBe(1_000);
+    expect(deriveMessageCountCap(800_000, { tokens: 100, messageCount: 0 }, 1_000)).toBe(1_000);
+    expect(deriveMessageCountCap(0, { tokens: 100, messageCount: 10 }, 1_000)).toBe(1_000);
+  });
+});
+
 describe('selectBalancedCutoff', () => {
   const m = (role: LLMMessage['role'], extra: Partial<LLMMessage> = {}): LLMMessage => ({
     role, content: role, ...extra,
@@ -96,5 +115,23 @@ describe('selectBalancedCutoff', () => {
   it('returns 0 when the head itself has no balanced non-empty cut', () => {
     const dangling = [m('assistant', { toolCalls: [{ id: 'c1', name: 'x', arguments: {} }] }), m('tool', { toolCallId: 'c1' })];
     expect(selectBalancedCutoff(dangling, 1)).toBe(0);
+  });
+
+  it('still finds a valid suffix when a malformed old prefix has a dangling toolCall', () => {
+    // Reproduces cs_304bd45381ec4631 after the 15:06 compaction:
+    // messages[0] is an assistant close_page call with no tool result. A
+    // prefix-based balance scan marks every boundary after it invalid, so
+    // compaction no-ops forever (context stayed ~78%, then crossed 1000 msgs).
+    const messages = [
+      m('assistant', { toolCalls: [{ id: 'orphan', name: 'chrome-devtools__close_page', arguments: { pageId: 1 } }] }),
+      m('user'),
+      m('assistant', { toolCalls: [{ id: 'c2', name: 'file_read', arguments: {} }] }),
+      m('tool', { toolCallId: 'c2' }),
+      m('assistant'),
+    ];
+    expect(selectBalancedCutoff(messages, 4)).toBe(4);
+    expect(selectBalancedCutoff(messages, 3)).toBe(2);
+    expect(selectBalancedCutoff(messages, 2)).toBe(2);
+    expect(selectBalancedCutoff(messages, 1)).toBe(1);
   });
 });

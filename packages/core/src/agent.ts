@@ -4302,6 +4302,37 @@ export class Agent {
     };
   }
 
+  /**
+   * The durable provider reading carries the contextWindow of the model that
+   * produced it. On a turn that switches model, the user message is appended
+   * (and may trigger MemoryStore.checkAndCompact) BEFORE prepareMessages gets
+   * a chance to reject the old envelope hash. A 262k-window reading would then
+   * gate a new 1M-window turn for one call and could compact it early.
+   *
+   * Rebase only the window/outputReserve to the route this turn will use.
+   * prepareMessages still clears the whole reading if the envelope changed;
+   * this just keeps the pre-append compaction gate on the right window.
+   */
+  private alignReportedInputWindowForTurn(sessionId: string, sessionMessages: LLMMessage[]): void {
+    const reading = this.memory.getReportedInputTokens?.(sessionId);
+    if (!reading) return;
+    const opts = this.getPrepareBudgetOpts(sessionMessages);
+    const reserveChanged = opts.modelMaxOutput !== undefined
+      && reading.outputReserve !== opts.modelMaxOutput;
+    if (reading.contextWindow === opts.modelContextWindow && !reserveChanged) return;
+    this.memory.recordReportedInputTokens?.(sessionId, {
+      ...reading,
+      contextWindow: opts.modelContextWindow,
+      outputReserve: opts.modelMaxOutput ?? reading.outputReserve,
+    });
+    log.info('Rebased reported context window for the new route', {
+      agentId: this.id,
+      sessionId,
+      fromWindow: reading.contextWindow ?? null,
+      toWindow: opts.modelContextWindow,
+    });
+  }
+
   getStopReason(): string | undefined {
     return this.stopReason;
   }
@@ -5669,9 +5700,18 @@ export class Agent {
     durationMs: number,
     tokensUsed?: number,
   ): void {
-    const provider = this.getEffectiveProvider();
+    let provider = this.getEffectiveProvider();
     let routeLabel: string | undefined;
     try { routeLabel = this.getTurnRouteLabel(); } catch { /* optional display metadata */ }
+    // Default-routing agents have no configured provider (getEffectiveProvider
+    // returns undefined), but the resolved routeLabel is still available. A
+    // missing provider makes the session cache-hit denominator lose its
+    // provider shape (Anthropic needs input+cacheRead+cacheWrite). Recover the
+    // resolved provider for the audit row as well.
+    if (!provider && routeLabel) {
+      const slash = routeLabel.indexOf('/');
+      if (slash > 0) provider = routeLabel.slice(0, slash);
+    }
     // A missing provider usage report is normalised to 0 by the adapters. Do
     // not persist that as a measurement: a 0 prompt token reading makes the UI
     // say "context used 0%" and the cache window treat a non-measurement as a
@@ -6430,6 +6470,11 @@ export class Agent {
     }
     this.memory.getOrCreateSession(this.id, sessionId);
     const userContent = await this.buildUserContent(userMessage, options?.images, options?.fileNames, options?.imagePaths);
+    const windowCandidateMessages: LLMMessage[] = [
+      ...this.memory.getRecentMessages(sessionId, Number.MAX_SAFE_INTEGER),
+      { role: 'user', content: userContent },
+    ];
+    this.alignReportedInputWindowForTurn(sessionId, windowCandidateMessages);
     this.memory.appendMessage(sessionId, { role: 'user', content: userContent });
 
     // Channel context is now injected in the system prompt (dynamic tier) rather
@@ -7204,6 +7249,11 @@ export class Agent {
     this.memory.getOrCreateSession(this.id, this.currentSessionId);
 
     const userContent = await this.buildUserContent(userMessage, images, fileNames, imagePaths);
+    const windowCandidateMessages: LLMMessage[] = [
+      ...this.memory.getRecentMessages(this.currentSessionId, Number.MAX_SAFE_INTEGER),
+      { role: 'user', content: userContent },
+    ];
+    this.alignReportedInputWindowForTurn(this.currentSessionId, windowCandidateMessages);
     this.memory.appendMessage(this.currentSessionId, { role: 'user', content: userContent });
 
     // P1-9（M1 修订）：**流式主路径**同样要按本次生效模型激活 token 计数器。

@@ -48,6 +48,17 @@ describe('session cache 口径 = core 的口径', () => {
     );
   });
 
+  it('default-routing rows without provider still use the Anthropic denominator via routeLabel', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row({ prompt: 1000, cache_read: 6000, cache_write: 200, provider: null }), route_label: 'anthropic/claude-sonnet-4-5' } as never,
+    ]);
+    expect(m.promptTokensTotal).toBe(7200);
+    expect(m.cacheHitRate).toBeCloseTo(6000 / 7200);
+    expect(m.cacheHitRate).toBeCloseTo(
+      computeCacheHitRate({ provider: 'anthropic', promptTokens: 1000, cacheReadTokens: 6000, cacheWriteTokens: 200 })!,
+    );
+  });
+
   it('promptSide 与 core 逐形状对齐（core 口径变了这里会红）', () => {
     for (const provider of ['openai', 'deepseek', 'openrouter', 'markus', 'anthropic', 'claude-3', undefined]) {
       for (const [p, r, w] of [[1000, 900, 0], [0, 500, 100], [12345, 0, 0], [10, 999, 555]]) {
@@ -160,6 +171,38 @@ describe('aggregateSessionCache', () => {
     expect(m.tokensPerSec).toBeCloseTo(127.0, 1); // 80 / 0.63 s, not 80 / 0.76 s (105)
     expect(m.tokensPerSecBasis).toBe('generation');
     expect(m.generationDurationMs).toBe(630);
+  });
+
+  it('TPS uses the latest turn only after a model switch (old model timing cannot stick)', () => {
+    const m = aggregateSessionCache('cs_x', [
+      // Old qwen turn: generation timing exists and would dominate an all-session average.
+      { ...row({ prompt: 1000, cache_read: 900 }), output: 1_000, duration_ms: 1_000, generation_duration_ms: 500, work_unit_ref: 'session:cs_x:r1' } as never,
+      // Latest deepseek turn: request durations, no generation timing.
+      { ...row({ prompt: 2000, cache_read: 1_000 }), output: 100, duration_ms: 200, work_unit_ref: 'session:cs_x:r2' } as never,
+      { ...row({ prompt: 3000, cache_read: 1_000 }), output: 100, duration_ms: 300, work_unit_ref: 'session:cs_x:r2' } as never,
+    ]);
+    expect(m.outputTokens).toBe(1_200);
+    expect(m.durationMs).toBe(1_500); // session totals stay cumulative
+    expect(m.tokensPerSec).toBe(400); // 200 output / 0.5s of the latest turn
+    expect(m.tokensPerSecBasis).toBe('request');
+  });
+
+  it('uses generation timing when the latest turn has it', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row(), output: 100, duration_ms: 1_000, work_unit_ref: 'session:cs_x:r1' } as never,
+      { ...row(), output: 80, duration_ms: 500, generation_duration_ms: 400, work_unit_ref: 'session:cs_x:r2' } as never,
+    ]);
+    expect(m.tokensPerSec).toBe(200);
+    expect(m.tokensPerSecBasis).toBe('generation');
+  });
+
+  it('returns unknown speed when the latest turn has no usage-reported output (not the old turn speed)', () => {
+    const m = aggregateSessionCache('cs_x', [
+      { ...row(), output: 100, duration_ms: 1_000, work_unit_ref: 'session:cs_x:r1' } as never,
+      { ...row({ prompt: null, cache_read: 0 }), output: 0, duration_ms: 1_000, work_unit_ref: 'session:cs_x:r2' } as never,
+    ]);
+    expect(m.tokensPerSec).toBeNull();
+    expect(m.tokensPerSecBasis).toBeNull();
   });
 
   it('captures the latest request prompt and summed tool time for the click dialogs', () => {
@@ -298,6 +341,23 @@ describe('inherited branch usage', () => {
     expect(merged.tokensPerSec).toBeCloseTo(300);
   });
 
+  it('keeps the child latest-turn TPS instead of re-averaging it over inherited totals', () => {
+    const parent = aggregateSessionCache('cs_parent', [
+      { ...row(), output: 1_000, duration_ms: 1_000, work_unit_ref: 'session:cs_parent:r1' } as never,
+    ]);
+    const snap = snapshotInheritedUsage(parent);
+    expect(snap.tokensPerSec).toBe(1_000);
+
+    const own = aggregateSessionCache('cs_child', [
+      { ...row(), output: 100, duration_ms: 200, work_unit_ref: 'session:cs_child:r1' } as never,
+    ]);
+    const merged = mergeInheritedUsage(own, snap);
+    expect(merged.tokensPerSec).toBe(500); // not (1000+100)/(1.2s) = 917
+
+    const untouched = mergeInheritedUsage(aggregateSessionCache('cs_child', []), snap);
+    expect(untouched.tokensPerSec).toBe(1_000);
+  });
+
   it('parses only a valid inheritedUsage snapshot', () => {
     expect(inheritedUsageOf(null)).toBeNull();
     expect(inheritedUsageOf({})).toBeNull();
@@ -305,5 +365,6 @@ describe('inherited branch usage', () => {
     const s = inheritedUsageOf({ inheritedUsage: { llmCalls: 2, outputTokens: 10 } });
     expect(s?.llmCalls).toBe(2);
     expect(s?.outputTokens).toBe(10);
+    expect(s?.tokensPerSec).toBeUndefined();
   });
 });
