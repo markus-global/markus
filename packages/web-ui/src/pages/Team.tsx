@@ -6338,19 +6338,19 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   {/* 品牌色左轨：「轮次在等你」的安静标记，取代满卡琥珀的警示感
                       （Owner 2026-12-23：「配色像出错了，很吓人」）。 */}
                   <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
-                  <span className="flex-1 min-w-0 px-4 py-3 flex flex-col justify-center gap-1">
-                    {/* 行 1：类型徽章（品牌色 pill）+ 来源 + 时间 */}
+                  <span className="flex-1 min-w-0 px-5 py-4 flex flex-col justify-center gap-1.5">
+                    {/* 行 1：类型徽章 + 来源 + 时间 */}
                     <span className="flex items-center gap-2 min-w-0">
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-brand-500/15 text-brand-500 shrink-0">{t('page.userInputBadge', { defaultValue: 'Question' })}</span>
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500 shrink-0">{t('page.userInputBadge', { defaultValue: 'Question' })}</span>
                       {a.agentName && (
-                        <span className="text-[11px] text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
+                        <span className="text-xs text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
                       )}
-                      <span className="ml-auto text-[10px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
+                      <span className="ml-auto text-[11px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
-                    {/* 行 2：标题（主信息） */}
-                    <span className="text-sm font-medium text-fg-primary truncate">{a.title}</span>
+                    {/* 行 2：标题——横幅的主视觉，随卡片高度放大 */}
+                    <span className="text-base font-semibold text-fg-primary leading-snug line-clamp-2">{a.title}</span>
                     {/* 行 3：首个问题预览（次信息） */}
-                    <span className="text-xs text-fg-tertiary truncate">
+                    <span className="text-[13px] text-fg-tertiary leading-relaxed line-clamp-2">
                       {a.questions?.[0]?.prompt ?? t('page.userInputPrompt', { count: a.questions?.length ?? 1, defaultValue: `${a.questions?.length ?? 1} question(s) awaiting your response` })}
                       {(a.questions?.length ?? 0) > 1 && (
                         <> · {t('page.userInputMoreCount', { count: a.questions?.length ?? 0, defaultValue: '{{count}} questions total' })}</>
@@ -6358,9 +6358,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                     </span>
                   </span>
                   {/* 品牌色 CTA：唯一动作入口 */}
-                  <span className="shrink-0 self-center mr-4 px-3 py-1.5 rounded-lg bg-brand-600 text-on-brand text-xs font-medium inline-flex items-center gap-1">
+                  <span className="shrink-0 self-center mr-5 px-4 py-2 rounded-lg bg-brand-600 text-on-brand text-sm font-medium inline-flex items-center gap-1.5">
                     {t('page.userInputRespond', { defaultValue: 'Respond' })}
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
                   </span>
                 </button>
               ))}
@@ -6371,16 +6371,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   className="w-full text-left min-h-[160px] rounded-xl border border-border-default bg-surface-elevated hover:border-brand-500/50 transition-colors flex items-stretch overflow-hidden shadow-sm"
                 >
                   <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
-                  <span className="flex-1 min-w-0 px-4 py-3 flex flex-col justify-center gap-1">
+                  <span className="flex-1 min-w-0 px-5 py-4 flex flex-col justify-center gap-1.5">
                     <span className="flex items-center gap-2 min-w-0">
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-brand-500/15 text-brand-500 shrink-0">{t('page.toolApprovalBadge', { defaultValue: 'Tool approval' })}</span>
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500 shrink-0">{t('page.toolApprovalBadge', { defaultValue: 'Tool approval' })}</span>
                       {a.agentName && (
-                        <span className="text-[11px] text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
+                        <span className="text-xs text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
                       )}
-                      <span className="ml-auto text-[10px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
+                      <span className="ml-auto text-[11px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
-                    <span className="text-sm font-medium text-fg-primary truncate">{a.title}</span>
-                    <span className="text-xs text-fg-tertiary truncate">
+                    <span className="text-base font-semibold text-fg-primary leading-snug line-clamp-2">{a.title}</span>
+                    <span className="text-[13px] text-fg-tertiary leading-relaxed line-clamp-2">
                       {(() => {
                         const toolName = typeof a.details?.toolName === 'string' ? a.details.toolName : '';
                         const desc = (a.description ?? '').trim();
@@ -6389,9 +6389,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       })()}
                     </span>
                   </span>
-                  <span className="shrink-0 self-center mr-4 px-3 py-1.5 rounded-lg bg-brand-600 text-on-brand text-xs font-medium inline-flex items-center gap-1">
+                  <span className="shrink-0 self-center mr-5 px-4 py-2 rounded-lg bg-brand-600 text-on-brand text-sm font-medium inline-flex items-center gap-1.5">
                     {t('page.toolApprovalReview', { defaultValue: 'Review' })}
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
                   </span>
                 </button>
               ))}
