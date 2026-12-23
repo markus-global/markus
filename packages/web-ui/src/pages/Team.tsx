@@ -5210,6 +5210,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const compactComposer = mainTab === 'chat' && visibleMessages.length > 0;
   compactComposerRef.current = compactComposer;
 
+  // 阻塞型近场提示（提问型审批 / 工具决策审批）在场时隐藏输入框：横幅独占
+  // 用户注意力。草稿存于父级 state，隐藏不丢字；审批落定后输入框自行回来。
+  // notify_user 通知卡不阻塞轮次，不触发隐藏。横幅区与输入框共用这一谓词（R2）。
+  const blockingPromptPending = userInputApprovals.length > 0 || toolApprovals.length > 0;
+
   // 自增高复测：**只在布局形态变化时**跑一次（单行↔多行切换、图片条出现）。
   // 依赖里绝不能再放 input —— onChange 已经同步测过一次，再来一次 post-paint
   // 复测就会把高度写晚一帧：第 N 帧按旧高度绘制，第 N+1 帧才把 composer 拔高，
@@ -6321,7 +6326,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         )}
 
         {/* Pending user-input / notify_user cards for this direct-chat session */}
-        {chatMode === 'direct' && (userInputApprovals.length > 0 || toolApprovals.length > 0 || sessionNotifyCards.length > 0) && (
+        {chatMode === 'direct' && (blockingPromptPending || sessionNotifyCards.length > 0) && (
           <div className={`${isMobile ? 'px-3' : 'px-5'} pb-1 shrink-0 ${isEmptyChat ? '' : chatRightReserve}`}>
             <div className={`${isMobile ? '' : `${CHAT_COLUMN.widthClass} mx-auto`} flex flex-col gap-1.5`}>
               {userInputApprovals.map(a => (
@@ -6451,7 +6456,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
           />
         )}
 
-        {/* Input (only in chat tab) */}
+        {/* Input (only in chat tab) — 阻塞型提示在场时整体隐藏（含用量脚注与
+            Shift+Enter 提示）：横幅独占近场。草稿在父级 state，隐藏不丢。 */}
+        {!blockingPromptPending && (
         <div data-keep-edit-focus className={`${isMobile ? 'px-3 py-2' : 'px-5 py-3'} relative shrink-0 ${isEmptyChat ? '' : chatRightReserve}`} onDrop={handleDrop} onDragOver={handleDragOver}>
           <div className={`bg-surface-primary border border-border-default shadow-lg shadow-black/10 ${
             isMobile
@@ -6780,6 +6787,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             </div>
           )}
         </div>
+        )}
         </div>
       </div>
       )}
