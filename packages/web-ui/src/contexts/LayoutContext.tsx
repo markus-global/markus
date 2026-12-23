@@ -662,6 +662,15 @@ export interface LayoutContextValue {
   toggleLeftCollapsed: () => void;
 
   /**
+   * App 在这里注册 L0 图标栏的收起 setter（唯一注册点：App.tsx）。
+   * `leftCollapsed` 每次 false→true 跳变（任何通道：Cmd+B、页面收起按钮、
+   * 右栏空间压力）都调用它——Owner 2026-12-23：「无论通过何种方式收起侧边栏
+   * 时，应该也收起主侧边栏」。L1 展开**不**调用它：L0 只认 Markus logo 那一次
+   * 点击（Owner 2026-11-27 的解耦契约继续成立）。
+   */
+  setRailsCollapseHook: (fn: (() => void) | null) => void;
+
+  /**
    * Keyboard focus zone: L0 app rail ↔ page L1 ↔ L2 (when present) ↔ content.
    * H moves left; L moves right.
    */
@@ -741,6 +750,19 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
   const [railsUserCollapsed, setRailsUserCollapsed] = useState(false);
   const [railsSpacePressure, setRailsSpacePressure] = useState(false);
   const leftCollapsed = railsSpacePressure || railsUserCollapsed;
+
+  // L1 收起 ⇒ L0 联动收起（边沿触发：只在 false→true 跳变时调用一次；
+  // 联动之后用户点 logo 展开 L0，不会被再次压回去）。ref 持有钩子，注册不触发重渲染。
+  const railsCollapseHookRef = useRef<(() => void) | null>(null);
+  const setRailsCollapseHook = useCallback((fn: (() => void) | null) => {
+    railsCollapseHookRef.current = fn;
+  }, []);
+  const prevLeftCollapsedRef = useRef(leftCollapsed);
+  useEffect(() => {
+    const was = prevLeftCollapsedRef.current;
+    prevLeftCollapsedRef.current = leftCollapsed;
+    if (!was && leftCollapsed) railsCollapseHookRef.current?.();
+  }, [leftCollapsed]);
   const [hostAvailable, setHostAvailable] = useState(false);
   // Start on L0 so JK can switch pages immediately after launch (Overview focused).
   const [keyboardPane, setKeyboardPaneState] = useState<KeyboardPane>('l0');
@@ -955,6 +977,7 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     leftCollapsed,
     setLeftCollapsed,
     toggleLeftCollapsed,
+    setRailsCollapseHook,
     keyboardPane,
     setKeyboardPane,
     l0FocusPageId,
@@ -986,6 +1009,7 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     setHostAvailable,
   }), [
     leftCollapsed, setLeftCollapsed, toggleLeftCollapsed,
+    setRailsCollapseHook,
     keyboardPane, setKeyboardPane, l0FocusPageId, setL0FocusPageId,
     panelState, rightPanel, rightPanelOpen, tabs, activeTab,
     openRightPanel, closeRightPanel, closeRightPanelTab,

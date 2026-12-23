@@ -1298,7 +1298,9 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
     <div className="flex-1 flex overflow-hidden">
       {/* Settings Sidebar — on macOS Electron this is the window edge (main app
           sidebar is hidden), so the header must clear traffic lights. */}
-      <aside data-keyboard-pane="l1" className={`hidden md:flex flex-col w-56 shrink-0 border-r border-border-default bg-surface-secondary overflow-y-auto ${l1Focused ? 'ring-1 ring-inset ring-brand-500/30' : ''}`}>
+      {/* scrollbar-thin：导航侧栏与主页 L0 侧栏同一口径——平时隐形、hover 才显。
+          Owner 2026-12-23 Windows 截图里的两条丑滚动条之一就是这里。 */}
+      <aside data-keyboard-pane="l1" className={`hidden md:flex flex-col w-56 shrink-0 border-r border-border-default bg-surface-secondary overflow-y-auto scrollbar-thin ${l1Focused ? 'ring-1 ring-inset ring-brand-500/30' : ''}`}>
         {/* Owner 2026-12-21：统一顶部留白口径——electron-mac-top-safe + pt-3/pb-3（行高单点在 index.css），
             与主页/工作/设置/各侧栏同一节奏（原来只有 pt-4/pb-2，且无最小高度）。 */}
         <div data-electron-drag className="electron-mac-top-safe px-3 pt-3 pb-3">

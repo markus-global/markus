@@ -349,7 +349,7 @@ body {
   scrollbar-color: transparent transparent;
 }
 .scrollbar-thin:hover {
-  scrollbar-color: theme(--color-border-default) transparent;
+  scrollbar-color: var(--color-border-default) transparent;
 }
 .scrollbar-thin::-webkit-scrollbar {
   width: 4px;
@@ -364,16 +364,21 @@ body {
   transition: background-color 0.2s;
 }
 .scrollbar-thin:hover::-webkit-scrollbar-thumb {
-  background-color: theme(--color-border-default);
+  background-color: var(--color-border-default);
 }
 .scrollbar-thin:hover::-webkit-scrollbar-thumb:hover {
-  background-color: theme(--color-gray-600);
+  background-color: var(--color-gray-600);
 }
 
 /* ── Global thin scrollbars ──
    Narrows every un-styled scrollbar (matches the overview sidebar).
    Components that hide scrollbars still override via .scrollbar-hide
-   (its display:none wins over these element rules). */
+   (its display:none wins over these element rules).
+
+   颜色必须用 var() 而不是 theme()（Owner 2026-12-23 Windows 截图）：theme()
+   在构建期把 --color-* 解析成 @theme 里的**深色**值（#242528）烧死在 CSS 里，
+   于是浅色主题下所有未挂类名的滚动条都是炭黑粗条 + 箭头，非常丑。var() 走
+   :root / html.light 的运行时级联，跟随当前主题。 */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
@@ -382,15 +387,21 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background-color: theme(--color-border-default);
+  background-color: var(--color-border-default);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background-color: theme(--color-gray-600);
+  background-color: var(--color-gray-600);
+}
+/* 标准属性兜底：忽略 ::-webkit-scrollbar-* 伪元素的引擎（旧 Chromium /
+   Firefox）也拿到细滚动条 + 主题色 thumb，而不是 17px 经典粗条带箭头。
+   .scrollbar-hide / .rail 的 scrollbar-width:none 是类选择器，压过 *。 */
+* {
+  scrollbar-width: thin;
 }
 html {
   scrollbar-width: thin;
-  scrollbar-color: theme(--color-border-default) transparent;
+  scrollbar-color: var(--color-border-default) transparent;
 }
 
 .scrollbar-hide {

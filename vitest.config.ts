@@ -123,7 +123,11 @@ export default defineConfig({
           setupFiles: ['./vitest.setup.ts'],
           include: ['packages/*/test/**/*.test.ts', 'packages/*/src/**/*.test.ts'],
           exclude: ['**/node_modules/**', '**/dist/**', 'packages/web-ui/**'],
-          testTimeout: 10000,
+          // 10s → 20s（2026-12-23 PR #591）：coverage 模式下两个生命周期用例
+          // （agent-coverage「sendTaskExecution status logs」12.4s、
+          // agent-manager-coverage「shutdown stops agents」14.5s）在共享 runner
+          // 上压线超时，backend-coverage 是必过检查、连红两次。20s 仍能抓住真挂起。
+          testTimeout: 20000,
         },
       },
 

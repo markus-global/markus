@@ -8,7 +8,7 @@
  * These assertions are behavioural: they drive real pointer events through the hook and read the
  * resulting width, so swapping the sign back to the buggy form turns them red.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useResizablePanel } from './useResizablePanel.ts';
@@ -60,5 +60,53 @@ describe('useResizablePanel — drag direction follows the anchored side', () =>
     const get = (): ResizeHandle => result.current;
     drag(get, 500, 440);
     expect(result.current.width).toBe(460);
+  });
+});
+
+describe('useResizablePanel — defaultCollapsed 初始折叠态', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  /**
+   * 初始折叠态（Owner 2026-12-23）：L0 应用侧栏传 `defaultCollapsed: true`——
+   * 收起是默认态，logo 是唯一展开入口；有持久化键时尊重用户上次的选择。
+   */
+  function installLocalStorage(initial: Record<string, string> = {}) {
+    const store = new Map<string, string>(Object.entries(initial));
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+      setItem: (k: string, v: string) => { store.set(k, String(v)); },
+      removeItem: (k: string) => { store.delete(k); },
+      clear: () => store.clear(),
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() { return store.size; },
+    });
+    return store;
+  }
+
+  it('无持久化键时按 defaultCollapsed 初始化', () => {
+    installLocalStorage();
+    const { result } = renderHook(() => useResizablePanel({
+      side: 'left', defaultWidth: 160, minWidth: 140, maxWidth: 400,
+      collapsedWidth: 64, defaultCollapsed: true, storageKey: 'test_dc_none',
+    }));
+    expect(result.current.collapsed).toBe(true);
+    expect(result.current.width).toBe(64);
+  });
+
+  it('有持久化键时尊重用户选择（覆盖 defaultCollapsed）', () => {
+    installLocalStorage({ test_dc_saved_c: '0' });
+    const { result } = renderHook(() => useResizablePanel({
+      side: 'left', defaultWidth: 160, minWidth: 140, maxWidth: 400,
+      collapsedWidth: 64, defaultCollapsed: true, storageKey: 'test_dc_saved',
+    }));
+    expect(result.current.collapsed).toBe(false);
+  });
+
+  it('未传 defaultCollapsed 时保持展开（其余面板行为不变）', () => {
+    installLocalStorage();
+    const { result } = renderHook(() => useResizablePanel({
+      side: 'left', defaultWidth: 160, minWidth: 140, maxWidth: 400, storageKey: 'test_dc_undef',
+    }));
+    expect(result.current.collapsed).toBe(false);
   });
 });

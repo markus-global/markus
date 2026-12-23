@@ -269,6 +269,9 @@ export function App() {
     minWidth: 140,
     maxWidth: 400,
     collapsedWidth: 64,
+    // Owner 2026-12-23：主侧边栏的默认态是收起（省屏幕空间）；展开的唯一入口
+    // 是 logo 按钮，且会被持久化记住。
+    defaultCollapsed: true,
     storageKey: 'markus_sidebar',
   });
   const [mountedPages, setMountedPages] = useState<Set<PageId>>(() => new Set([initialPage()]));
@@ -307,6 +310,17 @@ export function App() {
   const layout = useLayout();
   const toggleLeftCollapsed = layout?.toggleLeftCollapsed;
   const setLeftCollapsed = layout?.setLeftCollapsed;
+
+  // L1 收起 ⇒ L0 图标栏联动收起（Owner 2026-12-23：「无论通过何种方式收起侧边栏
+  // 时，应该也收起主侧边栏；打开其他侧边栏时不需要打开主侧边栏」）。
+  // 联动逻辑住在 LayoutContext（leftCollapsed false→true 边沿触发一次），
+  // App 只提供 L0 的写者；L1 展开不触发——L0 只认 logo 按钮。
+  const setRailsCollapseHook = layout?.setRailsCollapseHook;
+  const setSidebarCollapsed = sidebar.setCollapsed;
+  useEffect(() => {
+    setRailsCollapseHook?.(() => setSidebarCollapsed(true));
+    return () => setRailsCollapseHook?.(null);
+  }, [setRailsCollapseHook, setSidebarCollapsed]);
   const keyboardPane = layout?.keyboardPane ?? 'l0';
   const setKeyboardPane = layout?.setKeyboardPane;
   const l0FocusPageId = layout?.l0FocusPageId ?? null;

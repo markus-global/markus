@@ -7,6 +7,9 @@ interface UseResizablePanelOptions {
   minWidth: number;
   maxWidth: number;
   collapsedWidth?: number;
+  /** 无持久化键时的初始折叠态。L0 应用侧栏传 true：Owner 2026-12-23
+   *  「主侧边栏收起可以节省更多屏幕空间」——收起态是默认，logo 是唯一展开入口。 */
+  defaultCollapsed?: boolean;
   storageKey: string;
 }
 
@@ -34,6 +37,7 @@ export function useResizablePanel({
   minWidth,
   maxWidth,
   collapsedWidth = 0,
+  defaultCollapsed = false,
   storageKey,
 }: UseResizablePanelOptions) {
   const [width, setWidth] = useState(() => {
@@ -45,8 +49,12 @@ export function useResizablePanel({
   });
 
   const [collapsed, setCollapsed] = useState(() => {
-    try { return localStorage.getItem(`${storageKey}_c`) === '1'; }
-    catch { return false; }
+    try {
+      const saved = localStorage.getItem(`${storageKey}_c`);
+      // 有持久化键就尊重用户上次的选择；没有才落到 defaultCollapsed。
+      if (saved !== null) return saved === '1';
+    } catch { /* ignore */ }
+    return defaultCollapsed;
   });
 
   const dragging = useRef(false);
