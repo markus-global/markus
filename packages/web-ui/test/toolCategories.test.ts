@@ -62,7 +62,7 @@ const TOOLS_DIR = join(process.cwd(), 'packages', 'core', 'src', 'tools');
 /** `name: '…'` literals in core tool sources that are NOT registered tools. */
 const NON_TOOL_NAME_LITERALS = new Set([
   // web-search provider labels
-  'Tavily', 'Serper', 'SerpAPI', 'Bing', 'Bocha', 'Brave', 'Exa', 'Google',
+  'Tavily', 'Serper', 'SerpAPI', 'Bing', 'Bocha', 'Brave', 'Exa', 'Google', 'Keenable',
   // MCP clientInfo names
   'markus', 'Markus', 'markus-test',
   // GUI layout constants
