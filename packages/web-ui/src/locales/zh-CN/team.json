@@ -359,9 +359,9 @@
       "rememberTitle": "记住这次经验",
       "branchTitle": "建分支会话",
       "branching": "正在创建分支…",
-      "rememberModalTitle": "记住这次经验？",
+      "rememberModalTitle": "让 Agent 记住这次经验？",
       "rememberModalHint": "可选：告诉智能体希望沉淀什么。",
-      "rememberModalPlaceholder": "例如：修改 ROLE.md 前先征求确认",
+      "rememberModalPlaceholder": "例如：以后回复前先跑一遍测试",
       "rememberConfirm": "开始进化",
       "rememberCancel": "取消",
       "evolvedFrom": "进化会话 — 正在复盘此前的对话"
