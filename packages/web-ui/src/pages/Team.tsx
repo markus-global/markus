@@ -5215,6 +5215,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // notify_user 通知卡不阻塞轮次，不触发隐藏。横幅区与输入框共用这一谓词（R2）。
   const blockingPromptPending = userInputApprovals.length > 0 || toolApprovals.length > 0;
 
+  // 提问弹窗的草稿按 approval.id 缓存在父级：关掉弹窗再点同一条横幅，
+  // 之前输入的内容还在（Owner 2026-12-23）。弹窗卸载不丢草稿。
+  const [inputModalDrafts, setInputModalDrafts] = useState<Record<string, Record<string, { selectedOptionIds: string[]; text: string }>>>({});
+
   // 自增高复测：**只在布局形态变化时**跑一次（单行↔多行切换、图片条出现）。
   // 依赖里绝不能再放 input —— onChange 已经同步测过一次，再来一次 post-paint
   // 复测就会把高度写晚一帧：第 N 帧按旧高度绘制，第 N+1 帧才把 composer 拔高，
@@ -6342,12 +6346,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       正文居中、发件人签名行在下；标题/正文/发件人左缘对齐
                       （与徽章同列），CTA 沉到内容右下角。 */}
                   <span className="flex-1 min-w-0 px-5 py-3.5 flex flex-col gap-1">
-                    {/* 标题行：标题 + 时间 + 徽章（徽章在标题右侧；
-                        标题/正文/发件人全部靠左对齐，Owner 2026-12-23） */}
+                    {/* 标题行：标题 + 时间（徽章已去掉，Owner 2026-12-23；
+                        标题/正文/发件人全部靠左对齐） */}
                     <span className="flex items-center gap-2 min-w-0">
                       <span className="min-w-0 text-base font-semibold text-fg-primary leading-snug line-clamp-1">{a.title}</span>
                       <span className="shrink-0 text-[11px] text-fg-tertiary whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
-                      <span className="shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500">{t('page.userInputBadge', { defaultValue: 'Question' })}</span>
                     </span>
                     {/* 正文预览（信件内容） */}
                     <span className="text-[13px] text-fg-secondary leading-relaxed line-clamp-2">
@@ -6379,11 +6382,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
                   {/* 与提问横幅同构的邮件版式。 */}
                   <span className="flex-1 min-w-0 px-5 py-3.5 flex flex-col gap-1">
-                    {/* 标题行：标题 + 时间 + 徽章（与提问横幅同构） */}
+                    {/* 标题行：标题 + 时间（与提问横幅同构） */}
                     <span className="flex items-center gap-2 min-w-0">
                       <span className="min-w-0 text-base font-semibold text-fg-primary leading-snug line-clamp-1">{a.title}</span>
                       <span className="shrink-0 text-[11px] text-fg-tertiary whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
-                      <span className="shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500">{t('page.toolApprovalBadge', { defaultValue: 'Tool approval' })}</span>
                     </span>
                     {/* 正文预览 */}
                     <span className="text-[13px] text-fg-secondary leading-relaxed line-clamp-2">
@@ -6451,6 +6453,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             approval={activeInputModal}
             submitting={respondingInputId === activeInputModal.id}
             readOnly={activeInputModal.status !== 'pending'}
+            initialDrafts={inputModalDrafts[activeInputModal.id]}
+            onDraftsChange={(d) => setInputModalDrafts(prev => ({ ...prev, [activeInputModal.id]: d }))}
             onClose={() => setActiveInputModal(null)}
             onSubmit={(r) => handleUserInputSubmit(activeInputModal.id, r)}
           />

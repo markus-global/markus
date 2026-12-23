@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { ApprovalInfo, UserInputQuestion, UserInputAnswer } from '../api.ts';
 import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
+import { formatExactTime } from '../lib/timeAgo.ts';
 import { MarkdownMessage } from './MarkdownMessage.tsx';
 
 interface Props {
@@ -10,6 +11,11 @@ interface Props {
   submitting?: boolean;
   /** When true, the modal shows the previously submitted answer and cannot be re-submitted. */
   readOnly?: boolean;
+  /** 父级缓存的草稿（按 approval.id）——关掉弹窗重开同一条时恢复输入。
+   *  Owner 2026-12-23。 */
+  initialDrafts?: Record<string, { selectedOptionIds: string[]; text: string }>;
+  /** 草稿变化时回写父级（每次 setDraft 都同步）。 */
+  onDraftsChange?: (drafts: Record<string, { selectedOptionIds: string[]; text: string }>) => void;
   onClose: () => void;
   onSubmit: (result: {
     approved: boolean;
@@ -50,12 +56,14 @@ function deriveQuestions(a: ApprovalInfo): UserInputQuestion[] {
   }];
 }
 
-export function UserInputModal({ approval, submitting, readOnly, onClose, onSubmit }: Props) {
-  const { t } = useTranslation(['team', 'common']);
+export function UserInputModal({ approval, submitting, readOnly, initialDrafts, onDraftsChange, onClose, onSubmit }: Props) {
+  const { t, i18n } = useTranslation(['team', 'common']);
   useNativeBrowserOverlay(true);
   const questions = useMemo(() => deriveQuestions(approval), [approval]);
   const [step, setStep] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, DraftAnswer>>(() => {
+    // 优先恢复父级缓存的草稿（关掉弹窗重开同一条时输入还在）。
+    if (initialDrafts && Object.keys(initialDrafts).length > 0) return initialDrafts;
     // In read-only mode, pre-fill drafts with the answer the user already submitted.
     if (readOnly && approval.answers && approval.answers.length > 0) {
       const initial: Record<string, DraftAnswer> = {};
@@ -77,7 +85,11 @@ export function UserInputModal({ approval, submitting, readOnly, onClose, onSubm
   const draftFor = (qid: string): DraftAnswer => drafts[qid] ?? { selectedOptionIds: [], text: '' };
 
   const setDraft = (qid: string, patch: Partial<DraftAnswer>) => {
-    setDrafts(prev => ({ ...prev, [qid]: { ...draftFor(qid), ...patch } }));
+    setDrafts(prev => {
+      const next = { ...prev, [qid]: { ...draftFor(qid), ...patch } };
+      onDraftsChange?.(next);
+      return next;
+    });
   };
 
   const toggleOption = (q: UserInputQuestion, optId: string) => {
@@ -154,15 +166,20 @@ export function UserInputModal({ approval, submitting, readOnly, onClose, onSubm
       <div className="w-full max-w-2xl max-h-[85vh] flex flex-col bg-surface-secondary border border-border-default rounded-2xl shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-start gap-3 px-6 py-4 border-b border-border-default shrink-0">
-          <div className="w-9 h-9 rounded-lg bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-brand-500/15 text-brand-500 flex items-center justify-center shrink-0">
+            {/* 对话气泡图标（Owner 2026-12-23：改掉原来的警示圆圈） */}
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z" /><path d="M12 8v4" /><path d="M12 16h.01" />
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
           </div>
           <div className="flex-1 min-w-0">
             <h2 className="text-base font-semibold text-fg-primary leading-snug">{approval.title}</h2>
             <div className="flex items-center gap-2 mt-0.5">
               <p className="text-xs text-fg-tertiary">{approval.agentName}</p>
+              {/* 提问时间（Owner 2026-12-23） */}
+              <span className="text-[11px] text-fg-tertiary" title={formatExactTime(approval.requestedAt, i18n.language)}>
+                {formatExactTime(approval.requestedAt, i18n.language)}
+              </span>
               {readOnly && (
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-green-500/15 text-green-600">
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
