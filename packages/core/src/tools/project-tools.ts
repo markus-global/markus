@@ -240,6 +240,7 @@ export function createProjectTools(ctx: ProjectToolsContext): AgentToolHandler[]
                       })),
                       teamIds: project.teamIds ?? [],
                       governancePolicy: project.governancePolicy ?? null,
+                      knowledgeBasePaths: project.knowledgeBasePaths ?? [],
                     },
                   });
                 }
@@ -260,6 +261,7 @@ export function createProjectTools(ctx: ProjectToolsContext): AgentToolHandler[]
                       })),
                       teamIds: info.teamIds ?? [],
                       governancePolicy: info.governancePolicy ?? null,
+                      knowledgeBasePaths: info.knowledgeBasePaths ?? [],
                     },
                   });
                 }
