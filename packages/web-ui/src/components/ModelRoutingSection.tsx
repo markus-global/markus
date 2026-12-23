@@ -33,7 +33,7 @@ export function ModelRoutingSection({ onSave, configuredProviders }: Props) {
   const [defaultModel, setDefaultModel] = useState<{ provider: string; model: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [candidatesLoading, setCandidatesLoading] = useState(() => fullModelList === null);
+  const [candidatesLoading, setCandidatesLoading] = useState(true);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [fullModelList, setFullModelList] = useState<ModelOption[] | null>(null);
   const [suggestions, setSuggestions] = useState<Record<string, Suggestion | null>>({});
