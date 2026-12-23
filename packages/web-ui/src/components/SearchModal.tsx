@@ -27,14 +27,18 @@ interface FlatItem {
   params?: Record<string, string>;
   expandCategory?: SearchCategory;
   totalCount?: number;
+  /** 服务端跨会话命中（走 onMessageJump）；缺省 = 当前会话本地命中（走 onLocalJump）。 */
+  isServerHit?: boolean;
 }
 
 const EMPTY: SearchResults = { agents: [], tasks: [], requirements: [], projects: [], deliverables: [], workflows: [], messages: [] };
 
 type SectionId = 'messages' | 'agents' | 'tasks' | 'requirements' | 'projects' | 'deliverables' | 'workflows';
 
+// 聊天记录排最后（Owner 2026-12-23）：它是「当前会话 + 跨会话」的兜底分类，
+// 不是用户搜 agent / 任务时的第一诉求；「全部」视图里也不应压在其他 section 前面。
 const PAGE_SECTION_ORDER: Record<string, SectionId[]> = {
-  team: ['messages', 'agents', 'workflows', 'tasks', 'requirements', 'projects', 'deliverables'],
+  team: ['agents', 'workflows', 'tasks', 'requirements', 'projects', 'deliverables', 'messages'],
   work: ['workflows', 'projects', 'requirements', 'tasks', 'agents', 'deliverables'],
   deliverables: ['deliverables', 'agents', 'tasks', 'requirements', 'projects', 'workflows'],
 };
@@ -155,17 +159,19 @@ export function SearchModal({ onClose, currentPage, messages, onMessageJump, onL
     navBus.navigate(page, params);
   }, [onClose]);
 
+  // 「聊天记录」固定最后一个 tab（Owner 2026-12-23）——顺序即优先级，
+  // 实体分类（智能体 / 任务 / …）在前，消息兜底在后。Tab 键循环同序。
   const categories: { id: SearchCategory; label: string }[] = [
     { id: 'all', label: t('common:all', { defaultValue: '全部' }) },
-    { id: 'messages', label: agentName
-      ? t('common:messagesWith', { name: agentName, defaultValue: 'Messages with {{name}}' })
-      : t('common:messages', { defaultValue: '聊天记录' }) },
     { id: 'agents', label: t('common:agents', { defaultValue: '智能体' }) },
     { id: 'tasks', label: t('common:tasks', { defaultValue: '任务' }) },
     { id: 'requirements', label: t('common:requirements', { defaultValue: '需求' }) },
     { id: 'projects', label: t('common:projects', { defaultValue: '项目' }) },
     { id: 'deliverables', label: t('common:deliverables', { defaultValue: '交付物' }) },
     { id: 'workflows', label: t('common:workflows', { defaultValue: '工作流' }) },
+    { id: 'messages', label: agentName
+      ? t('common:messagesWith', { name: agentName, defaultValue: 'Messages with {{name}}' })
+      : t('common:messages', { defaultValue: '聊天记录' }) },
   ];
 
   const sectionOrder = useMemo(() => PAGE_SECTION_ORDER[currentPage || ''] || DEFAULT_ORDER, [currentPage]);
@@ -182,10 +188,19 @@ export function SearchModal({ onClose, currentPage, messages, onMessageJump, onL
     const addSection = (section: SectionId) => {
       if (category !== 'all' && category !== section) return;
       if (section === 'messages') {
-        const total = localMatches.length;
-        for (const m of localMatches.slice(0, limit ?? total)) {
+        // 必须与渲染分支同构：本地命中在前、服务端命中在后，且**两者都计入**。
+        // 此前只统计 localMatches ⇒ 纯服务端命中时 flatItems 为空 → hasResults=false
+        // → 「聊天记录」tab（乃至「全部」）被「没有找到相关结果」空态盖掉
+        // （Owner 2026-12-23 实测）。
+        const localTotal = localMatches.length;
+        const serverTotal = results.messages.length;
+        for (const m of localMatches.slice(0, limit ?? localTotal)) {
           items.push({ id: m.messageId, type: 'message', page: PAGE.TEAM, params: {} });
         }
+        for (const r of results.messages.slice(0, limit ?? serverTotal)) {
+          items.push({ id: r.id, type: 'message', page: PAGE.TEAM, params: {}, isServerHit: true });
+        }
+        const total = localTotal + serverTotal;
         if (limit && total > limit) {
           items.push({ id: 'more_messages', type: 'showMore', page: '' as PageId, expandCategory: 'messages', totalCount: total });
         }
@@ -214,7 +229,7 @@ export function SearchModal({ onClose, currentPage, messages, onMessageJump, onL
     };
     for (const s of sectionOrder) addSection(s);
     return items;
-  }, [results, category, sectionOrder]);
+  }, [results, category, sectionOrder, localMatches]);
 
   const openItem = useCallback((item: FlatItem) => {
     if (item.type === 'showMore' && item.expandCategory) {
@@ -223,14 +238,20 @@ export function SearchModal({ onClose, currentPage, messages, onMessageJump, onL
       return;
     }
     if (item.type === 'message') {
-      const m = localMatches.find(x => x.messageId === item.id);
-      if (m && onLocalJump) { onLocalJump(m.messageId); onClose(); return; }
-      if (m && onMessageJump) { onMessageJump({ source: 'direct', id: m.messageId, text: m.snippet, createdAt: '' }); onClose(); return; }
+      if (item.isServerHit) {
+        // 服务端跨会话命中：与渲染分支同路，走分阶段跳转（可能在别的 agent / 会话）。
+        const r = results.messages.find(x => x.id === item.id);
+        if (r && onMessageJump) { onMessageJump(r); onClose(); return; }
+      } else {
+        const m = localMatches.find(x => x.messageId === item.id);
+        if (m && onLocalJump) { onLocalJump(m.messageId); onClose(); return; }
+        if (m && onMessageJump) { onMessageJump({ source: 'direct', id: m.messageId, text: m.snippet, createdAt: '' }); onClose(); return; }
+      }
       navigate(item.page, item.params);
       return;
     }
     navigate(item.page, item.params);
-  }, [navigate, localMatches, onMessageJump, onClose]);
+  }, [navigate, localMatches, results.messages, onMessageJump, onClose]);
 
   useEffect(() => {
     const el = listRef.current;
