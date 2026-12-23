@@ -997,7 +997,7 @@
     "usageDialogTitle": "Utilisation des jetons",
     "llmTime": "Temps du modèle",
     "toolTime": "Temps des appels d’outils",
-    "speed": "Vitesse de sortie du dernier tour (TPS)",
+    "speed": "Vitesse de sortie (TPS)",
     "cacheHitLabel": "Réussite du cache",
     "uncachedInput": "Entrée non mise en cache",
     "cacheRead": "Lectures du cache",

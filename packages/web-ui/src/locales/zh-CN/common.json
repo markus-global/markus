@@ -997,7 +997,7 @@
     "usageDialogTitle": "Token 用量",
     "llmTime": "模型用时",
     "toolTime": "工具调用用时",
-    "speed": "最新轮次输出速度（TPS）",
+    "speed": "输出速度（TPS）",
     "cacheHitLabel": "缓存命中",
     "uncachedInput": "未缓存输入",
     "cacheRead": "缓存读取",

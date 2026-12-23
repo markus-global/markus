@@ -997,7 +997,7 @@
     "usageDialogTitle": "Token usage",
     "llmTime": "Model time",
     "toolTime": "Tool time",
-    "speed": "Latest turn output speed (TPS)",
+    "speed": "Output speed (TPS)",
     "cacheHitLabel": "Cache hit",
     "uncachedInput": "Uncached input",
     "cacheRead": "Cache read",

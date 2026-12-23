@@ -997,7 +997,7 @@
     "usageDialogTitle": "토큰 사용량",
     "llmTime": "모델 시간",
     "toolTime": "도구 호출 시간",
-    "speed": "최신 턴 출력 속도(TPS)",
+    "speed": "출력 속도(TPS)",
     "cacheHitLabel": "캐시 적중",
     "uncachedInput": "캐시되지 않은 입력",
     "cacheRead": "캐시 읽기",

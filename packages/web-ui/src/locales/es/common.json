@@ -997,7 +997,7 @@
     "usageDialogTitle": "Uso de tokens",
     "llmTime": "Tiempo del modelo",
     "toolTime": "Tiempo de llamadas a herramientas",
-    "speed": "Velocidad de salida de la última ronda (TPS)",
+    "speed": "Velocidad de salida (TPS)",
     "cacheHitLabel": "Acierto de caché",
     "uncachedInput": "Entrada sin caché",
     "cacheRead": "Lecturas de caché",

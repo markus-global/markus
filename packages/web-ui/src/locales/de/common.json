@@ -997,7 +997,7 @@
     "usageDialogTitle": "Token-Nutzung",
     "llmTime": "Modellzeit",
     "toolTime": "Tool-Aufrufzeit",
-    "speed": "Ausgabegeschwindigkeit letzter Runde (TPS)",
+    "speed": "Ausgabegeschwindigkeit (TPS)",
     "cacheHitLabel": "Cache-Treffer",
     "uncachedInput": "Nicht zwischengespeicherte Eingabe",
     "cacheRead": "Cache-Lesungen",
