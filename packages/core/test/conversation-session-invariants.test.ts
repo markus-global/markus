@@ -419,7 +419,10 @@ describe('会话不变量：MemoryStore 历史读取的可观测性', () => {
 
     // 前提校验（否则本用例根本没测到「未驻留」这条路径）：
     expect(existsSync(join(tmp, 'sessions', `${target.id}.json`)), 'target 必须已落盘').toBe(true);
-    expect(store.listSessions().some(s => s.id === target.id), 'target 必须已被逐出内存').toBe(false);
+    // 纯内存探针：listSessions 自 2026-12-23 起带懒预载副作用（首次批量读会
+    // 从磁盘补载最近 20 个会话），不能再当「是否驻留」的探针用。
+    const warm = (store as unknown as { sessions: Map<string, unknown> }).sessions;
+    expect(warm.has(target.id), 'target 必须已被逐出内存').toBe(false);
 
     // 修复前：sessions.get(target) 未命中 → 直接返回 []。
     const recent = store.getRecentMessages(target.id, 10);

@@ -526,6 +526,16 @@ export class MemoryStore implements IMemoryStore {
   private entries: MemoryEntry[] = [];
   private sessions = new Map<string, ConversationSession>();
   private sessionAccessOrder: string[] = [];
+  /**
+   * Boot-path perf (2026-12-23): the bulk sessions preload used to run in the
+   * constructor — boot restores ~97 agents, each paying readdir + stat over its
+   * whole sessions dir (one agent had 4388 session files) before the API could
+   * listen (measured ≈3s of startup). The preload is now lazy: the constructor
+   * touches no session bytes; the first bulk read (listSessions and its
+   * derivatives) pays once. Single-session accessors already lazy-load via
+   * tryLoadSessionFromDisk and are unaffected.
+   */
+  private sessionsPreloaded = false;
   private sessionsDir: string;
   private logsDir: string;
   private saveDebounce: Map<string, ReturnType<typeof setTimeout>> = new Map();
@@ -684,7 +694,7 @@ export class MemoryStore implements IMemoryStore {
         writeFileSync(this.migrationMarkerPath(), new Date().toISOString(), 'utf-8');
       } catch { /* best-effort marker; the repair itself is idempotent */ }
     }
-    this.loadSessionsFromDisk();
+    // NB: no loadSessionsFromDisk() here — see sessionsPreloaded above.
   }
 
   getStoreFileName(): string {
@@ -1319,6 +1329,7 @@ export class MemoryStore implements IMemoryStore {
   }
 
   listSessions(agentId?: string): ConversationSession[] {
+    this.ensureSessionsPreloaded();
     const all = [...this.sessions.values()];
     if (agentId) return all.filter((s) => s.agentId === agentId);
     return all;
@@ -1448,7 +1459,9 @@ export class MemoryStore implements IMemoryStore {
   }
 
   appendMessage(sessionId: string, message: LLMMessage): void {
-    const session = this.sessions.get(sessionId);
+    // Lazy-load fallback: with the bulk preload no longer eager, a session that
+    // exists only on disk must still be appendable (restart resume path).
+    const session = this.sessions.get(sessionId) ?? this.getSession(sessionId);
     if (!session) throw new Error(`Session not found: ${sessionId}`);
     session.messages.push(message);
     session.lastActivityAt = new Date().toISOString();
@@ -2188,7 +2201,8 @@ export class MemoryStore implements IMemoryStore {
   }
 
   removeSlot(sessionId: string, key: string): void {
-    const session = this.sessions.get(sessionId);
+    let session = this.sessions.get(sessionId);
+    if (!session) session = this.tryLoadSessionFromDisk(sessionId);
     if (!session?.slots) return;
     delete session.slots[key];
     session.lastActivityAt = new Date().toISOString();
@@ -2276,7 +2290,7 @@ export class MemoryStore implements IMemoryStore {
     slotKeys: string[];
     fragmentCount: number;
   } {
-    const session = this.sessions.get(sessionId);
+    const session = this.sessions.get(sessionId) ?? this.tryLoadSessionFromDisk(sessionId);
     const fragmentCount = this.fragments.filter(
       (e) => e.type === 'conversation_fragment' && e.metadata?.sessionId === sessionId,
     ).length;
@@ -3047,6 +3061,13 @@ export class MemoryStore implements IMemoryStore {
     return entries;
   }
 
+  /** Idempotent one-shot bulk preload, triggered by the first bulk read. */
+  private ensureSessionsPreloaded(): void {
+    if (this.sessionsPreloaded) return;
+    this.sessionsPreloaded = true;
+    this.loadSessionsFromDisk();
+  }
+
   private loadSessionsFromDisk(): void {
     try {
       const files = readdirSync(this.sessionsDir).filter((f) => f.endsWith('.json'));
@@ -3069,6 +3090,10 @@ export class MemoryStore implements IMemoryStore {
         try {
           const raw = readFileSync(join(this.sessionsDir, f), 'utf-8');
           const session = JSON.parse(raw) as ConversationSession;
+          // Lazy-preload guard: a session already in the warm map was loaded
+          // (and possibly mutated in memory with a debounced save pending) —
+          // the stale disk copy must not clobber it.
+          if (this.sessions.has(session.id)) continue;
           this.sessions.set(session.id, session);
           this.sessionAccessOrder.push(session.id);
         } catch {

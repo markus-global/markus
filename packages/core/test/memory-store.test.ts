@@ -542,6 +542,85 @@ describe('MemoryStore — Episodic: sessions', () => {
     expect(restored!.messages).toHaveLength(1);
     expect(restored!.messages[0].content).toBe('persisted msg');
   });
+
+  // ─── Lazy bulk preload (boot-path perf, 2026-12-23) ──────────────────────
+  // The constructor used to run loadSessionsFromDisk() eagerly: boot restores
+  // 97 agents, each paying readdir + stat over its whole sessions dir (one agent
+  // had 4388 session files) BEFORE the API could listen — measured ≈3s of the
+  // startup. The bulk preload is now lazy: the constructor touches no session
+  // bytes, and the first bulk read (listSessions and its derivatives) pays once.
+
+  it('constructor does not read the sessions directory; the first bulk read preloads exactly once', () => {
+    const s1 = store.createSession('agent-1');
+    store.appendMessage(s1.id, { role: 'user', content: 'seed' });
+    store.flushSession(s1.id);
+
+    // Count the bulk preload itself (binding-independent: vi.spyOn on the `fs`
+    // default import does not intercept store.ts's named imports of node:fs).
+    let dirReads = 0;
+    const proto = MemoryStore.prototype as unknown as { loadSessionsFromDisk: () => void };
+    const orig = proto.loadSessionsFromDisk;
+    proto.loadSessionsFromDisk = function (this: unknown) { dirReads++; return orig.call(this); };
+    try {
+      const fresh = new MemoryStore(tmp);
+      expect(dirReads).toBe(0); // constructor: no session bytes
+      expect(fresh.listSessions('agent-1')).toHaveLength(1);
+      expect(dirReads).toBe(1); // first bulk read preloads…
+      expect(fresh.listSessions('agent-1')).toHaveLength(1);
+      expect(dirReads).toBe(1); // …exactly once
+    } finally {
+      proto.loadSessionsFromDisk = orig;
+    }
+  });
+
+  it('a fresh store lazily preloads for listSessions / getLatestMainSession (restart resume path)', async () => {
+    const s1 = store.createSession('agent-1');
+    store.appendMessage(s1.id, { role: 'user', content: 'first' });
+    store.flushSession(s1.id);
+
+    const reloaded = new MemoryStore(tmp);
+    // Distinct lastActivityAt (ms resolution — a 5ms gap, same trick as the
+    // getLatestSession test above) so "latest" is unambiguous.
+    await new Promise(r => setTimeout(r, 5));
+    const s2 = reloaded.createSession('agent-1');
+    reloaded.appendMessage(s2.id, { role: 'user', content: 'second' });
+    reloaded.flushSession(s2.id);
+
+    // No getSession first — the bulk read itself must preload from disk.
+    // This is the path agent.start() takes to resume the main session.
+    const all = reloaded.listSessions('agent-1');
+    expect(all).toHaveLength(2);
+    const latest = reloaded.getLatestMainSession('agent-1');
+    expect(latest!.id).toBe(s2.id);
+  });
+
+  it('lazy preload does not clobber a session mutated in memory before the first bulk read', () => {
+    const s1 = store.createSession('agent-1');
+    store.appendMessage(s1.id, { role: 'user', content: 'on disk' });
+    store.flushSession(s1.id); // disk now holds exactly 1 message
+
+    const reloaded = new MemoryStore(tmp);
+    reloaded.getSession(s1.id); // lazy-loads into the warm map
+    reloaded.appendMessage(s1.id, { role: 'assistant', content: 'in memory only' }); // debounce pending
+
+    const listed = reloaded.listSessions('agent-1'); // triggers the preload
+    expect(listed).toHaveLength(1);
+    // The in-memory (newer) version must win over the stale disk copy.
+    expect(listed[0].messages).toHaveLength(2);
+  });
+
+  it('appendMessage lazily loads a session that exists only on disk', () => {
+    const s1 = store.createSession('agent-1');
+    store.appendMessage(s1.id, { role: 'user', content: 'persisted' });
+    store.flushSession(s1.id);
+
+    const reloaded = new MemoryStore(tmp);
+    // The session is NOT in memory (no preload, no getSession yet).
+    reloaded.appendMessage(s1.id, { role: 'assistant', content: 'appended after restart' });
+    const messages = reloaded.getRecentMessages(s1.id, 10);
+    expect(messages).toHaveLength(2);
+    expect(messages[1].content).toBe('appended after restart');
+  });
 });
 
 // =============================================================================
