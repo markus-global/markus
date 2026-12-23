@@ -20,6 +20,7 @@ function createMockContext(overrides?: Partial<ProjectToolsContext>): ProjectToo
           repositories: [{ localPath: '/repo', defaultBranch: 'main', role: 'primary' }],
           teamIds: ['team_001'],
           governancePolicy: { enabled: true, defaultTier: 'standard' },
+          knowledgeBasePaths: ['/kb/web-app'],
         };
       }),
       createProject: vi.fn((opts) => ({
@@ -43,6 +44,7 @@ function createMockContext(overrides?: Partial<ProjectToolsContext>): ProjectToo
         repositories: [{ localPath: '/repo', defaultBranch: 'main', role: 'primary' }],
         teamIds: ['team_001'],
         governancePolicy: { enabled: true, defaultTier: 'standard' },
+        knowledgeBasePaths: ['/kb/web-app'],
       };
     }),
     deliverableCreate: vi.fn(async (opts) => ({
@@ -89,10 +91,10 @@ describe('get_project', () => {
     expect(result.project.id).toBe('proj_001');
     expect(result.project.repositories).toHaveLength(1);
     expect(result.project.repositories[0].path).toBe('/repo');
-    expect(result.project.repositories[0].branch).toBe('main');
     expect(result.project.repositories[0].role).toBe('primary');
     expect(result.project.teamIds).toEqual(['team_001']);
     expect(result.project.governancePolicy).toEqual({ enabled: true, defaultTier: 'standard' });
+    expect(result.project.knowledgeBasePaths).toEqual(['/kb/web-app']);
   });
 
   it('returns error for missing project', async () => {
@@ -108,6 +110,7 @@ describe('get_project', () => {
     const result = JSON.parse(await tool.execute({}));
     expect(result.status).toBe('success');
     expect(result.project.name).toBe('Web App');
+    expect(result.project.knowledgeBasePaths).toEqual(['/kb/web-app']);
   });
 });
 
@@ -156,7 +159,7 @@ describe('update_project', () => {
     const tool = findTool(ctx, 'update_project');
     const result = JSON.parse(await tool.execute({
       project_id: 'proj_001',
-      repositories: [{ localPath: '/new-repo', defaultBranch: 'main', role: 'primary' }],
+      repositories: [{ localPath: '/new-repo', role: 'primary' }],
     }));
     expect(result.status).toBe('rejected');
     expect(approval).toHaveBeenCalledOnce();

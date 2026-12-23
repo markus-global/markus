@@ -346,7 +346,7 @@ export function friendlyAgentError(err: unknown, t: TFunction): string {
 
 export function MessageActions({
   msg, onCopy, onReply, onRemember, onBranch, branching,
-  isCopied, showRemember, appendix,
+  isCopied, showRemember, appendix, timeMeta,
 }: {
   msg: ChatMsg;
   onCopy: (msg: ChatMsg) => void;
@@ -360,6 +360,8 @@ export function MessageActions({
   showRemember?: boolean;
   /** Rendered as plain text right after the AI disclaimer (same hover row). */
   appendix?: React.ReactNode;
+  /** 消息时间（Owner 12-23：从名称行移到这里，排在用量数据之后）。 */
+  timeMeta?: { text: string; title?: string };
 }) {
   const { t } = useTranslation(['team', 'common']);
   const canRemember = isRememberActionVisible(showRemember, msg.sender) && !!onRemember;
@@ -367,8 +369,8 @@ export function MessageActions({
     <div className="flex items-center flex-wrap gap-0.5 mt-1">
       <button onClick={() => onCopy(msg)} className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-fg-tertiary hover:text-fg-primary hover:bg-surface-overlay/60 transition-colors" title={t('common:copy')}>
         {isCopied
-          ? <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="20 6 9 17 4 12" /></svg>
-          : <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" /></svg>
+          ? <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="20 6 9 17 4 12" /></svg>
+          : <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" /></svg>
         }
         {isCopied ? t('common:copied') : t('common:copy')}
       </button>
@@ -380,7 +382,7 @@ export function MessageActions({
           className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-fg-tertiary hover:text-fg-primary hover:bg-surface-overlay/60 disabled:opacity-40 transition-colors"
           title={t('page.messageActions.branchTitle')}
         >
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <circle cx="6" cy="4" r="2" />
             <circle cx="6" cy="20" r="2" />
             <circle cx="18" cy="8" r="2" />
@@ -392,7 +394,7 @@ export function MessageActions({
       )}
       {onReply && (
         <button onClick={() => onReply(msg)} className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-fg-tertiary hover:text-fg-primary hover:bg-surface-overlay/60 transition-colors" title={t('page.messageActions.replyTitle')}>
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="9 17 4 12 9 7" /><path d="M20 18v-2a4 4 0 00-4-4H4" /></svg>
+          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="9 17 4 12 9 7" /><path d="M20 18v-2a4 4 0 00-4-4H4" /></svg>
           {t('page.messageActions.replyTitle')}
         </button>
       )}
@@ -403,16 +405,18 @@ export function MessageActions({
           className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-fg-tertiary hover:text-fg-primary hover:bg-surface-overlay/60 transition-colors"
           title={t('page.messageActions.rememberTitle')}
         >
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 2a7 7 0 00-4 12.7V19a1 1 0 001 1h6a1 1 0 001-1v-4.3A7 7 0 0012 2z" />
-            <path d="M9 22h6" />
+          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M19 21l-7-4.5L5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
           </svg>
           {t('page.messageActions.rememberTitle')}
         </button>
       )}
       {msg.sender === 'agent' && appendix ? (
-        <span className="ml-1 inline-flex items-center text-[10px] leading-none text-fg-tertiary/70 select-none whitespace-nowrap">{appendix}</span>
+        <span className="ml-1 inline-flex items-center text-[11px] leading-none text-fg-tertiary select-none whitespace-nowrap">{appendix}</span>
       ) : null}
+      {timeMeta && (
+        <span className="ml-1.5 text-[11px] leading-none text-fg-tertiary tabular-nums select-none whitespace-nowrap" title={timeMeta.title}>{timeMeta.text}</span>
+      )}
     </div>
   );
 }

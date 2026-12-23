@@ -110,7 +110,7 @@ export function TurnUsageBadge({ metrics }: { metrics: SessionCacheMetrics | nul
           aria-expanded={open}
           aria-label={triggerText}
           onClick={toggle}
-          className="inline-flex items-center gap-1 mr-1 rounded px-1.5 -mx-1.5 py-0.5 text-[10px] leading-none tabular-nums text-fg-tertiary/80 hover:text-fg-secondary hover:bg-surface-overlay/70 transition-colors select-none whitespace-nowrap"
+          className="inline-flex items-center gap-1 mr-1 rounded px-1.5 -mx-1.5 py-0.5 text-[11px] leading-none tabular-nums text-fg-tertiary hover:text-fg-secondary hover:bg-surface-overlay/70 transition-colors select-none whitespace-nowrap"
         >
           <DatabaseIcon />
           <span>{triggerText}</span>

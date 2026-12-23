@@ -2885,19 +2885,21 @@ function MindTab({ agentId, highlightId, agentStatus, canManageAgents }: { agent
               metadata: {},
               queuedAt: mind.currentFocus.startedAt,
             } as import('../api.ts').EnrichedMailboxItem, t);
+            // 焦点 chip：图标 + 标题 + 副标题必须**同一行**——Tailwind preflight 给
+            // svg 设了 display:block，图标若落在独立流里会堆到文字上方（截图实证）。
+            // 取消按钮与标题同级同尺寸基调，不再 10px 细碎。
             return (
-              <span className="text-sm text-fg-secondary inline-flex items-center gap-2">
-                <span>
-                  <Icon name={mailboxTypeIcon(mind.currentFocus.type)} size={13} />{' '}
-                  <span className="text-fg-primary font-medium">{focusDisplay.title}</span>
-                  {focusDisplay.subtitle && <span className="text-fg-tertiary ml-1.5 text-xs">{focusDisplay.subtitle}</span>}
-                </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-elevated text-xs min-w-0">
+                <Icon name={mailboxTypeIcon(mind.currentFocus.type)} size={13} className="shrink-0 text-fg-tertiary" />
+                <span className="font-medium text-fg-primary truncate max-w-[16rem]">{focusDisplay.title}</span>
+                {focusDisplay.subtitle && <span className="text-fg-tertiary truncate">{focusDisplay.subtitle}</span>}
                 {canManageAgents && (
                   <button
                     onClick={() => setCancelConfirmId(mind.currentFocus!.mailboxItemId)}
-                    className="text-[10px] text-fg-tertiary hover:text-red-500 active:text-red-600 transition-colors shrink-0"
+                    className="ml-0.5 shrink-0 text-fg-tertiary hover:text-red-500 active:text-red-600 transition-colors"
+                    title={t('agent:profilePage.mind.cancelCurrentBtn')}
                   >
-                    ✕ {t('agent:profilePage.mind.cancelCurrentBtn')}
+                    ✕
                   </button>
                 )}
               </span>

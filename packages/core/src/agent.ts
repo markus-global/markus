@@ -442,7 +442,7 @@ export type ApprovalCallback = (request: {
 
 export interface TaskProjectContext {
   project: { id: string; name: string; description: string; status: string };
-  repositories: Array<{ localPath: string; defaultBranch: string; role: string }>;
+  repositories: Array<{ localPath: string; defaultBranch?: string; role: string }>;
 }
 
 export interface AgentOptions {

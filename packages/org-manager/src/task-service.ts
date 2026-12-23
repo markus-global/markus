@@ -2334,7 +2334,7 @@ export class TaskService implements ApprovalTargetPort {
           },
           repositories: repos.map(r => ({
             localPath: r.localPath,
-            defaultBranch: r.defaultBranch,
+            ...(r.defaultBranch ? { defaultBranch: r.defaultBranch } : {}),
             role: r.role,
           })),
         };
@@ -5573,8 +5573,10 @@ export class TaskService implements ApprovalTargetPort {
           parts.push('**Git Context:**');
           parts.push(`- Repository: \`${repo.localPath}\``);
           parts.push(`- Task branch: \`${branchName}\``);
-          parts.push(`- Base branch: \`${repo.defaultBranch}\``);
-          parts.push(`- To see changes: \`cd ${repo.localPath} && git diff ${repo.defaultBranch}...${branchName}\``);
+          if (repo.defaultBranch) {
+            parts.push(`- Base branch: \`${repo.defaultBranch}\``);
+            parts.push(`- To see changes: \`cd ${repo.localPath} && git diff ${repo.defaultBranch}...${branchName}\``);
+          }
         }
       }
 

@@ -27,7 +27,6 @@ export function NewProjectModal({ orgId, onCreated, onClose }: Props) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
-  const [defaultBranch, setDefaultBranch] = useState('main');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [touched, setTouched] = useState(false);
@@ -50,7 +49,6 @@ export function NewProjectModal({ orgId, onCreated, onClose }: Props) {
       const repos = loc
         ? [{
             ...(isRemoteUrl(loc) ? { url: loc } : { localPath: loc }),
-            defaultBranch: defaultBranch.trim() || 'main',
             role: 'primary' as const,
           }]
         : [];
@@ -65,7 +63,7 @@ export function NewProjectModal({ orgId, onCreated, onClose }: Props) {
       setError(err instanceof Error ? err.message : t('project.failedToCreate'));
     }
     setCreating(false);
-  }, [name, description, repoUrl, defaultBranch, orgId, creating, onCreated, t]);
+  }, [name, description, repoUrl, orgId, creating, onCreated, t]);
 
   const nameInvalid = touched && !name.trim();
 
@@ -108,18 +106,6 @@ export function NewProjectModal({ orgId, onCreated, onClose }: Props) {
             placeholder={t('project.repositoryPlaceholder')}
             className={`${ROW_INPUT_CLS} placeholder:text-[11px]`}
           />
-
-          {repoUrl.trim() && (
-            <>
-              <label className={ROW_LABEL_CLS}>{t('project.branch')}</label>
-              <input
-                value={defaultBranch}
-                onChange={e => setDefaultBranch(e.target.value)}
-                placeholder={t('project.branchPlaceholder')}
-                className={ROW_INPUT_CLS}
-              />
-            </>
-          )}
         </div>
 
         {error && (

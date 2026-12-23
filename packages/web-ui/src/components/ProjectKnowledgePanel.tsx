@@ -26,6 +26,7 @@ export function ProjectKnowledgePanel({ project, onUpdateProject }: {
   const [docs, setDocs] = useState<DeliverableInfo[]>([]);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [confirmRemovePath, setConfirmRemovePath] = useState<string | null>(null);
+  const [browseUnsupported, setBrowseUnsupported] = useState(false);
 
   const loadDocs = useCallback(async () => {
     if (!project.id) return;
@@ -67,14 +68,18 @@ export function ProjectKnowledgePanel({ project, onUpdateProject }: {
     await runSync(next);
   };
 
-  // Native directory picker (desktop only) — fills the path field so users
-  // never have to type/guess absolute paths; binding still happens on「绑定」.
-  const canPickDir = typeof window !== 'undefined' && !!window.markusDesktop?.selectDirectory;
-
+  // Directory picker: desktop uses the native Electron dialog; web asks the
+  // server to raise the OS folder picker (/api/system/pick-directory).
   const handleBrowse = async () => {
     try {
-      const dir = await window.markusDesktop?.selectDirectory?.(t('work:project.kbBrowseTitle'));
-      if (dir) setDraftPath(dir);
+      const native = await window.markusDesktop?.selectDirectory?.(t('work:project.kbBrowseTitle'));
+      if (native !== undefined) {
+        if (native) { setDraftPath(native); setBrowseUnsupported(false); }
+        return;
+      }
+      const r = await api.system.pickDirectory(t('work:project.kbBrowseTitle'));
+      if (r.ok && r.path) { setDraftPath(r.path); setBrowseUnsupported(false); }
+      else if (r.unsupported) setBrowseUnsupported(true);
     } catch (err) {
       setNotice({ type: 'error', text: `${t('work:project.kbBrowseFailed')}: ${String(err)}` });
     }
@@ -181,6 +186,9 @@ export function ProjectKnowledgePanel({ project, onUpdateProject }: {
             </button>
           </div>
         ))}
+        {browseUnsupported && (
+          <div className="mb-1 text-[10px] text-fg-tertiary">{t('work:project.kbBrowseUnsupported')}</div>
+        )}
         <div className="flex gap-2">
           <input
             value={draftPath}
@@ -189,17 +197,15 @@ export function ProjectKnowledgePanel({ project, onUpdateProject }: {
             placeholder={t('work:project.kbPathPlaceholder')}
             className="flex-1 min-w-0 px-2.5 py-1.5 text-xs bg-surface-primary border border-border-default rounded-md text-fg-primary placeholder:text-fg-tertiary font-mono"
           />
-          {canPickDir && (
-            <button
-              type="button"
-              onClick={() => void handleBrowse()}
-              disabled={syncing}
-              title={t('work:project.kbBrowse')}
-              className="shrink-0 px-2.5 py-1.5 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-md disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              {t('work:project.kbBrowse')}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void handleBrowse()}
+            disabled={syncing}
+            title={t('work:project.kbBrowse')}
+            className="shrink-0 px-2.5 py-1.5 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-md disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            {t('work:project.kbBrowse')}
+          </button>
           <button
             type="button"
             onClick={handleAddPath}
@@ -244,6 +250,7 @@ export function ProjectKnowledgePanel({ project, onUpdateProject }: {
           </div>
         )}
       </div>
+
     </div>
   );
 }

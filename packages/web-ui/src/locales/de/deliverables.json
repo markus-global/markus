@@ -26,6 +26,7 @@
   "bindPathPlaceholder": "Verzeichnispfad (mit „Durchsuchen…“ auswählen)",
   "bindBrowse": "Durchsuchen…",
   "bindBrowseTitle": "Wissensdatenbank-Verzeichnis auswählen",
+  "bindBrowseUnsupported": "Verzeichnisauswahl nicht verfügbar — Pfad bitte manuell eingeben",
   "bindCurrentPaths": "Gebunden:",
   "bindSave": "Binden",
   "bindSaving": "Wird gespeichert und synchronisiert…",

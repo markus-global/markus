@@ -16,6 +16,9 @@ if (existsSync(configPath)) {
     if (cfg.server?.apiPort) apiPort = cfg.server.apiPort;
     if (cfg.server?.webPort) webPort = cfg.server.webPort;
   } catch { /* use defaults */ }
+// Dev override: run several worktrees side by side (each with its own API port)
+// without editing the shared ~/.markus/markus.json.
+if (process.env['WEB_UI_API_PORT']) apiPort = Number(process.env['WEB_UI_API_PORT']);
 }
 
 const apiTarget = `http://localhost:${apiPort}`;

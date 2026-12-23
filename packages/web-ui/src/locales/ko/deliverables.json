@@ -26,6 +26,7 @@
   "bindPathPlaceholder": "디렉터리 경로 (\"찾아보기…\"로 선택)",
   "bindBrowse": "찾아보기…",
   "bindBrowseTitle": "지식 베이스 디렉터리 선택",
+  "bindBrowseUnsupported": "폴더 선택기를 사용할 수 없습니다 — 경로를 직접 입력하세요",
   "bindCurrentPaths": "연결됨:",
   "bindSave": "연결",
   "bindSaving": "저장 및 동기화 중…",
