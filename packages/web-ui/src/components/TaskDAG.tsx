@@ -220,6 +220,13 @@ interface TaskDAGProps {
   /** 手机端：三级钻取（概览→聚焦→详情），卡片点击不退出聚焦。 */
   mobile?: boolean;
   onCollapseDAG?: () => void;
+  /**
+   * 「查看所有」按钮的**另一半**：`onCollapseDAG` 只清图上的聚焦态，聚焦根往往
+   * 同时是一个被选中的需求/任务（详情面板开着、节点带选中环）。Owner 2026-12-23：
+   * 点「查看所有」要**同时去掉选中状态**，让不相关的需求和任务照常显示——只清
+   * 聚焦不清选中，弹窗还挂着，用户看到的就是「点了等于没点」。
+   */
+  onShowAll?: () => void;
   onDependencyChange?: () => void;
   selectedTaskId?: string | null;
   selectedReqId?: string | null;
@@ -237,7 +244,7 @@ const DAG_FILTER_GROUPS = [
 const ALL_DAG_GROUP_IDS = DAG_FILTER_GROUPS.map(g => g.id);
 
 
-export function TaskDAG({ tasks, requirements = [], agents, users = [], showArchived: showArchivedProp, onShowArchivedChange, onTaskClick, onReqClick, mobile = false, onCollapseDAG, onDependencyChange, selectedTaskId, selectedReqId, defaultExpandedNodeId, previewMode }: TaskDAGProps) {
+export function TaskDAG({ tasks, requirements = [], agents, users = [], showArchived: showArchivedProp, onShowArchivedChange, onTaskClick, onReqClick, mobile = false, onCollapseDAG, onShowAll, onDependencyChange, selectedTaskId, selectedReqId, defaultExpandedNodeId, previewMode }: TaskDAGProps) {
   const { t } = useTranslation(['work', 'common']);
   const isLight = useIsLight();
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
@@ -351,6 +358,15 @@ export function TaskDAG({ tasks, requirements = [], agents, users = [], showArch
     setExpandedNodeId(null);
     onCollapseDAG?.();
   }, [onCollapseDAG]);
+
+  /**
+   * 「查看所有」= 退出聚焦 **且** 清掉选中（见 `onShowAll` 的注释）。
+   * 与 `exitFocus`（再点一次同一节点）刻意不同：那条规则只退聚焦、面板留着。
+   */
+  const handleShowAll = useCallback(() => {
+    collapseDAG();
+    onShowAll?.();
+  }, [collapseDAG, onShowAll]);
 
   const edgeDefault = isLight ? '#94a3b8' : '#6b7280';
   const makeEdge = useCallback((depId: string, taskId: string, status: string): Edge => ({
@@ -774,13 +790,17 @@ export function TaskDAG({ tasks, requirements = [], agents, users = [], showArch
         />
       </ReactFlow>
 
-      {/* Mobile-only exit from the focus layer. On a phone the detail panel is a
+      {/* Exit from the focus layer — visible on BOTH profiles whenever the graph
+          is focused (Owner 2026-12-23). On a phone the detail panel is a
           full-screen layer, so "tap the selected card again" is not reachable and
           cannot be the way out — the drill-down is 概览 → focus → detail, and this
-          button is the only way back up a level. */}
-      {mobile && expandedNodeId && (
+          button is the only way back up a level. On desktop the focus layer hides
+          every other requirement/task, and re-clicking the focused node only exits
+          the focus while the detail stays open — this button is the one-click way
+          back to the full graph AND a cleared selection. */}
+      {expandedNodeId && (
         <button
-          onClick={collapseDAG}
+          onClick={handleShowAll}
           className="absolute top-3 left-3 z-30 flex items-center gap-2 rounded-xl border border-brand-400/60 bg-brand-600 px-3.5 py-2 shadow-xl shadow-brand-500/35 text-on-brand active:bg-brand-500"
           title={t('work:dag.showAll')}
         >

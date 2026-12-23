@@ -7037,6 +7037,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             onReqClick={forceOpenReq}
             mobile={isMobile}
             onCollapseDAG={() => { setDagExpandReqId(null); setDagFocusReq(null); setDagFocusTasks([]); }}
+            /* 「查看所有」的第二半：清掉选中并关详情。onCollapseDAG 只清图上的
+               聚焦态；选中不清，弹窗还挂着（Owner 2026-12-23）。 */
+            onShowAll={handleCloseDetail}
             onDependencyChange={refreshBoard}
             selectedTaskId={selectedTask?.id}
             selectedReqId={selectedReq?.id}
