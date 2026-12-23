@@ -6342,11 +6342,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       正文居中、发件人签名行在下；标题/正文/发件人左缘对齐
                       （与徽章同列），CTA 沉到内容右下角。 */}
                   <span className="flex-1 min-w-0 px-5 py-3.5 flex flex-col gap-1">
-                    {/* 标题行：徽章 + 标题 + 时间 */}
+                    {/* 标题行：徽章 + 标题 + 时间（时间紧跟标题，不靠右） */}
                     <span className="flex items-center gap-2 min-w-0">
                       <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500 shrink-0">{t('page.userInputBadge', { defaultValue: 'Question' })}</span>
-                      <span className="flex-1 min-w-0 text-base font-semibold text-fg-primary leading-snug line-clamp-1">{a.title}</span>
-                      <span className="text-[11px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
+                      <span className="min-w-0 text-base font-semibold text-fg-primary leading-snug line-clamp-1">{a.title}</span>
+                      <span className="shrink-0 text-[11px] text-fg-tertiary whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
                     {/* 正文预览（信件内容）——左缘与徽章对齐 */}
                     <span className="pl-[62px] text-[13px] text-fg-secondary leading-relaxed line-clamp-2">
@@ -6378,11 +6378,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
                   {/* 与提问横幅同构的邮件版式。 */}
                   <span className="flex-1 min-w-0 px-5 py-3.5 flex flex-col gap-1">
-                    {/* 标题行：徽章 + 标题 + 时间 */}
+                    {/* 标题行：徽章 + 标题 + 时间（时间紧跟标题，不靠右） */}
                     <span className="flex items-center gap-2 min-w-0">
                       <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500 shrink-0">{t('page.toolApprovalBadge', { defaultValue: 'Tool approval' })}</span>
-                      <span className="flex-1 min-w-0 text-base font-semibold text-fg-primary leading-snug line-clamp-1">{a.title}</span>
-                      <span className="text-[11px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
+                      <span className="min-w-0 text-base font-semibold text-fg-primary leading-snug line-clamp-1">{a.title}</span>
+                      <span className="shrink-0 text-[11px] text-fg-tertiary whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
                     {/* 正文预览——左缘与徽章对齐 */}
                     <span className="pl-[62px] text-[13px] text-fg-secondary leading-relaxed line-clamp-2">
