@@ -6333,7 +6333,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <button
                   key={a.id}
                   onClick={() => setActiveInputModal(a)}
-                  className="w-full text-left rounded-xl border border-border-default bg-surface-elevated hover:border-brand-500/50 transition-colors flex items-stretch overflow-hidden shadow-sm"
+                  className="w-full text-left min-h-[160px] rounded-xl border border-border-default bg-surface-elevated hover:border-brand-500/50 transition-colors flex items-stretch overflow-hidden shadow-sm"
                 >
                   {/* 品牌色左轨：「轮次在等你」的安静标记，取代满卡琥珀的警示感
                       （Owner 2026-12-23：「配色像出错了，很吓人」）。 */}
@@ -6368,7 +6368,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <button
                   key={a.id}
                   onClick={() => setActiveToolApproval(a)}
-                  className="w-full text-left rounded-xl border border-border-default bg-surface-elevated hover:border-brand-500/50 transition-colors flex items-stretch overflow-hidden shadow-sm"
+                  className="w-full text-left min-h-[160px] rounded-xl border border-border-default bg-surface-elevated hover:border-brand-500/50 transition-colors flex items-stretch overflow-hidden shadow-sm"
                 >
                   <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
                   <span className="flex-1 min-w-0 px-4 py-3 flex flex-col justify-center gap-1">
