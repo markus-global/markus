@@ -6338,31 +6338,32 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   {/* 品牌色左轨：「轮次在等你」的安静标记，取代满卡琥珀的警示感
                       （Owner 2026-12-23：「配色像出错了，很吓人」）。 */}
                   <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
-                  {/* 邮件版式（Owner 2026-12-23）：标题在上、正文居中、
-                      发件人签名行在下，充分利用卡片高度。 */}
+                  {/* 邮件版式（Owner 2026-12-23）：标题行（徽章+标题+时间）在上、
+                      正文居中、发件人签名行在下；标题/正文/发件人左缘对齐
+                      （与徽章同列），CTA 沉到内容右下角。 */}
                   <span className="flex-1 min-w-0 px-5 py-3.5 flex flex-col gap-1">
-                    {/* 标题行：徽章 + 标题 + 时间（Owner 2026-12-23） */}
+                    {/* 标题行：徽章 + 标题 + 时间 */}
                     <span className="flex items-center gap-2 min-w-0">
                       <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500 shrink-0">{t('page.userInputBadge', { defaultValue: 'Question' })}</span>
                       <span className="flex-1 min-w-0 text-base font-semibold text-fg-primary leading-snug line-clamp-1">{a.title}</span>
                       <span className="text-[11px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
-                    {/* 正文预览（信件内容） */}
-                    <span className="text-[13px] text-fg-secondary leading-relaxed line-clamp-2">
+                    {/* 正文预览（信件内容）——左缘与徽章对齐 */}
+                    <span className="pl-[62px] text-[13px] text-fg-secondary leading-relaxed line-clamp-2">
                       {a.questions?.[0]?.prompt ?? t('page.userInputPrompt', { count: a.questions?.length ?? 1, defaultValue: `${a.questions?.length ?? 1} question(s) awaiting your response` })}
                       {(a.questions?.length ?? 0) > 1 && (
                         <> · {t('page.userInputMoreCount', { count: a.questions?.length ?? 0, defaultValue: '{{count}} questions total' })}</>
                       )}
                     </span>
-                    {/* 签名行：发件人 */}
+                    {/* 签名行：发件人——左缘与徽章对齐 */}
                     <span className="mt-auto flex items-center gap-2 min-w-0 pt-1">
                       {a.agentName && (
-                        <span className="text-xs text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
+                        <span className="pl-[62px] text-xs text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
                       )}
                     </span>
                   </span>
-                  {/* 品牌色 CTA：唯一动作入口 */}
-                  <span className="shrink-0 self-center mr-5 px-4 py-2 rounded-lg bg-brand-600 text-on-brand text-sm font-medium inline-flex items-center gap-1.5">
+                  {/* 品牌色 CTA：沉到内容右下角（Owner 2026-12-23） */}
+                  <span className="shrink-0 self-end mr-5 mb-3.5 px-4 py-2 rounded-lg bg-brand-600 text-on-brand text-sm font-medium inline-flex items-center gap-1.5">
                     {t('page.userInputRespond', { defaultValue: 'Respond' })}
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
                   </span>
@@ -6377,13 +6378,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                   <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
                   {/* 与提问横幅同构的邮件版式。 */}
                   <span className="flex-1 min-w-0 px-5 py-3.5 flex flex-col gap-1">
-                    {/* 标题行：徽章 + 标题 + 时间（与提问横幅同构） */}
+                    {/* 标题行：徽章 + 标题 + 时间 */}
                     <span className="flex items-center gap-2 min-w-0">
                       <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500 shrink-0">{t('page.toolApprovalBadge', { defaultValue: 'Tool approval' })}</span>
                       <span className="flex-1 min-w-0 text-base font-semibold text-fg-primary leading-snug line-clamp-1">{a.title}</span>
                       <span className="text-[11px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
-                    <span className="text-[13px] text-fg-secondary leading-relaxed line-clamp-2">
+                    {/* 正文预览——左缘与徽章对齐 */}
+                    <span className="pl-[62px] text-[13px] text-fg-secondary leading-relaxed line-clamp-2">
                       {(() => {
                         const toolName = typeof a.details?.toolName === 'string' ? a.details.toolName : '';
                         const desc = (a.description ?? '').trim();
@@ -6391,14 +6393,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                         return toolName || t('page.toolApprovalPrompt', { defaultValue: 'Tool execution awaiting your approval' });
                       })()}
                     </span>
-                    {/* 签名行：发件人 */}
+                    {/* 签名行：发件人——左缘与徽章对齐 */}
                     <span className="mt-auto flex items-center gap-2 min-w-0 pt-1">
                       {a.agentName && (
-                        <span className="text-xs text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
+                        <span className="pl-[62px] text-xs text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
                       )}
                     </span>
                   </span>
-                  <span className="shrink-0 self-center mr-5 px-4 py-2 rounded-lg bg-brand-600 text-on-brand text-sm font-medium inline-flex items-center gap-1.5">
+                  <span className="shrink-0 self-end mr-5 mb-3.5 px-4 py-2 rounded-lg bg-brand-600 text-on-brand text-sm font-medium inline-flex items-center gap-1.5">
                     {t('page.toolApprovalReview', { defaultValue: 'Review' })}
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
                   </span>
