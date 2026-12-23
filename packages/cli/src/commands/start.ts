@@ -1483,9 +1483,11 @@ async function startServerCore(
   if (storage) {
     apiServer.setStorage(storage);
     ownerUserId = await apiServer.ensureAdminUser(firstOrgId);
+    markPhase('admin user ensured');
 
     // Restore persisted teams, agents, and users from DB
     await orgService.loadFromDB(firstOrgId);
+    markPhase('org data restored from DB');
 
     // Sync in-memory owner representation with DB owner
     if (ownerUserId !== bootstrapOwnerId) {
@@ -1503,6 +1505,7 @@ async function startServerCore(
 
   // Seed default team + Secretary agent (runs for both DB and in-memory mode)
   await orgService.seedDefaultTeam(firstOrgId, ownerUserId);
+  markPhase('default team seeded');
 
   // Register builder context providers on agents with building skills (e.g. Secretary)
   orgService.registerBuilderContextProviders(skillRegistry);
