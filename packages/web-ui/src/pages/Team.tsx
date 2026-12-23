@@ -6333,18 +6333,30 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <button
                   key={a.id}
                   onClick={() => setActiveInputModal(a)}
-                  className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15 transition-colors flex items-center gap-3"
+                  className="w-full text-left px-3.5 py-3 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15 transition-colors flex items-center gap-3"
                 >
-                  <span className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z" /><path d="M12 8v4" /><path d="M12 16h.01" /></svg>
+                  <span className="w-9 h-9 rounded-lg bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z" /><path d="M12 8v4" /><path d="M12 16h.01" /></svg>
                   </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="flex items-baseline gap-1.5 min-w-0">
-                      <span className="flex-1 text-sm font-medium text-fg-primary truncate">{a.title}</span>
-                      <span className="text-[10px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
+                  {/* 三行信息（Owner 2026-12-23）：类型徽章 + 来源 + 时间 / 标题 / 首个问题预览。
+                      输入框已隐藏（blockingPromptPending），横幅是唯一的近场入口。 */}
+                  <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+                    <span className="flex items-center gap-1.5 min-w-0 text-[11px] text-fg-tertiary">
+                      <span className="font-medium text-amber-500 shrink-0">{t('page.userInputBadge', { defaultValue: 'Question' })}</span>
+                      {a.agentName && (
+                        <>
+                          <span className="shrink-0">·</span>
+                          <span className="truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
+                        </>
+                      )}
+                      <span className="ml-auto shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
-                    <span className="block text-xs text-fg-tertiary truncate">
-                      {t('page.userInputPrompt', { count: a.questions?.length ?? 1, defaultValue: `${a.questions?.length ?? 1} question(s) awaiting your response` })}
+                    <span className="text-sm font-medium text-fg-primary truncate">{a.title}</span>
+                    <span className="text-xs text-fg-tertiary truncate">
+                      {a.questions?.[0]?.prompt ?? t('page.userInputPrompt', { count: a.questions?.length ?? 1, defaultValue: `${a.questions?.length ?? 1} question(s) awaiting your response` })}
+                      {(a.questions?.length ?? 0) > 1 && (
+                        <> · {t('page.userInputMoreCount', { count: a.questions?.length ?? 0, defaultValue: '{{count}} questions total' })}</>
+                      )}
                     </span>
                   </span>
                   <span className="text-xs font-medium text-amber-500 shrink-0 inline-flex items-center gap-1">
@@ -6357,21 +6369,34 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <button
                   key={a.id}
                   onClick={() => setActiveToolApproval(a)}
-                  className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15 transition-colors flex items-center gap-3"
+                  className="w-full text-left px-3.5 py-3 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15 transition-colors flex items-center gap-3"
                 >
-                  <span className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <span className="w-9 h-9 rounded-lg bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
                       <path d="M12 9v4" /><path d="M12 17h.01" />
                     </svg>
                   </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="flex items-baseline gap-1.5 min-w-0">
-                      <span className="flex-1 text-sm font-medium text-fg-primary truncate">{a.title}</span>
-                      <span className="text-[10px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
+                  {/* 与提问横幅同构：类型徽章 + 来源 + 时间 / 标题 / 工具名与描述预览。 */}
+                  <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+                    <span className="flex items-center gap-1.5 min-w-0 text-[11px] text-fg-tertiary">
+                      <span className="font-medium text-amber-500 shrink-0">{t('page.toolApprovalBadge', { defaultValue: 'Tool approval' })}</span>
+                      {a.agentName && (
+                        <>
+                          <span className="shrink-0">·</span>
+                          <span className="truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
+                        </>
+                      )}
+                      <span className="ml-auto shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
-                    <span className="block text-xs text-fg-tertiary truncate">
-                      {t('page.toolApprovalPrompt', { defaultValue: 'Tool execution awaiting your approval' })}
+                    <span className="text-sm font-medium text-fg-primary truncate">{a.title}</span>
+                    <span className="text-xs text-fg-tertiary truncate">
+                      {(() => {
+                        const toolName = typeof a.details?.toolName === 'string' ? a.details.toolName : '';
+                        const desc = (a.description ?? '').trim();
+                        if (desc) return toolName ? `${toolName} · ${desc}` : desc;
+                        return toolName || t('page.toolApprovalPrompt', { defaultValue: 'Tool execution awaiting your approval' });
+                      })()}
                     </span>
                   </span>
                   <span className="text-xs font-medium text-amber-500 shrink-0 inline-flex items-center gap-1">
