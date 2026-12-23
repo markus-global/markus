@@ -552,6 +552,10 @@ function safeLiveWaits(
   }
 }
 
+type RoutingCandidatesPayload = {
+  providers: Array<{ provider: string; displayName: string; models: Array<{ id: string; name: string; mode?: string; tier?: string; costTier?: string; capabilities?: string[] }> }>;
+};
+
 export class APIServer {
   /**
    * Agent 投递/回复的**唯一**执行点（docs/architecture/mailbox-system.md §11）。
@@ -691,10 +695,30 @@ export class APIServer {
   /** Local Markus API port a tunnel must target (needed by the Path-B contract). */
   private remoteLocalPort = 8056;
   public modelCatalog?: ModelCatalogService;
-  public routingCandidatesCache: { data: unknown; expireAt: number } | null = null;
+  public routingCandidatesCache: { data: RoutingCandidatesPayload; expireAt: number } | null = null;
+  /**
+   * Single-flight guard for the routing-candidates rebuild. Without it, an
+   * expired cache answered EVERY concurrent GET with its own full rebuild —
+   * each paying the live-validation budget (up to 4s) — instead of joining
+   * one. Same pattern as {@link llmCatalogWarmInFlight}.
+   */
+  private routingCandidatesInFlight: Promise<RoutingCandidatesPayload> | null = null;
   /** In-flight chat streams for refresh reattach. */
   public readonly activeStreams = new ActiveStreamRegistry();
   invalidateRoutingCache(): void { this.routingCandidatesCache = null; }
+
+  /**
+   * Build (or join) the routing-candidates payload, single-flight. The caller
+   * owns cache write-back; this method only dedupes concurrent rebuilds.
+   */
+  private buildRoutingCandidatesSingleFlight(): Promise<RoutingCandidatesPayload> {
+    if (this.routingCandidatesInFlight) return this.routingCandidatesInFlight;
+    const flight = this.buildRoutingCandidatesPayload();
+    this.routingCandidatesInFlight = flight;
+    return flight.finally(() => {
+      if (this.routingCandidatesInFlight === flight) this.routingCandidatesInFlight = null;
+    });
+  }
 
   // ── LLM catalog maintenance state (see warmLlmCatalogInBackground) ─────────
   /** Single-flight guard: concurrent GETs must not each start their own refresh. */
@@ -725,7 +749,7 @@ export class APIServer {
    * (customModelCatalog refreshed by refreshHubCatalog) and is the single
    * source of truth — a live OpenRouter /models round-trip would be redundant.
    */
-  async buildRoutingCandidatesPayload(): Promise<{ providers: Array<{ provider: string; displayName: string; models: Array<{ id: string; name: string; mode?: string; tier?: string; costTier?: string; capabilities?: string[] }> }> }> {
+  async buildRoutingCandidatesPayload(): Promise<RoutingCandidatesPayload> {
     if (!this.llmRouter) {
       return { providers: [] };
     }
@@ -859,7 +883,7 @@ export class APIServer {
       if (markusConfigured && markusModels.length === 0) {
         await this.llmRouter.refreshMarkusCatalog().catch(() => 0);
       }
-      const payload = await this.buildRoutingCandidatesPayload();
+      const payload = await this.buildRoutingCandidatesSingleFlight();
       if (payload.providers.length === 0) return; // nothing configured yet — keep cold
       this.routingCandidatesCache = { data: payload, expireAt: Date.now() + APIServer.ROUTING_CACHE_TTL_MS };
       log.info('Warmed routing-candidates cache', { providers: payload.providers.length });
@@ -11220,7 +11244,25 @@ EXPLANATION_END`;
         return;
       }
 
-      const payload = await this.buildRoutingCandidatesPayload();
+      // Stale-while-revalidate: when an EXPIRED payload exists, answer with it
+      // immediately and rebuild in the background. The rebuild pays the
+      // live-validation budget (up to 4s); making the first visitor wait for it
+      // was the "model names fill in seconds later" first-open symptom. A cold
+      // (never-built) cache still answers synchronously — there is nothing to
+      // serve stale — but concurrent cold GETs now join one rebuild instead of
+      // each starting their own.
+      const stale = this.routingCandidatesCache;
+      if (stale) {
+        this.json(res, 200, stale.data);
+        void this.buildRoutingCandidatesSingleFlight().then((payload) => {
+          this.routingCandidatesCache = { data: payload, expireAt: Date.now() + APIServer.ROUTING_CACHE_TTL_MS };
+        }).catch((err) => {
+          log.warn('Background routing-candidates rebuild failed; keeping stale cache', { error: String(err) });
+        });
+        return;
+      }
+
+      const payload = await this.buildRoutingCandidatesSingleFlight();
       this.routingCandidatesCache = { data: payload, expireAt: Date.now() + APIServer.ROUTING_CACHE_TTL_MS };
       this.json(res, 200, payload);
       return;
