@@ -6120,7 +6120,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                               />
                         }
                       </span>
-                      <span className="text-xs text-fg-tertiary" title={msg.rawCreatedAt ? new Date(msg.rawCreatedAt).toLocaleString() : ''}>{formatSmartTime(msg.time, msg.rawCreatedAt, dateLabels)}</span>
                     </div>
                     {msg.replyToId && msg.replyToSender && (
                       <button
@@ -6241,6 +6240,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                               ? <SessionCacheBadgeHost sessionId={activeSessionId} messageId={msg.id} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
                               : undefined
                           }
+                          timeMeta={{
+                            text: formatSmartTime(msg.time, msg.rawCreatedAt, dateLabels),
+                            title: msg.rawCreatedAt ? new Date(msg.rawCreatedAt).toLocaleString() : undefined,
+                          }}
                         />
                       </div>
                     )}

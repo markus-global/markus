@@ -346,7 +346,7 @@ export function friendlyAgentError(err: unknown, t: TFunction): string {
 
 export function MessageActions({
   msg, onCopy, onReply, onRemember, onBranch, branching,
-  isCopied, showRemember, appendix,
+  isCopied, showRemember, appendix, timeMeta,
 }: {
   msg: ChatMsg;
   onCopy: (msg: ChatMsg) => void;
@@ -360,6 +360,8 @@ export function MessageActions({
   showRemember?: boolean;
   /** Rendered as plain text right after the AI disclaimer (same hover row). */
   appendix?: React.ReactNode;
+  /** 消息时间（Owner 12-23：从名称行移到这里，排在用量数据之后）。 */
+  timeMeta?: { text: string; title?: string };
 }) {
   const { t } = useTranslation(['team', 'common']);
   const canRemember = isRememberActionVisible(showRemember, msg.sender) && !!onRemember;
@@ -404,15 +406,17 @@ export function MessageActions({
           title={t('page.messageActions.rememberTitle')}
         >
           <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 2a7 7 0 00-4 12.7V19a1 1 0 001 1h6a1 1 0 001-1v-4.3A7 7 0 0012 2z" />
-            <path d="M9 22h6" />
+            <path d="M19 21l-7-4.5L5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
           </svg>
           {t('page.messageActions.rememberTitle')}
         </button>
       )}
       {msg.sender === 'agent' && appendix ? (
-        <span className="ml-1 inline-flex items-center text-[10px] leading-none text-fg-tertiary/70 select-none whitespace-nowrap">{appendix}</span>
+        <span className="ml-1 inline-flex items-center text-[11px] leading-none text-fg-tertiary select-none whitespace-nowrap">{appendix}</span>
       ) : null}
+      {timeMeta && (
+        <span className="ml-1.5 text-[11px] leading-none text-fg-tertiary tabular-nums select-none whitespace-nowrap" title={timeMeta.title}>{timeMeta.text}</span>
+      )}
     </div>
   );
 }
