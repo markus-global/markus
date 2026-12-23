@@ -12,8 +12,15 @@
  * FRESH LLMRouter (the in-flight + loaded flags are per-instance).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { LLMRouter } from '../src/llm/router.js';
-import { MarkusProvider, clearMarkusModelListCache } from '../src/llm/markus-provider.js';
+import {
+  MarkusProvider,
+  clearMarkusModelListCache,
+  setModelListCacheDir,
+} from '../src/llm/markus-provider.js';
 import type { MarkusModelInfo } from '../src/llm/markus-provider.js';
 
 const FALLBACK_CONTEXT_WINDOW = 32_768; // DEFAULT_CONTEXT_WINDOW_FALLBACK (P1-7: conservative, was 1M)
@@ -74,12 +81,19 @@ function catalogIds(router: LLMRouter, provider: string): string[] {
   return (map.get(provider) ?? []).map(m => m.id);
 }
 
+let catalogTmpDir: string;
+
 beforeEach(() => {
   clearMarkusModelListCache();
+  // Isolate the last-good disk cache so tests never read/write ~/.markus.
+  catalogTmpDir = mkdtempSync(join(tmpdir(), 'markus-catalog-'));
+  setModelListCacheDir(catalogTmpDir);
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  setModelListCacheDir(null);
+  rmSync(catalogTmpDir, { recursive: true, force: true });
 });
 
 describe('ensureMarkusCatalogLoaded — single-flight', () => {

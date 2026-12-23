@@ -36,6 +36,7 @@ export {
 export {
   detectEnvironment,
   clearEnvironmentCache,
+  setEnvironmentProfileCacheDir,
   type EnvironmentProfile,
   type ToolInfo,
   type BrowserInfo,
@@ -60,7 +61,12 @@ export { CodexResponsesProvider } from './llm/openai-codex.js';
 export { getEffectiveProxy, proxyFetch, type EffectiveProxy, type ProxySource } from './llm/proxy-fetch.js';
 export { GoogleProvider } from './llm/google.js';
 export { OllamaProvider } from './llm/ollama.js';
-export { MarkusProvider, resolveMarkusRoute, clearMarkusModelListCache } from './llm/markus-provider.js';
+export {
+  MarkusProvider,
+  resolveMarkusRoute,
+  clearMarkusModelListCache,
+  setModelListCacheDir,
+} from './llm/markus-provider.js';
 export type { MarkusRoute, MarkusRouteCatalogEntry, MarkusModelInfo } from './llm/markus-provider.js';
 export {
   applyHubRecommendedRouting,

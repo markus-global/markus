@@ -1,9 +1,28 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { detectEnvironment, clearEnvironmentCache, type EnvironmentProfile } from '../src/environment-profile.js';
+import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  detectEnvironment,
+  clearEnvironmentCache,
+  setEnvironmentProfileCacheDir,
+  type EnvironmentProfile,
+} from '../src/environment-profile.js';
+
+let cacheDir: string;
+
+beforeEach(() => {
+  // Isolate the last-good disk cache so tests never read/write ~/.markus.
+  cacheDir = mkdtempSync(join(tmpdir(), 'env-profile-'));
+  setEnvironmentProfileCacheDir(cacheDir);
+  clearEnvironmentCache();
+});
 
 describe('EnvironmentProfile', () => {
   afterEach(() => {
     clearEnvironmentCache();
+    setEnvironmentProfileCacheDir(null);
+    rmSync(cacheDir, { recursive: true, force: true });
   });
 
   it('should detect the current OS', async () => {
@@ -69,5 +88,47 @@ describe('EnvironmentProfile', () => {
     const profile = await detectEnvironment();
     expect(profile.packageManagers.length).toBeGreaterThan(0);
     expect(profile.packageManagers).toContain('npm');
+  });
+
+  it('serves the persisted last-good profile instantly and refreshes in the background', async () => {
+    const fake: EnvironmentProfile = {
+      os: { platform: 'fake-platform', arch: 'fake', release: '0' },
+      shell: '/bin/fake',
+      homedir: '/fake',
+      workdir: '/fake',
+      tools: [],
+      browsers: [],
+      runtimes: [],
+      packageManagers: [],
+      resources: { cpuCores: 1, memoryMB: 1, diskFreeMB: 1 },
+      detectedAt: new Date(Date.now() - 3600_000).toISOString(),
+    };
+    writeFileSync(join(cacheDir, 'environment-profile-cache.json'), JSON.stringify(fake));
+    clearEnvironmentCache();
+
+    const first = await detectEnvironment();
+    // Served from disk without running the probe suite.
+    expect(first.os.platform).toBe('fake-platform');
+
+    // The background refresh replaces the cache with a real detection.
+    await new Promise(r => setTimeout(r, 0));
+    const second = await detectEnvironment();
+    expect(second.os.platform).not.toBe('fake-platform');
+    expect(second.detectedAt > fake.detectedAt).toBe(true);
+  });
+
+  it('persists the detected profile for the next cold start', async () => {
+    const profile = await detectEnvironment();
+    const path = join(cacheDir, 'environment-profile-cache.json');
+    expect(existsSync(path)).toBe(true);
+    const onDisk = JSON.parse(readFileSync(path, 'utf-8')) as EnvironmentProfile;
+    expect(onDisk.os.platform).toBe(profile.os.platform);
+  });
+
+  it('ignores a corrupt cache file and detects fresh', async () => {
+    writeFileSync(join(cacheDir, 'environment-profile-cache.json'), '{not json');
+    clearEnvironmentCache();
+    const profile = await detectEnvironment();
+    expect(['darwin', 'linux', 'win32']).toContain(profile.os.platform);
   });
 });

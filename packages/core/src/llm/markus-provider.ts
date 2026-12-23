@@ -286,10 +286,62 @@ let cachedModelList: MarkusModelInfo[] | null = null;
 let modelListExpiry = 0;
 const MODEL_LIST_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
+/**
+ * Last-good on-disk catalog. The in-memory cache lives for one process only,
+ * so every cold start paid a blocking Hub round-trip before `listen` just to
+ * give the first turn real context-window values (measured 2026-12-23: ~0.74s
+ * of a 1.6s cold start). Persisting the last successful payload lets the next
+ * start serve those values instantly and refresh in the background instead.
+ * Same home directory as the rest of the runtime state (`~/.markus`).
+ */
+const MODEL_LIST_CACHE_FILENAME = 'markus-model-catalog-cache.json';
+
 /** Drop the in-memory Hub catalog cache (e.g. after reconnect). */
 export function clearMarkusModelListCache(): void {
   cachedModelList = null;
   modelListExpiry = 0;
+}
+
+/**
+ * Test seam: swap the home directory the last-good cache lives in. The path is
+ * resolved lazily so a test can point `markusHome()` at a temp dir without
+ * re-importing the module.
+ */
+export function setModelListCacheDir(dir: string | null): void {
+  cacheDirOverride = dir;
+}
+let cacheDirOverride: string | null = null;
+
+function modelListCachePath(): string {
+  return cacheDirOverride !== null
+    ? join(cacheDirOverride, MODEL_LIST_CACHE_FILENAME)
+    : markusPath(MODEL_LIST_CACHE_FILENAME);
+}
+
+/** Read the persisted last-good catalog. Never throws; null when absent/corrupt. */
+function readPersistedModelList(): MarkusModelInfo[] | null {
+  try {
+    const raw = readFileSync(modelListCachePath(), 'utf-8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    return parsed as MarkusModelInfo[];
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the last-good catalog for the next cold start. Never throws. */
+function persistModelList(models: MarkusModelInfo[]): void {
+  try {
+    const path = modelListCachePath();
+    const dir = path.slice(0, path.lastIndexOf('/'));
+    if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true });
+    writeFileSync(path, JSON.stringify(models), 'utf-8');
+  } catch (err) {
+    log.warn('Failed to persist Markus model list cache', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 function looksLikeWorkerBase(url: string): boolean {
@@ -550,7 +602,15 @@ export class MarkusProvider implements MultiModalProviderInterface {
     this.lastPromptAffordAt = 0;
   }
 
-  /** Fetch available models from the Hub live catalog. Cached 10 minutes. */
+  /**
+   * Fetch available models from the Hub live catalog. Cached 10 minutes.
+   *
+   * Cold-start path: when the in-memory cache is empty, the persisted last-good
+   * catalog is served immediately (with a full TTL) and the Hub refresh is kicked
+   * off in the background. That keeps the first turn's synchronous
+   * context-window lookups on REAL Hub values without blocking startup on the
+   * network; the background refresh replaces both caches when it lands.
+   */
   async fetchModels(): Promise<MarkusModelInfo[]> {
     if (cachedModelList && Date.now() < modelListExpiry) {
       return cachedModelList;
@@ -561,6 +621,20 @@ export class MarkusProvider implements MultiModalProviderInterface {
       return cachedModelList ?? FALLBACK_MODELS;
     }
 
+    const persisted = readPersistedModelList();
+    if (persisted) {
+      cachedModelList = persisted;
+      modelListExpiry = Date.now() + MODEL_LIST_TTL_MS;
+      log.info('Markus model list served from last-good cache; refreshing in background');
+      void this.refreshModelsFromHub();
+      return cachedModelList;
+    }
+
+    return this.refreshModelsFromHub();
+  }
+
+  /** One Hub round-trip: fetch, update both caches, persist the last-good list. */
+  private async refreshModelsFromHub(): Promise<MarkusModelInfo[]> {
     try {
       const res = await fetch(this.modelsUrl, {
         headers: { 'X-Markus-Client': CLIENT_ID },
@@ -570,6 +644,7 @@ export class MarkusProvider implements MultiModalProviderInterface {
         const data = (await res.json()) as { data: MarkusModelInfo[] };
         cachedModelList = data.data ?? [];
         modelListExpiry = Date.now() + MODEL_LIST_TTL_MS;
+        if (cachedModelList.length > 0) persistModelList(cachedModelList);
         return cachedModelList;
       }
       log.warn(`Failed to fetch models: ${res.status}`);
