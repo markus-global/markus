@@ -1483,9 +1483,11 @@ async function startServerCore(
   if (storage) {
     apiServer.setStorage(storage);
     ownerUserId = await apiServer.ensureAdminUser(firstOrgId);
+    markPhase('admin user ensured');
 
     // Restore persisted teams, agents, and users from DB
     await orgService.loadFromDB(firstOrgId);
+    markPhase('org data restored from DB');
 
     // Sync in-memory owner representation with DB owner
     if (ownerUserId !== bootstrapOwnerId) {
@@ -1503,6 +1505,7 @@ async function startServerCore(
 
   // Seed default team + Secretary agent (runs for both DB and in-memory mode)
   await orgService.seedDefaultTeam(firstOrgId, ownerUserId);
+  markPhase('default team seeded');
 
   // Register builder context providers on agents with building skills (e.g. Secretary)
   orgService.registerBuilderContextProviders(skillRegistry);
@@ -2169,6 +2172,11 @@ async function startServerCore(
   // and timeout, so a cold/offline Hub can never block or crash startup. In the
   // common case this simply joins the single-flight refresh already kicked off by
   // LLMRouter.createDefault(), so it usually returns almost immediately.
+  //
+  // With the persisted last-good catalog in place (markus-provider.ts), this
+  // preflight resolves from disk instantly on every start but the first; the Hub
+  // refresh itself runs in the background and lands before the first turn needs
+  // it (measured ~0.74s of the 1.6s cold start removed from the listen path).
   await llmRouter.ensureMarkusCatalogLoaded?.({ timeoutMs: 8000 });
 
   await apiServer.start();

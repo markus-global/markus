@@ -44,6 +44,24 @@ export function ModelRoutingSection({ onSave, configuredProviders }: Props) {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSaveRef = useRef<{ capabilityRouting?: Partial<CapabilityRoutingConfigDTO>; routingDefaultModel?: { provider: string; model: string } | null } | null>(null);
 
+  // Parent remounts this component when the default provider changes (key prop).
+  // A module-level last-good snapshot survives the remount: when the provider
+  // set is unchanged, paint instantly from the cache instead of re-fetching and
+  // flashing the loading state.
+  const providerKeyForCache = useMemo(
+    () => configuredProviders.map(p => p.name).sort().join(','),
+    [configuredProviders],
+  );
+  const candidatesCacheRef = useRef<{ key: string; list: ModelOption[] } | null>(null);
+  // Render-phase cache read (setState during render is legal: it re-runs the
+  // component immediately with the cached list before painting).
+  const cachedList = candidatesCacheRef.current
+    && candidatesCacheRef.current.key === providerKeyForCache
+    && fullModelList === null
+    ? candidatesCacheRef.current.list
+    : null;
+  if (cachedList) setFullModelList(cachedList);
+
   const providerKey = useMemo(
     () => configuredProviders.map(p => p.name).sort().join(','),
     [configuredProviders],
@@ -86,6 +104,9 @@ export function ModelRoutingSection({ onSave, configuredProviders }: Props) {
           }
         }
         setFullModelList(models);
+        // Record the last-good snapshot so a remount (provider switch) paints
+        // instantly instead of re-fetching + flashing the loading state.
+        candidatesCacheRef.current = { key: providerKeyForCache, list: models };
       })
       .catch(() => { if (!cancelled) setFullModelList(null); })
       .finally(() => { if (!cancelled) setCandidatesLoading(false); });

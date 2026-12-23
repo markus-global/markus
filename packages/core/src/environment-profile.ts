@@ -1,7 +1,8 @@
 import { execSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { platform, arch, release, homedir, cpus, totalmem } from 'node:os';
-import { createLogger } from '@markus/shared';
+import { createLogger, markusPath } from '@markus/shared';
 
 const log = createLogger('environment-profile');
 
@@ -177,11 +178,56 @@ function detectDiskFree(): number {
 
 let cachedProfile: EnvironmentProfile | null = null;
 
-export async function detectEnvironment(workdir?: string): Promise<EnvironmentProfile> {
-  if (cachedProfile && Date.now() - new Date(cachedProfile.detectedAt).getTime() < 300_000) {
-    return cachedProfile;
-  }
+/**
+ * Last-good on-disk profile. Probing runs ~7 `which`/`--version` execSync calls
+ * and measured 0.28–1.27s per cold start (2026-12-23 runtime log); the first
+ * agent's `start()` awaits it, and the probes are flaky under load (the same
+ * machine reported 4 vs 7 tools across restarts, which also churns the system
+ * prompt prefix cache). Persisting the last good profile makes the first call
+ * instant and moves the probes to a background refresh.
+ */
+const PROFILE_CACHE_FILENAME = 'environment-profile-cache.json';
 
+/** Test seam: swap the home directory the last-good cache lives in. */
+export function setEnvironmentProfileCacheDir(dir: string | null): void {
+  cacheDirOverride = dir;
+}
+let cacheDirOverride: string | null = null;
+
+function profileCachePath(): string {
+  return cacheDirOverride !== null
+    ? join(cacheDirOverride, PROFILE_CACHE_FILENAME)
+    : markusPath(PROFILE_CACHE_FILENAME);
+}
+
+/** Read the persisted last-good profile. Never throws; null when absent/corrupt. */
+function readPersistedProfile(): EnvironmentProfile | null {
+  try {
+    const raw = readFileSync(profileCachePath(), 'utf-8');
+    const parsed = JSON.parse(raw) as EnvironmentProfile;
+    if (!parsed || typeof parsed !== 'object' || !parsed.os || !Array.isArray(parsed.tools)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the last-good profile for the next cold start. Never throws. */
+function persistProfile(profile: EnvironmentProfile): void {
+  try {
+    const path = profileCachePath();
+    const dir = path.slice(0, path.lastIndexOf('/'));
+    if (dir && !existsSync(dir)) mkdirSync(dir, { recursive: true });
+    writeFileSync(path, JSON.stringify(profile), 'utf-8');
+  } catch (err) {
+    log.warn('Failed to persist environment profile cache', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/** Run the full probe suite (execSync-heavy; the part worth moving off the hot path). */
+function runDetection(workdir?: string): EnvironmentProfile {
   log.info('Detecting runtime environment...');
   const start = Date.now();
 
@@ -203,6 +249,7 @@ export async function detectEnvironment(workdir?: string): Promise<EnvironmentPr
   };
 
   cachedProfile = profile;
+  persistProfile(profile);
   const elapsed = Date.now() - start;
   log.info('Environment detection complete', {
     os: `${profile.os.platform} ${profile.os.arch}`,
@@ -213,6 +260,24 @@ export async function detectEnvironment(workdir?: string): Promise<EnvironmentPr
   });
 
   return profile;
+}
+
+export async function detectEnvironment(workdir?: string): Promise<EnvironmentProfile> {
+  if (cachedProfile && Date.now() - new Date(cachedProfile.detectedAt).getTime() < 300_000) {
+    return cachedProfile;
+  }
+
+  // Cold start: serve the persisted last-good profile instantly and refresh in
+  // the background, so the first agent's start() never blocks on the probes.
+  const persisted = readPersistedProfile();
+  if (persisted) {
+    cachedProfile = persisted;
+    log.info('Environment profile served from last-good cache; refreshing in background');
+    void Promise.resolve().then(() => runDetection(workdir));
+    return persisted;
+  }
+
+  return runDetection(workdir);
 }
 
 export function clearEnvironmentCache(): void {

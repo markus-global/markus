@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import {
   MarkusProvider,
   clearMarkusModelListCache,
+  setModelListCacheDir,
   formatUpstreamMediaError,
   resolveMarkusRoute,
   stripMarkusNamespace,
@@ -207,6 +211,7 @@ describe('defaultVoiceForModel', () => {
 
 describe('MarkusProvider CU tracking', () => {
   let provider: MarkusProvider;
+  let modelListCacheDir: string;
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
@@ -217,11 +222,16 @@ describe('MarkusProvider CU tracking', () => {
       model: 'deepseek/deepseek-chat',
     });
     vi.stubGlobal('fetch', vi.fn());
+    // Isolate the last-good disk cache so tests never read/write ~/.markus.
+    modelListCacheDir = mkdtempSync(join(tmpdir(), 'markus-models-'));
+    setModelListCacheDir(modelListCacheDir);
   });
 
   afterEach(() => {
     vi.stubGlobal('fetch', originalFetch);
     vi.restoreAllMocks();
+    setModelListCacheDir(null);
+    rmSync(modelListCacheDir, { recursive: true, force: true });
   });
 
   it('records OpenRouter usage.cost from non-streaming responses', async () => {
@@ -832,6 +842,45 @@ describe('MarkusProvider CU tracking', () => {
     // modelsUrl 为空：不请求远端，返回缓存（此时无）或内置兜底模型（空列表）
     expect(fetch).not.toHaveBeenCalled();
     expect(result).toEqual([]);
+  });
+
+  it('serves the persisted last-good catalog instantly and refreshes in the background', async () => {
+    clearMarkusModelListCache();
+    const persisted = [{
+      id: 'old/model', display_name: 'Old', capability: 'text', tier: 'pro',
+      context_window: 111_000, max_output_tokens: 1000,
+      supports_vision: false, supports_reasoning: false,
+    }];
+    writeFileSync(join(modelListCacheDir, 'markus-model-catalog-cache.json'), JSON.stringify(persisted));
+    const fresh = [{ ...persisted[0]!, id: 'new/model', context_window: 222_000 }];
+    vi.mocked(fetch).mockResolvedValueOnce(mockResponse({ data: fresh }, 200));
+
+    const result = await provider.fetchModels();
+    // Served from disk — the caller got the last-good list, not the in-flight Hub one.
+    expect(result[0]?.id).toBe('old/model');
+
+    // The background refresh lands: fresh list replaces cache + disk.
+    await new Promise(r => setTimeout(r, 0));
+    const onDisk = JSON.parse(
+      readFileSync(join(modelListCacheDir, 'markus-model-catalog-cache.json'), 'utf-8'),
+    ) as Array<{ id: string }>;
+    expect(onDisk[0]?.id).toBe('new/model');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores an empty persisted catalog and fetches from the Hub', async () => {
+    clearMarkusModelListCache();
+    writeFileSync(join(modelListCacheDir, 'markus-model-catalog-cache.json'), '[]');
+    const models = [{
+      id: 'hub/model', display_name: 'Hub', capability: 'text', tier: 'pro',
+      context_window: 1, max_output_tokens: 1,
+      supports_vision: false, supports_reasoning: false,
+    }];
+    vi.mocked(fetch).mockResolvedValueOnce(mockResponse({ data: models }, 200));
+
+    const result = await provider.fetchModels();
+    expect(result[0]?.id).toBe('hub/model');
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it('fetches Hub catalog without sending credentials', async () => {
