@@ -6333,25 +6333,23 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <button
                   key={a.id}
                   onClick={() => setActiveInputModal(a)}
-                  className="w-full text-left px-3.5 py-3 min-h-[94px] rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15 transition-colors flex items-center gap-3"
+                  className="w-full text-left rounded-xl border border-border-default bg-surface-elevated hover:border-brand-500/50 transition-colors flex items-stretch overflow-hidden shadow-sm"
                 >
-                  <span className="w-9 h-9 rounded-lg bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z" /><path d="M12 8v4" /><path d="M12 16h.01" /></svg>
-                  </span>
-                  {/* 三行信息（Owner 2026-12-23）：类型徽章 + 来源 + 时间 / 标题 / 首个问题预览。
-                      输入框已隐藏（blockingPromptPending），横幅是唯一的近场入口。 */}
-                  <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                    <span className="flex items-center gap-1.5 min-w-0 text-[11px] text-fg-tertiary">
-                      <span className="font-medium text-amber-500 shrink-0">{t('page.userInputBadge', { defaultValue: 'Question' })}</span>
+                  {/* 品牌色左轨：「轮次在等你」的安静标记，取代满卡琥珀的警示感
+                      （Owner 2026-12-23：「配色像出错了，很吓人」）。 */}
+                  <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
+                  <span className="flex-1 min-w-0 px-4 py-3 flex flex-col justify-center gap-1">
+                    {/* 行 1：类型徽章（品牌色 pill）+ 来源 + 时间 */}
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-brand-500/15 text-brand-500 shrink-0">{t('page.userInputBadge', { defaultValue: 'Question' })}</span>
                       {a.agentName && (
-                        <>
-                          <span className="shrink-0">·</span>
-                          <span className="truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
-                        </>
+                        <span className="text-[11px] text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
                       )}
-                      <span className="ml-auto shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
+                      <span className="ml-auto text-[10px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
+                    {/* 行 2：标题（主信息） */}
                     <span className="text-sm font-medium text-fg-primary truncate">{a.title}</span>
+                    {/* 行 3：首个问题预览（次信息） */}
                     <span className="text-xs text-fg-tertiary truncate">
                       {a.questions?.[0]?.prompt ?? t('page.userInputPrompt', { count: a.questions?.length ?? 1, defaultValue: `${a.questions?.length ?? 1} question(s) awaiting your response` })}
                       {(a.questions?.length ?? 0) > 1 && (
@@ -6359,9 +6357,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       )}
                     </span>
                   </span>
-                  <span className="text-xs font-medium text-amber-500 shrink-0 inline-flex items-center gap-1">
+                  {/* 品牌色 CTA：唯一动作入口 */}
+                  <span className="shrink-0 self-center mr-4 px-3 py-1.5 rounded-lg bg-brand-600 text-on-brand text-xs font-medium inline-flex items-center gap-1">
                     {t('page.userInputRespond', { defaultValue: 'Respond' })}
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
                   </span>
                 </button>
               ))}
@@ -6369,25 +6368,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <button
                   key={a.id}
                   onClick={() => setActiveToolApproval(a)}
-                  className="w-full text-left px-3.5 py-3 min-h-[94px] rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15 transition-colors flex items-center gap-3"
+                  className="w-full text-left rounded-xl border border-border-default bg-surface-elevated hover:border-brand-500/50 transition-colors flex items-stretch overflow-hidden shadow-sm"
                 >
-                  <span className="w-9 h-9 rounded-lg bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                      <path d="M12 9v4" /><path d="M12 17h.01" />
-                    </svg>
-                  </span>
-                  {/* 与提问横幅同构：类型徽章 + 来源 + 时间 / 标题 / 工具名与描述预览。 */}
-                  <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                    <span className="flex items-center gap-1.5 min-w-0 text-[11px] text-fg-tertiary">
-                      <span className="font-medium text-amber-500 shrink-0">{t('page.toolApprovalBadge', { defaultValue: 'Tool approval' })}</span>
+                  <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
+                  <span className="flex-1 min-w-0 px-4 py-3 flex flex-col justify-center gap-1">
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-brand-500/15 text-brand-500 shrink-0">{t('page.toolApprovalBadge', { defaultValue: 'Tool approval' })}</span>
                       {a.agentName && (
-                        <>
-                          <span className="shrink-0">·</span>
-                          <span className="truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
-                        </>
+                        <span className="text-[11px] text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
                       )}
-                      <span className="ml-auto shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
+                      <span className="ml-auto text-[10px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
                     <span className="text-sm font-medium text-fg-primary truncate">{a.title}</span>
                     <span className="text-xs text-fg-tertiary truncate">
@@ -6399,9 +6389,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       })()}
                     </span>
                   </span>
-                  <span className="text-xs font-medium text-amber-500 shrink-0 inline-flex items-center gap-1">
+                  <span className="shrink-0 self-center mr-4 px-3 py-1.5 rounded-lg bg-brand-600 text-on-brand text-xs font-medium inline-flex items-center gap-1">
                     {t('page.toolApprovalReview', { defaultValue: 'Review' })}
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
                   </span>
                 </button>
               ))}
