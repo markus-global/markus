@@ -27,7 +27,8 @@ export interface Project {
 export interface ProjectRepository {
   url?: string;
   localPath: string;
-  defaultBranch: string;
+  /** Optional — when absent, git operations fall back to the repo's current branch. */
+  defaultBranch?: string;
   role: 'primary' | 'secondary';
 }
 

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type DragEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient, ApiError, invalidateApiCache, type ProjectInfo, type TaskInfo, type AgentInfo, type TaskLogEntry, type TaskComment, type RequirementComment, type RequirementInfo, type HumanUserInfo, type RoundSummary, type AuthUser, type ActivityRecord, type StatusTransitionInfo, type WorkflowInfo, type WorkflowRunInfo, type WorkflowTemplateInfo, type MilestoneInfo } from '../api.ts';
 import { L1_PANEL } from '../lib/l1Panel.ts';
@@ -16,7 +17,6 @@ import { PageLoading } from '../components/AsyncState.tsx';
 import { MilestonePanel } from '../components/MilestonePanel.tsx';
 import { MILESTONE_ALL, MILESTONE_NONE, resolveMilestoneScope, requirementInScope, taskInScope } from '../lib/milestoneScope.ts';
 import { resolveDetailSlots, type RightDetailMode } from '../lib/workDetailLayout.ts';
-import { resizedWidth } from '../lib/panelResize.ts';
 import { TaskScheduleFields } from '../components/TaskScheduleFields.tsx';
 import {
   type ScheduleDraft,
@@ -767,12 +767,6 @@ const PRIORITY_COLORS: Record<string, string> = {
   medium: TONE.neutral.border,
   low: TONE.neutral.border,
 };
-const PRIORITY_BADGE_CLS: Record<string, string> = {
-  low:    'bg-gray-500/15 text-fg-tertiary',
-  medium: 'bg-surface-overlay text-fg-secondary',
-  high:   'bg-surface-overlay text-fg-secondary font-semibold',
-  urgent: TONE.danger.chip,
-};
 // 需求徽章的显示集 = 状态机里**可作为流转目标**的全部状态，唯一来源 REQ_ALLOWED_TRANSITIONS
 // （镜像自 shared，契约测试锁死）。不再手维护第二份清单：旧的手写列表漏了 `blocked`，
 // 而流转菜单能切到 blocked → 菜单/徽章退回英文原值（Owner 2026-11-19 报）。
@@ -795,19 +789,12 @@ function buildSubStatusBadges(t: (key: string, opts?: Record<string, unknown>) =
     return acc;
   }, {} as Record<string, { label: string; cls: string }>);
 }
-function buildPriorityBadges(t: (key: string, opts?: Record<string, unknown>) => string): Record<string, { label: string; cls: string }> {
-  return (Object.keys(PRIORITY_BADGE_CLS) as string[]).reduce((acc, k) => {
-    acc[k] = { label: t(`work:priority.${k}`), cls: PRIORITY_BADGE_CLS[k]! };
-    return acc;
-  }, {} as Record<string, { label: string; cls: string }>);
-}
 function buildReqStatusBadges(t: (key: string, opts?: Record<string, unknown>) => string): Record<string, { label: string; cls: string }> {
   return (Object.keys(REQ_STATUS_BADGE_CLS) as string[]).reduce((acc, k) => {
     acc[k] = { label: t(`work:status.requirement.${k}`), cls: REQ_STATUS_BADGE_CLS[k]! };
     return acc;
   }, {} as Record<string, { label: string; cls: string }>);
 }
-const PRIORITY_CYCLE = ['low', 'medium', 'high', 'urgent'] as const;
 const TASK_STATUS_CYCLE = ['pending', 'in_progress', 'blocked', 'review', 'completed', 'failed', 'rejected', 'cancelled'] as const;
 const REQ_STATUS_CYCLE = ['pending', 'in_progress', 'blocked', 'completed', 'rejected', 'cancelled'] as const;
 
@@ -3210,64 +3197,21 @@ function TaskDetailPanel({
   );
 }
 
-// ─── Project Settings Panel ─────────────────────────────────────────────────────
+// ─── Project Status Chip ──────────────────────────────────────────────────────
 
-function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeleteProject, onUpdateProject, onRefresh, milestoneSlot, milestoneFilter, milestones }: {
+/**
+ * Owner 2026-12-22: the project status lives in the detail surface's TITLE ROW
+ * (modal / panel header), right-aligned — ONE chip, alternatives in a popover.
+ * Extracted from ProjectSettingsPanel so both mount points share one definition.
+ */
+function ProjectStatusChip({ project, onUpdateProject, onRefresh }: {
   project: ProjectInfo;
-  tasks: TaskInfo[];
-  requirements: RequirementInfo[];
-  agents: AgentInfo[];
-  onDeleteProject: () => void;
   onUpdateProject: (data: Partial<ProjectInfo>) => Promise<void>;
   onRefresh: () => void;
-  /** Milestones rendered as a sibling card between project status and task stats. */
-  milestoneSlot?: ReactNode;
-  /** Active milestone scope — the work-overview card counts inside it, never project-wide. */
-  milestoneFilter: string;
-  milestones: MilestoneInfo[];
 }) {
-  const projTasks = useMemo(() => tasks.filter(t => t.projectId === project.id), [tasks, project.id]);
-  const projReqs = useMemo(() => requirements.filter(r => r.projectId === project.id), [requirements, project.id]);
-  /**
-   * Scope resolution reuses the SAME rule the board filters with (lib/milestoneScope):
-   * requirements by `milestoneId`, tasks through their requirement. A second, panel-local
-   * predicate would be a second definition of "what is in this milestone".
-   */
-  const scope = useMemo(() => resolveMilestoneScope(projReqs, milestoneFilter), [projReqs, milestoneFilter]);
-  const scopedTasks = useMemo(() => (scope ? projTasks.filter(t => taskInScope(t, scope)) : projTasks), [projTasks, scope]);
-  const scopedReqs = useMemo(() => (scope ? projReqs.filter(r => requirementInScope(r, scope)) : projReqs), [projReqs, scope]);
-  /** The selected milestone (for the range label); its numbers come from the server. */
-  const activeMilestone = milestoneFilter !== MILESTONE_ALL && milestoneFilter !== MILESTONE_NONE
-    ? milestones.find(m => m.id === milestoneFilter)
-    : undefined;
-  const stats = useMemo(() => {
-    const s = { total: scopedTasks.length, completed: 0, inProgress: 0, inReview: 0, blocked: 0, pending: 0, failed: 0, reqs: scopedReqs.length, reqsDone: 0, reqsCancelled: 0 };
-    for (const t of scopedTasks) {
-      if (t.status === 'completed' || t.status === 'accepted') s.completed++;
-      else if (t.status === 'in_progress') s.inProgress++;
-      else if (t.status === 'review' || t.status === 'revision') s.inReview++;
-      else if (t.status === 'blocked') s.blocked++;
-      else if (t.status === 'failed') s.failed++;
-      else s.pending++;
-    }
-    for (const r of scopedReqs) {
-      if (r.status === 'completed') s.reqsDone++;
-      else if (r.status === 'cancelled' || r.status === 'rejected') s.reqsCancelled++;
-    }
-    return s;
-  }, [scopedTasks, scopedReqs]);
-  /** Project-wide counts — only for statements about the whole project (e.g. delete confirm). */
-  const projectStats = useMemo(() => ({ tasks: projTasks.length, reqs: projReqs.length }), [projTasks, projReqs]);
-  const assignedAgentIds = useMemo(() => new Set(projTasks.map(t => t.assignedAgentId).filter(Boolean)), [projTasks]);
-  const projAgents = useMemo(() => agents.filter(a => assignedAgentIds.has(a.id)), [agents, assignedAgentIds]);
-
-  const [addRepoOpen, setAddRepoOpen] = useState(false);
-  const [newRepoPath, setNewRepoPath] = useState('');
-  const [newRepoBranch, setNewRepoBranch] = useState('main');
-  const [statusUpdating, setStatusUpdating] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const { t } = useTranslation(['work', 'common']);
-
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
+  const [statusUpdating, setStatusUpdating] = useState(false);
   const PROJECT_STATUSES: Array<{ value: string; label: string; desc: string }> = [
     { value: 'active', label: t('work:project.statusActive'), desc: t('work:project.statusActiveDesc') },
     { value: 'paused', label: t('work:project.statusPaused'), desc: t('work:project.statusPausedDesc') },
@@ -3275,6 +3219,7 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
   ];
 
   const handleStatusChange = async (newStatus: string) => {
+    setStatusMenuOpen(false);
     if (newStatus === project.status) return;
     setStatusUpdating(true);
     try {
@@ -3283,15 +3228,98 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
     } finally { setStatusUpdating(false); }
   };
 
+  return (
+    <div className="relative shrink-0">
+      <button
+        type="button"
+        disabled={statusUpdating}
+        onClick={() => setStatusMenuOpen(v => !v)}
+        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+          project.status === 'active' ? 'bg-green-500/15 text-green-600 hover:ring-1 hover:ring-green-500/30'
+            : project.status === 'paused' ? 'bg-amber-500/15 text-amber-600 hover:ring-1 hover:ring-amber-500/30'
+            : 'bg-gray-500/15 text-fg-tertiary hover:ring-1 hover:ring-gray-500/30'
+        } ${statusUpdating ? 'opacity-50' : ''}`}
+        title={t('work:project.projectStatusHeading')}
+      >
+        <span className={`w-1.5 h-1.5 rounded-full ${
+          project.status === 'active' ? 'bg-green-500' : project.status === 'paused' ? 'bg-amber-500' : 'bg-gray-500'
+        }`} />
+        {PROJECT_STATUSES.find(s => s.value === project.status)?.label ?? project.status}
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+      </button>
+      {statusMenuOpen && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setStatusMenuOpen(false)} />
+          <div className="absolute top-full right-0 mt-1.5 w-56 bg-surface-overlay border border-border-default rounded-lg shadow-xl z-50 py-1">
+            {PROJECT_STATUSES.map(s => (
+              <button
+                key={s.value}
+                disabled={statusUpdating}
+                onClick={() => void handleStatusChange(s.value)}
+                className={`w-full text-left px-3 py-2 transition-colors ${
+                  project.status === s.value ? 'bg-surface-elevated' : 'hover:bg-surface-elevated/60'
+                }`}
+              >
+                <div className="text-[11px] font-medium text-fg-primary">{s.label}</div>
+                <div className="text-[10px] text-fg-tertiary mt-0.5">{s.desc}</div>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ─── Project Settings Panel ─────────────────────────────────────────────────────
+
+function ProjectSettingsPanel({ project, tasks, requirements, onDeleteProject, onUpdateProject, onRefresh, milestoneSlot }: {
+  project: ProjectInfo;
+  tasks: TaskInfo[];
+  requirements: RequirementInfo[];
+  agents?: AgentInfo[];
+  onDeleteProject: () => void;
+  onUpdateProject: (data: Partial<ProjectInfo>) => Promise<void>;
+  onRefresh: () => void;
+  /** Milestones card, rendered when the caller supplies one (right panel only). */
+  milestoneSlot?: ReactNode;
+}) {
+  const projTasks = useMemo(() => tasks.filter(t => t.projectId === project.id), [tasks, project.id]);
+  const projReqs = useMemo(() => requirements.filter(r => r.projectId === project.id), [requirements, project.id]);
+  /** Project-wide counts — only for statements about the whole project (e.g. delete confirm). */
+  const projectStats = useMemo(() => ({ tasks: projTasks.length, reqs: projReqs.length }), [projTasks, projReqs]);
+
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const { t } = useTranslation(['work', 'common']);
+
+  // Owner 2026-12-22: "+ 添加" opens the OS folder picker directly (desktop =
+  // native Electron dialog; web = server-side /api/system/pick-directory) and
+  // adds the repo as soon as a folder is chosen — no path/branch form.
+  const [repoBrowseUnsupported, setRepoBrowseUnsupported] = useState(false);
   const handleAddRepo = async () => {
-    const path = newRepoPath.trim();
-    if (!path) return;
-    const repos = [...(project.repositories ?? []), { url: '', localPath: path, defaultBranch: newRepoBranch || 'main' }];
-    await onUpdateProject({ repositories: repos } as Partial<ProjectInfo>);
-    setNewRepoPath('');
-    setNewRepoBranch('main');
-    setAddRepoOpen(false);
-    onRefresh();
+    try {
+      const native = await window.markusDesktop?.selectDirectory?.(t('work:project.repoBrowseTitle'));
+      if (native !== undefined) {
+        if (native) {
+          const repos = [...(project.repositories ?? []), { url: '', localPath: native, role: 'primary' as const }];
+          await onUpdateProject({ repositories: repos } as Partial<ProjectInfo>);
+          setRepoBrowseUnsupported(false);
+          onRefresh();
+        }
+        return;
+      }
+      const r = await api.system.pickDirectory(t('work:project.repoBrowseTitle'));
+      if (r.ok && r.path) {
+        const repos = [...(project.repositories ?? []), { url: '', localPath: r.path, role: 'primary' as const }];
+        await onUpdateProject({ repositories: repos } as Partial<ProjectInfo>);
+        setRepoBrowseUnsupported(false);
+        onRefresh();
+      } else if (r.unsupported) {
+        setRepoBrowseUnsupported(true);
+      }
+    } catch {
+      /* picker failed — leave the list unchanged */
+    }
   };
 
   const handleRemoveRepo = async (idx: number) => {
@@ -3301,7 +3329,7 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
   };
 
   return (
-    <div className="p-5 space-y-5 max-w-3xl">
+    <div className="p-5 space-y-5">
       {/* Description + metadata */}
       <div className="space-y-3">
         <InlineEditableTextarea
@@ -3316,110 +3344,27 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
         </div>
       </div>
 
-      {/* Status toggle */}
-      <div className="bg-surface-elevated rounded-xl p-4">
-        <h4 className="text-xs font-semibold text-fg-secondary mb-3">{t('work:project.projectStatusHeading')}</h4>
-        <div className="flex gap-2">
-          {PROJECT_STATUSES.map(s => (
-            <button
-              key={s.value}
-              disabled={statusUpdating}
-              onClick={() => handleStatusChange(s.value)}
-              className={`flex-1 px-3 py-2 rounded-lg text-xs font-medium transition-all ${
-                project.status === s.value
-                  ? s.value === 'active' ? 'bg-green-500/15 text-green-600 ring-1 ring-green-500/30'
-                    : s.value === 'paused' ? 'bg-amber-500/15 text-amber-600 ring-1 ring-amber-500/30'
-                    : 'bg-gray-500/15 text-fg-tertiary ring-1 ring-gray-500/30'
-                  : 'bg-surface-elevated text-fg-tertiary hover:text-fg-secondary hover:bg-surface-overlay'
-              } ${statusUpdating ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
-            >
-              <div>{s.label}</div>
-              <div className="text-[10px] opacity-70 mt-0.5">{s.desc}</div>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Milestones — one card among the project cards, between status and task stats */}
+      {/* Milestones — one card among the project cards (right panel only). */}
       {milestoneSlot}
 
-      {/* Work overview — tasks AND requirements of the CURRENT scope (project / milestone / unassigned) */}
-      <div className="bg-surface-elevated rounded-xl p-4">
-        <div className="flex items-start justify-between gap-2 mb-3">
-          <h4 className="text-xs font-semibold text-fg-secondary">{t('work:project.workOverview')}</h4>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-500 ring-1 ring-brand-500/30 truncate max-w-[65%]">
-            {milestoneFilter === MILESTONE_NONE
-              ? t('work:project.scopeUnassigned')
-              : activeMilestone
-                ? `${activeMilestone.name} · ${activeMilestone.progress?.done ?? 0}/${activeMilestone.progress?.total ?? 0}`
-                : t('work:project.scopeWholeProject')}
-          </span>
-        </div>
-        <h5 className="text-[11px] font-medium text-fg-tertiary mb-2">{t('work:project.requirementsHeading')}</h5>
-        <div className="grid grid-cols-4 gap-3">
-          <StatCard label={t('work:project.statTotal')} value={stats.reqs} color="text-fg-primary" />
-          <StatCard label={t('work:project.statCompleted')} value={stats.reqsDone} color="text-green-600" />
-          <StatCard label={t('work:project.statActive')} value={stats.reqs - stats.reqsDone - stats.reqsCancelled} color="text-brand-500" />
-          <StatCard label={t('work:project.statCancelled')} value={stats.reqsCancelled} color="text-fg-tertiary" />
-        </div>
-
-        <h5 className="text-[11px] font-medium text-fg-tertiary mt-4 mb-2 pt-3 border-t border-border-default/60">{t('work:project.tasksHeading')}</h5>
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
-          <StatCard label={t('work:project.statTotal')} value={stats.total} color="text-fg-primary" />
-          <StatCard label={t('work:project.statCompleted')} value={stats.completed} color="text-green-600" />
-          <StatCard label={t('work:project.statInProgress')} value={stats.inProgress} color="text-brand-500" />
-          <StatCard label={t('work:project.statInReview')} value={stats.inReview} color="text-brand-500" />
-          <StatCard label={t('work:project.statBlocked')} value={stats.blocked} color="text-amber-600" />
-          <StatCard label={t('work:project.statFailed')} value={stats.failed} color="text-red-500" />
-        </div>
-        {stats.total > 0 && (
-          <div className="mt-3 flex h-2 rounded-full overflow-hidden bg-surface-elevated">
-            {stats.completed > 0 && <div className="bg-green-500" style={{ width: `${(stats.completed / stats.total) * 100}%` }} />}
-            {stats.inProgress > 0 && <div className="bg-brand-500" style={{ width: `${(stats.inProgress / stats.total) * 100}%` }} />}
-            {stats.inReview > 0 && <div className="bg-brand-500" style={{ width: `${(stats.inReview / stats.total) * 100}%` }} />}
-            {stats.blocked > 0 && <div className="bg-amber-500" style={{ width: `${(stats.blocked / stats.total) * 100}%` }} />}
-            {stats.pending > 0 && <div className="bg-blue-500/40" style={{ width: `${(stats.pending / stats.total) * 100}%` }} />}
-            {stats.failed > 0 && <div className="bg-red-500" style={{ width: `${(stats.failed / stats.total) * 100}%` }} />}
-          </div>
-        )}
-      </div>
-
-      {/* Agents working on this project */}
-      {projAgents.length > 0 && (
-        <div className="bg-surface-elevated rounded-xl p-4">
-          <h4 className="text-xs font-semibold text-fg-secondary mb-3">{t('work:project.agentsHeading', { count: projAgents.length })}</h4>
-          <div className="flex flex-wrap gap-2">
-            {projAgents.map(a => {
-              const agentTasks = projTasks.filter(t => t.assignedAgentId === a.id);
-              const activeTasks = agentTasks.filter(t => !isTerminalStatus(t.status));
-              return (
-                <div key={a.id} className="flex items-center gap-2 px-3 py-2 bg-surface-elevated/60 rounded-lg">
-                  <span className={`w-2 h-2 rounded-full shrink-0 ${a.status === 'working' ? 'bg-blue-500' : a.status === 'idle' ? 'bg-green-500' : 'bg-gray-500'}`} />
-                  <span className="text-xs text-fg-secondary">{a.name}</span>
-                  <span className="text-[10px] text-fg-tertiary">{t('work:project.agentTaskCounts', { active: activeTasks.length, total: agentTasks.length })}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {/* Owner 2026-12-22: the "agents working on this project" card was removed —
+          the same information is one click away in the task rows (assignee column). */}
 
       {/* Repositories */}
       <div className="bg-surface-elevated rounded-xl p-4">
         <div className="flex items-center justify-between mb-3">
           <h4 className="text-xs font-semibold text-fg-secondary">{t('work:project.repositories')}</h4>
-          <button onClick={() => setAddRepoOpen(!addRepoOpen)} className="text-[10px] text-brand-500 hover:text-brand-500">
-            {addRepoOpen ? t('common:cancel') : t('work:project.addRepo')}
+          <button onClick={() => void handleAddRepo()} className="text-[10px] text-brand-500 hover:text-brand-500">
+            {t('work:project.addRepo')}
           </button>
         </div>
-        {(project.repositories ?? []).length === 0 && !addRepoOpen && (
+        {(project.repositories ?? []).length === 0 && (
           <p className="text-xs text-fg-tertiary">{t('work:project.noReposLinked')}</p>
         )}
         {(project.repositories ?? []).map((r, i) => (
           <div key={i} className="flex items-center gap-2 py-1.5 group">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-fg-tertiary shrink-0"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" /><path d="M9 18c-4.51 2-5-2-7-2" /></svg>
             <span className="text-xs text-fg-secondary flex-1 min-w-0 truncate">{r.url || r.localPath}</span>
-            <span className="text-[10px] text-fg-tertiary shrink-0">{r.defaultBranch}</span>
             <button
               onClick={() => handleRemoveRepo(i)}
               className="text-fg-tertiary hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
@@ -3429,28 +3374,8 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
             </button>
           </div>
         ))}
-        {addRepoOpen && (
-          <div className="mt-2 space-y-2 p-3 bg-surface-elevated rounded-lg border border-border-default">
-            <input
-              value={newRepoPath}
-              onChange={e => setNewRepoPath(e.target.value)}
-              placeholder={t('work:project.repoPathPlaceholder')}
-              className="w-full px-2.5 py-1.5 text-xs bg-surface-primary border border-border-default rounded-md text-fg-primary placeholder:text-fg-tertiary"
-            />
-            <div className="flex gap-2">
-              <input
-                value={newRepoBranch}
-                onChange={e => setNewRepoBranch(e.target.value)}
-                placeholder={t('work:project.repoBranchPlaceholder')}
-                className="flex-1 px-2.5 py-1.5 text-xs bg-surface-primary border border-border-default rounded-md text-fg-primary placeholder:text-fg-tertiary"
-              />
-              <button
-                onClick={handleAddRepo}
-                disabled={!newRepoPath.trim()}
-                className="px-3 py-1.5 text-xs bg-brand-600 text-on-brand rounded-md hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >{t('work:task.add')}</button>
-            </div>
-          </div>
+        {repoBrowseUnsupported && (
+          <div className="text-[10px] text-fg-tertiary">{t('work:project.repoBrowseUnsupported')}</div>
         )}
       </div>
 
@@ -3473,16 +3398,110 @@ function ProjectSettingsPanel({ project, tasks, requirements, agents, onDeletePr
           onCancel={() => setConfirmDelete(false)}
         />
       )}
+
     </div>
   );
 }
 
-function StatCard({ label, value, color }: { label: string; value: number; color: string }) {
-  return (
-    <div className="text-center py-2">
-      <div className={`text-xl font-bold ${color}`}>{value}</div>
-      <div className="text-[10px] text-fg-tertiary mt-0.5">{label}</div>
-    </div>
+/**
+ * Project detail modal (Owner 2026-12-22): the gear button on a project row and the
+ * settings icon in the top bar both open THIS instead of the right-side panel.
+ * It reuses ProjectSettingsPanel so there is exactly one definition of "what the
+ * project detail shows" — the modal only owns the shell (backdrop, Esc, scroll).
+ */
+function ProjectDetailModal({ project, tasks, requirements, agents, onClose, onDeleteProject, onUpdateProject, milestoneSlot }: {
+  project: ProjectInfo;
+  tasks: TaskInfo[];
+  requirements: RequirementInfo[];
+  agents: AgentInfo[];
+  onClose: () => void;
+  onDeleteProject: () => void;
+  onUpdateProject: (data: Partial<ProjectInfo>) => Promise<void>;
+  /** Milestones card — only mounted by the caller when it is meaningful (see mount site). */
+  milestoneSlot?: ReactNode;
+}) {
+  const { t } = useTranslation(['work', 'common']);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-3" onClick={onClose}>
+      <div
+        className="bg-surface-secondary border border-border-default rounded-xl shadow-2xl flex flex-col w-full max-w-2xl max-h-[85dvh]"
+        onClick={e => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('work:project.settingsTitle')}
+      >
+        <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-border-default/60 shrink-0">
+          <span className="w-7 h-7 rounded-md bg-brand-600 text-on-brand flex items-center justify-center text-[12px] font-bold shrink-0">
+            {project.name[0]?.toUpperCase() ?? '?'}
+          </span>
+          <h3 className="text-sm font-semibold text-fg-primary truncate flex-1">{project.name}</h3>
+          <ProjectStatusChip project={project} onUpdateProject={onUpdateProject} onRefresh={() => { /* the modal re-reads from the parent's project list */ }} />
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-7 h-7 flex items-center justify-center rounded-md text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated transition-colors"
+            aria-label={t('common:close')}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+          </button>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <ProjectSettingsPanel
+            project={project}
+            tasks={tasks}
+            requirements={requirements}
+            agents={agents}
+            onDeleteProject={onDeleteProject}
+            onUpdateProject={onUpdateProject}
+            onRefresh={() => { /* the modal re-reads from the parent's project list */ }}
+            milestoneSlot={milestoneSlot}
+          />
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * Modal shell for the item details (Owner 2026-12-22): backdrop, Esc and the fixed
+ * height live here; the panel inside keeps its own header and scroller. `compact`
+ * drops the fixed height and the wide frame — used by the empty state.
+ *
+ * Height contract: the panel roots are `h-dvh` (mobile) / `h-full` (desktop), so the
+ * shell MUST give a definite height — full-screen sheet on mobile, 85dvh on desktop.
+ */
+function DetailModalShell({ children, onClose, ariaLabel, compact = false }: {
+  children: ReactNode;
+  onClose: () => void;
+  ariaLabel: string;
+  compact?: boolean;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div className={`fixed inset-0 bg-black/60 flex items-center justify-center z-50 ${compact ? 'p-3' : 'p-0 md:p-3'}`} onClick={onClose}>
+      <div
+        className={`bg-surface-secondary border border-border-default rounded-xl shadow-2xl flex flex-col w-full overflow-hidden ${compact ? 'max-w-md' : 'max-w-2xl'} ${compact ? '' : 'h-dvh md:h-[85dvh]'}`}
+        onClick={e => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={ariaLabel}
+      >
+        {children}
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -3506,7 +3525,6 @@ const REQ_DROP_STATUS: Record<string, string> = {
 
 // ─── Backlog Table View ─────────────────────────────────────────────────────────
 
-const PRIORITY_ORDER: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 const GROUP_ORDER: Record<string, number> = { failed: 0, todo: 1, in_progress: 2, review: 3, done: 4, closed: 5 };
 const GROUP_ACCENT: Record<string, string> = {
   failed: 'border-l-red-500 bg-red-500/5',
@@ -3698,13 +3716,15 @@ function QuickAddRow({
   );
 }
 
-function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onReqClick, onRowDragStart, onRowDragEnd, handleStatusChange, handlePriorityChange, selected, isMobile, blockedReason }: {
+function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onReqClick, onRowDragStart, onRowDragEnd, handleStatusChange, showProject, selected, isMobile, blockedReason }: {
   row: BacklogRow; idx: number; dragIdx: number | null;
   agentMap: Map<string, AgentInfo>; projMap: Map<string, ProjectInfo>;
   onTaskClick: (t: TaskInfo) => void; onReqClick: (r: RequirementInfo) => void;
   onRowDragStart: (e: React.DragEvent, idx: number) => void; onRowDragEnd: (e: React.DragEvent) => void;
   handleStatusChange: (row: BacklogRow, val: string) => Promise<void>;
-  handlePriorityChange: (row: BacklogRow, val: string) => Promise<void>;
+  /** Owner 2026-12-22: the project column only exists when the board is NOT
+   *  already filtered to one project (then every row would repeat it). */
+  showProject: boolean;
   selected?: boolean;
   isMobile?: boolean;
   /** 父级解析好的 blocked 缘由（带依赖查找）；非 task 行 / 非 blocked 为 undefined。 */
@@ -3713,9 +3733,7 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
   const { t } = useTranslation(['work', 'common']);
   const taskStatusBadges = useMemo(() => buildTaskStatusBadges(t), [t]);
   const reqStatusBadges = useMemo(() => buildReqStatusBadges(t), [t]);
-  const priorityBadges = useMemo(() => buildPriorityBadges(t), [t]);
   const status = row.data.status;
-  const priority = row.data.priority;
   const isHold = blockedReason === 'hold';
   // 闭态 chip 走词表（带缘由）；静态 taskStatusBadges 只留给切换菜单。
   const statusDisplay = row.kind === 'task' ? taskStatusChip(status, t, blockedReason) ?? undefined : undefined;
@@ -3759,20 +3777,13 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
               onSelect={val => void handleStatusChange(row, val)}
             />
           </div>
-          <div onClick={e => e.stopPropagation()}>
-            <TagPicker
-              value={priority}
-              options={PRIORITY_CYCLE.map(p => ({ value: p, label: priorityBadges[p]?.label ?? p, cls: priorityBadges[p]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))}
-              onSelect={val => void handlePriorityChange(row, val)}
-            />
-          </div>
           {assignee && (
             <span className="flex items-center gap-1 text-[10px]">
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[assignee.status] ?? 'bg-gray-500'}`} />
               <span className={`${AGENT_STATUS_TEXT[assignee.status] ?? 'text-fg-secondary'}`}>{assignee.name}</span>
             </span>
           )}
-          {proj?.name && <span className="text-[10px] text-brand-400/70 truncate max-w-[80px]">{proj.name}</span>}
+          {showProject && proj?.name && <span className="text-[10px] text-brand-400/70 truncate max-w-[80px]">{proj.name}</span>}
           <span className="text-[9px] text-fg-muted ml-auto">{relativeTime(row.data.updatedAt ?? '', t)}</span>
         </div>
       </div>
@@ -3789,30 +3800,14 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
       className={`flex items-center gap-2 px-6 py-2 border-b border-border-default/40 cursor-pointer transition-colors border-l-2 ${GROUP_ACCENT[row.group] ?? 'border-l-gray-700'} ${dragIdx === idx ? 'opacity-40' : ''} ${selected ? 'bg-brand-500/25 border-l-brand-500 ring-1 ring-inset ring-brand-500/35 hover:bg-brand-500/30' : 'hover:bg-surface-elevated/50'}`}
     >
       <div className="w-12 shrink-0">{typeBadge}</div>
-      <div className="flex-1 min-w-[200px] text-sm text-fg-primary truncate flex items-center gap-1.5">
+      {/* Owner 2026-12-22: the title cell is capped at 1/3 of the app window
+          (the header caps it with the same max-w-[33vw]); the flexible filler
+          right of it keeps the fixed columns flush right. */}
+      <div className="min-w-0 max-w-[33vw] w-[520px] shrink-0 text-sm text-fg-primary truncate flex items-center gap-1.5">
         <span className="truncate" title={row.data.title}>{row.data.title}</span>
         {isHold && <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0 ${BLOCKED_TONE.hold.chip}`}><Icon name="alert-triangle" size={10} className="inline-block align-[-0.125em]" /></span>}
       </div>
-      <div className="w-[130px] shrink-0" onClick={e => e.stopPropagation()}>
-        <TagPicker
-          value={status}
-          display={statusDisplay}
-          options={
-            row.kind === 'task'
-              ? TASK_STATUS_CYCLE.map(s => ({ value: s, label: taskStatusBadges[s]?.label ?? s, cls: taskStatusBadges[s]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))
-              : REQ_STATUS_CYCLE.map(s => ({ value: s, label: reqStatusBadges[s]?.label ?? s, cls: reqStatusBadges[s]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))
-          }
-          allowedValues={row.kind === 'task' ? TASK_ALLOWED_TRANSITIONS[status] : REQ_ALLOWED_TRANSITIONS[status]}
-          onSelect={val => void handleStatusChange(row, val)}
-        />
-      </div>
-      <div className="w-[100px] shrink-0" onClick={e => e.stopPropagation()}>
-        <TagPicker
-          value={priority}
-          options={PRIORITY_CYCLE.map(p => ({ value: p, label: priorityBadges[p]?.label ?? p, cls: priorityBadges[p]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))}
-          onSelect={val => void handlePriorityChange(row, val)}
-        />
-      </div>
+      <div className="flex-1 min-w-[24px]"></div>
       <div className="w-[120px] shrink-0 text-[11px] truncate">
         {assignee ? (
           <span className="flex items-center gap-1.5">
@@ -3823,13 +3818,15 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
           <span className="text-fg-muted">—</span>
         )}
       </div>
-      <div className="w-[120px] shrink-0 text-[11px] truncate">
-        {proj?.name ? (
-          <span className="text-brand-400/70">{proj.name}</span>
-        ) : (
-          <span className="text-fg-muted">—</span>
-        )}
-      </div>
+      {showProject && (
+        <div className="w-[120px] shrink-0 text-[11px] truncate">
+          {proj?.name ? (
+            <span className="text-brand-400/70">{proj.name}</span>
+          ) : (
+            <span className="text-fg-muted">—</span>
+          )}
+        </div>
+      )}
       <div className="w-[90px] shrink-0 text-[10px] text-fg-muted text-right">
         {relativeTime(row.data.updatedAt ?? '', t)}
       </div>
@@ -3837,11 +3834,13 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
   );
 }
 
-function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onReqClick, onRefresh, selectedTaskId, selectedReqId, onQuickCreateReq, onQuickCreateTask, onLoadMore, hasMore, loadingMore }: {
+function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn, onTaskClick, onReqClick, onRefresh, selectedTaskId, selectedReqId, onQuickCreateReq, onQuickCreateTask, onLoadMore, hasMore, loadingMore }: {
   tasks: TaskInfo[];
   requirements: RequirementInfo[];
   agents: AgentInfo[];
   projects: ProjectInfo[];
+  /** Owner 2026-12-22: hide the project column when the board is filtered to one project. */
+  hideProjectColumn?: boolean;
   onTaskClick: (t: TaskInfo) => void;
   onReqClick: (r: RequirementInfo) => void;
   onRefresh: () => void;
@@ -3856,7 +3855,6 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
 }) {
   const { t } = useTranslation(['work', 'common']);
   const isMobile = useIsMobile();
-  const [sortMode, setSortMode] = useState<'status' | 'priority'>('status');
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverGroup, setDragOverGroup] = useState<string | null>(null);
 
@@ -3883,23 +3881,16 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
       result.push({ kind: 'req', data: r, group, groupOrder: GROUP_ORDER[group] ?? 5 });
     }
 
-    if (sortMode === 'status') {
-      result.sort((a, b) => {
-        if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder;
-        const aT = new Date(a.data.updatedAt ?? 0).getTime();
-        const bT = new Date(b.data.updatedAt ?? 0).getTime();
-        return bT - aT;
-      });
-    } else {
-      const pA = (r: BacklogRow) => PRIORITY_ORDER[r.data.priority] ?? 2;
-      result.sort((a, b) => {
-        const pa = pA(a), pb = pA(b);
-        if (pa !== pb) return pa - pb;
-        return new Date(b.data.updatedAt ?? 0).getTime() - new Date(a.data.updatedAt ?? 0).getTime();
-      });
-    }
+    // Owner 2026-12-22: the priority sort mode was removed together with the
+    // priority column — grouping by status then updatedAt desc is the only order.
+    result.sort((a, b) => {
+      if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder;
+      const aT = new Date(a.data.updatedAt ?? 0).getTime();
+      const bT = new Date(b.data.updatedAt ?? 0).getTime();
+      return bT - aT;
+    });
     return result;
-  }, [tasks, requirements, sortMode]);
+  }, [tasks, requirements]);
 
   const handleStatusChange = async (row: BacklogRow, newStatus: string) => {
     try {
@@ -3907,17 +3898,6 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
         await api.tasks.updateStatus(row.data.id, newStatus);
       } else {
         await api.requirements.updateStatus(row.data.id, newStatus);
-      }
-      onRefresh();
-    } catch { /* */ }
-  };
-
-  const handlePriorityChange = async (row: BacklogRow, newPriority: string) => {
-    try {
-      if (row.kind === 'task') {
-        await api.tasks.update(row.data.id, { priority: newPriority });
-      } else {
-        await api.requirements.update(row.data.id, { priority: newPriority });
       }
       onRefresh();
     } catch { /* */ }
@@ -3982,7 +3962,6 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
     return { rowsByGroup: map, rowIndexMap: idxMap };
   }, [rows]);
   const visibleGroups = useMemo(() => {
-    if (sortMode !== 'status') return null;
     const dataGroups = new Set(rows.map(r => r.group));
     const groups: string[] = [];
     const seen = new Set<string>();
@@ -3990,7 +3969,7 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
     for (const g of ALWAYS_SHOW_GROUPS) { groups.push(g); seen.add(g); }
     for (const r of rows) { if (!seen.has(r.group)) { groups.push(r.group); seen.add(r.group); } }
     return groups;
-  }, [rows, sortMode]);
+  }, [rows]);
 
   return (
     <div
@@ -4003,27 +3982,27 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
         if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) onLoadMore();
       }}
     >
+      {/* Owner 2026-12-22 (revision): the table sizes to the content again
+          (`w-fit min-w-full` on the scroll container) so long titles can scroll
+          horizontally; the title column itself is capped at 1/3 of the app window
+          and the RIGHT edge keeps a flexible filler so the fixed columns stay
+          flush right instead of trailing dead space. */}
       <div className={isMobile ? 'w-full' : 'w-fit min-w-full'}>
-      {/* Table header with integrated sort */}
+      {/* Table header */}
       {!isMobile && (
       <div className="flex items-center gap-2 px-6 py-2 border-b border-border-default text-[10px] font-semibold text-fg-tertiary uppercase tracking-wider sticky top-0 z-20 bg-surface-primary">
         <div className="w-12 shrink-0 text-fg-muted normal-case font-normal">{rows.length}</div>
-        <div className="flex-1 min-w-[200px]">{t('work:task.backlogTitle')}</div>
-        <button onClick={() => setSortMode('status')} className={`w-[130px] shrink-0 text-left flex items-center gap-1 transition-colors ${sortMode === 'status' ? 'text-brand-500' : 'hover:text-fg-secondary'}`}>
-          {t('work:filters.status')} {sortMode === 'status' && <span className="text-[8px]">▼</span>}
-        </button>
-        <button onClick={() => setSortMode('priority')} className={`w-[100px] shrink-0 text-left flex items-center gap-1 transition-colors ${sortMode === 'priority' ? 'text-brand-500' : 'hover:text-fg-secondary'}`}>
-          {t('work:filters.priority')} {sortMode === 'priority' && <span className="text-[8px]">▼</span>}
-        </button>
+        <div className="min-w-0 max-w-[33vw] w-[520px] shrink-0">{t('work:task.backlogTitle')}</div>
+        <div className="flex-1 min-w-[24px]"></div>
         <div className="w-[120px] shrink-0">{t('work:filters.assignee')}</div>
-        <div className="w-[120px] shrink-0">{t('work:task.projectLabel')}</div>
+        {!hideProjectColumn && <div className="w-[120px] shrink-0">{t('work:task.projectLabel')}</div>}
         <div className="w-[90px] shrink-0 text-right">{t('work:task.backlogUpdated')}</div>
       </div>
       )}
 
       {/* Table body */}
       <div>
-        {sortMode === 'status' && visibleGroups ? (
+        {visibleGroups ? (
           visibleGroups.map(groupId => {
             const groupRows = rowsByGroup.get(groupId) ?? [];
             return (
@@ -4038,7 +4017,7 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
                   <span className="text-[10px] text-fg-tertiary">{groupCounts[groupId] ?? 0}</span>
                 </div>
                 {groupRows.map(row => (
-                  <BacklogRowView key={`${row.kind}-${row.data.id}`} row={row} idx={rowIndexMap.get(row) ?? 0} dragIdx={dragIdx} agentMap={agentMap} projMap={projMap} onTaskClick={onTaskClick} onReqClick={onReqClick} onRowDragStart={onRowDragStart} onRowDragEnd={onRowDragEnd} handleStatusChange={handleStatusChange} handlePriorityChange={handlePriorityChange} selected={row.kind === 'task' ? row.data.id === selectedTaskId : row.data.id === selectedReqId} isMobile={isMobile} blockedReason={row.kind === 'task' ? resolveBlockedReason(row.data) : undefined} />
+                  <BacklogRowView key={`${row.kind}-${row.data.id}`} row={row} idx={rowIndexMap.get(row) ?? 0} dragIdx={dragIdx} agentMap={agentMap} projMap={projMap} onTaskClick={onTaskClick} onReqClick={onReqClick} onRowDragStart={onRowDragStart} onRowDragEnd={onRowDragEnd} handleStatusChange={handleStatusChange} showProject={!hideProjectColumn} selected={row.kind === 'task' ? row.data.id === selectedTaskId : row.data.id === selectedReqId} isMobile={isMobile} blockedReason={row.kind === 'task' ? resolveBlockedReason(row.data) : undefined} />
                 ))}
                 {/* Quick-capture placeholder — pinned to the bottom of the 待办 group. */}
                 {groupId === 'todo' && (
@@ -4049,7 +4028,7 @@ function BacklogTable({ tasks, requirements, agents, projects, onTaskClick, onRe
           })
         ) : (
           rows.map((row, idx) => (
-            <BacklogRowView key={`${row.kind}-${row.data.id}`} row={row} idx={idx} dragIdx={dragIdx} agentMap={agentMap} projMap={projMap} onTaskClick={onTaskClick} onReqClick={onReqClick} onRowDragStart={onRowDragStart} onRowDragEnd={onRowDragEnd} handleStatusChange={handleStatusChange} handlePriorityChange={handlePriorityChange} selected={row.kind === 'task' ? row.data.id === selectedTaskId : row.data.id === selectedReqId} isMobile={isMobile} blockedReason={row.kind === 'task' ? resolveBlockedReason(row.data) : undefined} />
+            <BacklogRowView key={`${row.kind}-${row.data.id}`} row={row} idx={idx} dragIdx={dragIdx} agentMap={agentMap} projMap={projMap} onTaskClick={onTaskClick} onReqClick={onReqClick} onRowDragStart={onRowDragStart} onRowDragEnd={onRowDragEnd} handleStatusChange={handleStatusChange} showProject={!hideProjectColumn} selected={row.kind === 'task' ? row.data.id === selectedTaskId : row.data.id === selectedReqId} isMobile={isMobile} blockedReason={row.kind === 'task' ? resolveBlockedReason(row.data) : undefined} />
           ))
         )}
         {loadingMore && (
@@ -5123,17 +5102,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   const layout = useLayout();
   const layoutLeftCollapsed = layout?.leftCollapsed ?? false;
 
-  const workContainerRef = useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = useState(0);
-  useEffect(() => {
-    const el = workContainerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([entry]) => setContainerWidth(entry.contentRect.width));
-    ro.observe(el);
-    setContainerWidth(el.clientWidth);
-    return () => ro.disconnect();
-  }, []);
-
   // L1 project sidebar — W1: collapse has ONE owner (LayoutContext rails
   // two-layer, consumed as layoutLeftCollapsed above). No local mirror, no
   // sync effect — the old pair let Work's toggle and the panel-transition
@@ -5142,42 +5110,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   const l1Collapsed = previewMode || isMobile ? false : layoutLeftCollapsed;
 
   const projectSidebar = useResizablePanel(L1_PANEL);
-
-  const RESIZE_HANDLE_W = 6;
-  const l1RailWidth = (!isMobile && !l1Collapsed) ? projectSidebar.width + RESIZE_HANDLE_W : 0;
-  const spaceForMainAndDetail = Math.max(0, (containerWidth || window.innerWidth) - l1RailWidth - RESIZE_HANDLE_W - 8);
-  const evenSplitWidth = Math.max(320, Math.round(spaceForMainAndDetail / 2));
-  const [panelWidthPref, setPanelWidthPref] = useState<number | 'auto'>('auto');
-  const maxDetailWidth = Math.max(320, spaceForMainAndDetail - 280);
-  const desiredDetailWidth = panelWidthPref === 'auto' ? Math.min(evenSplitWidth, maxDetailWidth) : panelWidthPref;
-  const effectiveDetailWidth = Math.max(320, Math.min(desiredDetailWidth, maxDetailWidth));
-  const effectiveDetailWidthRef = useRef(effectiveDetailWidth);
-  effectiveDetailWidthRef.current = effectiveDetailWidth;
-  const maxDetailWidthRef = useRef(maxDetailWidth);
-  maxDetailWidthRef.current = maxDetailWidth;
-  const onDetailResizeStart = useCallback((e: React.MouseEvent, side: 'left' | 'right' = 'right') => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startW = effectiveDetailWidthRef.current;
-    const onMove = (ev: MouseEvent) => {
-      // `side` is the panel's own anchored edge: the project detail panel sits left of the board,
-      // the item detail panel sits right of it. Both share one width, so the direction must come
-      // from which panel is being dragged — not from a hard-coded sign.
-      setPanelWidthPref(resizedWidth({
-        startWidth: startW, dx: ev.clientX - startX, side, min: 320, max: maxDetailWidthRef.current,
-      }));
-    };
-    const onUp = () => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-  }, []);
 
   const [mobileShowDetail, setMobileShowDetail] = useState(false);
   const mobileShowDetailRef = useRef(mobileShowDetail);
@@ -5271,6 +5203,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
   // Create modals
   const [showCreateProject, setShowCreateProject] = useState(false);
+  /** Project detail modal (gear button). Pure UI state — not part of any route. */
+  const [projectModalId, setProjectModalId] = useState<string | null>(null);
 
   const [showCreateTask, setShowCreateTask] = useState(false);
   const [taskTitle, setTaskTitle] = useState('');
@@ -5381,23 +5315,11 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     [projects],
   );
 
-  const openProjectDetail = useCallback(() => {
-    if (!selectedProjectId) return;
-    setSelectedTask(null);
-    setSelectedReq(null);
-    setRightDetailMode('project');
-    setPanelWidthPref('auto');
-    if (isMobile) setMobileShowDetail(true);
-  }, [selectedProjectId, isMobile]);
-
+  /** ⌘J / mobile gear: the project detail is a MODAL now (Owner 2026-12-22) — toggle it. */
   const toggleProjectDetail = useCallback(() => {
-    if (rightDetailMode === 'project') {
-      setRightDetailMode('closed');
-      if (isMobile) setMobileShowDetail(false);
-      return;
-    }
-    openProjectDetail();
-  }, [rightDetailMode, openProjectDetail, isMobile]);
+    if (!selectedProjectId) return;
+    setProjectModalId(prev => (prev === selectedProjectId ? null : selectedProjectId));
+  }, [selectedProjectId]);
 
   useEffect(() => { projectFilterRef.current = projectFilter; }, [projectFilter]);
 
@@ -5559,7 +5481,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         return null;
       }
       setRightDetailMode('item');
-      setPanelWidthPref('auto');
       enterMobileDetail();
       // P0-2: the open task lives in the URL (`#tasks/t/<id>/<projectId?>`).
       history.replaceState(null, '', buildWorkTaskHash(task.id, task.projectId ?? undefined));
@@ -5578,7 +5499,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         return null;
       }
       setRightDetailMode('item');
-      setPanelWidthPref('auto');
       enterMobileDetail();
       history.replaceState(null, '', buildWorkReqHash(req.id, req.projectId ?? undefined));
       return req;
@@ -5797,7 +5717,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     setSelectedReq(null);
     setRightDetailMode('item');
     setNavFocus('items');
-    setPanelWidthPref('auto');
     if (opts?.scrollToComments) setScrollToComments(true);
     enterMobileDetail();
     // UX review 2026-12-21 P0-2: the open item lives in the URL, same dialect
@@ -5810,7 +5729,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     setSelectedTask(null);
     setRightDetailMode('item');
     setNavFocus('items');
-    setPanelWidthPref('auto');
     if (opts?.scrollToComments) setScrollToComments(true);
     enterMobileDetail();
     history.replaceState(null, '', buildWorkReqHash(req.id, req.projectId ?? undefined));
@@ -5919,9 +5837,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     if (!opts?.keepItemDetail) {
       setSelectedTask(null);
       setSelectedReq(null);
-      // Owner 2026-11-28: selecting a project means "look at this project", so its detail
-      // panel opens now. It is mutually exclusive with the item detail panel (max 3 columns).
-      setRightDetailMode('project');
+      // Owner 2026-12-22: clicking a project row now ONLY filters the board — the
+      // project detail moved to a modal (gear button). An open item detail is kept.
     }
     history.replaceState(null, '', hashPath(PAGE.WORK, projectId));
   }, [l1Collapsed]);
@@ -5935,12 +5852,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     if (!opts?.keepItemDetail) {
       setSelectedTask(null);
       setSelectedReq(null);
-      // No single project — close project detail; keep empty shell if panel was open.
-      setRightDetailMode(prev => {
-        if (prev === 'closed') return prev;
-        if (prev === 'project') return 'closed';
-        return 'empty';
-      });
+      // No single project — drop to the empty shell if the item modal was open.
+      setRightDetailMode(prev => (prev === 'closed' ? prev : 'empty'));
     }
     history.replaceState(null, '', hashPath(PAGE.WORK));
   }, [l1Collapsed]);
@@ -6541,7 +6454,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       setSelectedReq(null);
     }
     setRightDetailMode('item');
-    setPanelWidthPref('auto');
     setNavFocus('items');
   }, []);
 
@@ -6554,7 +6466,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     }
     if (selectedTaskRef.current || selectedReqRef.current) {
       setRightDetailMode('item');
-      setPanelWidthPref('auto');
       setNavFocus('items');
       return;
     }
@@ -6566,29 +6477,20 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     setSelectedTask(null);
     setSelectedReq(null);
     setRightDetailMode('empty');
-    setPanelWidthPref('auto');
   }, [openItemDetail]);
 
-  // When L1 collapses: force items focus; if project detail open, switch to latest item.
+  // When L1 collapses: force items focus. The project detail is a modal now —
+  // collapsing the rail no longer has to move it anywhere.
   useEffect(() => {
     if (isMobile) return;
     if (l1Collapsed) {
       setNavFocus('items');
-      if (rightDetailModeRef.current === 'project') {
-        if (selectedTaskRef.current || selectedReqRef.current) {
-          setRightDetailMode('item');
-        } else {
-          const items = navigableItemsRef.current;
-          if (items.length > 0) openItemDetail(items[0]!);
-          else setRightDetailMode('closed');
-        }
-      }
     } else if (navFocusRef.current === 'items' && rightDetailModeRef.current === 'closed') {
       // keep items if user already tabbed; otherwise default projects when reopening L1
     } else if (!l1Collapsed && rightDetailModeRef.current === 'closed') {
       setNavFocus('projects');
     }
-  }, [l1Collapsed, isMobile, openItemDetail]);
+  }, [l1Collapsed, isMobile]);
 
   // Entering L1 from L0 (App H/L): expand project rail only on pane *entry* — never fight Cmd+B.
   const keyboardPane = layout?.keyboardPane ?? 'content';
@@ -6712,11 +6614,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         } else {
           const next = list[nextIdx - 1]!;
           selectProject(next.id);
-          if (rightDetailModeRef.current !== 'closed') {
-            setRightDetailMode('project');
-            setSelectedTask(null);
-            setSelectedReq(null);
-          }
           requestAnimationFrame(() => {
             document.querySelector(`[data-project-id="${next.id}"]`)?.scrollIntoView({ block: 'nearest' });
           });
@@ -6762,61 +6659,11 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     isMobile,
     mode: rightDetailMode,
     hasSelectedItem,
-    hasProject: !!selectedProject,
     mobileShowDetail,
   });
-  /** Any detail surface visible — used by the DAG view to reserve room. */
-  const hasDetail = showDetailSlot;
-  const dualDetail = !isMobile && !!(selectedTask && selectedReq) && rightDetailMode === 'item';
-  const showRightPanel = !isMobile ? hasDetail : mobileShowDetail;
-
-  /**
-   * The project detail panel — ONE definition, two mount points.
-   *
-   * Desktop: rendered to the LEFT of the board (Owner 2026-11-28: "open the detail panel on the
-   * left when a project is clicked"). Mobile: no L1 column exists, so it takes the detail slot.
-   * Defining it once keeps the two mount points from drifting.
-   *
-   * Mutual exclusion with the item detail is structural: selecting a task/requirement sets
-   * `rightDetailMode = 'item'`, which unmatches every branch below — at most 3 columns exist.
-   */
-  const projectDetailPanel = selectedProject ? (
-    <div className="flex-1 min-w-0 overflow-y-auto">
-      <div className="px-4 py-3 flex items-center gap-2 border-b border-border-default/60 sticky top-0 bg-surface-primary z-10">
-        <h3 className="text-sm font-semibold text-fg-primary truncate flex-1">{t('work:project.settingsTitle')}</h3>
-        <button type="button" onClick={handleCloseDetail}
-          className="w-7 h-7 flex items-center justify-center rounded-md text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
-          aria-label={t('common:close')}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-        </button>
-      </div>
-      <ProjectSettingsPanel
-        project={selectedProject}
-        tasks={Object.values(board).flat().filter(t => t.projectId === selectedProject.id)}
-        requirements={allRequirements.filter(r => r.projectId === selectedProject.id)}
-        agents={agents}
-        onDeleteProject={() => handleDeleteProject(selectedProject.id)}
-        onUpdateProject={async (data) => { await api.projects.update(selectedProject.id, data); refreshProjects(); }}
-        onRefresh={() => { refreshProjects(); }}
-        milestoneSlot={
-          <MilestonePanel
-            projectId={selectedProject.id}
-            milestones={milestones}
-            selected={milestoneFilter}
-            onSelect={setMilestoneFilter}
-            onChanged={() => { void refreshMilestones(selectedProject.id); }}
-            onDeleted={(id) => { if (milestoneFilter === id) setMilestoneFilter(MILESTONE_ALL); }}
-            previewMode={previewMode}
-          />
-        }
-        milestoneFilter={milestoneFilter}
-        milestones={milestones}
-      />
-    </div>
-  ) : null;
 
   return (
-    <div ref={workContainerRef} className="flex-1 overflow-hidden flex bg-surface-primary">
+    <div className="flex-1 overflow-hidden flex bg-surface-primary">
       {/* ── L1 Projects sidebar (desktop) ── */}
       {!isMobile && (
         <ProjectSidebar
@@ -6834,12 +6681,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             setNavFocus('projects');
           }}
           onEditProject={(id) => {
-            selectProject(id);
-            // 编辑按钮 = 打开项目详情面板（selectProject 在 rightDetailMode==='closed' 时保持关闭，
-            // 此处强制切到 project 面板，绕过该守卫）
-            setSelectedTask(null);
-            setSelectedReq(null);
-            setRightDetailMode('project');
+            // Gear button = open the project detail MODAL. Selection/filter is not
+            // touched — the modal is a peek, not a navigation (Owner 2026-12-22).
+            setProjectModalId(id);
             setNavFocus('projects');
           }}
           onCreateProject={() => setShowCreateProject(true)}
@@ -6859,8 +6703,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       <div
         data-keyboard-pane="content"
         onPointerDown={() => setNavFocus('items')}
-        className={`${isMobile ? 'flex-1 min-w-0' : dualDetail ? 'w-0 shrink-0 overflow-hidden' : 'flex-1 min-w-0'} overflow-hidden flex flex-col bg-surface-primary`}
-        style={isMobile && mobileShowDetail ? { display: 'none' } : undefined}
+        className="flex-1 min-w-0 overflow-hidden flex flex-col bg-surface-primary"
       >
         {/* Flash */}
         {flash && <div className="mx-6 mt-2 px-3 py-1.5 bg-green-500/15 text-green-600 text-xs rounded-lg">{flash}</div>}
@@ -6875,7 +6718,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                 <div className="flex items-center gap-1 min-w-0 flex-1">
                   <span className="text-sm font-semibold text-fg-primary truncate">{selectedProject.name}</span>
                   <button onClick={toggleProjectDetail}
-                    className={`w-6 h-6 flex items-center justify-center rounded-md transition-colors shrink-0 ${rightDetailMode === 'project' ? 'bg-surface-overlay text-fg-primary' : 'text-fg-tertiary'}`}>
+                    className={`w-6 h-6 flex items-center justify-center rounded-md transition-colors shrink-0 ${projectModalId === selectedProject.id ? 'bg-surface-overlay text-fg-primary' : 'text-fg-tertiary'}`}>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
                   </button>
                 </div>
@@ -6964,11 +6807,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                 className="text-sm font-semibold text-fg-primary"
               />
               <button
-                onClick={toggleProjectDetail}
-                className={`w-6 h-6 flex items-center justify-center rounded-md transition-colors ${
-                  rightDetailMode === 'project' ? 'bg-surface-overlay text-fg-primary' : 'text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated'
-                }`}
-                title={`${t('work:project.settingsTitle')} (⌘J)`}
+                onClick={() => setProjectModalId(selectedProject.id)}
+                className="w-6 h-6 flex items-center justify-center rounded-md text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated transition-colors"
+                title={t('work:project.settingsTitle')}
                 aria-label={t('work:project.settingsTitle')}
               >
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
@@ -7125,6 +6966,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             requirements={filteredReqs}
             agents={agents}
             projects={projects}
+            hideProjectColumn={!!selectedProjectId}
             onTaskClick={task => handleSelectTask(task)}
             onReqClick={req => handleSelectReq(req)}
             onRefresh={() => { refreshBoard(); refreshRequirements(); }}
@@ -7198,7 +7040,6 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             onDependencyChange={refreshBoard}
             selectedTaskId={selectedTask?.id}
             selectedReqId={selectedReq?.id}
-            hasDetailPanel={hasDetail}
             defaultExpandedNodeId={dagExpandReqId ?? (previewMode && selectedReq ? `req-${selectedReq.id}` : undefined)}
             previewMode={previewMode}
           />
@@ -7379,140 +7220,80 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       </div>
 
       {/* Resize handle — desktop only, when detail is open */}
-      {!isMobile && showDetailSlot && (
-        <div className="w-1.5 shrink-0 cursor-col-resize group relative flex items-center justify-center" onMouseDown={(e) => onDetailResizeStart(e, 'right')}>
-          <div className="w-px h-2/3 border-l border-dashed border-transparent group-hover:border-border-default group-active:border-fg-tertiary transition-colors" />
-        </div>
-      )}
-
-      {/* Detail panel(s) */}
-      {showDetailSlot && (
-        <div className={`${isMobile ? 'flex-1' : dualDetail ? 'flex-1' : 'shrink-0'} overflow-hidden min-w-0 flex border-l border-border-default/60`}
-          style={isMobile || dualDetail ? undefined : { width: effectiveDetailWidth }}>
-          {rightDetailMode === 'project' && projectDetailPanel ? (
-            projectDetailPanel
-          ) : rightDetailMode === 'empty' ? (
-            <div className="flex-1 flex items-center justify-center p-8">
-              <div className="max-w-xs w-full text-center space-y-3">
-                <div className="w-12 h-12 mx-auto rounded-xl bg-surface-elevated flex items-center justify-center">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-fg-tertiary"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 12h6" /></svg>
-                </div>
-                <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyDetailTitle', { defaultValue: 'No item selected' })}</h3>
-                <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyDetailHint', { defaultValue: 'Select a requirement or task from the list, or create one to get started.' })}</p>
-                <div className="flex items-center justify-center gap-2">
-                  <button onClick={openCreateReq} className="px-3 py-1.5 text-[11px] bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium">{t('work:task.newRequirement')}</button>
-                  <button onClick={() => { setTaskProjectId(selectedProjectId ?? ''); setShowCreateTask(true); }}
-                    className="px-3 py-1.5 text-[11px] border border-amber-500/60 text-amber-600 rounded-lg font-medium">{t('work:task.newTaskBtn')}</button>
-                </div>
-                <button type="button" onClick={handleCloseDetail} className="text-[11px] text-fg-tertiary hover:text-fg-secondary">{t('common:close')}</button>
+      {/* ── Item detail modals (Owner 2026-12-22): the right-side detail slot is gone —
+          task / requirement / empty details are modals on every viewport. The task wins
+          when both are selected; closing it reveals the requirement behind (old dual view). ── */}
+      {showDetailSlot && selectedTask ? (
+        <DetailModalShell onClose={handleCloseDetail} ariaLabel={selectedTask.title}>
+          <TaskDetailPanel
+            task={selectedTask}
+            agents={agents}
+            projects={projects}
+            requirements={allRequirements}
+            allTasks={Object.values(board).flat()}
+            users={users}
+            onClose={handleCloseTask}
+            onRefresh={handleTaskRefresh}
+            authUser={authUser}
+            scrollToComments={scrollToComments}
+            onScrollToCommentsDone={() => setScrollToComments(false)}
+            onReqClick={req => { setSelectedReq(req); setSelectedTask(null); setRightDetailMode('item'); }}
+            onProjectClick={toggleProjectFilter}
+          />
+        </DetailModalShell>
+      ) : showDetailSlot && selectedReq ? (
+        <DetailModalShell onClose={handleCloseDetail} ariaLabel={selectedReq.title}>
+          <RequirementDetailPanel
+            req={selectedReq}
+            agents={agents}
+            projects={projects}
+            allTasks={Object.values(board).flat()}
+            users={users}
+            onClose={handleCloseDetail}
+            onApprove={handleApproveReq}
+            onReject={id => { setRejectReqId(id); }}
+            onCancel={async id => { await handleDeleteReq(id); handleCloseDetail(); }}
+            onStatusChange={async (id, status) => {
+              try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
+            }}
+            scrollToComments={scrollToComments}
+            onScrollToCommentsDone={() => setScrollToComments(false)}
+            onRefresh={handleReqRefresh}
+            authUser={authUser}
+            onTaskClick={task => {
+              setSelectedTask(task);
+              setSelectedReq(null);
+              setRightDetailMode('item');
+              enterMobileDetail();
+            }}
+            onCreateTask={(reqId, projectId) => {
+              setTaskRequirementId(reqId);
+              if (projectId) setTaskProjectId(projectId);
+              setShowCreateTask(true);
+            }}
+            onProjectClick={toggleProjectFilter}
+            previewMode={previewMode}
+          />
+        </DetailModalShell>
+      ) : showDetailSlot ? (
+        <DetailModalShell onClose={handleCloseDetail} ariaLabel={t('work:task.emptyDetailTitle')} compact>
+          <div className="flex items-center justify-center p-8">
+            <div className="max-w-xs w-full text-center space-y-3">
+              <div className="w-12 h-12 mx-auto rounded-xl bg-surface-elevated flex items-center justify-center">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-fg-tertiary"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 12h6" /></svg>
               </div>
+              <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyDetailTitle', { defaultValue: 'No item selected' })}</h3>
+              <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyDetailHint', { defaultValue: 'Select a requirement or task from the list, or create one to get started.' })}</p>
+              <div className="flex items-center justify-center gap-2">
+                <button onClick={openCreateReq} className="px-3 py-1.5 text-[11px] bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium">{t('work:task.newRequirement')}</button>
+                <button onClick={() => { setTaskProjectId(selectedProjectId ?? ''); setShowCreateTask(true); }}
+                  className="px-3 py-1.5 text-[11px] border border-amber-500/60 text-amber-600 rounded-lg font-medium">{t('work:task.newTaskBtn')}</button>
+              </div>
+              <button type="button" onClick={handleCloseDetail} className="text-[11px] text-fg-tertiary hover:text-fg-secondary">{t('common:close')}</button>
             </div>
-          ) : dualDetail ? (
-            <>
-              <div className="flex-1 min-w-0 overflow-hidden">
-                <RequirementDetailPanel
-                  req={selectedReq!}
-                  agents={agents}
-                  projects={projects}
-                  allTasks={Object.values(board).flat()}
-                  users={users}
-                  onClose={() => { setSelectedReq(null); if (!selectedTask) handleCloseDetail(); }}
-                  onApprove={handleApproveReq}
-                  onReject={id => { setRejectReqId(id); }}
-                  onCancel={async id => { await handleDeleteReq(id); setSelectedReq(null); }}
-                  onStatusChange={async (id, status) => {
-                    try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
-                  }}
-                  onRefresh={handleReqRefresh}
-                  authUser={authUser}
-                  onTaskClick={task => { setSelectedTask(task); setRightDetailMode('item'); }}
-                  onCreateTask={(reqId, projectId) => {
-                    setTaskRequirementId(reqId);
-                    if (projectId) setTaskProjectId(projectId);
-                    setShowCreateTask(true);
-                  }}
-                  onProjectClick={toggleProjectFilter}
-                  previewMode={previewMode}
-                />
-              </div>
-              <div className="w-px shrink-0 bg-border-default" />
-              <div className="flex-1 min-w-0 overflow-hidden">
-                <TaskDetailPanel
-                  task={selectedTask!}
-                  agents={agents}
-                  projects={projects}
-                  requirements={allRequirements}
-                  allTasks={Object.values(board).flat()}
-                  users={users}
-                  onClose={handleCloseTask}
-                  onRefresh={handleTaskRefresh}
-                  authUser={authUser}
-                  scrollToComments={scrollToComments}
-                  onScrollToCommentsDone={() => setScrollToComments(false)}
-                  onReqClick={req => { setSelectedReq(prev => prev?.id === req.id ? null : req); setRightDetailMode('item'); }}
-                  onProjectClick={toggleProjectFilter}
-                />
-              </div>
-            </>
-          ) : selectedTask ? (
-            <TaskDetailPanel
-              task={selectedTask}
-              agents={agents}
-              projects={projects}
-              requirements={allRequirements}
-              allTasks={Object.values(board).flat()}
-              users={users}
-              onClose={handleCloseDetail}
-              onRefresh={handleTaskRefresh}
-              authUser={authUser}
-              scrollToComments={scrollToComments}
-              onScrollToCommentsDone={() => setScrollToComments(false)}
-              onReqClick={req => { setSelectedReq(req); setSelectedTask(null); setRightDetailMode('item'); }}
-              onProjectClick={toggleProjectFilter}
-            />
-          ) : selectedReq ? (
-            <RequirementDetailPanel
-              req={selectedReq}
-              agents={agents}
-              projects={projects}
-              allTasks={Object.values(board).flat()}
-              users={users}
-              onClose={handleCloseDetail}
-              onApprove={handleApproveReq}
-              onReject={id => { setRejectReqId(id); }}
-              onCancel={async id => { await handleDeleteReq(id); handleCloseDetail(); }}
-              onStatusChange={async (id, status) => {
-                try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
-              }}
-              scrollToComments={scrollToComments}
-              onScrollToCommentsDone={() => setScrollToComments(false)}
-              onRefresh={handleReqRefresh}
-              authUser={authUser}
-              onTaskClick={task => {
-                setSelectedTask(task);
-                setSelectedReq(null);
-                setRightDetailMode('item');
-                enterMobileDetail();
-              }}
-              onCreateTask={(reqId, projectId) => {
-                setTaskRequirementId(reqId);
-                if (projectId) setTaskProjectId(projectId);
-                setShowCreateTask(true);
-              }}
-              onProjectClick={toggleProjectFilter}
-              previewMode={previewMode}
-            />
-          ) : (
-            <div className="flex-1 flex items-center justify-center p-8">
-              <div className="max-w-xs w-full text-center space-y-3">
-                <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyDetailTitle')}</h3>
-                <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyDetailHint')}</p>
-                <button type="button" onClick={handleCloseDetail} className="text-[11px] text-fg-tertiary hover:text-fg-secondary">{t('common:close')}</button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+          </div>
+        </DetailModalShell>
+      ) : null}
 
       {showCreateProject && (
         <NewProjectModal
@@ -7521,6 +7302,36 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
           onClose={() => setShowCreateProject(false)}
         />
       )}
+
+      {/* ── Project detail modal (gear button / top-bar settings icon) ── */}
+      {projectModalId && (() => {
+        const modalProject = projects.find(p => p.id === projectModalId);
+        if (!modalProject) return null;
+        return (
+          <ProjectDetailModal
+            project={modalProject}
+            tasks={Object.values(board).flat().filter(t => t.projectId === modalProject.id)}
+            requirements={allRequirements.filter(r => r.projectId === modalProject.id)}
+            agents={agents}
+            onClose={() => setProjectModalId(null)}
+            onDeleteProject={() => { handleDeleteProject(modalProject.id); setProjectModalId(null); }}
+            onUpdateProject={async (data) => { await api.projects.update(modalProject.id, data); refreshProjects(); }}
+            // The milestone panel drives the BOARD's milestone filter, which is scoped to the
+            // selected project — it only makes sense while the modal shows that same project.
+            milestoneSlot={modalProject.id === selectedProjectId ? (
+              <MilestonePanel
+                projectId={selectedProjectId}
+                milestones={milestones}
+                selected={milestoneFilter}
+                onSelect={setMilestoneFilter}
+                onChanged={() => { void refreshMilestones(selectedProjectId); }}
+                onDeleted={(id) => { if (milestoneFilter === id) setMilestoneFilter(MILESTONE_ALL); }}
+                previewMode={previewMode}
+              />
+            ) : undefined}
+          />
+        );
+      })()}
 
       {/* Nested quick-create: create a project without leaving the task/requirement dialog */}
       {inlineProjectFor && (

@@ -26,6 +26,7 @@
   "bindPathPlaceholder": "Vía de directorio (utiliza \"Browse...\" para elegir)",
   "bindBrowse": "Navega…",
   "bindBrowseTitle": "Seleccionar directorio base de conocimientos",
+  "bindBrowseUnsupported": "Selector de carpeta no disponible — escribe la ruta manualmente",
   "bindCurrentPaths": "Vinculado:",
   "bindSave": "Vincular",
   "bindSaving": "Saving &amp; sincronizacing…",

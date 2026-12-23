@@ -26,6 +26,7 @@
   "bindPathPlaceholder": "Chemin du dossier (utilisez \"Parcourir…\" pour choisir)",
   "bindBrowse": "Parcourir…",
   "bindBrowseTitle": "Sélectionner le dossier de la base de connaissances",
+  "bindBrowseUnsupported": "Sélecteur de dossier indisponible — saisissez le chemin manuellement",
   "bindCurrentPaths": "Associé :",
   "bindSave": "Associer",
   "bindSaving": "Enregistrement et synchronisation…",

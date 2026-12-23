@@ -24,7 +24,7 @@ import { api } from '../api.ts';
 import { resolveActorName } from '../lib/actorName.ts';
 import { TERMINAL_REQUIREMENT_STATUSES, TERMINAL_STATUSES } from '../lib/taskStatus.ts';
 import { resolveDagNodeClick, visibleIdsInFocus, defaultGroupsFor, countArchivedTasks, collectAnchoredTaskIds, isArchivedTask, isRequirementNode, REQ_NODE_PREFIX } from '../lib/dagFocus.ts';
-import { layoutDagWithContainers, assignTaskGroups } from '../lib/dagContainerLayout.ts';
+import { layoutDagFlat, assignTaskGroups } from '../lib/dagContainerLayout.ts';
 
 const STATUS_COLORS: Record<string, { bg: string; border: string; text: string }> = {
   pending:     { bg: 'bg-blue-500/10',    border: 'border-blue-500/30',   text: 'text-blue-500' },
@@ -108,65 +108,48 @@ interface RequirementNodeData {
   selected?: boolean;
   focused?: boolean;
   direction?: 'TB' | 'LR';
-  collapsed?: boolean;
   doneCount?: number;
   totalCount?: number;
   /** 创建者展示名（与任务卡的 agentName 同构；解析不到时由调用方兜底成原始 id）。 */
   creatorName?: string;
-  onToggleCollapse?: (reqId: string) => void;
 }
 
 /**
- * 需求 = 容器（方案 1）。
+ * 需求 = 与任务同尺寸的普通节点（Owner 2026-12-22）。
  *
- * 它不再用虚线连到成员任务：成员关系由 ReactFlow 的父子节点（空间包含）表达。
- * 容器尺寸由 dagContainerLayout 依内容算出并写在 node.style 上，这里铺满即可。
- * 仍保留 target/source 两个不可连的 handle：折叠后跨需求的依赖边会聚合到容器上，
+ * 不再有容器 / 父子包含 / 折叠：成员关系由虚线边表达（需求 → 入口成员任务，
+ * 见 lib/dagContainerLayout.ts#layoutDagFlat）。卡片与 TaskNode 同构：状态行 +
+ * 标题 + 创建者行，外加 REQ 徽标与完成进度。
+ *
+ * target/source handle 不可连（成员边与依赖边都不从需求拖出），但必须存在 ——
  * ReactFlow 解析不到端点 handle 时会静默丢弃整条边。
  */
 function RequirementNode({ data }: { data: RequirementNodeData }) {
   const { t } = useTranslation(['work', 'common']);
-  const { req, selected, direction = 'TB', collapsed = false, doneCount = 0, totalCount = 0, creatorName, onToggleCollapse } = data;
+  const { req, selected, focused, direction = 'TB', doneCount = 0, totalCount = 0, creatorName } = data;
   const colors = REQ_STATUS_COLORS[req.status] ?? REQ_STATUS_COLORS['pending']!;
   const targetPos = direction === 'LR' ? Position.Left : Position.Top;
   const sourcePos = direction === 'LR' ? Position.Right : Position.Bottom;
-  const toggleLabel = collapsed ? t('work:dag.expandReq') : t('work:dag.collapseReq');
   const statusLabel = t(`work:status.requirement.${req.status}`, { defaultValue: req.status.replace('_', ' ') });
-  const hasTasks = totalCount > 0;
   return (
-    <div className={`relative h-full w-full rounded-xl border-[3px] border-solid ${selected ? 'border-brand-500 ring-2 ring-brand-500/40' : colors.border}`}>
+    <div className={`relative rounded-lg border px-3 py-2 w-[200px] shadow-md backdrop-blur-sm bg-amber-500/5 ${colors.border} ${selected || focused ? 'ring-2 ring-brand-500 shadow-brand-500/25 shadow-lg' : ''}`}>
       <Handle type="target" position={targetPos} isConnectable={false} className="!bg-border-default !w-2 !h-2" />
-      {/* 标题区与 TaskNode 同构：第一行 = 类型徽标 + 状态（+ 进度），标题独占下一行整宽。
-          固定高度（CONTAINER_HEADER_H）由 dagContainerLayout 预留，改动这里要同步改那个常量。 */}
-      <div className={`px-3 pb-2 pt-2 ${collapsed ? '' : 'border-b border-current/10'}`}>
-        <div className="flex h-5 items-center gap-1.5">
-          <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[9px] font-semibold text-amber-600">{t('work:dag.reqLabel')}</span>
-          <span className={`shrink-0 text-[10px] font-medium uppercase tracking-wider ${colors.text}`}>
-            {statusLabel}
-          </span>
-          {hasTasks && (
-            <span className="shrink-0 text-[10px] tabular-nums text-fg-tertiary">{doneCount}/{totalCount}</span>
-          )}
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onToggleCollapse?.(req.id); }}
-            title={toggleLabel}
-            aria-label={toggleLabel}
-            aria-expanded={!collapsed}
-            className="nodrag ml-auto shrink-0 rounded p-0.5 text-fg-tertiary transition-colors hover:bg-surface-overlay/60 hover:text-fg-primary"
-          >
-            <svg className={`h-3.5 w-3.5 transition-transform ${collapsed ? '-rotate-90' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M6 9l6 6 6-6" />
-            </svg>
-          </button>
-        </div>
-        <div className="mt-1 h-[34px] line-clamp-2 text-xs font-medium leading-snug text-fg-primary" title={req.title}>{req.title}</div>
-        {/* 创建者行与 TaskNode 的执行人行同构。**固定高度且总是渲染**：标题区高度由
-            dagContainerLayout 预留，条件渲染会让同一个常量对一部分容器失真。 */}
-        <div className="mt-0.5 h-[15px] truncate text-[10px] leading-[15px] text-fg-tertiary" title={creatorName}>{creatorName}</div>
+      <div className="flex items-center gap-1.5 mb-1">
+        <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[9px] font-semibold text-amber-600">{t('work:dag.reqLabel')}</span>
+        <span className={`text-[10px] font-medium uppercase tracking-wider ${colors.text}`}>
+          {statusLabel}
+        </span>
+        {totalCount > 0 && (
+          <span className="ml-auto shrink-0 text-[10px] tabular-nums text-fg-tertiary">{doneCount}/{totalCount}</span>
+        )}
       </div>
-      {collapsed && hasTasks && (
-        <div className="px-3 pt-1 text-[10px] text-fg-tertiary">{t('work:dag.taskCount', { count: totalCount })}</div>
+      <div className="text-xs font-medium text-fg-primary leading-snug line-clamp-2 mb-1" title={req.title}>
+        {req.title}
+      </div>
+      {creatorName && (
+        <div className="text-[10px] text-fg-tertiary truncate" title={creatorName}>
+          {creatorName}
+        </div>
       )}
       <Handle type="source" position={sourcePos} isConnectable={false} className="!bg-border-default !w-2 !h-2" />
     </div>
@@ -240,7 +223,6 @@ interface TaskDAGProps {
   onDependencyChange?: () => void;
   selectedTaskId?: string | null;
   selectedReqId?: string | null;
-  hasDetailPanel?: boolean;
   defaultExpandedNodeId?: string | null;
   previewMode?: boolean;
 }
@@ -255,7 +237,7 @@ const DAG_FILTER_GROUPS = [
 const ALL_DAG_GROUP_IDS = DAG_FILTER_GROUPS.map(g => g.id);
 
 
-export function TaskDAG({ tasks, requirements = [], agents, users = [], showArchived: showArchivedProp, onShowArchivedChange, onTaskClick, onReqClick, mobile = false, onCollapseDAG, onDependencyChange, selectedTaskId, selectedReqId, hasDetailPanel, defaultExpandedNodeId, previewMode }: TaskDAGProps) {
+export function TaskDAG({ tasks, requirements = [], agents, users = [], showArchived: showArchivedProp, onShowArchivedChange, onTaskClick, onReqClick, mobile = false, onCollapseDAG, onDependencyChange, selectedTaskId, selectedReqId, defaultExpandedNodeId, previewMode }: TaskDAGProps) {
   const { t } = useTranslation(['work', 'common']);
   const isLight = useIsLight();
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
@@ -266,16 +248,6 @@ export function TaskDAG({ tasks, requirements = [], agents, users = [], showArch
   const [overviewFilter, setOverviewFilter] = useState<Set<string>>(() => defaultGroupsFor('overview', ALL_DAG_GROUP_IDS));
   const [focusFilter, setFocusFilter] = useState<Set<string>>(() => defaultGroupsFor('focus', ALL_DAG_GROUP_IDS));
   const [expandedNodeId, setExpandedNodeId] = useState<string | null>(defaultExpandedNodeId ?? null);
-  // 折叠的需求容器（本地 UI 状态，不持久化）：折叠后容器收成摘要卡，
-  // 其子任务隐藏，跨容器依赖边聚合到容器节点上。
-  const [collapsedReqIds, setCollapsedReqIds] = useState<Set<string>>(() => new Set());
-  const toggleReqCollapsed = useCallback((reqId: string) => {
-    setCollapsedReqIds(prev => {
-      const next = new Set(prev);
-      if (next.has(reqId)) next.delete(reqId); else next.add(reqId);
-      return next;
-    });
-  }, []);
   const isFocusLayer = expandedNodeId !== null;
   const groupFilter = isFocusLayer ? focusFilter : overviewFilter;
   const setGroupFilter = isFocusLayer ? setFocusFilter : setOverviewFilter;
@@ -400,10 +372,9 @@ export function TaskDAG({ tasks, requirements = [], agents, users = [], showArch
         }
       }
 
-      const layout = layoutDagWithContainers({
+      const layout = layoutDagFlat({
         tasks: srcTasks,
         requirements: srcReqs,
-        collapsedReqIds,
         depEdges,
       });
 
@@ -411,44 +382,28 @@ export function TaskDAG({ tasks, requirements = [], agents, users = [], showArch
       const localTasks = new Map(srcTasks.map(t => [t.id, t]));
       const localReqs = new Map(srcReqs.map(r => [r.id, r]));
 
-      // 折叠容器里的子任务不在画布上：跨出它的依赖边收拢到容器节点上，
-      // 否则边会指向一个不存在的端点并被 ReactFlow 静默丢弃。
-      const collapsedContainerOf = new Map<string, string>();
-      for (const c of layout.containers) {
-        if (!c.collapsed) continue;
-        const containerNodeId = `req-${c.requirementId}`;
-        for (const task of srcTasks) {
-          if (groupOf.get(task.id) === c.requirementId) collapsedContainerOf.set(task.id, containerNodeId);
+      const nodes: Node[] = layout.nodes.map(box => {
+        if (isRequirementNode(box.id)) {
+          const req = localReqs.get(box.id.slice(REQ_NODE_PREFIX.length))!;
+          const memberIds = srcTasks.filter(t => groupOf.get(t.id) === req.id);
+          const doneCount = memberIds.filter(t => TERMINAL_STATUSES.has(t.status)).length;
+          return {
+            id: box.id,
+            type: 'requirement' as const,
+            position: { x: box.x, y: box.y },
+            data: {
+              req,
+              selected: req.id === selectedReqId,
+              focused: expandedNodeId === box.id,
+              direction: layout.direction,
+              doneCount,
+              totalCount: memberIds.length,
+              creatorName: resolveActorName(req.createdBy, agents, users) ?? req.createdBy,
+            },
+          };
         }
-      }
-
-      const nodes: Node[] = [];
-      // 父节点必须排在子节点前面（ReactFlow 子流程要求）。
-      for (const c of layout.containers) {
-        const req = localReqs.get(c.requirementId)!;
-        const memberIds = srcTasks.filter(t => groupOf.get(t.id) === c.requirementId);
-        const doneCount = memberIds.filter(t => TERMINAL_STATUSES.has(t.status)).length;
-        nodes.push({
-          id: `req-${c.requirementId}`,
-          type: 'requirement' as const,
-          position: { x: c.x, y: c.y },
-          style: { width: c.width, height: c.height },
-          data: {
-            req,
-            selected: req.id === selectedReqId,
-            focused: expandedNodeId === `req-${c.requirementId}`,
-            direction: layout.direction,
-            collapsed: c.collapsed,
-            doneCount,
-            totalCount: memberIds.length,
-            creatorName: resolveActorName(req.createdBy, agents, users) ?? req.createdBy,
-            onToggleCollapse: toggleReqCollapsed,
-          },
-        });
-      }
-      for (const box of layout.tasks) {
         const task = localTasks.get(box.id)!;
-        nodes.push({
+        return {
           id: task.id,
           type: 'task' as const,
           position: { x: box.x, y: box.y },
@@ -458,42 +413,24 @@ export function TaskDAG({ tasks, requirements = [], agents, users = [], showArch
             selected: task.id === selectedTaskId,
             direction: layout.direction,
           },
-          ...(box.parentRequirementId
-            ? { parentId: `req-${box.parentRequirementId}`, extent: 'parent' as const }
-            : {}),
-        });
-      }
-
-      // 任务依赖边是唯一的边类型 —— 成员关系已由容器包含表达，不再画虚线。
-      // 折叠容器的端点收拢到容器节点；同一对端点合并为一条并带计数。
-      type AggEdge = { source: string; target: string; count: number; blocked: boolean };
-      const agg = new Map<string, AggEdge>();
-      for (const e of depEdges) {
-        const source = collapsedContainerOf.get(e.source) ?? e.source;
-        const target = collapsedContainerOf.get(e.target) ?? e.target;
-        if (source === target) continue;
-        const key = `${source}->${target}`;
-        const tgt = localTasks.get(e.target);
-        const blocked = tgt?.status === 'blocked' || tgt?.status === 'failed';
-        const cur = agg.get(key);
-        if (cur) {
-          cur.count += 1;
-          cur.blocked = cur.blocked || blocked;
-        } else {
-          agg.set(key, { source, target, count: 1, blocked });
-        }
-      }
-      const edges: Edge[] = [...agg.values()].map(a => {
-        const base = makeEdge(a.source, a.target, a.blocked ? 'blocked' : 'active');
-        if (a.count <= 1 && !collapsedContainerOf.size) return base;
-        return {
-          ...base,
-          data: { aggregated: true },
-          ...(a.count > 1
-            ? { label: `×${a.count}`, labelStyle: { fontSize: 10, fill: isLight ? '#475569' : '#9ca3af' } }
-            : {}),
         };
       });
+
+      // 任务依赖边是唯一的可交互边（点击 = 确认移除）；成员边是虚线语境边
+      // （端点带 req-* 前缀，handleEdgeClick 里不可删）。
+      const edges: Edge[] = depEdges.map(e => {
+        const tgt = localTasks.get(e.target);
+        const blocked = tgt?.status === 'blocked' || tgt?.status === 'failed';
+        return makeEdge(e.source, e.target, blocked ? 'blocked' : 'active');
+      });
+      for (const e of layout.membershipEdges) {
+        edges.push({
+          id: `m:${e.source}->${e.target}`,
+          source: e.source,
+          target: e.target,
+          style: { stroke: edgeDefault, strokeWidth: 1, strokeDasharray: '4 3', opacity: 0.55 },
+        });
+      }
 
       return { nodes, edges };
     };
@@ -555,7 +492,7 @@ export function TaskDAG({ tasks, requirements = [], agents, users = [], showArch
     const visibleTasks = tasks.filter(t => visible.has(t.id));
     const g = buildGraph(visibleTasks, [focusReq]);
     return { initialNodes: g.nodes, initialEdges: g.edges };
-  }, [tasks, requirements, agentMap, reqMap, makeEdge, allowedStatuses, groupFilter, showArchived, selectedTaskId, selectedReqId, expandedNodeId, collapsedReqIds, toggleReqCollapsed, isLight, agents, users]);
+  }, [tasks, requirements, agentMap, reqMap, makeEdge, allowedStatuses, groupFilter, showArchived, selectedTaskId, selectedReqId, expandedNodeId, isLight, agents, users]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
@@ -570,13 +507,6 @@ export function TaskDAG({ tasks, requirements = [], agents, users = [], showArch
       });
     }
   }, [initialNodes, initialEdges, setNodes, setEdges]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      rfRef.current?.fitView({ padding: 0.2, duration: 300 });
-    }, 50);
-    return () => clearTimeout(timer);
-  }, [hasDetailPanel]);
 
   const handleMoveEnd = useCallback((_event: MouseEvent | TouchEvent | null) => {
     if (_event) {
@@ -671,11 +601,10 @@ export function TaskDAG({ tasks, requirements = [], agents, users = [], showArch
   }, [taskMap, showToast, onDependencyChange, t]);
 
   const handleEdgeClick: EdgeMouseHandler = useCallback((_event, edge) => {
-    // 折叠容器的聚合边（端点是 req-* 节点）没有唯一的任务对，无法直接删除。
+    // 成员边（端点是 req-* 节点）没有唯一的任务对，无法直接删除。
     if (isRequirementNode(edge.source) || isRequirementNode(edge.target)) return;
-    if (edge.data && (edge.data as { aggregated?: boolean }).aggregated && !taskMap.has(edge.source)) return;
     setPendingDelete(edge);
-  }, [taskMap]);
+  }, []);
 
   const confirmDeleteEdge = useCallback(async () => {
     if (!pendingDelete) return;

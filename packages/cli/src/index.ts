@@ -31,6 +31,7 @@ program
   .option('-k, --api-key <key>', 'API key for authentication')
   .option('--json', 'Output in JSON format')
   .option('-c, --config <path>', 'Path to markus.json config file')
+  .option('-p, --port <number>', 'API server port override (start command)')
   .hook('preAction', (_thisCommand, actionCommand) => {
     const opts = actionCommand.optsWithGlobals();
     if (opts.json) setGlobalJson(true);

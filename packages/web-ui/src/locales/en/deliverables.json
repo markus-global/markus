@@ -26,6 +26,7 @@
   "bindPathPlaceholder": "Directory path (use \"Browse…\" to pick)",
   "bindBrowse": "Browse…",
   "bindBrowseTitle": "Select knowledge base directory",
+  "bindBrowseUnsupported": "Folder picker unavailable — type the path instead",
   "bindCurrentPaths": "Bound:",
   "bindSave": "Bind",
   "bindSaving": "Saving & syncing…",

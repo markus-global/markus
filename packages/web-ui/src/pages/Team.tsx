@@ -5210,6 +5210,15 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const compactComposer = mainTab === 'chat' && visibleMessages.length > 0;
   compactComposerRef.current = compactComposer;
 
+  // 阻塞型近场提示（提问型审批 / 工具决策审批）在场时隐藏输入框：横幅独占
+  // 用户注意力。草稿存于父级 state，隐藏不丢字；审批落定后输入框自行回来。
+  // notify_user 通知卡不阻塞轮次，不触发隐藏。横幅区与输入框共用这一谓词（R2）。
+  const blockingPromptPending = userInputApprovals.length > 0 || toolApprovals.length > 0;
+
+  // 提问弹窗的草稿按 approval.id 缓存在父级：关掉弹窗再点同一条横幅，
+  // 之前输入的内容还在（Owner 2026-12-23）。弹窗卸载不丢草稿。
+  const [inputModalDrafts, setInputModalDrafts] = useState<Record<string, Record<string, { selectedOptionIds: string[]; text: string }>>>({});
+
   // 自增高复测：**只在布局形态变化时**跑一次（单行↔多行切换、图片条出现）。
   // 依赖里绝不能再放 input —— onChange 已经同步测过一次，再来一次 post-paint
   // 复测就会把高度写晚一帧：第 N 帧按旧高度绘制，第 N+1 帧才把 composer 拔高，
@@ -6120,7 +6129,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                               />
                         }
                       </span>
-                      <span className="text-xs text-fg-tertiary" title={msg.rawCreatedAt ? new Date(msg.rawCreatedAt).toLocaleString() : ''}>{formatSmartTime(msg.time, msg.rawCreatedAt, dateLabels)}</span>
                     </div>
                     {msg.replyToId && msg.replyToSender && (
                       <button
@@ -6241,6 +6249,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                               ? <SessionCacheBadgeHost sessionId={activeSessionId} messageId={msg.id} placeholderId={NEW_CHAT_PLACEHOLDER_ID} />
                               : undefined
                           }
+                          timeMeta={{
+                            text: formatSmartTime(msg.time, msg.rawCreatedAt, dateLabels),
+                            title: msg.rawCreatedAt ? new Date(msg.rawCreatedAt).toLocaleString() : undefined,
+                          }}
                         />
                       </div>
                     )}
@@ -6318,28 +6330,44 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         )}
 
         {/* Pending user-input / notify_user cards for this direct-chat session */}
-        {chatMode === 'direct' && (userInputApprovals.length > 0 || toolApprovals.length > 0 || sessionNotifyCards.length > 0) && (
-          <div className={`${isMobile ? 'px-3' : 'px-5'} pb-1 shrink-0 ${isEmptyChat ? '' : chatRightReserve}`}>
+        {chatMode === 'direct' && (blockingPromptPending || sessionNotifyCards.length > 0) && (
+          <div className={`${isMobile ? 'px-3 py-2' : 'px-5 py-3'} shrink-0 ${isEmptyChat ? '' : chatRightReserve}`}>
             <div className={`${isMobile ? '' : `${CHAT_COLUMN.widthClass} mx-auto`} flex flex-col gap-1.5`}>
               {userInputApprovals.map(a => (
                 <button
                   key={a.id}
                   onClick={() => setActiveInputModal(a)}
-                  className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15 transition-colors flex items-center gap-3"
+                  className="w-full text-left min-h-[160px] rounded-xl border border-border-default bg-surface-elevated hover:border-brand-500/50 transition-colors flex items-stretch overflow-hidden shadow-sm"
                 >
-                  <span className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z" /><path d="M12 8v4" /><path d="M12 16h.01" /></svg>
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="flex items-baseline gap-1.5 min-w-0">
-                      <span className="flex-1 text-sm font-medium text-fg-primary truncate">{a.title}</span>
-                      <span className="text-[10px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
+                  {/* 品牌色左轨：「轮次在等你」的安静标记，取代满卡琥珀的警示感
+                      （Owner 2026-12-23：「配色像出错了，很吓人」）。 */}
+                  <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
+                  {/* 邮件版式（Owner 2026-12-23）：标题行（徽章+标题+时间）在上、
+                      正文居中、发件人签名行在下；标题/正文/发件人左缘对齐
+                      （与徽章同列），CTA 沉到内容右下角。 */}
+                  <span className="flex-1 min-w-0 px-5 py-3.5 flex flex-col gap-1">
+                    {/* 标题行：标题 + 时间（徽章已去掉，Owner 2026-12-23；
+                        标题/正文/发件人全部靠左对齐） */}
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="min-w-0 text-base font-semibold text-fg-primary leading-snug line-clamp-1">{a.title}</span>
+                      <span className="shrink-0 text-[11px] text-fg-tertiary whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
-                    <span className="block text-xs text-fg-tertiary truncate">
-                      {t('page.userInputPrompt', { count: a.questions?.length ?? 1, defaultValue: `${a.questions?.length ?? 1} question(s) awaiting your response` })}
+                    {/* 正文预览（信件内容） */}
+                    <span className="text-[13px] text-fg-secondary leading-relaxed line-clamp-2">
+                      {a.questions?.[0]?.prompt ?? t('page.userInputPrompt', { count: a.questions?.length ?? 1, defaultValue: `${a.questions?.length ?? 1} question(s) awaiting your response` })}
+                      {(a.questions?.length ?? 0) > 1 && (
+                        <> · {t('page.userInputMoreCount', { count: a.questions?.length ?? 0, defaultValue: '{{count}} questions total' })}</>
+                      )}
+                    </span>
+                    {/* 签名行：发件人 */}
+                    <span className="mt-auto flex items-center gap-2 min-w-0 pt-1">
+                      {a.agentName && (
+                        <span className="text-xs text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
+                      )}
                     </span>
                   </span>
-                  <span className="text-xs font-medium text-amber-500 shrink-0 inline-flex items-center gap-1">
+                  {/* 品牌色 CTA：沉到内容右下角（Owner 2026-12-23） */}
+                  <span className="shrink-0 self-end mr-5 mb-3.5 px-4 py-2 rounded-lg bg-brand-600 text-on-brand text-sm font-medium inline-flex items-center gap-1.5">
                     {t('page.userInputRespond', { defaultValue: 'Respond' })}
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
                   </span>
@@ -6349,24 +6377,33 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                 <button
                   key={a.id}
                   onClick={() => setActiveToolApproval(a)}
-                  className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15 transition-colors flex items-center gap-3"
+                  className="w-full text-left min-h-[160px] rounded-xl border border-border-default bg-surface-elevated hover:border-brand-500/50 transition-colors flex items-stretch overflow-hidden shadow-sm"
                 >
-                  <span className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                      <path d="M12 9v4" /><path d="M12 17h.01" />
-                    </svg>
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="flex items-baseline gap-1.5 min-w-0">
-                      <span className="flex-1 text-sm font-medium text-fg-primary truncate">{a.title}</span>
-                      <span className="text-[10px] text-fg-tertiary shrink-0 whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
+                  <span className="w-1 shrink-0 bg-brand-500" aria-hidden="true" />
+                  {/* 与提问横幅同构的邮件版式。 */}
+                  <span className="flex-1 min-w-0 px-5 py-3.5 flex flex-col gap-1">
+                    {/* 标题行：标题 + 时间（与提问横幅同构） */}
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="min-w-0 text-base font-semibold text-fg-primary leading-snug line-clamp-1">{a.title}</span>
+                      <span className="shrink-0 text-[11px] text-fg-tertiary whitespace-nowrap">{formatSmartTime(a.requestedAt, a.requestedAt, dateLabels)}</span>
                     </span>
-                    <span className="block text-xs text-fg-tertiary truncate">
-                      {t('page.toolApprovalPrompt', { defaultValue: 'Tool execution awaiting your approval' })}
+                    {/* 正文预览 */}
+                    <span className="text-[13px] text-fg-secondary leading-relaxed line-clamp-2">
+                      {(() => {
+                        const toolName = typeof a.details?.toolName === 'string' ? a.details.toolName : '';
+                        const desc = (a.description ?? '').trim();
+                        if (desc) return toolName ? `${toolName} · ${desc}` : desc;
+                        return toolName || t('page.toolApprovalPrompt', { defaultValue: 'Tool execution awaiting your approval' });
+                      })()}
+                    </span>
+                    {/* 签名行：发件人 */}
+                    <span className="mt-auto flex items-center gap-2 min-w-0 pt-1">
+                      {a.agentName && (
+                        <span className="text-xs text-fg-tertiary truncate">{t('page.approvalSource', { agent: a.agentName, defaultValue: 'From {{agent}}' })}</span>
+                      )}
                     </span>
                   </span>
-                  <span className="text-xs font-medium text-amber-500 shrink-0 inline-flex items-center gap-1">
+                  <span className="shrink-0 self-end mr-5 mb-3.5 px-4 py-2 rounded-lg bg-brand-600 text-on-brand text-sm font-medium inline-flex items-center gap-1.5">
                     {t('page.toolApprovalReview', { defaultValue: 'Review' })}
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18l6-6-6-6" /></svg>
                   </span>
@@ -6416,6 +6453,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             approval={activeInputModal}
             submitting={respondingInputId === activeInputModal.id}
             readOnly={activeInputModal.status !== 'pending'}
+            initialDrafts={inputModalDrafts[activeInputModal.id]}
+            onDraftsChange={(d) => setInputModalDrafts(prev => ({ ...prev, [activeInputModal.id]: d }))}
             onClose={() => setActiveInputModal(null)}
             onSubmit={(r) => handleUserInputSubmit(activeInputModal.id, r)}
           />
@@ -6448,7 +6487,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
           />
         )}
 
-        {/* Input (only in chat tab) */}
+        {/* Input (only in chat tab) — 阻塞型提示在场时整体隐藏（含用量脚注与
+            Shift+Enter 提示）：横幅独占近场。草稿在父级 state，隐藏不丢。 */}
+        {!blockingPromptPending && (
         <div data-keep-edit-focus className={`${isMobile ? 'px-3 py-2' : 'px-5 py-3'} relative shrink-0 ${isEmptyChat ? '' : chatRightReserve}`} onDrop={handleDrop} onDragOver={handleDragOver}>
           <div className={`bg-surface-primary border border-border-default shadow-lg shadow-black/10 ${
             isMobile
@@ -6777,6 +6818,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             </div>
           )}
         </div>
+        )}
         </div>
       </div>
       )}

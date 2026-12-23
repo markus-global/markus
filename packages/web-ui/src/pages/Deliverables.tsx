@@ -2024,12 +2024,17 @@ function KnowledgeBindModal({ projects, onClose, onBound }: { projects: ProjectI
 
   const selectedProject = projects.find(p => p.id === projectId);
 
-  const canPickDir = typeof window !== 'undefined' && !!window.markusDesktop?.selectDirectory;
-
+  // Desktop: native Electron dialog; web: server-raised OS folder picker.
   const handleBrowse = async () => {
     try {
-      const dir = await window.markusDesktop?.selectDirectory?.(t('bindBrowseTitle', { defaultValue: 'Select knowledge base directory' }));
-      if (dir) setPath(dir);
+      const native = await window.markusDesktop?.selectDirectory?.(t('bindBrowseTitle', { defaultValue: 'Select knowledge base directory' }));
+      if (native !== undefined) {
+        if (native) setPath(native);
+        return;
+      }
+      const r = await api.system.pickDirectory(t('bindBrowseTitle', { defaultValue: 'Select knowledge base directory' }));
+      if (r.ok && r.path) setPath(r.path);
+      else if (r.unsupported) setError(t('bindBrowseUnsupported', { defaultValue: 'Folder picker unavailable — type the path instead' }));
     } catch (err) {
       setError(String(err));
     }
@@ -2078,17 +2083,15 @@ function KnowledgeBindModal({ projects, onClose, onBound }: { projects: ProjectI
             placeholder={t('bindPathPlaceholder')}
             className="flex-1 min-w-0 px-2.5 py-2 text-xs bg-surface-primary border border-border-default rounded-lg text-fg-primary placeholder:text-fg-tertiary font-mono"
           />
-          {canPickDir && (
-            <button
-              type="button"
-              onClick={() => void handleBrowse()}
-              disabled={busy}
-              title={t('bindBrowse', { defaultValue: 'Browse…' })}
-              className="shrink-0 px-3 py-2 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-lg disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              {t('bindBrowse', { defaultValue: 'Browse…' })}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void handleBrowse()}
+            disabled={busy}
+            title={t('bindBrowse', { defaultValue: 'Browse…' })}
+            className="shrink-0 px-3 py-2 text-xs bg-surface-overlay text-fg-secondary hover:text-fg-primary rounded-lg disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            {t('bindBrowse', { defaultValue: 'Browse…' })}
+          </button>
         </div>
 
         {selectedProject && (selectedProject.knowledgeBasePaths ?? []).length > 0 && (
@@ -2113,6 +2116,7 @@ function KnowledgeBindModal({ projects, onClose, onBound }: { projects: ProjectI
           </button>
         </div>
       </div>
+
     </div>
   );
 }

@@ -168,7 +168,7 @@ export class ProjectService {
     if (project.repositories.length > 0) {
       parts.push('', '## Repositories');
       for (const repo of project.repositories) {
-        parts.push(`- ${repo.role}: ${repo.localPath} (branch: ${repo.defaultBranch})`);
+        parts.push(`- ${repo.role}: ${repo.localPath}${repo.defaultBranch ? ` (branch: ${repo.defaultBranch})` : ''}`);
       }
     }
 

@@ -14956,6 +14956,62 @@ EXPLANATION_END`;
       return;
     }
 
+    // 系统文件夹选择器：web/浏览器端没有原生对话框，唤起操作系统能力
+    // （macOS osascript「选择文件夹」/ Windows PowerShell FolderBrowserDialog），
+    // 返回选中目录绝对路径。桌面端 Electron 走 preload 的 selectDirectory，不经此路由。
+    if (path === '/api/system/pick-directory' && req.method === 'POST') {
+      const { spawn: spawnChild } = await import('node:child_process');
+      const run = (cmd: string, args: string[]): Promise<{ code: number; out: string }> =>
+        new Promise(resolve => {
+          const child = spawnChild(cmd, args);
+          let out = '';
+          let settled = false;
+          const done = (code: number) => {
+            if (settled) return;
+            settled = true;
+            resolve({ code, out: out.trim() });
+          };
+          child.stdout?.on('data', d => { out += String(d); });
+          child.stderr?.on('data', d => { out += String(d); });
+          child.on('error', () => done(-1));
+          child.on('close', code => done(code ?? -1));
+          // 用户取消/窗口关闭时对话框可能不退出 → 120s 兜底 kill，避免请求悬挂。
+          setTimeout(() => { if (!settled) { try { child.kill(); } catch { /* ignore */ } done(-2); } }, 120_000).unref?.();
+        });
+      try {
+        const body = await this.readBody(req);
+        const title = typeof body['title'] === 'string' ? body['title'] : '';
+        const plat = process.platform;
+        if (plat === 'darwin') {
+          const script = title
+            ? `choose folder with prompt ${JSON.stringify(title)}`
+            : 'choose folder';
+          const r = await run('osascript', ['-e', script]);
+          const m = r.out.match(/alias "([^"]+)"/);
+          if (m) { this.json(res, 200, { ok: true, path: m[1] }); return; }
+          this.json(res, 200, { ok: false, cancelled: r.code === 0 });
+          return;
+        }
+        if (plat === 'win32') {
+          const ps = [
+            'Add-Type -AssemblyName System.Windows.Forms',
+            '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
+            title ? `$d.Description = '${title.replace(/'/g, "''")}'` : '',
+            '$d.ShowNewFolderButton = $false',
+            'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }',
+          ].filter(Boolean).join('; ');
+          const r = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps]);
+          if (r.code === 0 && r.out) { this.json(res, 200, { ok: true, path: r.out.split(/\r?\n/)[0].trim() }); return; }
+          this.json(res, 200, { ok: false, cancelled: r.code === 0 });
+          return;
+        }
+        this.json(res, 200, { ok: false, unsupported: true });
+      } catch {
+        this.json(res, 500, { error: 'Failed to pick directory' });
+      }
+      return;
+    }
+
     // Health
     if (path === '/api/health') {
       const health: Record<string, unknown> = {
@@ -17015,6 +17071,7 @@ EXPLANATION_END`;
 
       exact('/api/system/announcements', 'GET', 'POST'),
       exact('/api/system/open-path', 'POST'),
+      exact('/api/system/pick-directory', 'POST'),
 
       // ── Files ────────────────────────────────────────────────────────────
       exact('/api/files/check', 'POST'),
