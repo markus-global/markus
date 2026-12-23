@@ -7,6 +7,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { resolvePathAgainstBase } from './markdown-links.ts';
 import { rememberTerminalId } from '../lib/known-terminals.ts';
+import { shouldReclaimTerminalFocus } from '../lib/terminalFocus.ts';
 import { api } from '../api.ts';
 
 export type TerminalSelectionPayload = {
@@ -185,6 +186,8 @@ export function EmbeddedTerminal({
     let onDataDisp: { dispose: () => void } | null = null;
     let onScrollDisp: { dispose: () => void } | null = null;
     let onSelDisp: { dispose: () => void } | null = null;
+    let focusLostDisp: (() => void) | null = null;
+    let pointerDownDisp: (() => void) | null = null;
     let bootTimer: number | null = null;
 
     const boot = async () => {
@@ -346,6 +349,32 @@ export function EmbeddedTerminal({
         void api.write(terminalId, data);
       });
 
+      // 焦点守卫（Owner 2026-12-23：「命令执行完之后不能再次输入，必须鼠标点击」）。
+      // 判据在 lib/terminalFocus.ts（纯函数 + 单测）：焦点悬空且非指针驱动 →
+      // 还给终端；焦点落在真实元素上或刚发生过指针点击 → 不动。
+      let lastUserPointerAt = 0;
+      const onDocPointerDown = () => { lastUserPointerAt = Date.now(); };
+      document.addEventListener('pointerdown', onDocPointerDown, true);
+      pointerDownDisp = () => document.removeEventListener('pointerdown', onDocPointerDown, true);
+      const reclaim = (): boolean => shouldReclaimTerminalFocus({
+        active: document.activeElement,
+        body: document.body,
+        msSincePointerDown: Date.now() - lastUserPointerAt,
+      });
+      const onFocusLost = () => {
+        if (disposed) return;
+        if (!reclaim()) return;
+        requestAnimationFrame(() => {
+          // rAF 期间用户可能已经点了别处（聊天框 / 地址栏）—— 只有焦点仍然
+          // 悬空时才抢回，不跟用户的光标打架。
+          if (disposed || !termRef.current) return;
+          if (!reclaim()) return;
+          termRef.current.focus();
+        });
+      };
+      hostRef.current.addEventListener('focusout', onFocusLost);
+      focusLostDisp = () => hostRef.current?.removeEventListener('focusout', onFocusLost);
+
       onScrollDisp = term.onScroll(() => {
         const t = termRef.current;
         if (!t) return;
@@ -444,6 +473,8 @@ export function EmbeddedTerminal({
       onScrollDisp?.dispose();
       onSelDisp?.dispose();
       ro?.disconnect();
+      focusLostDisp?.();
+      pointerDownDisp?.();
       if (apiRef) apiRef.current = null;
       try { term?.dispose(); } catch { /* ignore */ }
       termRef.current = null;
