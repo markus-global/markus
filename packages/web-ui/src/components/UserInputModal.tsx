@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { ApprovalInfo, UserInputQuestion, UserInputAnswer } from '../api.ts';
 import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
-import { formatExactTime } from '../lib/timeAgo.ts';
+import { formatExactTime, timeAgo } from '../lib/timeAgo.ts';
 import { MarkdownMessage } from './MarkdownMessage.tsx';
 
 interface Props {
@@ -176,10 +176,6 @@ export function UserInputModal({ approval, submitting, readOnly, initialDrafts, 
             <h2 className="text-base font-semibold text-fg-primary leading-snug">{approval.title}</h2>
             <div className="flex items-center gap-2 mt-0.5">
               <p className="text-xs text-fg-tertiary">{approval.agentName}</p>
-              {/* 提问时间（Owner 2026-12-23） */}
-              <span className="text-[11px] text-fg-tertiary" title={formatExactTime(approval.requestedAt, i18n.language)}>
-                {formatExactTime(approval.requestedAt, i18n.language)}
-              </span>
               {readOnly && (
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-green-500/15 text-green-600">
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
@@ -187,6 +183,11 @@ export function UserInputModal({ approval, submitting, readOnly, initialDrafts, 
                 </span>
               )}
             </div>
+            {/* 第三行：提问时间——智能相对格式（timeAgo 唯一实现），
+                title 悬浮给具体时间（Owner 2026-12-23）。 */}
+            <p className="text-[11px] text-fg-tertiary mt-0.5" title={formatExactTime(approval.requestedAt, i18n.language)}>
+              {timeAgo(approval.requestedAt, t)}
+            </p>
           </div>
           <button
             onClick={onClose}
