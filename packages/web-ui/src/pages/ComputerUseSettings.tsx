@@ -159,7 +159,9 @@ export function ComputerUseSettings() {
   const isMac = status?.platform === 'darwin';
   const permissions: readonly PermissionKey[] = ['accessibility', 'screenRecording'];
   const missingPermissions = caps?.ok ? permissions.filter((key) => caps[key] !== true) : [];
-  const hasStatusIssues = !!status && (!status.dsh.available || !status.skillAvailable);
+  const hasStatusIssues = !!status && (
+    !status.dsh.available || !status.skillAvailable || status.assignedAgents.length === 0
+  );
 
   return (
     <div className="space-y-6">
@@ -191,6 +193,11 @@ export function ComputerUseSettings() {
             {!status.skillAvailable && (
               <SettingRow label={t('computerUse.skillLabel')}>
                 <Badge tone="danger">{t('computerUse.skillMissing')}</Badge>
+              </SettingRow>
+            )}
+            {status.assignedAgents.length === 0 && (
+              <SettingRow label={t('computerUse.assignedLabel')}>
+                <span className={`${TYPE.hint} ${FG.desc}`}>{t('computerUse.noAssigned')}</span>
               </SettingRow>
             )}
           </div>
