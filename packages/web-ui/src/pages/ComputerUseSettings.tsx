@@ -54,9 +54,11 @@ export function ComputerUseSettings() {
   const [agents, setAgents] = useState<AgentInfo[] | null>(null);
   const [agentsError, setAgentsError] = useState<string | null>(null);
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  const [agentQuery, setAgentQuery] = useState('');
   const [agentSavingId, setAgentSavingId] = useState<string | null>(null);
   const [agentSaveError, setAgentSaveError] = useState<string | null>(null);
   const agentMenuRef = useRef<HTMLDivElement>(null);
+  const agentSearchRef = useRef<HTMLInputElement>(null);
 
   const refreshStatus = useCallback(async () => {
     setStatusError(null);
@@ -112,6 +114,10 @@ export function ComputerUseSettings() {
       document.removeEventListener('mousedown', onMouseDown);
       document.removeEventListener('keydown', onKeyDown);
     };
+  }, [agentMenuOpen]);
+
+  useEffect(() => {
+    if (agentMenuOpen) agentSearchRef.current?.focus();
   }, [agentMenuOpen]);
 
   // After a permission request, poll only until the requested permission is
@@ -218,6 +224,9 @@ export function ComputerUseSettings() {
     : selectedAgents.length === 1
       ? selectedAgents[0].name
       : t('computerUse.agentsSelected', { count: selectedAgents.length });
+  const filteredAgents = (agents ?? []).filter((agent) =>
+    agent.name.toLocaleLowerCase().includes(agentQuery.trim().toLocaleLowerCase()),
+  );
 
   return (
     <div className="space-y-6">
@@ -250,7 +259,10 @@ export function ComputerUseSettings() {
               aria-expanded={agentMenuOpen}
               className={`${FIELD_INPUT} flex w-full items-center justify-between gap-2 text-left`}
               disabled={agents === null}
-              onClick={() => setAgentMenuOpen((open) => !open)}
+              onClick={() => {
+                if (!agentMenuOpen) setAgentQuery('');
+                setAgentMenuOpen(!agentMenuOpen);
+              }}
             >
               <span className={selectedAgents.length === 0 ? FG.desc : FG.strong}>
                 {selectedAgentsLabel}
@@ -259,27 +271,42 @@ export function ComputerUseSettings() {
             </button>
             {agentMenuOpen && agents !== null && (
               <div
-                role="listbox"
-                aria-multiselectable="true"
-                className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-border-default bg-surface-secondary p-1 shadow-xl"
+                className="absolute z-30 mt-1 w-full rounded-xl border border-border-default bg-surface-secondary p-2 shadow-xl"
               >
-                {agents.length === 0 ? (
-                  <p className={`px-2 py-1.5 ${TYPE.hint} ${FG.desc}`}>{t('computerUse.agentsEmpty')}</p>
-                ) : agents.map((agent) => (
-                  <label
-                    key={agent.id}
-                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-elevated"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selectedAgents.some((item) => item.id === agent.id)}
-                      disabled={agentSavingId !== null}
-                      onChange={() => void toggleAgent(agent)}
-                      className="rounded"
-                    />
-                    <span className={`${TYPE.body} ${FG.strong}`}>{agent.name}</span>
-                  </label>
-                ))}
+                <input
+                  ref={agentSearchRef}
+                  type="search"
+                  value={agentQuery}
+                  onChange={(event) => setAgentQuery(event.target.value)}
+                  placeholder={t('computerUse.agentsSearchPlaceholder')}
+                  aria-label={t('computerUse.agentsSearchPlaceholder')}
+                  className={`${FIELD_INPUT} w-full`}
+                />
+                <div
+                  role="listbox"
+                  aria-multiselectable="true"
+                  className="mt-1 max-h-56 overflow-y-auto"
+                >
+                  {agents.length === 0 ? (
+                    <p className={`px-2 py-1.5 ${TYPE.hint} ${FG.desc}`}>{t('computerUse.agentsEmpty')}</p>
+                  ) : filteredAgents.length === 0 ? (
+                    <p className={`px-2 py-1.5 ${TYPE.hint} ${FG.desc}`}>{t('computerUse.agentsNoMatch')}</p>
+                  ) : filteredAgents.map((agent) => (
+                    <label
+                      key={agent.id}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-elevated"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedAgents.some((item) => item.id === agent.id)}
+                        disabled={agentSavingId !== null}
+                        onChange={() => void toggleAgent(agent)}
+                        className="rounded"
+                      />
+                      <span className={`${TYPE.body} ${FG.strong}`}>{agent.name}</span>
+                    </label>
+                  ))}
+                </div>
               </div>
             )}
           </div>

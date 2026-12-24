@@ -662,7 +662,9 @@
     "agentsSelected": "{{count}}개 선택됨",
     "agentsEmpty": "사용 가능한 에이전트 없음",
     "agentsLoadFailed": "에이전트 목록을 불러오지 못했습니다: {{error}}",
-    "agentsUpdateFailed": "에이전트를 업데이트하지 못했습니다: {{error}}"
+    "agentsUpdateFailed": "에이전트를 업데이트하지 못했습니다: {{error}}",
+    "agentsSearchPlaceholder": "이름으로 에이전트 검색…",
+    "agentsNoMatch": "일치하는 에이전트가 없습니다."
   },
   "dataStorage": {
     "title": "데이터 및 저장소",

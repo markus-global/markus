@@ -662,7 +662,9 @@
     "agentsSelected": "{{count}} ausgewählt",
     "agentsEmpty": "Keine Agenten verfügbar",
     "agentsLoadFailed": "Agenten konnten nicht geladen werden: {{error}}",
-    "agentsUpdateFailed": "Agent konnte nicht aktualisiert werden: {{error}}"
+    "agentsUpdateFailed": "Agent konnte nicht aktualisiert werden: {{error}}",
+    "agentsSearchPlaceholder": "Agenten nach Namen suchen…",
+    "agentsNoMatch": "Keine passenden Agenten."
   },
   "dataStorage": {
     "title": "Daten & Speicher",

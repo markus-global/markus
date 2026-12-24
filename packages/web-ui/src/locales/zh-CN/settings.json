@@ -662,7 +662,9 @@
     "agentsSelected": "已选择 {{count}} 个",
     "agentsEmpty": "没有可选择的 Agent",
     "agentsLoadFailed": "读取 Agent 列表失败：{{error}}",
-    "agentsUpdateFailed": "更新 Agent 失败：{{error}}"
+    "agentsUpdateFailed": "更新 Agent 失败：{{error}}",
+    "agentsSearchPlaceholder": "按名称搜索 Agent…",
+    "agentsNoMatch": "没有匹配的 Agent。"
   },
   "dataStorage": {
     "title": "数据与存储",

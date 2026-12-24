@@ -662,7 +662,9 @@
     "agentsSelected": "{{count}} sélectionnés",
     "agentsEmpty": "Aucun agent disponible",
     "agentsLoadFailed": "Échec du chargement des agents : {{error}}",
-    "agentsUpdateFailed": "Échec de la mise à jour de l’agent : {{error}}"
+    "agentsUpdateFailed": "Échec de la mise à jour de l’agent : {{error}}",
+    "agentsSearchPlaceholder": "Rechercher un agent par nom…",
+    "agentsNoMatch": "Aucun agent correspondant."
   },
   "dataStorage": {
     "title": "Données et stockage",
