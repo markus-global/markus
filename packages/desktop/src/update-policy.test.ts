@@ -90,6 +90,25 @@ describe('reduceUpdateState', () => {
 
 });
 
+describe('unsupported-updater fact', () => {
+  it('initial state carries no reason', () => {
+    expect(initialUpdateState().unsupportedReason).toBeNull();
+  });
+
+  it('records WHY the updater never runs without touching the phase', () => {
+    const s = reduceUpdateState(initialUpdateState(), { type: 'unsupported', reason: 'not-installed' });
+    expect(s.unsupportedReason).toBe('not-installed');
+    expect(s.phase).toBe('idle');
+  });
+
+  it('never downgrades a ready download (same invariant as error/not-available)', () => {
+    const s = reduceUpdateState(downloaded(), { type: 'unsupported', reason: 'not-installed' });
+    expect(s.phase).toBe('ready');
+    expect(s.version).toBe('0.13.0');
+    expect(s.unsupportedReason).toBe('not-installed');
+  });
+});
+
 describe('normalizePercent', () => {
   it('clamps and rounds', () => {
     expect(normalizePercent(-5)).toBe(0);

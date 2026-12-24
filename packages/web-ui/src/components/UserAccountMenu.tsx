@@ -48,6 +48,16 @@ export function UserAccountMenu({
   // Same state the top banner renders (single subscription, single owner in the
   // main process) — this entry is a second *view*, never a second source.
   const { state: updateState, install: installUpdate, check: checkForUpdate } = useDesktopUpdateState();
+  // "The updater will never run on this device/build" is a fact owned by the
+  // main process (update-policy). When it is set, the entry must SAY so:
+  // an enabled "Check for updates" whose click silently does nothing read as
+  // a dead button (Owner, 0.12.8-rc.3 run outside /Applications, 2026-12-24).
+  const unsupportedReason = updateState?.unsupportedReason ?? null;
+  const updateHintKey = unsupportedReason === 'not-installed'
+    ? 'common:update.whyNotInstalled'
+    : unsupportedReason === 'unpackaged'
+      ? 'common:update.whyUnpackaged'
+      : 'common:update.whyGeneric';
   const [open, setOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
@@ -247,7 +257,8 @@ export function UserAccountMenu({
         {hasDesktopUpdater() && (
           <button
             type="button"
-            disabled={updateState?.phase === 'downloading' || updateState?.phase === 'checking'}
+            disabled={updateState?.phase === 'downloading' || updateState?.phase === 'checking' || unsupportedReason !== null}
+            title={unsupportedReason ? t(updateHintKey) : undefined}
             onClick={() => {
               if (updateState?.phase === 'ready') {
                 setOpen(false);
@@ -261,21 +272,25 @@ export function UserAccountMenu({
             <MenuIcon d={updateState?.phase === 'ready'
               ? 'M21 12a9 9 0 1 1-3-6.7M21 3v6h-6'
               : 'M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5'} />
-            {updateState?.phase === 'ready'
-              ? t('common:update.restartApp')
-              : updateState?.phase === 'checking'
-                // Immediate feedback: the click must visibly do something before
-                // the (network-bound) answer arrives, or it reads as a dead button.
-                ? t('common:update.checking')
-                : updateState?.phase === 'downloading'
-                  ? t('common:update.downloadingShort', { percent: updateState.percent ?? 0 })
-                  : updateState?.phase === 'up-to-date'
-                    ? t('common:update.upToDate')
-                    : updateState?.phase === 'error'
-                      // A failed check must say so; falling through to "Check for
-                      // updates" made the click look like it did nothing.
-                      ? t('common:update.checkFailed')
-                      : t('common:update.check')}
+            {unsupportedReason
+              // Disabled + a reason label + a tooltip: the popover must never
+              // offer a click that cannot do anything.
+              ? t('common:update.unavailable')
+              : updateState?.phase === 'ready'
+                ? t('common:update.restartApp')
+                : updateState?.phase === 'checking'
+                  // Immediate feedback: the click must visibly do something before
+                  // the (network-bound) answer arrives, or it reads as a dead button.
+                  ? t('common:update.checking')
+                  : updateState?.phase === 'downloading'
+                    ? t('common:update.downloadingShort', { percent: updateState.percent ?? 0 })
+                    : updateState?.phase === 'up-to-date'
+                      ? t('common:update.upToDate')
+                      : updateState?.phase === 'error'
+                        // A failed check must say so; falling through to "Check for
+                        // updates" made the click look like it did nothing.
+                        ? t('common:update.checkFailed')
+                        : t('common:update.check')}
           </button>
         )}
         {onLogout && (

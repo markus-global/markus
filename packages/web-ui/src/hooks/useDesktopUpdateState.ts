@@ -20,11 +20,22 @@ import { useCallback, useEffect, useState } from 'react';
  */
 export type DesktopUpdatePhase = 'idle' | 'checking' | 'downloading' | 'ready' | 'up-to-date' | 'error';
 
+/** Mirror of `packages/desktop/src/update-policy.ts#UpdateUnsupportedReason`. */
+export type DesktopUpdateUnsupportedReason =
+  | 'mas' | 'unpackaged' | 'not-installed' | 'no-appimage-env' | 'unsupported-platform';
+
 export interface DesktopUpdateState {
   phase: DesktopUpdatePhase;
   version: string | null;
   percent: number | null;
   error: string | null;
+  /**
+   * Mirror of the main-process fact "the updater will never run here".
+   * Null = available / not yet resolved. A control that asks for a check must
+   * disable itself when this is set — see the dead-button incident note in
+   * update-policy.ts.
+   */
+  unsupportedReason: DesktopUpdateUnsupportedReason | null;
 }
 
 /**

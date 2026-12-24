@@ -19,12 +19,25 @@ export interface UpdateState {
   /** Download progress 0–100, or null when not downloading. */
   percent: number | null;
   error: string | null;
+  /**
+   * Why the updater will NEVER run on this device/build (MAS, unpackaged dev,
+   * macOS bundle outside /Applications, …). Null = the updater is available
+   * (or support has not been resolved yet). This is a FACT, not a phase: a
+   * build can be "idle" and still carry a reason, and the reason survives
+   * every later transition. Readers that offer a "check now" control must
+   * disable it when this is set — an enabled button whose click silently
+   * does nothing reads as a dead button (Owner, 0.12.8-rc.3 run outside
+   * /Applications, 2026-12-24).
+   */
+  unsupportedReason: UpdateUnsupportedReason | null;
 }
 
 export type UpdateEvent =
   | { type: 'checking' }
   | { type: 'available'; version: string }
   | { type: 'not-available' }
+  /** The updater is not offered here at all — recorded once at startup. */
+  | { type: 'unsupported'; reason: UpdateUnsupportedReason }
   /** A check the USER asked for found nothing — worth saying, briefly. */
   | { type: 'up-to-date' }
   /** Transient states fall back to idle; 'ready' is never overwritten by this. */
@@ -48,6 +61,7 @@ export function initialUpdateState(): UpdateState {
     version: null,
     percent: null,
     error: null,
+    unsupportedReason: null,
   };
 }
 
@@ -105,6 +119,11 @@ export function reduceUpdateState(state: UpdateState, event: UpdateEvent): Updat
     case 'error':
       if (state.phase === 'ready') return state;
       return { ...state, phase: 'error', percent: null, error: event.message };
+
+    case 'unsupported':
+      // A fact about the device/build, not about the check cycle: the phase
+      // (and a ready download) must survive it untouched.
+      return { ...state, unsupportedReason: event.reason };
   }
 }
 
@@ -132,9 +151,12 @@ export function nextCheckIntervalMs(consecutiveFailures: number): number {
  *    AppImageUpdater, which needs the `APPIMAGE` env var to know which file to
  *    replace. A deb/rpm install has no writable AppImage → nothing to update.
  */
+export type UpdateUnsupportedReason =
+  | 'mas' | 'unpackaged' | 'not-installed' | 'no-appimage-env' | 'unsupported-platform';
+
 export type UpdaterSupport =
   | { supported: true }
-  | { supported: false; reason: 'mas' | 'unpackaged' | 'not-installed' | 'no-appimage-env' | 'unsupported-platform' };
+  | { supported: false; reason: UpdateUnsupportedReason };
 
 export function resolveUpdaterSupport(options: {
   platform: string;

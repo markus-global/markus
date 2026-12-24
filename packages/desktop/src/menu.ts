@@ -29,6 +29,7 @@ export const i18n: Record<string, Record<string, string>> = {
     checkingForUpdates: '正在检查…',
     upToDate: '已是最新版本',
     checkFailed: '检查失败，点击重试',
+    updateUnsupported: '自动更新不可用',
     upgradeToFull: '升级到完整版',
     about: '关于 Markus',
     services: '服务',
@@ -73,6 +74,7 @@ export const i18n: Record<string, Record<string, string>> = {
     checkingForUpdates: 'Checking…',
     upToDate: 'You are up to date',
     checkFailed: 'Check failed — click to retry',
+    updateUnsupported: 'Updates unavailable',
     upgradeToFull: 'Upgrade to Full Version',
     about: 'About Markus',
     services: 'Services',
@@ -117,6 +119,7 @@ export const i18n: Record<string, Record<string, string>> = {
     checkingForUpdates: 'Buscando…',
     upToDate: 'Ya tienes la última versión',
     checkFailed: 'No se pudo comprobar — pulsa para reintentar',
+    updateUnsupported: 'Actualizaciones no disponibles',
     upgradeToFull: 'Actualizar a la versión completa',
     about: 'Acerca de Markus',
     services: 'Servicios',
@@ -309,6 +312,11 @@ export function setupMenu(backendUrl: string): void {
           // machine instead of guessing from a version comparison of its own; the
           // menu is rebuilt by main.ts whenever that state changes.
           const updateState = getUpdateState();
+          if (updateState.unsupportedReason) {
+            // The updater will never run on this device/build — the item must
+            // say so instead of offering a click that does nothing.
+            return { label: t['updateUnsupported'], enabled: false };
+          }
           if (updateState.phase === 'ready') {
             return {
               label: t['restartToUpdate'],
