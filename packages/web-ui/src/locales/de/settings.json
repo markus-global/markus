@@ -664,7 +664,9 @@
     "agentsLoadFailed": "Agenten konnten nicht geladen werden: {{error}}",
     "agentsUpdateFailed": "Agent konnte nicht aktualisiert werden: {{error}}",
     "agentsSearchPlaceholder": "Agenten nach Namen suchen…",
-    "agentsNoMatch": "Keine passenden Agenten."
+    "agentsNoMatch": "Keine passenden Agenten.",
+    "agentsSelectAll": "Alle Agenten auswählen",
+    "agentsAllSelected": "Alle Agenten ausgewählt"
   },
   "dataStorage": {
     "title": "Daten & Speicher",

@@ -43,7 +43,7 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 
 **设置 → 工具与能力 → Computer Use**（`#settings/computer-use`，admin only）显示：
 
-- **可使用 Computer Use 的 Agent** 下拉多选（checkbox，可按名称搜索）：通过已有的
+- **可使用 Computer Use 的 Agent** 下拉多选（checkbox，可按名称搜索，支持全选所有 Agent）：通过已有的
   `POST /api/agents/:id/skills` / `DELETE /api/agents/:id/skills/:name` 分配或移除
   `computer-use` skill；下个回合生效。没有选择任何 agent 时按钮显示占位文案；
 - 平台是否受支持（macOS 14+ / Windows 11）、DSH 运行时是否可用及版本（**Bundled** 或

@@ -664,7 +664,9 @@
     "agentsLoadFailed": "Failed to load agents: {{error}}",
     "agentsUpdateFailed": "Failed to update agent: {{error}}",
     "agentsSearchPlaceholder": "Search agents by name…",
-    "agentsNoMatch": "No matching agents."
+    "agentsNoMatch": "No matching agents.",
+    "agentsSelectAll": "Select all agents",
+    "agentsAllSelected": "All agents selected"
   },
   "dataStorage": {
     "title": "Data & Storage",

@@ -664,7 +664,9 @@
     "agentsLoadFailed": "读取 Agent 列表失败：{{error}}",
     "agentsUpdateFailed": "更新 Agent 失败：{{error}}",
     "agentsSearchPlaceholder": "按名称搜索 Agent…",
-    "agentsNoMatch": "没有匹配的 Agent。"
+    "agentsNoMatch": "没有匹配的 Agent。",
+    "agentsSelectAll": "全选所有 Agent",
+    "agentsAllSelected": "已全选所有 Agent"
   },
   "dataStorage": {
     "title": "数据与存储",

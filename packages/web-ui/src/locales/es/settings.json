@@ -650,7 +650,9 @@
     "agentsLoadFailed": "No se pudo cargar la lista de agentes: {{error}}",
     "agentsUpdateFailed": "No se pudo actualizar el agente: {{error}}",
     "agentsSearchPlaceholder": "Buscar agentes por nombre…",
-    "agentsNoMatch": "No hay agentes coincidentes."
+    "agentsNoMatch": "No hay agentes coincidentes.",
+    "agentsSelectAll": "Seleccionar todos los agentes",
+    "agentsAllSelected": "Todos los agentes seleccionados"
   },
   "dataStorage": {
     "title": "Almacenamiento de datos",

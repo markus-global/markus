@@ -664,7 +664,9 @@
     "agentsLoadFailed": "Échec du chargement des agents : {{error}}",
     "agentsUpdateFailed": "Échec de la mise à jour de l’agent : {{error}}",
     "agentsSearchPlaceholder": "Rechercher un agent par nom…",
-    "agentsNoMatch": "Aucun agent correspondant."
+    "agentsNoMatch": "Aucun agent correspondant.",
+    "agentsSelectAll": "Sélectionner tous les agents",
+    "agentsAllSelected": "Tous les agents sélectionnés"
   },
   "dataStorage": {
     "title": "Données et stockage",

@@ -212,6 +212,23 @@ export function ComputerUseSettings() {
     }
   }, [status, refreshStatus, t]);
 
+  const selectAllAgents = useCallback(async () => {
+    if (!status || !agents || agents.length === 0) return;
+    const assignedIds = new Set(status.assignedAgents.map((item) => item.id));
+    const unassigned = agents.filter((agent) => !assignedIds.has(agent.id));
+    if (unassigned.length === 0) return;
+    setAgentSaveError(null);
+    setAgentSavingId('__all__');
+    try {
+      await Promise.all(unassigned.map((agent) => api.agents.addSkill(agent.id, 'computer-use')));
+    } catch (error) {
+      setAgentSaveError(t('computerUse.agentsUpdateFailed', { error: errorMessage(error) }));
+    } finally {
+      await refreshStatus();
+      setAgentSavingId(null);
+    }
+  }, [status, agents, refreshStatus, t]);
+
   const isMac = status?.platform === 'darwin';
   const permissions: readonly PermissionKey[] = ['accessibility', 'screenRecording'];
   const missingPermissions = caps?.ok ? permissions.filter((key) => caps[key] !== true) : [];
@@ -227,6 +244,8 @@ export function ComputerUseSettings() {
   const filteredAgents = (agents ?? []).filter((agent) =>
     agent.name.toLocaleLowerCase().includes(agentQuery.trim().toLocaleLowerCase()),
   );
+  const allAgentsSelected = agents !== null && agents.length > 0
+    && agents.every((agent) => selectedAgents.some((item) => item.id === agent.id));
 
   return (
     <div className="space-y-6">
@@ -273,6 +292,19 @@ export function ComputerUseSettings() {
               <div
                 className="absolute z-30 mt-1 w-full rounded-xl border border-border-default bg-surface-secondary p-2 shadow-xl"
               >
+                <div className="mb-1 flex items-center justify-between gap-2 px-1">
+                  <span className={`${TYPE.hint} ${FG.desc}`}>
+                    {t('computerUse.agentsSelected', { count: selectedAgents.length })}
+                  </span>
+                  <button
+                    type="button"
+                    className={`${TYPE.hint} ${FG.brand} disabled:opacity-40`}
+                    disabled={agentSavingId !== null || allAgentsSelected}
+                    onClick={() => void selectAllAgents()}
+                  >
+                    {t(allAgentsSelected ? 'computerUse.agentsAllSelected' : 'computerUse.agentsSelectAll')}
+                  </button>
+                </div>
                 <input
                   ref={agentSearchRef}
                   type="search"

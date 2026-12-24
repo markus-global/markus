@@ -664,7 +664,9 @@
     "agentsLoadFailed": "エージェント一覧の読み込みに失敗しました: {{error}}",
     "agentsUpdateFailed": "エージェントの更新に失敗しました: {{error}}",
     "agentsSearchPlaceholder": "名前でエージェントを検索…",
-    "agentsNoMatch": "一致するエージェントがありません。"
+    "agentsNoMatch": "一致するエージェントがありません。",
+    "agentsSelectAll": "すべてのエージェントを選択",
+    "agentsAllSelected": "すべてのエージェントを選択済み"
   },
   "dataStorage": {
     "title": "データとストレージ",
