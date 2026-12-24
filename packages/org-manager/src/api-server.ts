@@ -11780,6 +11780,57 @@ EXPLANATION_END`;
       return;
     }
 
+    // Settings — Computer Use (desktop automation via the bundled computer-use skill)
+    if (path === '/api/settings/computer-use' && req.method === 'GET') {
+      const auth = await this.requireAuth(req, res);
+      if (!auth) return;
+      try {
+        const { getComputerUseStatus } = await import('@markus/core');
+        const skill = this.skillRegistry?.get('computer-use');
+        const assignedAgents = this.orgService.getAgentManager().listAgents()
+          .filter((a) => (a.skills ?? []).includes('computer-use'))
+          .map((a) => ({ id: a.id, name: a.name }));
+        const status = await getComputerUseStatus({ skillAvailable: !!skill, assignedAgents });
+        this.json(res, 200, status);
+      } catch (err) {
+        this.json(res, 500, { error: `Failed to read Computer Use status: ${String(err)}` });
+      }
+      return;
+    }
+
+    if (path === '/api/settings/computer-use/check' && req.method === 'POST') {
+      const auth = await this.requireAuth(req, res);
+      if (!auth) return;
+      try {
+        const { probeComputerUseCapabilities } = await import('@markus/core');
+        const config = this.skillRegistry?.get('computer-use')?.manifest.mcpServers?.cua;
+        if (!config) {
+          this.json(res, 400, { ok: false, error: 'computer-use skill is not registered' });
+          return;
+        }
+        const result = await probeComputerUseCapabilities(config);
+        this.json(res, 200, result);
+      } catch (err) {
+        this.json(res, 500, { ok: false, error: String(err) });
+      }
+      return;
+    }
+
+    if (path === '/api/settings/computer-use/open-settings' && req.method === 'POST') {
+      const auth = await this.requireAuth(req, res);
+      if (!auth) return;
+      const body = await this.readBody(req).catch(() => ({} as Record<string, unknown>));
+      const pane = body['pane'];
+      if (pane !== 'accessibility' && pane !== 'screen-recording') {
+        this.json(res, 400, { ok: false, error: 'pane must be accessibility or screen-recording' });
+        return;
+      }
+      const { openComputerUsePermissionSettings } = await import('@markus/core');
+      const result = await openComputerUsePermissionSettings(pane);
+      this.json(res, 200, result);
+      return;
+    }
+
     // Settings — Chrome Extension: download zip
     if (path === '/api/settings/browser/extension.zip' && req.method === 'GET') {
       const auth = await this.requireAuth(req, res);
@@ -16969,6 +17020,9 @@ EXPLANATION_END`;
       exact('/api/settings/browser/check', 'GET'),
       exact('/api/settings/browser/test-auto-click', 'POST'),
       exact('/api/settings/browser/test-concurrent', 'POST', 'DELETE'),
+      exact('/api/settings/computer-use', 'GET'),
+      exact('/api/settings/computer-use/check', 'POST'),
+      exact('/api/settings/computer-use/open-settings', 'POST'),
       exact('/api/settings/search', 'GET', 'POST'),
       exact('/api/settings/search/test', 'POST'),
       exact('/api/settings/env-models', 'GET', 'POST'),

@@ -28,6 +28,7 @@ import { ExternalSourcesSection } from '../components/ExternalSourcesSection.tsx
 import { FilterableSelect } from '../components/FilterableSelect.tsx';
 // import { CodingToolsSettings } from './CodingToolsSettings.tsx'; // TEMP-HIDDEN (2026-08)
 import { WebSearchSettings } from './WebSearchSettings.tsx';
+import { ComputerUseSettings } from './ComputerUseSettings.tsx';
 import { ConfirmModal } from '../components/ConfirmModal.tsx';
 import { Switch } from '../components/Switch.tsx';
 import { NotificationSoundSettings } from '../components/NotificationSoundSettings.tsx';
@@ -65,7 +66,7 @@ interface OllamaDetectResult {
   models?: Array<{ name: string; fullName: string; size?: number; modifiedAt?: string; parameterSize?: string; family?: string; quantization?: string }>;
 }
 
-type SettingsTab = 'appearance' | 'providers' | 'execution' | 'browser' | 'search' | 'coding-tools' | 'storage' | 'facts' | 'users' | 'organization' | 'account' | 'remote' | 'network' | 'integrations' | 'external-sources' | 'license';
+type SettingsTab = 'appearance' | 'providers' | 'execution' | 'browser' | 'computer-use' | 'search' | 'coding-tools' | 'storage' | 'facts' | 'users' | 'organization' | 'account' | 'remote' | 'network' | 'integrations' | 'external-sources' | 'license';
 
 interface SettingsTabDef {
   id: SettingsTab;
@@ -87,6 +88,7 @@ export const SETTINGS_TABS: SettingsTabDef[] = [
   { id: 'providers', labelKey: 'nav.providers', adminOnly: true },
   { id: 'execution', labelKey: 'nav.execution', adminOnly: true },
   { id: 'browser', labelKey: 'nav.browser', adminOnly: true },
+  { id: 'computer-use', labelKey: 'nav.computerUse', adminOnly: true },
   // { id: 'coding-tools', labelKey: 'nav.codingTools', adminOnly: true },
   { id: 'search', labelKey: 'nav.search', adminOnly: true },
   { id: 'integrations', labelKey: 'nav.integrations', adminOnly: true },
@@ -107,7 +109,7 @@ export const SETTINGS_TAB_GROUPS: Array<{ labelKey: string; tabs: SettingsTab[] 
   { labelKey: 'nav.group.general', tabs: ['appearance'] },
   // 「AI」组包含模型与执行策略：两者回答同一个问题——Agent 用什么脑子、按什么规矩动手。
   { labelKey: 'nav.group.aiConfig', tabs: ['providers', 'execution'] },
-  { labelKey: 'nav.group.tools', tabs: ['browser', 'search'] },
+  { labelKey: 'nav.group.tools', tabs: ['browser', 'computer-use', 'search'] },
   { labelKey: 'nav.group.connections', tabs: ['integrations', 'external-sources', 'network'] },
   // Owner 2026-12-21：账号（头像 / 用户名 / 邮箱）独立成组，放数据与审计之前——
   // 「我是谁」是个人层，「平台存了什么」是诊断层。
@@ -190,6 +192,7 @@ export const SETTINGS_TAB_ICONS: Record<string, string> = {
   providers: 'M9 2v3 M15 2v3 M9 19v3 M15 19v3 M2 9h3 M2 15h3 M19 9h3 M19 15h3 M6 6h12v12H6z M9 9h6v6H9z',
   execution: 'M12 8V4H8 M4 8h16a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z M2 14h2 M20 14h2 M15 13v2 M9 13v2',
   browser: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z',
+  'computer-use': 'M3 4h18v12H3z M8 20h8 M12 16v4',
   'coding-tools': 'M16 18l6-6-6-6 M8 6l-6 6 6 6',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3',
   integrations: 'M9 17H7A5 5 0 0 1 7 7h2 M15 7h2a5 5 0 1 1 0 10h-2 M8 12h8',
@@ -3162,6 +3165,7 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
         </>}
 
         {resolvedTab === 'search' && <WebSearchSettings />}
+        {resolvedTab === 'computer-use' && <ComputerUseSettings />}
 
         {resolvedTab === 'storage' && <>
         <div className="space-y-3.5">
@@ -4333,4 +4337,3 @@ function ProxyBypassSection({
     </div>
   );
 }
-

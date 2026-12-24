@@ -1,0 +1,268 @@
+/**
+ * Computer Use settings page backend helpers.
+ *
+ * - `getComputerUseStatus` is the cheap "what is installed" check (no helper or
+ *   desktop access): platform support, DSH CLI, cua-mcp profile, skill + agents.
+ * - `probeComputerUseCapabilities` starts the same MCP server agents use and asks
+ *   `cua.getCapabilities()` for Accessibility / Screen Recording permission state.
+ * - `openComputerUsePermissionSettings` opens the macOS Privacy panes.
+ */
+import { execFile } from 'node:child_process';
+import { accessSync, constants, existsSync } from 'node:fs';
+import { homedir, release as osRelease } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { promisify } from 'node:util';
+import { createLogger, type MCPServerConfig } from '@markus/shared';
+import { MCPClientManager } from './mcp-client.js';
+
+const execFileAsync = promisify(execFile);
+const log = createLogger('computer-use-status');
+
+export interface ComputerUseAgentRef {
+  id: string;
+  name: string;
+}
+
+export interface ComputerUseStatus {
+  platform: string;
+  platformLabel: string;
+  platformSupported: boolean;
+  dsh: { available: boolean; path?: string; version?: string };
+  profile: { exists: boolean };
+  skillAvailable: boolean;
+  assignedAgents: ComputerUseAgentRef[];
+}
+
+export interface ComputerUseCapabilitiesResult {
+  ok: boolean;
+  platform?: string;
+  accessibility?: boolean;
+  screenRecording?: boolean;
+  sessionLocked?: boolean | null;
+  systemInput?: boolean;
+  error?: string;
+}
+
+export type ComputerUsePermissionPane = 'accessibility' | 'screen-recording';
+
+/**
+ * macOS: Darwin 23 = macOS 14 (Sonoma). Windows: build 22000 = Windows 11.
+ * DSH's cua-mcp provider supports exactly macOS 14+ and Windows 11 (x64).
+ */
+export function describeComputerUsePlatform(
+  platform: string = process.platform,
+  release: string = osRelease(),
+): { label: string; supported: boolean } {
+  if (platform === 'darwin') {
+    const darwinMajor = Number.parseInt(release.split('.')[0] ?? '', 10);
+    const version = Number.isFinite(darwinMajor) ? darwinMajor - 9 : NaN;
+    return {
+      label: Number.isFinite(version) ? `macOS ${version}` : 'macOS',
+      supported: Number.isFinite(version) ? version >= 14 : true,
+    };
+  }
+  if (platform === 'win32') {
+    const build = Number.parseInt(release.split('.')[2] ?? '', 10);
+    const isWin11 = Number.isFinite(build) ? build >= 22_000 : true;
+    return { label: isWin11 ? 'Windows 11' : 'Windows', supported: isWin11 };
+  }
+  return { label: platform === 'linux' ? 'Linux' : platform || 'unknown', supported: false };
+}
+
+function isRunnable(file: string, platform: string): boolean {
+  if (!existsSync(file)) return false;
+  if (platform === 'win32') return true;
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Mirrors templates/skills/computer-use/cua-mcp-server.mjs path resolution. */
+export function resolveDshBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: string = process.platform,
+): string | undefined {
+  const override = (env.MARKUS_CUA_DSH || env.DSH_CUA_BIN || '').trim();
+  if (override) return isRunnable(override, platform) ? override : undefined;
+
+  const names = platform === 'win32' ? ['dsh.exe', 'dsh.cmd', 'dsh.bat', 'dsh'] : ['dsh'];
+  const pathValue = env.PATH ?? env.Path ?? '';
+  const pathDirs = pathValue.split(platform === 'win32' ? ';' : delimiter).filter(Boolean);
+  const candidates: string[] = [];
+  for (const dir of pathDirs) {
+    for (const name of names) candidates.push(join(dir, name));
+  }
+  candidates.push(
+    '/opt/homebrew/bin/dsh',
+    '/usr/local/bin/dsh',
+    join(homedir(), '.local', 'bin', 'dsh'),
+    join(homedir(), '.npm-global', 'bin', 'dsh'),
+  );
+  if (platform === 'win32' && env.APPDATA) {
+    candidates.unshift(
+      join(env.APPDATA, 'npm', 'dsh.cmd'),
+      join(env.APPDATA, 'npm', 'dsh.exe'),
+    );
+  }
+  return candidates.find((candidate) => isRunnable(candidate, platform));
+}
+
+export async function getDshVersion(dshPath: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync(dshPath, ['--version'], {
+      timeout: 5000,
+      windowsHide: true,
+      shell: process.platform === 'win32',
+    });
+    return String(stdout).trim().split(/\r?\n/).find(Boolean)?.slice(0, 120);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function getComputerUseStatus(opts: {
+  skillAvailable: boolean;
+  assignedAgents: ComputerUseAgentRef[];
+  platform?: string;
+  release?: string;
+  env?: NodeJS.ProcessEnv;
+}): Promise<ComputerUseStatus> {
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const platformInfo = describeComputerUsePlatform(platform, opts.release);
+  const dshPath = resolveDshBinary(env, platform);
+  const version = dshPath ? await getDshVersion(dshPath) : undefined;
+  const dshHome = env.DSH_HOME?.trim() || join(homedir(), '.dsh');
+  return {
+    platform,
+    platformLabel: platformInfo.label,
+    platformSupported: platformInfo.supported,
+    dsh: {
+      available: !!dshPath,
+      ...(dshPath ? { path: dshPath } : {}),
+      ...(version ? { version } : {}),
+    },
+    profile: { exists: existsSync(join(dshHome, 'profiles', 'cua-mcp')) },
+    skillAvailable: opts.skillAvailable,
+    assignedAgents: opts.assignedAgents,
+  };
+}
+
+function parseCapabilityObject(text: string): Record<string, unknown> | undefined {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // fall through to the brace slice for notice-prefixed output
+  }
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(text.slice(start, end + 1)) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // not JSON
+    }
+  }
+  return undefined;
+}
+
+/** Parse the text emitted by `inspect(JSON.stringify(await cua.getCapabilities()))`. */
+export function capabilitiesResultFromText(raw: string): ComputerUseCapabilitiesResult {
+  const text = raw.trim();
+  if (!text) return { ok: false, error: 'Empty capability result' };
+  if (/^code run failed/i.test(text)) return { ok: false, error: text.slice(0, 800) };
+  const caps = parseCapabilityObject(text);
+  if (!caps) return { ok: false, error: `Unexpected capability result: ${text.slice(0, 300)}` };
+
+  const permissions = caps.permissions && typeof caps.permissions === 'object'
+    ? caps.permissions as Record<string, unknown>
+    : {};
+  const result: ComputerUseCapabilitiesResult = {
+    ok: true,
+    accessibility: permissions.accessibility === true,
+    screenRecording: permissions.screenRecording === true,
+  };
+  if (typeof caps.platform === 'string') result.platform = caps.platform;
+  if (typeof caps.sessionLocked === 'boolean' || caps.sessionLocked === null) {
+    result.sessionLocked = caps.sessionLocked;
+  }
+  if (typeof caps.systemInput === 'boolean') result.systemInput = caps.systemInput;
+  return result;
+}
+
+const PROBE_TIMEOUT_MS = 30_000;
+
+/**
+ * Ask the same MCP server agents use for observed capabilities. The probe
+ * strips `machineLock` so opening the settings page never races a real agent
+ * for the desktop lock, and uses a shorter tools/call ceiling.
+ */
+export async function probeComputerUseCapabilities(
+  config: MCPServerConfig,
+): Promise<ComputerUseCapabilitiesResult> {
+  const manager = new MCPClientManager();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const scopeId = `settings-probe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    const probeConfig: MCPServerConfig = {
+      ...config,
+      callTimeoutMs: Math.min(config.callTimeoutMs ?? PROBE_TIMEOUT_MS, PROBE_TIMEOUT_MS),
+    };
+    delete probeConfig.machineLock;
+
+    const work = (async (): Promise<ComputerUseCapabilitiesResult> => {
+      await manager.connectServerScoped('cua', probeConfig, scopeId);
+      const result = await manager.callToolScoped('cua', scopeId, 'cua_run_code', {
+        code: 'inspect(JSON.stringify(await cua.getCapabilities()))',
+        description: 'Read Computer Use capability flags',
+        timeoutMs: 20_000,
+      });
+      return capabilitiesResultFromText(typeof result === 'string' ? result : result.content);
+    })();
+    work.catch(() => {});
+
+    const timeout = new Promise<ComputerUseCapabilitiesResult>((resolve) => {
+      timer = setTimeout(
+        () => resolve({ ok: false, error: `Computer Use capability check timed out after ${PROBE_TIMEOUT_MS / 1000}s` }),
+        PROBE_TIMEOUT_MS + 2000,
+      );
+      timer.unref?.();
+    });
+    return await Promise.race([work, timeout]);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    if (timer) clearTimeout(timer);
+    await manager.disconnectAll().catch((err) => {
+      log.debug('Computer Use status probe disconnect failed', { error: String(err) });
+    });
+  }
+}
+
+const MACOS_PRIVACY_PANES: Record<ComputerUsePermissionPane, string> = {
+  accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+  'screen-recording': 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+};
+
+export async function openComputerUsePermissionSettings(
+  pane: ComputerUsePermissionPane,
+): Promise<{ ok: boolean; error?: string }> {
+  if (process.platform !== 'darwin') {
+    return { ok: false, error: 'Computer Use system permission settings are only available on macOS' };
+  }
+  try {
+    await execFileAsync('open', [MACOS_PRIVACY_PANES[pane]], { timeout: 5000 });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}

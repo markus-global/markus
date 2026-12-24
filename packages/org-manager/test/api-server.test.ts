@@ -827,6 +827,12 @@ describe('APIServer Route Table (405 Method Not Allowed)', () => {
     expect(entry?.methods).toContain('POST');
   });
 
+  it('has the Computer Use settings routes', () => {
+    expect(table.find(r => r.test('/api/settings/computer-use'))?.methods).toContain('GET');
+    expect(table.find(r => r.test('/api/settings/computer-use/check'))?.methods).toContain('POST');
+    expect(table.find(r => r.test('/api/settings/computer-use/open-settings'))?.methods).toContain('POST');
+  });
+
   it('returns 405 for wrong method on known route', async () => {
     process.env['AUTH_ENABLED'] = 'false';
     const { server } = createTestServer();
@@ -1607,6 +1613,26 @@ describe('APIServer route handlers', () => {
     it('GET /api/settings/browser', async () => {
       const res = await request(ctx.server, 'GET', '/api/settings/browser');
       expect(res.status).toBe(200);
+    });
+
+    it('GET /api/settings/computer-use returns runtime status', async () => {
+      const res = await request(ctx.server, 'GET', '/api/settings/computer-use');
+      expect(res.status).toBe(200);
+      expect(res.json).toHaveProperty('platformSupported');
+      expect(res.json).toHaveProperty('dsh');
+      expect(res.json).toHaveProperty('profile');
+      expect(res.json.skillAvailable).toBe(false);
+    });
+
+    it('POST /api/settings/computer-use/check without the skill returns 400', async () => {
+      const res = await request(ctx.server, 'POST', '/api/settings/computer-use/check', {});
+      expect(res.status).toBe(400);
+      expect(res.json.ok).toBe(false);
+    });
+
+    it('POST /api/settings/computer-use/open-settings rejects an unknown pane', async () => {
+      const res = await request(ctx.server, 'POST', '/api/settings/computer-use/open-settings', { pane: 'bogus' });
+      expect(res.status).toBe(400);
     });
 
     it('GET /api/settings/search', async () => {

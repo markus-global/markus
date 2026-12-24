@@ -27,6 +27,26 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
    工具名前缀是 MCP 服务器名 `cua`：`cua__cua_get_api_reference`、
    `cua__cua_run_code`、`cua__cua_reset`。
 
+## 设置页
+
+**设置 → 工具与能力 → Computer Use**（`#settings/computer-use`，admin only）显示：
+
+- 平台是否受支持（macOS 14+ / Windows 11）、DSH CLI 是否安装及版本、`cua-mcp` profile
+  是否已创建（首次启动自动创建）、`computer-use` skill 是否注册、当前分配了该 skill 的
+  agent 名称；
+- macOS 的 **辅助功能 / 屏幕录制** 两个权限的当前观测状态（经
+  `POST /api/settings/computer-use/check` 调 `cua_run_code` 里的
+  `cua.getCapabilities()`，不会主动申请权限；该检查启动一个短命的、不带
+  `machineLock` 的 `cua-mcp` 进程，30 s 超时）；
+- 两个「打开系统设置」按钮：`POST /api/settings/computer-use/open-settings`
+  `{ pane: "accessibility" | "screen-recording" }` → macOS 的
+  `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility`
+  或 `?Privacy_ScreenCapture`；
+- 一次性准备步骤与安全边界说明（assignmentOnly / consent allow / machineLock / 禁输凭据）。
+
+`GET /api/settings/computer-use` 是便宜的状态读取，不启动任何进程。Windows 11 不显示
+权限按钮（不需要额外系统权限）；macOS 13 及更早 / Linux 显示 unsupported 说明。
+
 ## 安全边界
 
 | 闸 | 落点 | 现状 |
