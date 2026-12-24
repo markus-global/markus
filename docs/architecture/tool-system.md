@@ -182,6 +182,20 @@ native business-tool face.
   `http://localhost:8056`; the token comes from `MARKUS_AGENT_TOKEN` or
   `MARKUS_AGENT_TOKEN_FILE`. `shell_execute` provides them for Markus agents,
   but any other agent runtime or script with the same token can invoke it.
+- **MCP**: MCP servers are not a separate transport. Global MCP
+  servers and the `mcpServers` declared by assigned skills register ordinary
+  gateway tools named `<server>__<toolName>` (for example
+  `chrome-devtools__navigate_page`, `feishu-lark__docx.builtin.search`). For a
+  skill that is not connected yet, `markus tool skill use <skill>` runs the
+  skill MCP activator, registers the server's tools and returns
+  `available_tools`; then `markus tool list --query <server>`,
+  `markus tool describe <name>` and `markus tool call <name> --args-file -`
+  are the only steps. Chrome connects lazily on first use; its browser session
+  identity (`_browserSessionId`) comes from the token's sessionId. Native Feishu
+  helpers (`feishu_send_message` / `feishu_send_image`) are registered when
+  Feishu is configured and also appear in `markus tool list`. MCP tools never
+  enter the native schema and, once registered, need no sticky activation gate.
+  `assignmentOnly` skills still require explicit assignment before use.
 - **Native set**: `AGENT_TOOL_GATEWAY_NATIVE_NAMES` in `capability-packs.ts`
   (shell_execute, view_image, generate_image, notify_user, request_user_input,
   end_turn, schedule/cancel wakeup, heartbeat interval, rest, right-panel

@@ -9,6 +9,12 @@ You can observe and operate desktop applications on this machine with the `cua` 
 `cua__cua_get_api_reference`, `cua__cua_run_code`, `cua__cua_reset`. The server runs one
 process per agent; `cua_run_code` variables and app/window objects persist between calls.
 
+> **Invocation (CLI gateway):** all `cua__*` tools are gateway tools, not native
+> schemas. Use `markus tool skill use computer-use` first, then
+> `markus tool describe cua__cua_get_api_reference` and
+> `markus tool call cua__cua_get_api_reference --args-file -` (or `cua__cua_run_code`).
+
+
 ## Before any desktop action (mandatory)
 
 1. Call `request_user_input` first: name the target application, the window, the actions you

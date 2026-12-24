@@ -9,6 +9,14 @@ You have access to the Feishu/Lark platform via MCP tools (prefixed `feishu-lark
 This enables you to interact with the user's Feishu workspace: search and read documents,
 manage tasks, create calendar events, operate Bitable databases, and send messages.
 
+> **Invocation (CLI gateway):** use `markus tool skill use feishu-interaction`
+> to load this skill and register its `feishu-lark__*` MCP tools. Then use
+> `markus tool list --query feishu`, `markus tool describe <name>`, and
+> `markus tool call <name> --args-file -`. The native helper tools
+> `feishu_send_message` / `feishu_send_image` are also called through
+> `markus tool call` (they appear in `markus tool list` when Feishu is configured).
+
+
 ## Available Capabilities
 
 ### Documents (文档)

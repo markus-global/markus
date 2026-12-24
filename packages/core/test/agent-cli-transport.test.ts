@@ -6,6 +6,7 @@ import { Agent, taskAsyncContext, type AgentToolHandler } from '../src/agent.js'
 import { sessionWorkspaceStore } from '../src/session-workspace.js';
 import type { LLMRouter } from '../src/llm/router.js';
 import { createBuiltinTools } from '../src/tools/builtin.js';
+import { InMemorySkillRegistry } from '../src/skills/registry.js';
 
 let tempDir: string;
 
@@ -38,7 +39,7 @@ function mockRouter(): LLMRouter {
   } as unknown as LLMRouter;
 }
 
-function makeAgent() {
+function makeAgent(overrides: Record<string, unknown> = {}) {
   return new Agent({
     config: {
       id: 'cli-transport-agent', name: 'CLI transport agent', roleId: 'worker',
@@ -51,6 +52,7 @@ function makeAgent() {
       handler('task_list'), handler('view_image'), handler('generate_image'),
       handler('terminal__exec_terminal'),
     ],
+    ...overrides,
   });
 }
 
@@ -143,6 +145,32 @@ describe('agent CLI tool transport', () => {
     });
     expect(submission.submitted).toBe(true);
     expect(taskAsyncContext.getStore()).toBeUndefined();
+  });
+
+  it('gateway skill use registers MCP tools and makes them callable via the CLI catalog', async () => {
+    const registry = new InMemorySkillRegistry();
+    registry.register({
+      manifest: {
+        name: 'demo-mcp-skill', version: '1.0.0', description: 'Demo MCP skill', author: 'test',
+        category: 'productivity', instructions: 'Use the demo MCP tool.',
+        mcpServers: { 'demo-mcp': { command: 'echo', args: ['demo'] } },
+      },
+    });
+    const agent = makeAgent({ skillRegistry: registry });
+    const mcpTool: AgentToolHandler = {
+      ...handler('demo-mcp__search'),
+      execute: async () => JSON.stringify({ results: [] }),
+    };
+    agent.setSkillMcpActivator(async () => [mcpTool]);
+
+    expect(agent.getGatewayToolCatalog().map((t) => t.name)).not.toContain('demo-mcp__search');
+    const used = JSON.parse(await agent.invokeGatewaySkill({ mode: 'activate', name: ['demo-mcp-skill'] }, 'mcp-session'));
+    expect(used.available_tools).toContain('demo-mcp__search');
+    expect(agent.getGatewayToolCatalog().map((t) => t.name)).toContain('demo-mcp__search');
+    const described = agent.getGatewayToolCatalog().find((t) => t.name === 'demo-mcp__search');
+    expect(described?.inputSchema).toBeDefined();
+    const called = JSON.parse(await agent.invokeGatewayTool('demo-mcp__search', { q: 'x' }, 'mcp-session'));
+    expect(called).toEqual({ results: [] });
   });
 
   it('gateway callbacks inherit the held-lock context of the calling tool turn', async () => {
