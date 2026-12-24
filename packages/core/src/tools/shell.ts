@@ -6,7 +6,6 @@ import type { AgentToolHandler, ToolOutputCallback } from '../agent.js';
 import { defaultSecurityGuard, type SecurityGuard } from '../security.js';
 import { getShellSessionManager, shellSessionIdFor, ShellSessionLimitError } from './shell-session.js';
 import { agentToolGatewayEnv } from './agent-tool-gateway.js';
-import { isAgentToolCliTransportEnabled } from '../capability-packs.js';
 import { assertShellWriteAllowed } from '../write-guard.js';
 
 export interface ShellAgentMeta {
@@ -209,7 +208,7 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
       // Only minted when the server has configured its gateway endpoint; absent in
       // unit tests / embedding contexts that do not expose the gateway. The token
       // is bound to the same context id used for the shell session.
-      const gatewayEnv = isAgentToolCliTransportEnabled() && agentMeta?.agentId
+      const gatewayEnv = agentMeta?.agentId
         ? agentToolGatewayEnv(agentMeta.agentId, contextId ?? undefined)
         : undefined;
 

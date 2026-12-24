@@ -116,7 +116,6 @@ import {
   WORKFLOW_ACTION_ALLOWED_TOOLS,
   SCHEMA_INJECTED_TOOLS,
   isAgentToolGatewayNativeName,
-  isAgentToolCliTransportEnabled,
   AGENT_TOOL_GATEWAY_RETIRED_NAMES,
   isWorkContextBoundTool,
   isLoopOnlyTool,
@@ -269,7 +268,9 @@ const log = createLogger('agent');
  * aliases, schema wording). Sessions with an older frozen `toolSchemas` snapshot
  * rebuild once on their next turn instead of staying on a stale 76-tool header.
  */
-const TOOL_SURFACE_VERSION = 4;
+// v5: CLI-only tool face. Old sessions may still hold v4 native toolSchemas
+// (messages/history stay readable, but the cached face is rebuilt).
+const TOOL_SURFACE_VERSION = 5;
 
 /**
  * C8-C: which path may produce a dream.
@@ -10322,35 +10323,33 @@ export class Agent {
       activatedToolNames: context?.ignoreSticky ? undefined : sticky.activated,
     });
 
-    if (isAgentToolCliTransportEnabled()) {
-      // CLI transport: all business tools are invoked through `markus tool`.
-      // Keep only the control-plane tools that need a native schema, and add
-      // any registered native tools the selector normally defers (view_image,
-      // generate_image, terminal, ...) so they stay reachable without
-      // discover_tools. Scenario-only controls (end_turn in human chat, panels
-      // outside chat, rest outside loop) keep their original gates.
-      const nativeOnly = tools.filter((t) => isAgentToolGatewayNativeName(t.name));
-      const present = new Set(nativeOnly.map((t) => t.name));
-      const allowedNative = (name: string): boolean => {
-        if (name === 'end_turn' && context?.humanFacing) return false;
-        if ((name === 'open_right_panel' || name === 'collapse_right_panel') && !context?.isChat) return false;
-        if (name === 'rest' && context?.scenario !== 'loop') return false;
-        if (isWorkContextBoundTool(name) && !allowsWorkContextBoundTools(pack, context?.scenario)) return false;
-        if (isLoopOnlyTool(name) && !allowsLoopOnlyTools(context?.scenario)) return false;
-        return true;
-      };
-      for (const [name, handler] of effectiveTools) {
-        if (!isAgentToolGatewayNativeName(name) || present.has(name)) continue;
-        if (!allowedNative(name)) continue;
-        nativeOnly.push({
-          name,
-          description: handler.getDescription?.() ?? handler.description,
-          inputSchema: handler.getInputSchema?.() ?? handler.inputSchema,
-        });
-        present.add(name);
-      }
-      tools = nativeOnly;
+    // The agent uses `markus tool` for every business capability. The model
+    // schema is the small native control plane only: keep the control tools the
+    // selector chose and add registered native tools it normally defers
+    // (view_image, generate_image, terminal, ...). Scenario-only controls
+    // (end_turn in human chat, panels outside chat, rest outside loop) keep
+    // their original gates. Do not reintroduce a native fallback mode.
+    const nativeOnly = tools.filter((t) => isAgentToolGatewayNativeName(t.name));
+    const present = new Set(nativeOnly.map((t) => t.name));
+    const allowedNative = (name: string): boolean => {
+      if (name === 'end_turn' && context?.humanFacing) return false;
+      if ((name === 'open_right_panel' || name === 'collapse_right_panel') && !context?.isChat) return false;
+      if (name === 'rest' && context?.scenario !== 'loop') return false;
+      if (isWorkContextBoundTool(name) && !allowsWorkContextBoundTools(pack, context?.scenario)) return false;
+      if (isLoopOnlyTool(name) && !allowsLoopOnlyTools(context?.scenario)) return false;
+      return true;
+    };
+    for (const [name, handler] of effectiveTools) {
+      if (!isAgentToolGatewayNativeName(name) || present.has(name)) continue;
+      if (!allowedNative(name)) continue;
+      nativeOnly.push({
+        name,
+        description: handler.getDescription?.() ?? handler.description,
+        inputSchema: handler.getInputSchema?.() ?? handler.inputSchema,
+      });
+      present.add(name);
     }
+    tools = nativeOnly;
 
     if (!context?.ignoreSticky && surface) {
       // A stable SET is not enough: the selector additionally appends
@@ -10450,12 +10449,8 @@ export class Agent {
    */
   private async handleDiscoverTools(args: Record<string, unknown>): Promise<string> {
     const mode = (args.mode as string) ?? 'activate';
-    const cliSkillUse = isAgentToolCliTransportEnabled()
-      ? '`markus tool skill use <name>`'
-      : '`discover_tools({ name: ["skill-name"] })`';
-    const cliSkillList = isAgentToolCliTransportEnabled()
-      ? '`markus tool skill list`'
-      : '`discover_tools({ mode: "list_skills" })`';
+    const cliSkillUse = '`markus tool skill use <name>`';
+    const cliSkillList = '`markus tool skill list`';
 
     if (mode === 'list_tools') {
       // Visible catalog for progressive disclosure: names + one-line summaries,
@@ -10513,7 +10508,7 @@ export class Agent {
           status: 'ok',
           results: available,
           message: available.length > 0
-            ? `Found ${available.length} skill(s) matching "${query}". Use ${isAgentToolCliTransportEnabled() ? "`markus tool skill install`" : "`discover_tools({ mode: \"install\", ... })`"} to install one, then activate it.`
+            ? `Found ${available.length} skill(s) matching "${query}". Use \`markus tool skill install\` to install one, then activate it.`
             : `No uninstalled skills found for "${query}".`,
         });
       } catch (err) {
@@ -12099,9 +12094,7 @@ export class Agent {
           : `**Today's activity log**: No activity recorded for ${todayDate}.`,
         '',
         '**Report delivery (reflex)**: Prefer `notify_user` with a concise daily summary body.',
-        (isAgentToolCliTransportEnabled()
-          ? 'If you need `deliverable_create`, call `markus tool call deliverable_create --args-file -` then create:'
-          : 'If you need `deliverable_create`, first `discover_tools({ name: ["deliverable_create"] })` then create:'),
+        'If you need `deliverable_create`, call `markus tool call deliverable_create --args-file -` then create:',
         `- **title**: "Daily Report — ${todayDate}"`,
         '- Keep it under 500 words. Use `team_status` for your team only. No filler.',
         '- If no meaningful activity happened today, say so honestly.',

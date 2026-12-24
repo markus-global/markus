@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { issueAgentToolToken, clearAgentToolTokens } from '@markus/core';
 import { createTestServer, request, AGENT_A, AGENT_B } from './api-server-test-helpers.js';
 
@@ -6,13 +6,7 @@ function bearer(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}` };
 }
 
-const OLD_TRANSPORT = process.env['MARKUS_AGENT_TOOL_TRANSPORT'];
-beforeEach(() => { process.env['MARKUS_AGENT_TOOL_TRANSPORT'] = 'cli'; });
-afterEach(() => {
-  clearAgentToolTokens();
-  if (OLD_TRANSPORT === undefined) delete process.env['MARKUS_AGENT_TOOL_TRANSPORT'];
-  else process.env['MARKUS_AGENT_TOOL_TRANSPORT'] = OLD_TRANSPORT;
-});
+afterEach(() => clearAgentToolTokens());
 
 describe('agent tool gateway', () => {
   it('requires a per-agent capability token (not the human cookie)', async () => {
@@ -94,11 +88,4 @@ describe('agent tool gateway', () => {
     expect(agent['invokeGatewaySkill']).toHaveBeenCalledWith({ mode: 'activate', name: ['foo'] }, 'sess-skill');
   });
 
-  it('is disabled (404) while CLI transport is not enabled', async () => {
-    const { server } = createTestServer();
-    delete process.env['MARKUS_AGENT_TOOL_TRANSPORT'];
-    const token = issueAgentToolToken(AGENT_A);
-    const res = await request(server, 'GET', '/api/agent-tools/list', undefined, bearer(token));
-    expect(res.status).toBe(404);
-  });
 });

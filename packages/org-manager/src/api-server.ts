@@ -50,7 +50,6 @@ import {
   resolveAgentToolToken,
   setAgentToolGatewayEndpoint,
   isToolErrorResult,
-  isAgentToolCliTransportEnabled,
   type ConversationSession,
 } from '@markus/core';
 import type { ChannelMsg } from '@markus/storage';
@@ -3909,10 +3908,6 @@ export class APIServer {
     path: string,
     url: URL,
   ): Promise<void> {
-    if (!isAgentToolCliTransportEnabled()) {
-      this.json(res, 404, { error: 'Agent tool gateway is disabled (set MARKUS_AGENT_TOOL_TRANSPORT=cli)' });
-      return;
-    }
     const remote = req.socket?.remoteAddress ?? '';
     const loopback = remote === '' || remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
     if (!loopback) {

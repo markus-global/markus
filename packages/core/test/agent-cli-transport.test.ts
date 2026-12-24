@@ -5,10 +5,8 @@ import { tmpdir } from 'node:os';
 import { Agent, type AgentToolHandler } from '../src/agent.js';
 import type { LLMRouter } from '../src/llm/router.js';
 import { createBuiltinTools } from '../src/tools/builtin.js';
-import { getAgentToolTransport } from '../src/capability-packs.js';
 
 let tempDir: string;
-const OLD_TRANSPORT = process.env['MARKUS_AGENT_TOOL_TRANSPORT'];
 
 function handler(name: string): AgentToolHandler {
   return {
@@ -64,22 +62,10 @@ function face(agent: Agent): string[] {
 beforeEach(() => { tempDir = mkdtempSync(join(tmpdir(), 'markus-cli-transport-')); });
 afterEach(() => {
   rmSync(tempDir, { recursive: true, force: true });
-  if (OLD_TRANSPORT === undefined) delete process.env['MARKUS_AGENT_TOOL_TRANSPORT'];
-  else process.env['MARKUS_AGENT_TOOL_TRANSPORT'] = OLD_TRANSPORT;
 });
 
 describe('agent CLI tool transport', () => {
-  it('defaults to the native face', () => {
-    delete process.env['MARKUS_AGENT_TOOL_TRANSPORT'];
-    expect(getAgentToolTransport()).toBe('native');
-    const names = face(makeAgent());
-    expect(names).toContain('task_list');
-    expect(names).toContain('discover_tools');
-  });
-
-  it('keeps only native control tools and adds deferred native tools in cli mode', () => {
-    process.env['MARKUS_AGENT_TOOL_TRANSPORT'] = 'cli';
-    expect(getAgentToolTransport()).toBe('cli');
+  it('keeps only native control tools and adds deferred native tools', () => {
     const names = face(makeAgent());
     expect(names).toContain('shell_execute');
     expect(names).toContain('request_user_input');
@@ -93,7 +79,6 @@ describe('agent CLI tool transport', () => {
   });
 
   it('gateway catalog exposes business tools only and denies native control tools', async () => {
-    process.env['MARKUS_AGENT_TOOL_TRANSPORT'] = 'cli';
     const agent = makeAgent();
     (agent as unknown as { activeScenario: string }).activeScenario = 'chat';
     const names = agent.getGatewayToolCatalog().map((t) => t.name);

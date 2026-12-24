@@ -579,19 +579,3 @@ export function isAgentToolGatewayNativeName(name: string): boolean {
  */
 export const AGENT_TOOL_GATEWAY_RETIRED_NAMES = new Set<string>(['discover_tools']);
 
-export type AgentToolTransport = 'native' | 'cli';
-
-/**
- * Deployment switch for the CLI tool gateway. Default stays `native` so
- * existing sessions, prompts and tests keep their current tool face until the
- * gateway has been validated on a cohort. `MARKUS_AGENT_TOOL_TRANSPORT=cli`
- * (or 1/true) turns on the reduced native face.
- */
-export function getAgentToolTransport(): AgentToolTransport {
-  const value = process.env['MARKUS_AGENT_TOOL_TRANSPORT']?.trim().toLowerCase();
-  return value === 'cli' || value === '1' || value === 'true' ? 'cli' : 'native';
-}
-
-export function isAgentToolCliTransportEnabled(): boolean {
-  return getAgentToolTransport() === 'cli';
-}

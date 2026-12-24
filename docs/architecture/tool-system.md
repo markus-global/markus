@@ -141,12 +141,14 @@ is now a reachability assertion, not an eviction exemption.
   blank/undefined message is handled safely).
 
 
-### 1.4 Spec: CLI tool gateway (opt-in)
+### 1.4 Spec: CLI tool gateway
 
-`MARKUS_AGENT_TOOL_TRANSPORT=cli` switches the model-visible tool face to a
-small native control plane and exposes the rest of the registered tools through
-`markus tool list / describe / call` (plus `markus tool skill ...`). Default is
-`native`; the switch is process-wide for this rollout.
+The model-visible tool face is a small native control plane; the rest of the
+registered tools are exposed through `markus tool list / describe / call`
+(plus `markus tool skill ...`). This is the only business-tool transport (the
+earlier native mode was removed before 1.0). Historical sessions keep their
+messages and old `toolSchemas` as read-only history; they do not restore a
+native business-tool face.
 
 - **Transport**: `shell_execute` is the carrier. At execution time it mints a
   process-local `mkt_*` token bound to the agent and `_shellContextId` and
@@ -164,10 +166,10 @@ small native control plane and exposes the rest of the registered tools through
 - **Native set**: `AGENT_TOOL_GATEWAY_NATIVE_NAMES` in `capability-packs.ts`
   (shell_execute, view_image, generate_image, notify_user, request_user_input,
   end_turn, schedule/cancel wakeup, heartbeat interval, rest, right-panel
-  toggles) plus `terminal__*`. In `cli` mode non-native, non-retired tools are
-  filtered from the LLM schema, deferred native tools are added back where
-  their scenario gate allows, and `discover_tools` is removed from the face.
-  The system prompt's discovery wording switches with the same env flag.
+  toggles) plus `terminal__*`. Non-native, non-retired tools are filtered from
+  the LLM schema, deferred native tools are added back where their scenario gate
+  allows, and `discover_tools` is removed from the face. The system prompt uses
+  the `markus tool` discovery wording unconditionally.
 - **Human CLI**: the top-level `markus` lifecycle surface is `start`, `init`,
   `doctor`, `update`, and the agent-facing `tool`; process supervision lives
   under a hidden `admin`. The human business CRUD commands are no longer
@@ -176,7 +178,8 @@ small native control plane and exposes the rest of the registered tools through
 - **Limits**: per-turn `allowedTools` (for example comment_response) is
   respected by the gateway; approval-gated calls still use the existing
   blocking callback (no async approval-id resume protocol), and MCP/browser
-  descriptor paths are not specially validated in this cut.
+  descriptor paths are not specially validated in this cut. Historical chat
+  messages / old `toolSchemas` are preserved for display and display only.
 
 ---
 

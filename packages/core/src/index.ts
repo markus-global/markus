@@ -506,4 +506,3 @@ export {
 
 export { isToolErrorResult, toolOk, toolErr } from './tools/result.js';
 
-export { getAgentToolTransport, isAgentToolCliTransportEnabled } from './capability-packs.js';

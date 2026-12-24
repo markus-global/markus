@@ -12,7 +12,7 @@
 3. **但「每次发现都破缓存」不成立，破坏面也不是全局平均那么大。** 只有确实新增了 schema 才破；只加载 skill 指令（不进 `tools`）不会。2026-12-24 本机日志里 598 次 LLM 调用中，10 次响应包含 `discover_tools`，其中 9 次改变了工具数；这 9 次的下一请求 cache hit 从 90.1% 跌到 29.7%，估算合计多付 45.25 万未缓存 token，约等于当天全部输入的 0.9%。全部消除后，当天整体命中率大致从 94.25% 到 95.16%（+0.9pp）。
 4. **「让工具更容易从 CLI / curl 调」能对准这个机制，但不能只靠环境变量。** 如果工具目录和参数说明从 `tools` 数组移到 CLI 的 `--help` / JSON 说明里，发现结果就只作为一条 append-only 的 `shell_execute` 结果进入历史，不会再重写请求头。固定 tool face 也不会因为一次发现而变长。**现在有几个硬阻塞**：系统提示明确禁止 agent 通过 `shell_execute` 调 `markus` CLI；现有 CLI 只覆盖少数领域命令，没有通用 tool invoke；API 只认 `markus_token` 用户 cookie，CLI 发的 `MARKUS_API_KEY` Bearer 在服务端看不到验证分支；`shell_execute` 还会继承整个 `process.env`。因此需要的是 **per-agent 的本地工具网关**，不是把用户会话 cookie 或管理员密钥放进环境变量。
 5. **收益判断。** 提示词长度的收益比较确定：按附录 A 的逐项判定（142 个可 CLI 化、19 个保留 native、`discover_tools` 退役），这份 43 工具快照里会留下的 native 只有 8 个 / 2,676 tokens，比 14.5k 少 11.8k（82%）；如果更极端只保留 `shell_execute` + `notify_user` + `request_user_input`，则约 1.8k / 87%。还没扣 CLI 使用说明的几百到 1k token 成本。缓存命中率的收益则取决于发现频率与发现方式：单次激活的损失很大，但当前样本里这种激活只占 1.7% 的调用，整天平均只值约 0.9pp。因此「提示词变短」是主要收益，「命中率变高」是需要实测的次要收益。不要只把当前 43 个里已经 defer 的长尾搬走——top 10 工具占了 57.7% 的 schema token，真正要省必须搬走主工具族。
-6. **建议（已按 §9 落地，默认仍由开关控制）。** 不急着做 162 个 CLI 子命令；先做**一个**对 agent 的通用工具网关：`markus tool list / describe / call`，走本机 Unix socket 或只回环的 HTTP，使用 per-agent、短期、能力受限的 token，并经过现有 `Agent.executeTool` 的权限、审批、写锁、审计、事件和结果封装。推荐把 CLI 定位为**业务工具的默认且唯一常规入口**，但不要字面上“只剩 CLI”：`shell_execute` 自己是载体，回合控制、HITL、图片与 UI 仍要保留少量 native 工具（详见 §4.9；改造清单在 §4.10，迁移顺序在 §4.11）。同时把 provider 原生的 `defer_loading`（Anthropic Messages / Responses 协议）作为并行路线评估。human CLI 也按 §8.4–8.5 收缩到启动 / 诊断 / 升级的最小集合，不再保留业务 CRUD 入口。
+6. **建议（已按 §9 落地；CLI 现为唯一业务工具传输，native 模式已删除）。** 不急着做 162 个 CLI 子命令；先做**一个**对 agent 的通用工具网关：`markus tool list / describe / call`，走本机 Unix socket 或只回环的 HTTP，使用 per-agent、短期、能力受限的 token，并经过现有 `Agent.executeTool` 的权限、审批、写锁、审计、事件和结果封装。推荐把 CLI 定位为**业务工具的默认且唯一常规入口**，但不要字面上“只剩 CLI”：`shell_execute` 自己是载体，回合控制、HITL、图片与 UI 仍要保留少量 native 工具（详见 §4.9；改造清单在 §4.10，迁移顺序在 §4.11）。同时把 provider 原生的 `defer_loading`（Anthropic Messages / Responses 协议）作为并行路线评估。human CLI 也按 §8.4–8.5 收缩到启动 / 诊断 / 升级的最小集合，不再保留业务 CRUD 入口。
 
 ---
 
@@ -333,7 +333,7 @@ Markus 的 `deepseek` provider 目前走 Chat Completions（见 [`context-dsh-bo
 
 ### 4.10 CLI 改造清单
 
-前面 §4.5 给了轮廓；这一节把「要改成什么」「每个层要改什么」摊开。设计已按 §9 实施（默认仍由 `MARKUS_AGENT_TOOL_TRANSPORT` 开关控制）。
+前面 §4.5 给了轮廓；这一节把「要改成什么」「每个层要改什么」摊开。设计已按 §9 实施；随后按 owner 决定删除了 native 模式，CLI 是唯一传输。
 
 #### 4.10.1 入口边界：还是 `markus`，新增 `markus tool` 子命令
 
@@ -443,6 +443,8 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 
 ### 4.11 迁移顺序与验收
 
+> 2026-12-24 后续决定：**不保留 native 模式，不做 transport 开关/灰度**。本节的分批与开关设计保留为当时的评估过程；实际落地为始终 CLI-only（§9）。
+
 按「schema 收益 ÷ 调用频率」排序，先迁高收益低风险的读工具，再迁写工具，最后才切换 prompt。不要一开始把 43 个 schema 全删。
 
 | 批次 | 范围 | 通过条件 |
@@ -455,7 +457,7 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 
 灰度方式：
 
-- 用 **agent 级 / session 级** 的配置开关（如 `toolTransport: 'native' | 'cli'`），按会话都从首次请求起固定，不在中途切换。
+- ~~用 agent 级 / session 级的配置开关（如 `toolTransport: 'native' | 'cli'`）~~ — 后续决定不做开关，直接 CLI-only。
 - 先选 1 个低频内测 agent / 1 个非关键 task 流程做 A/B；比较同任务的 `toolDefTokens`、`cacheRead/input`、总 steps、工具错误率、耗时。单次实测 43→44 的 cache 损失是 321k（旧记录），今天是 598 次里 9 次变更、约 45 万额外 miss；**用这两个口径一起看**，不要只看总 hit。
 - 验收里补一个「无 schema 变更」的断言：从 turn 开始到结束，除原生控制面固定集合外，任何 `buildToolDefinitions` 的输出字节不变；`toolSchemas` 不再持久化增长的 142 个工具。
 
@@ -611,36 +613,30 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 - **APIServer loopback gateway** — [`api-server.ts`](../../packages/org-manager/src/api-server.ts) 新增 `/api/agent-tools/list`、`describe`、`call`、`skill` 路由：只接受 loopback + `Authorization: Bearer <mkt_…>`，不认 web cookie；调用进入同一 `Agent` 执行路径。server `start()` 把实际监听端口写入 gateway endpoint 环境。
 - **Agent 执行入口** — [`agent.ts`](../../packages/core/src/agent.ts) 新增 `getGatewayToolCatalog`、`invokeGatewayTool`、`invokeGatewaySkill`，并保存 shell 调用时的 worker workspace（HTTP 回调不继承 ALS，必须显式 `sessionWorkspaceStore.run`），避免并发 worker 取错 `activeScenario` / `task` / `session`。gateway 仍走 `executeTool`：profile 白名单、scenario/work-context/loop 门禁、skill 激活、写锁、审批回调、活动日志、结果 offload 均保留；`allowedTools` 的 per-turn 交集也记入 workspace。
 - **CLI `markus tool`** — 新增 [`commands/tool.ts`](../../packages/cli/src/commands/tool.ts)：`list`、`describe <name>`、`call <name> --args-file -` / `--args`、`skill list|describe|use|search|install`。agent 面只读 `MARKUS_AGENT_ENDPOINT` / `MARKUS_AGENT_TOKEN`（或 `MARKUS_AGENT_TOKEN_FILE`）；支持错误码映射（401/403→4、404→3、tool error→1）。
-- **CLI transport 开关** — `capability-packs.ts` 新增 `MARKUS_AGENT_TOOL_TRANSPORT`（默认 `native`，`cli` 或 1/true 开启）。`cli` 时 `buildToolDefinitions` 只留下控制面 native tools，补回被 selector 延迟的 native 工具（`view_image`、`generate_image`、terminal 等，按原 scenario gate），移除 `discover_tools` 和非 native 业务 schema。`handleDiscoverTools` 的输出、系统 prompt 的 discover/内置工具说明也按同一开关切换。
+- **CLI-only tool face** — native 模式已删除（pre-1.0 不做 API 兼容）。`buildToolDefinitions` 始终只留下控制面 native tools，补回被 selector 延迟的 native 工具（`view_image`、`generate_image`、terminal 等，按原 scenario gate），移除 `discover_tools` 和非 native 业务 schema。`handleDiscoverTools` 的输出、系统 prompt 的 discover/内置工具说明已全部切到 `markus tool`。`TOOL_SURFACE_VERSION` 4→5：旧会话的 native `toolSchemas` 不再被采信（历史消息照常读取/展示），下一次请求重建 CLI-only face。
 - **Human CLI 收口** — `index.ts` 顶层只注册 `start`、`init`、`doctor`、`update`、`tool`；`admin` 隐藏为内部监管入口（`system` 子命令仍可用作 break-glass，`supervise` 可用）。不再注册顶层 `agent`、`task`、`requirement`、`project`、`skill`、`model`、`models`、`auth`、`install`。相关模块文件保留，可被测试/工具直接 import，但不再是 CLI 顶层命令。
-- **文档/环境** — `.env.example` 写入 `MARKUS_AGENT_TOOL_TRANSPORT` 的说明；本文件即调研+设计+实施状态。
+- **历史数据** — 没有做数据库迁移：历史会话记录、消息、tool_calls、旧 `toolSchemas` 原样保留可读可显示；新请求的 tool face 由代码重新计算，不再被旧 schema 冻结。旧 `discover_tools` 记录仍可展示，只是不再提供给模型。
 
-### 9.2 怎么启用
+### 9.2 运行方式
 
-在 `~/.markus/.env`（或进程环境）设置：
-
-```
-MARKUS_AGENT_TOOL_TRANSPORT=cli
-```
-
-然后 `markus start`。此时典型 chat 面的非 native 工具从 schema 消失，agent 通过已有的 `shell_execute` 调 `markus tool list/describe/call`。不设置时保持原有 native 工具面（回滚方式：删掉环境变量并重启；已发出的 per-process token 随重启失效）。
+直接 `markus start`，不需要任何开关。典型 chat 面的业务工具已从 schema 消失，agent 通过已有的 `shell_execute` 调 `markus tool list/describe/call`；native 模式不再存在。重启后旧的 per-process token 自动失效；历史会话记录/消息仍可读可展示。
 
 ### 9.3 与设计的差距 / 已知限制
 
-- **默认仍是 native**，这是为了灰度与既有 session 的稳定性；本 cut 没有把 env 默认改为 `cli`，也没有做 per-agent/session 的 config 字段（当前是进程级 rollout 开关）。
+- **原生业务工具模式已删除**（pre-1.0，不做 API 兼容）；没有 per-agent/session 的 transport 字段，也没有回滚开关。
 - **gateway 走 loopback HTTP（复用 APIServer 端口），没有另开 Unix socket / named pipe**；设计里的 UDS 是更隔离的后续选项。
-- **审批仍调用既有 blocking `approvalCallback`**；没有实现 `approval_required` + `approval_id` 的异步 resume 协议。CLI 调需审批的工具会在 shell 超时窗口内等待人工批准（30 分钟上限）；不适合长审批的调用应先留在 native 面。
-- **`discover_tools` 的代码仍在**（native 兼容路径和 `invokeGatewaySkill` 都用它），只是在 `cli` 模式下不进 schema；`discover_tools.description` 中 skill 目录也随之消失。
+- **审批仍调用既有 blocking `approvalCallback`**；没有实现 `approval_required` + `approval_id` 的异步 resume 协议。CLI 调需审批的工具会在 shell 超时窗口内等待人工批准（30 分钟上限）；长审批仍需后续异步协议。
+- **`discover_tools` 的代码仍在**（`invokeGatewaySkill` 复用 `handleDiscoverTools`），但它已不进模型 schema；`discover_tools.description` 中 skill 目录也随之消失。
 - **token 生命周期是进程内 Map**：重启后全部失效，默认 30 分钟；没有持久化、也没有把 token 与单次 turn 的归属做额外滚动撤销。`getGatewayToolCatalog` / `invokeGatewayTool` 仍要求活体 agent 存在。
-- **`MARKUS_AGENT_TOOL_TRANSPORT` 是全局 env**：同一进程的多个 agent 会一起切换；不是 per-agent/session 的灰度。
 - **browser descriptor（chrome-devtools__*）和任意 MCP 工具没有被特别验证**：它们走同一 gateway 的 skill/registry 路径，但仍需 target codec 的 MCP 输出/图片语义在真实环境验证。
 - **web token / human API 认证没有改造**：`MARKUS_API_KEY` 仍不是 server 验证通过的凭证；agent 只用 `MARKUS_AGENT_TOKEN`。
+- **旧 session 的 `toolSchemas`**：可能仍保存旧 43-tool 结构（历史记录），但调用路径每次都会重新过滤成 native 控制面；不依赖旧 schema 是否正确。历史消息里的 `discover_tools` 等旧 tool call 仍能正常渲染。
 
 ### 9.4 验证
 
 - `pnpm exec tsc -b packages/core packages/org-manager packages/cli` 通过。
-- `pnpm exec vitest run --project node packages/core/test`：**358 个文件、4200 passed、14 skipped**（包含本 cut 的 `agent-tool-gateway`、`agent-cli-transport`、`shell-agent-gateway-env`）。
-- 合并跑 `packages/core/test` + `packages/org-manager/test` + `packages/cli/test`：**539 个文件通过，6663 passed；1 个失败是 `commands-start-integration.test.ts` 的 `auto-runs quickInit when config is missing`**。该用例需要监听 8056，本机正在运行的 Markus.app 占用了该端口（`lsof` 已确认）；与 12-21 记录里的 pre-existing CLI integration timeout 同类，不是本 cut 的代码路径。新增 `commands-tool.test.ts` 4 个测试通过；`packages/org-manager/test/agent-tool-gateway.test.ts` 8 个测试通过；gateway/core 相关测试见上。
+- `pnpm exec vitest run --project node packages/core/test`：**358 个文件、4199 passed、14 skipped**（包含本 cut 的 `agent-tool-gateway`、`agent-cli-transport`、`shell-agent-gateway-env`）。
+- 合并跑 `packages/core/test` + `packages/org-manager/test` + `packages/cli/test`：**539 个文件通过，6661 passed；1 个失败是 `commands-start-integration.test.ts` 的 `auto-runs quickInit when config is missing`**。该用例需要监听 8056，本机正在运行的 Markus.app 占用了该端口（`lsof` 已确认）；与 12-21 记录里的 pre-existing CLI integration timeout 同类，不是本 cut 的代码路径。新增 `commands-tool.test.ts` 4 个测试通过；`packages/org-manager/test/agent-tool-gateway.test.ts` 7 个测试通过；gateway/core 相关测试见上。
 - 根 `pnpm typecheck` 仍会报 2 个 `packages/desktop` Electron 类型错误（`openAsHidden`、`wasOpenedAsHidden`，文件未在本 cut 改动）；packages/core / org-manager / cli 的类型检查通过。
 
 ---
