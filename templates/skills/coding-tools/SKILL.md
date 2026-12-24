@@ -131,14 +131,14 @@ This stages all changes and creates a git commit. If there are no changes, it re
 
 When unsure, start with `claude-code` for complexity and `codex` for speed. Switch tools if the first attempt stalls or produces poor results.
 
-## Reporting Progress via Markus CLI
+## Reporting Progress via the Markus tool gateway
 
-Keep the task board updated while coding tools run. Use `shell_execute`:
+Keep the task board updated while coding tools run. Use `shell_execute` to call the gateway:
 
 ```bash
-markus task progress <task-id> -t "Claude Code implementing auth middleware" --percent 40
-markus task note <task-id> -t "Coding tool modified 3 files, running tests"
-markus task context <task-id>    # refresh full context if needed
+markus tool call task_update --args '{"task_id":"<task-id>","note":"[Progress 40%] Claude Code implementing auth middleware"}'
+markus tool call task_comment --args '{"task_id":"<task-id>","content":"Coding tool modified 3 files, running tests"}'
+markus tool call task_get --args '{"task_id":"<task-id>"}'
 ```
 
 Report progress at these milestones:
@@ -148,7 +148,7 @@ Report progress at these milestones:
 - After applying changes (commit created)
 - On failure (error details + retry plan)
 
-Coding tools also receive these CLI instructions in their injected context file when `task_id` is provided.
+Coding tools receive a read-only task context file when `task_id` is provided; the parent agent reports progress through the gateway.
 
 ## Error Handling and Retry Strategies
 
@@ -208,7 +208,7 @@ If any check fails, re-invoke with a targeted prompt referencing the specific is
 3. Review result (summary, diff, tests)
 4. Iterate if needed (step 2 with refined prompt)
 5. coding_tool_apply({ session_id, workdir, commit_message })
-6. Report progress via markus task progress/note
+6. Report progress via `markus tool call task_update` (note) / `task_comment`
 7. Submit task for review
 ```
 
@@ -283,7 +283,7 @@ For tool-specific details, activate the matching skill:
 - **codex** — full-auto mode, AGENTS.md, sandbox behavior, model/effort guidance
 - **cursor-agent** — agent mode, `.cursor/rules`, working directory setup, Auto vs Max Mode
 
-Use `discover_tools({ name: ["claude-code"] })` to load a tool-specific skill before invoking that tool.
+Use `markus tool skill use claude-code` (or `codex` / `cursor-agent`) to load a tool-specific skill before invoking that tool.
 
 ## Rules
 

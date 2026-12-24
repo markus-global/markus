@@ -81,9 +81,11 @@ describe('agent CLI tool transport', () => {
   it('gateway catalog exposes business tools only and denies native control tools', async () => {
     const agent = makeAgent();
     (agent as unknown as { activeScenario: string }).activeScenario = 'chat';
+    agent.registerTool(handler('mcp__demo'));
     const names = agent.getGatewayToolCatalog().map((t) => t.name);
     expect(names).toContain('task_list');
     expect(names).toContain('file_read');
+    expect(names).toContain('mcp__demo');
     expect(names).not.toContain('shell_execute');
     expect(names).not.toContain('view_image');
     expect(names).not.toContain('discover_tools');

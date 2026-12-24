@@ -645,9 +645,9 @@
     "setupTitle": "One-time setup",
     "setupStep1": "Install DeepSeek Harness CLI. The cua-mcp profile is created automatically the first time the provider starts.",
     "setupStep2": "On macOS, grant Accessibility and Screen Recording to the DSH Computer Use helper above.",
-    "setupStep3": "Assign the computer-use skill to the agent that should have desktop access, then let the agent activate it with discover_tools({ name: [\"computer-use\"] }).",
+    "setupStep3": "Assign the computer-use skill to the agent that should have desktop access, then let the agent activate it with `markus tool skill use computer-use`.",
     "securityTitle": "Safety limits",
-    "securityAssignment": "Only agents explicitly assigned the computer-use skill can see or activate it in discover_tools. Revoking the assignment removes its cua__* tools.",
+    "securityAssignment": "Only agents explicitly assigned the computer-use skill can see or activate it in `markus tool skill list`. Revoking the assignment removes its cua__* tools.",
     "securityConsent": "DSH_CUA_CONSENT=allow is set, so the provider skips its own app-level consent prompts. The agent is instructed to call request_user_input before any desktop action — that guardrail is prompt-level, not a hard permission gate.",
     "securityLock": "A machine-wide cua-desktop lock allows one cua_run_code call at a time. Another agent receives a Desktop is busy error rather than interleaving input.",
     "securitySecrets": "Never type passwords, tokens or 2FA codes with Computer Use, and never let it click Markus' own approval dialogs or task cards."

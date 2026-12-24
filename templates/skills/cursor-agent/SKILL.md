@@ -52,7 +52,7 @@ When you pass `task_id` to `invoke_coding_tool`, Markus writes task-specific con
 .cursor/rules/markus-task.mdc
 ```
 
-This file contains the full Markus task context (title, description, subtasks, dependencies, progress-reporting CLI commands). It sits alongside your project's permanent rules and takes effect for the coding session.
+This file contains the full Markus task context (title, description, subtasks, dependencies, task-progress guidance for the parent Markus agent). It sits alongside your project's permanent rules and takes effect for the coding session.
 
 **Important:**
 
@@ -110,7 +110,7 @@ Markus injects these env vars during context injection:
 | `MARKUS_TASK_ID` | Current task ID |
 | `MARKUS_CLI` | Path to the markus CLI binary |
 
-Cursor Agent subprocesses can use these if the injected context references CLI commands for progress reporting.
+The parent Markus agent reports progress through the `markus tool` gateway; the child coding session only needs to include a clear summary in its final response.
 
 ## Usage Patterns
 

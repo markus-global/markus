@@ -376,13 +376,13 @@ agent 的 shell_execute
             MARKUS_AGENT_TOKEN=<opaque capability token>
          └─ APIServer 进程内的 AgentToolGateway
               ├─ token → { agentId, orgId, sessionId, turnId, expiry }
-              ├─ 实时重算 allowed tools（pack/scenario/skill 激活状态）
+              ├─ 实时重算 allowed tools（pack/scenario/worker 状态）
               ├─ 同一 Agent tool 执行器：上下文、写锁、审批、活动日志、offload
               └─ 返回 { status, success, data, meta }；失败 → 非零 exit code
 ```
 
 - **传输**：同机优先 Unix domain socket（macOS/Linux）或 named pipe（Windows），权限 `0600`、只在用户目录下；不新开公网端口。仅为`curl`调试可以提供 127.0.0.1 的 HTTP 绑定，但必须同时要求 Bearer token，并拒绝非 loopback。默认 agent 入口不提供 HTTP。
-- **身份**：`MARKUS_AGENT_TOKEN` 是 **agent/session 的短期 capability token**，不放进 `argv`。token 只证明「是谁」，**不是**一份可扩权的权限表：服务端每次根据活体 agent 的 pack、scenario、allowed tools、skill 激活状态重新计算可用工具。token 要能按 session 撤销、按 turn 过期；轮换时不改变 agent 记忆。
+- **身份**：`MARKUS_AGENT_TOKEN` 是 **agent/session 的短期 capability token**，不放进 `argv`。token 只证明「是谁」，**不是**一份可扩权的权限表：服务端每次根据活体 agent 的 pack、scenario、allowed tools 状态重新计算可用工具。token 要能按 session 撤销、按 turn 过期；轮换时不改变 agent 记忆。
 - **env 注入**：`shell_execute` 目前把 `{ ...process.env }` 给子进程（[`shell.ts`](../../packages/core/src/tools/shell.ts#L256-L266)），持久 shell 也合并 `process.env`（[`shell-session.ts`](../../packages/core/src/tools/shell-session.ts#L699-L709)）。改造时要能在**单个 agent 的 shell 会话 / 单次调用**上叠加这两个变量，而不是改服务进程的全局 env；否则所有 agent 共享同一把钥匙。`MARKUS_AGENT_TOKEN` 被 `printenv` 看到也无法完全避免（模型能执行 shell），但至少换一个暴露面不能拿到 user cookie、admin token、provider key。更稳的做法是让 CLI 读一只 `0600` 的 token 文件 / fd，让 env 里只留 socket 路径。
 - **不要把 `markus_token` JWT 或 `MARKUS_API_KEY` 塞给它。** 前者是 owner/member 的人类会话（跨 agent 全权），后者当前没有服务端验证分支。agent token 不应能调用 `start` / `auth` / `users` 等 admin 路由。
 - **上下文绑定**：token 要绑定到发起 `shell_execute` 的那个 agent 与 session（以及可选的 turn / invocation id），gateway 只在这个活体上下文里执行。不能在背景任务或另一个 agent 的 shell 中拿同一个 token 调用；`background_exec` 的子进程如果要在 turn 结束后继续调 tool，需要单独的、更短、只读或特定能力的长生命周期 token 设计，不要默认复用主 token。
@@ -611,7 +611,7 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 - **Core gateway token registry** — 新增 [`agent-tool-gateway.ts`](../../packages/core/src/tools/agent-tool-gateway.ts)：进程内 opaque `mkt_*` token、`agentId + sessionId` 绑定、默认 30 分钟 TTL、撤销/清理、endpoint env 生成。token 只证明“是谁”，权限由 gateway 每次从活体 agent 状态重算。
 - **Shell 注入** — [`shell.ts`](../../packages/core/src/tools/shell.ts) 与 [`shell-session.ts`](../../packages/core/src/tools/shell-session.ts) 为 `shell_execute` 子进程注入 `MARKUS_AGENT_ENDPOINT` / `MARKUS_AGENT_TOKEN`；一次性 spawn 走 env 对象，持久 shell 在每条命令前 `export`（Windows `set`）。token 不进 argv，不写 `.env`。
 - **APIServer loopback gateway** — [`api-server.ts`](../../packages/org-manager/src/api-server.ts) 新增 `/api/agent-tools/list`、`describe`、`call`、`skill` 路由：只接受 loopback + `Authorization: Bearer <mkt_…>`，不认 web cookie；调用进入同一 `Agent` 执行路径。server `start()` 把实际监听端口写入 gateway endpoint 环境。
-- **Agent 执行入口** — [`agent.ts`](../../packages/core/src/agent.ts) 新增 `getGatewayToolCatalog`、`invokeGatewayTool`、`invokeGatewaySkill`，并保存 shell 调用时的 worker workspace（HTTP 回调不继承 ALS，必须显式 `sessionWorkspaceStore.run`），避免并发 worker 取错 `activeScenario` / `task` / `session`。gateway 仍走 `executeTool`：profile 白名单、scenario/work-context/loop 门禁、skill 激活、写锁、审批回调、活动日志、结果 offload 均保留；`allowedTools` 的 per-turn 交集也记入 workspace。
+- **Agent 执行入口** — [`agent.ts`](../../packages/core/src/agent.ts) 新增 `getGatewayToolCatalog`、`invokeGatewayTool`、`invokeGatewaySkill`，并保存 shell 调用时的 worker workspace（HTTP 回调不继承 ALS，必须显式 `sessionWorkspaceStore.run`），避免并发 worker 取错 `activeScenario` / `task` / `session`。gateway 仍走 `executeTool`：profile 白名单、scenario/work-context/loop 门禁、写锁、审批回调、活动日志、结果 offload 均保留；`allowedTools` 的 per-turn 交集也记入 workspace。`markus tool skill use` 负责注入说明并注册 MCP 工具；gateway 不再另加 sticky 激活门禁（`discover_tools` 已退场，所有已注册业务工具可直接 list/describe/call）。
 - **CLI `markus tool`** — 新增 [`commands/tool.ts`](../../packages/cli/src/commands/tool.ts)：`list`、`describe <name>`、`call <name> --args-file -` / `--args`、`skill list|describe|use|search|install`。agent 面只读 `MARKUS_AGENT_ENDPOINT` / `MARKUS_AGENT_TOKEN`（或 `MARKUS_AGENT_TOKEN_FILE`）；支持错误码映射（401/403→4、404→3、tool error→1）。
 - **CLI-only tool face** — native 模式已删除（pre-1.0 不做 API 兼容）。`buildToolDefinitions` 始终只留下控制面 native tools，补回被 selector 延迟的 native 工具（`view_image`、`generate_image`、terminal 等，按原 scenario gate），移除 `discover_tools` 和非 native 业务 schema。`handleDiscoverTools` 的输出、系统 prompt 的 discover/内置工具说明已全部切到 `markus tool`。`TOOL_SURFACE_VERSION` 4→5：旧会话的 native `toolSchemas` 不再被采信（历史消息照常读取/展示），下一次请求重建 CLI-only face。
 - **Human CLI 收口** — `index.ts` 顶层只注册 `start`、`init`、`doctor`、`update`、`tool`；`admin` 隐藏为内部监管入口（`system` 子命令仍可用作 break-glass，`supervise` 可用）。不再注册顶层 `agent`、`task`、`requirement`、`project`、`skill`、`model`、`models`、`auth`、`install`。相关模块文件保留，可被测试/工具直接 import，但不再是 CLI 顶层命令。
@@ -913,3 +913,16 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 
 没有计入本表的浏览器工具是另一套 26 个 `chrome-devtools__*` descriptor（skill 激活时注册），它们的目标同样是 CLI 化——由网关把它们当 registry 工具暴露；`request_user_approval` 是保留 dispatch 的废弃别名。
 
+
+### 9.5 提示词 / skill / 模板审计（CLI-only 后续）
+
+除了 `context-engine.ts` 的系统提示词，还全仓检索了 `discover_tools`、已删除的 `markus task/agent/model/auth/...` 命令与旧的 "built-in tools" 指令，并更新了：
+
+- **角色模板**：`templates/roles/developer/ROLE.md`、`HANDBOOK.md`、`skill-architect/ROLE.md` 的 skill 激活 / 能力发现段落 → `markus tool skill list/use`。
+- **内置 skill 模板**：`coding-tools` 的进度上报示例改为 `markus tool call task_update/task_comment/task_get`；`claude-code`、`codex`、`cursor-agent` 的上下文说明去掉已删除 CLI；`feishu-interaction` 的飞书发送指引改用 gateway；`skill-building` 的 `alwaysOn` 说明；`markus-admin-cli` 整体重写为最小 human CLI + gateway，并明说旧命令已移除。
+- **动态上下文 / 技能文本生成**：`packages/org-manager/src/org-service.ts` 的 builder skill 提示、`packages/core/src/skills/codec/{parse,render}.ts` 的导入/导出 skill 文本 → `markus tool skill use`。
+- **API 展示**：`api-server.ts` agent detail 的虚拟工具列表移除 `discover_tools`。
+- **Coding tool context**：`coding-tools/context-injector.ts` 不再注入 `markus task progress/note`，改为请子会话返回摘要、由父 agent 经 gateway 更新任务。
+- **Web UI 引导文案**：7 个 locale 的 `settings.json` 把 `discover_tools({name:["computer-use"]})` 改为 `markus tool skill use computer-use`。旧记录显示用的 `common.json` 的 `discover_tools` 标签保留（为了历史 tool call 可读）。
+- **Living docs**：architecture / guides 的相关文件顶部加 CLI-only 说明并修正 discover/旧 CLI 引用（`tool-system.md §1.4` 为当前规则）；`docs/records/` 里的历史记录原样保留。
+- **测试**：`coding-tools/context-injector.test.ts` 已跟随新注入文本更新；core 358 files / 4199 passed，typecheck 通过。全仓 grep 的剩余 `discover_tools` 只在历史记录、兼容代码、注释、日志、旧 UI 标签/测试或 prompt 里的“retired — do not call”提示中。

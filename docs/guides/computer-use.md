@@ -1,5 +1,7 @@
 # Computer Use（桌面操作）
 
+> **2026-12-24 — CLI-only tool transport:** business tools are now invoked through `markus tool list/describe/call` and skills through `markus tool skill ...`; `discover_tools` was retired. Sections below that mention `discover_tools` describe the prior native disclosure mechanism. Current rules: [tool-system.md §1.4](../architecture/tool-system.md).
+
 Status: **implemented** (2026-12-24) · 入口：内置 skill `computer-use`
 
 Computer Use 把桌面观测与输入作为 MCP 供应商接入 Markus。仓库内置的供应商是
@@ -24,11 +26,11 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
    这一步必须由人完成，锁屏时会返回 `SESSION_LOCKED`。
 3. 给目标 agent 分配内置 skill **`computer-use`**（智能体设置 → 技能）。manifest 带
    `assignmentOnly: true`：没有在 `config.skills` 里显式列出该技能的 agent 在
-   `discover_tools` 里看不到它，也无法激活它。运行中通过
+   `markus tool skill list` 里看不到它，也无法激活它。运行中通过
    `POST /api/agents/:id/skills` 分配会在下一回合生效，不需要重启 agent 进程；
    解除分配时目录条目与 `cua__*` handler 一并移除（已 spawn 的子进程按
    `idleTimeoutMs` 空闲断开）。
-4. 让 agent 调 `discover_tools({ name: ["computer-use"] })` 加载说明与 3 个工具，
+4. 让 agent 调 `markus tool skill use computer-use`（经 `shell_execute`）加载说明与 3 个工具，
    然后先调一次 `cua__cua_get_api_reference`，再写 `cua__cua_run_code` 程序。
    工具名前缀是 MCP 服务器名 `cua`：`cua__cua_get_api_reference`、
    `cua__cua_run_code`、`cua__cua_reset`。
@@ -91,7 +93,7 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
    spawn MCP 进程。`mcpServers.<name>.toolDescriptors` 提供静态工具描述符快照时
    只登记 handler（`cua` 在 `skill.json` 内置了 DSH 0.3.0-rc.4 的 3 个工具快照），
    **第一次实际工具调用**才通过 `callToolByKey` 的 auto-connect 启动；
-   没有快照的 lazy server 则在第一次 `discover_tools` 激活 skill 时连接。
+   没有快照的 lazy server 则在第一次 `markus tool skill use` 激活 skill 时连接。
 4. **不误伤非浏览器 MCP**：`BrowserSessionManager.wrapToolHandlers` 的 generic
    wrapper 在没有 Chrome tab 时会拒绝所有调用；现在只对包含浏览器操作工具
    （`new_page` / `open_page` / `list_pages` / `select_page` / `close_page` /
@@ -147,7 +149,7 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   或换带本地 Confirm 的供应商（DeskDive，本轮未接）。
 - **Linux 不支持**：换供应商不是换内核，改 skill manifest 的 `command`/`args` 即可；
   但 DeskDive 没有在本仓库测试。
-- 静态 `toolDescriptors` 是快照（见排障）；没有快照的 lazy skill 在 `discover_tools`
+- 静态 `toolDescriptors` 是快照（见排障）；没有快照的 lazy skill 在 `markus tool skill use`
   激活时连接而不是首次工具调用。
 - **Desktop 运行时增重**：`dist/dsh-cua` 约 120 MB（npm 依赖闭包 + CLI boot 层，已无
   Node 二进制）；构建时需联网拉 npm 依赖（有缓存）。设置 `MARKUS_SKIP_CUA_RUNTIME=1`

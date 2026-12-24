@@ -1,5 +1,7 @@
 # Concurrent Processing
 
+> **2026-12-24 — CLI-only tool transport:** business tools are now invoked through `markus tool list/describe/call` and skills through `markus tool skill ...`; `discover_tools` was retired. Sections below that mention `discover_tools` describe the prior native disclosure mechanism. Current rules: [tool-system.md §1.4](./tool-system.md).
+
 > Status: **implemented** · Last updated: 2026-11-22 (sticky entity→worker routing, §3.4)
 > Scope: how a single agent processes **multiple mailbox items / sessions at once**
 > through a pool of isolated workers, while preserving factual consistency.

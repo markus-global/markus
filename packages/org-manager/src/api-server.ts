@@ -8959,7 +8959,6 @@ EXPLANATION_END`;
         }));
         const virtualToolNames = new Set(toolList.map(t => t.name));
         const VIRTUAL_TOOLS: Array<{ name: string; description: string }> = [
-          { name: 'discover_tools', description: 'Discover and activate additional tools and skills available to this agent' },
           { name: 'notify_user', description: 'Send a notification to a human team member (appears in chat + notification bell)' },
           { name: 'request_user_input', description: 'Request a decision, approval, or input from a human — one or multiple questions (blocks until response)' },
           { name: 'recall_activity', description: 'Query your own execution history and past activity logs' },

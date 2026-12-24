@@ -61,7 +61,7 @@ When you pass `task_id` to `invoke_coding_tool`, Markus writes a `CLAUDE.md` fil
 - Subtasks, notes, and deliverables
 - Requirement and project context
 - Upstream/downstream dependency summaries
-- Markus CLI commands for reporting progress
+- Task context and progress-reporting guidance for the parent Markus agent
 
 Claude Code reads `CLAUDE.md` automatically as project context. **Do not delete or overwrite it** during a session — it is regenerated each invocation.
 

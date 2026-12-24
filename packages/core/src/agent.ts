@@ -121,7 +121,6 @@ import {
   isLoopOnlyTool,
   allowsWorkContextBoundTools,
   allowsLoopOnlyTools,
-  isSkillOrMcpToolName,
   type CapabilityPack,
 } from './capability-packs.js';
 import { shouldEnterDeepSleep, nextDeepSleepIntervalMs, resetIdleOnWake } from './deep-sleep.js';
@@ -9488,7 +9487,6 @@ export class Agent {
     const pack = scenarioToPack(scenario ?? 'chat');
     if (isWorkContextBoundTool(name) && !allowsWorkContextBoundTools(pack, scenario)) return false;
     if (isLoopOnlyTool(name) && !allowsLoopOnlyTools(scenario)) return false;
-    if (isSkillOrMcpToolName(name) && !this.stickyTools(sessionId).activated.has(name)) return false;
     const turnAllowed = this.workspace().gatewayTurnAllowedTools;
     if (turnAllowed && !turnAllowed.includes(name)) return false;
     return true;

@@ -1,5 +1,7 @@
 # Learning Loop
 
+> **2026-12-24 — CLI-only tool transport:** business tools are now invoked through `markus tool list/describe/call` and skills through `markus tool skill ...`; `discover_tools` was retired. Sections below that mention `discover_tools` describe the prior native disclosure mechanism. Current rules: [tool-system.md §1.4](./tool-system.md).
+
 > Normative Spec for Markus self-evolution. SSOT overview: [agent-runtime.md](./agent-runtime.md) §1.3–§1.4 / §7.
 > Inspired by Hermes: execute ≠ learn; write-approval gate; progressive disclosure prerequisite.
 

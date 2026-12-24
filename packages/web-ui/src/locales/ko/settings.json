@@ -645,9 +645,9 @@
     "setupTitle": "일회성 준비",
     "setupStep1": "DeepSeek Harness CLI를 설치하세요. cua-mcp 프로필은 공급자가 처음 시작할 때 자동으로 생성됩니다.",
     "setupStep2": "macOS에서는 위 시스템 권한 영역에서 DSH Computer Use 도우미에 손쉬운 사용과 화면 기록을 허용하세요.",
-    "setupStep3": "데스크톱 접근이 필요한 에이전트에 computer-use 스킬을 할당한 뒤 discover_tools({ name: [\"computer-use\"] })로 활성화하게 하세요.",
+    "setupStep3": "데스크톱 접근이 필요한 에이전트에 computer-use 스킬을 할당한 뒤 `markus tool skill use computer-use`로 활성화하게 하세요.",
     "securityTitle": "안전 제한",
-    "securityAssignment": "computer-use 스킬이 명시적으로 할당된 에이전트만 discover_tools에서 보고 활성화할 수 있습니다. 할당을 해제하면 cua__* 도구도 함께 제거됩니다.",
+    "securityAssignment": "computer-use 스킬이 명시적으로 할당된 에이전트만 `markus tool skill list`에서 보고 활성화할 수 있습니다. 할당을 해제하면 cua__* 도구도 함께 제거됩니다.",
     "securityConsent": "DSH_CUA_CONSENT=allow가 설정되어 있어 공급자의 앱별 동의는 생략됩니다. 에이전트는 모든 데스크톱 작업 전에 request_user_input을 호출하도록 지시받지만 이는 프롬프트 수준 제한이지 강제 권한 게이트가 아닙니다.",
     "securityLock": "컴퓨터 전체의 cua-desktop 잠금으로 한 번에 하나의 cua_run_code 호출만 허용됩니다. 다른 에이전트는 입력이 섞이는 대신 Desktop is busy 오류를 받습니다.",
     "securitySecrets": "Computer Use로 비밀번호, 토큰, 2FA 코드를 입력하지 마세요. Markus 자체의 승인 대화상자나 작업 카드를 클릭하게 해서도 안 됩니다."

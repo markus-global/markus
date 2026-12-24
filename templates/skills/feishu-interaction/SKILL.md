@@ -73,8 +73,8 @@ manage tasks, create calendar events, operate Bitable databases, and send messag
 1. **Format appropriately** — Use markdown formatting for rich messages
 2. **Respect context** — Only send messages when the user explicitly asks to notify someone
 3. **Interactive cards** — For structured information, use `msg_type: 'interactive'` with card JSON
-4. **Send text** — Prefer native tool `feishu_send_message` (or MCP `im.v1.message.create`)
-5. **Send local images** — Use native tool `feishu_send_image` with the absolute file path.
+4. **Send text** — Prefer `markus tool call feishu_send_message` via the gateway (or MCP `im.v1.message.create`)
+5. **Send local images** — Use `markus tool call feishu_send_image` with the absolute file path.
    Feishu MCP **cannot** upload images/files. Never claim an image was sent via MCP alone.
 6. **Empty chat list** — `im.v1.chat.list` only returns groups the bot has joined. If it returns
    `items: []`, do **not** give up: resolve the user's `open_id` (e.g. via

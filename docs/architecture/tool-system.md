@@ -1,5 +1,7 @@
 # Tool System
 
+> **2026-12-24 — CLI-only tool transport:** the model-visible business tool schema was removed; business tools go through `markus tool` (see §1.4). §1.0.1–§1.3 retain the selector mechanics that now feed the native control-plane candidate set, and any `discover_tools` references there describe the prior mechanism.
+
 > Last updated: 2026-12
 
 How Markus decides **which tools an agent can see**, how tool results are shaped and
@@ -159,9 +161,11 @@ native business-tool face.
   loopback + `Authorization: Bearer <agent-tool-token>` and deliberately do not
   accept the human session cookie. APIServer resolves the token to
   agent/session and calls the same Agent execution path (`executeTool`) so
-  profile allowlists, pack/scenario/work-context/loop gates, skill activation,
-  write locks, approval callbacks, activity logs and result offloads still
-  apply. The worker workspace is restored via `sessionWorkspaceStore.run`
+  profile allowlists, pack/scenario/work-context/loop gates, write locks,
+  approval callbacks, activity logs and result offloads still apply. Skills are
+  loaded through `markus tool skill use`, which injects instructions and
+  registers its MCP tools; the gateway does not need a sticky activation gate
+  because no business schema is emitted. The worker workspace is restored via `sessionWorkspaceStore.run`
   because a separate HTTP callback does not inherit the turn's AsyncLocalStorage.
 - **Native set**: `AGENT_TOOL_GATEWAY_NATIVE_NAMES` in `capability-packs.ts`
   (shell_execute, view_image, generate_image, notify_user, request_user_input,
