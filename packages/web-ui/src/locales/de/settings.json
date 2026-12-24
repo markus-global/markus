@@ -19,7 +19,7 @@
     "providers": "Modellanbieter",
     "execution": "Agent-Konfiguration",
     "browser": "Browser-Automatisierung",
-    "computerUse": "Computer Use",
+    "computerUse": "Computersteuerung",
     "search": "Websuche",
     "codingTools": "Coding-Tools",
     "storage": "Daten & Speicher",

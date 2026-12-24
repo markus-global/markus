@@ -19,7 +19,7 @@
     "providers": "モデルプロバイダー",
     "execution": "エージェント設定",
     "browser": "ブラウザ自動化",
-    "computerUse": "Computer Use",
+    "computerUse": "コンピュータ操作",
     "search": "Web 検索",
     "codingTools": "コーディングツール",
     "storage": "データとストレージ",
