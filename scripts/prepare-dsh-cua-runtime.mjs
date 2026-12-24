@@ -22,9 +22,10 @@
  * macOS permissions are attributed to the signed helper `.app`, so the DSH
  * helper is rebranded to `Markus Computer Use.app` (`com.markus.computer-use`) with the Markus icon
  * after install to avoid users confusing it with a separately installed DSH
- * helper. Its Info.plist and DSH provider lookup name are patched, then the
- * helper is re-signed (ad-hoc here; electron-builder re-signs nested code with
- * the release identity when a certificate is configured).
+ * helper. Its Info.plist, the DSH provider lookup name, and the helper's
+ * Application Support directory literal (`Markus Desktop/Computer Use`) are
+ * patched, then the helper is re-signed (ad-hoc here; electron-builder
+ * re-signs nested code with the release identity when a certificate is configured).
  *
  * The skill launcher searches `<skillDir>/../../../dsh-cua` (desktop layout)
  * and env MARKUS_CUA_RUNTIME. Keeping this as a build step means no global
@@ -37,8 +38,8 @@ import { fileURLToPath } from 'node:url';
 
 export const DSH_CUA_RUNTIME_VERSION = '0.3.0-rc.4';
 export const DSH_CLI_VERSION = '0.3.0-rc.4';
-/** Bump when the runtime layout changes (4 = Markus-branded helper + icon). */
-export const RUNTIME_LAYOUT_VERSION = 4;
+/** Bump when the runtime layout changes (5 = Markus-branded helper + icon + support path). */
+export const RUNTIME_LAYOUT_VERSION = 5;
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const VENDOR_DIR = join(REPO_ROOT, 'templates', 'skills', 'computer-use', 'vendor', 'dsh-cli');
@@ -99,6 +100,19 @@ function rebrandMacosCuaHelper(staging) {
         { stdio: 'ignore' },
       );
       rmSync(join(resources, 'DSHComputerUse.icns'), { force: true });
+      // The Swift helper hardcodes its per-user copy directory. Rewrite the
+      // UTF-8 literal to a Markus-branded path of the same byte length (the
+      // trailing `//` is a harmless path separator; macOS normalizes it).
+      const executable = join(app, 'Contents', 'MacOS', 'dsh-cua-native');
+      const oldSupportRoot = Buffer.from('DeepSeek Harness/Computer Use', 'utf8');
+      const newSupportRoot = Buffer.from('Markus Desktop/Computer Use//', 'utf8');
+      const binary = readFileSync(executable);
+      if (binary.indexOf(oldSupportRoot) >= 0) {
+        newSupportRoot.copy(binary, binary.indexOf(oldSupportRoot));
+        writeFileSync(executable, binary);
+      } else if (binary.indexOf(newSupportRoot) < 0) {
+        throw new Error(`Could not find the helper Application Support path in ${executable}`);
+      }
       for (const [key, value] of [
         ['CFBundleDisplayName', 'Markus Computer Use'],
         ['CFBundleName', 'Markus Computer Use'],

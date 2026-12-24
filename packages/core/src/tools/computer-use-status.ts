@@ -212,7 +212,7 @@ export async function getComputerUseStatus(opts: {
 /**
  * The `.app` macOS actually attributes Accessibility / Screen Recording to.
  * DSH copies the signed helper out of the nested app bundle to
- * `~/Library/Application Support/DeepSeek Harness/Computer Use/<sha256>/`
+ * `~/Library/Application Support/Markus Desktop/Computer Use/<sha256>/`
  * before launching it; multiple generations can coexist there and look alike
  * in System Settings.
  */
@@ -240,11 +240,14 @@ export function resolveCuaHelperAppPath(
     if (!bundledApp) return undefined;
     const executable = join(bundledApp, 'Contents', 'MacOS', 'dsh-cua-native');
     const runtimeKey = createHash('sha256').update(readFileSync(executable)).digest('hex');
-    const sharedApp = join(
-      homedir(), 'Library', 'Application Support', 'DeepSeek Harness',
-      'Computer Use', runtimeKey, basename(bundledApp),
-    );
-    return existsSync(sharedApp) ? sharedApp : bundledApp;
+    const support = join(homedir(), 'Library', 'Application Support');
+    const appName = basename(bundledApp);
+    const sharedApp = [
+      join(support, 'Markus Desktop', 'Computer Use', runtimeKey, appName),
+      // Older builds / an independently installed DSH helper used this root.
+      join(support, 'DeepSeek Harness', 'Computer Use', runtimeKey, appName),
+    ].find((candidate) => existsSync(candidate));
+    return sharedApp ?? bundledApp;
   } catch {
     return undefined;
   }

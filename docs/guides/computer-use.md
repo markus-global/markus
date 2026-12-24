@@ -56,10 +56,10 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility`
   或 `?Privacy_ScreenCapture`；
 - 权限检查结果还带 **helperAppPath**（当前真正持有 TCC 权限的 `Markus Computer Use.app`，
-  通常在 `~/Library/Application Support/DeepSeek Harness/Computer Use/<runtime-key>/`），
+  通常在 `~/Library/Application Support/Markus Desktop/Computer Use/<runtime-key>/`），
   页面显示完整路径 + 「在访达中显示」按钮
   （`POST /api/settings/computer-use/reveal-helper`）。授权对象是 helper，**不是
-  Markus.app**；`~/Library/Application Support/DeepSeek Harness/Computer Use/` 里可能留下
+  Markus.app**；`~/Library/Application Support/Markus Desktop/Computer Use/` 里可能留下
   旧版本的 helper 生成物（同名不同副本），请在系统权限列表点 `+` 选择页面显示的那个路径；
 - 一次性准备步骤与安全边界说明（assignmentOnly / consent allow / machineLock / 禁输凭据）。
 
@@ -124,7 +124,7 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 | `templates/skills/computer-use/cua-mcp-server.mjs` | stdio launcher：解析 `dsh`、设置 `DSH_CUA_CONSENT=allow` / `DSH_CUA_WORKSPACE=~/.markus/cua-workspace`，转接 stdio |
 | `templates/skills/computer-use/dsh-run-cli.mjs` | 显式调用 DSH 的 `runCli()`，不依赖 `import.meta.main`（部分 Node 22 没有该字段） |
 | `templates/skills/computer-use/vendor/dsh-cli/` | 从 `@deepseek-ai/dsh@0.3.0-rc.4` vendor 的 CLI boot 层（MIT，含 LICENSE） |
-| `scripts/prepare-dsh-cua-runtime.mjs` | desktop build 时装配 `dist/dsh-cua`：npm 依赖闭包 + vendor（缓存到 `node_modules/.cache`，`npm ci` 使用下面的 lockfile）；把 macOS helper 改名为 `Markus Computer Use.app`、bundle id 改为 `com.markus.computer-use`、换成 Markus 图标，并 ad-hoc 重签（发布打包时 electron-builder 会再用 Developer ID 签嵌套代码） |
+| `scripts/prepare-dsh-cua-runtime.mjs` | desktop build 时装配 `dist/dsh-cua`：npm 依赖闭包 + vendor（缓存到 `node_modules/.cache`，`npm ci` 使用下面的 lockfile）；把 macOS helper 改名为 `Markus Computer Use.app`、bundle id 改为 `com.markus.computer-use`、换成 Markus 图标、把 Application Support 路径改到 `Markus Desktop/Computer Use`，并 ad-hoc 重签（发布打包时 electron-builder 会再用 Developer ID 签嵌套代码） |
 | `scripts/dsh-cua-runtime.package-lock.json` | 运行时 npm 闭包的 lockfile（构建走 `npm ci`，固定 122 个包） |
 | `packages/core/src/tools/mcp-result.ts` | MCP content blocks → Markus `{ content, images }` |
 | `packages/core/src/tools/machine-lock.ts` | 机器级文件锁（pid 存活检测 / token 校验释放） |
@@ -147,7 +147,7 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   原样回到模型；请用户到系统设置授权后重试。锁屏/睡眠请先解锁。
 - **已授权却显示未授权**：系统设置里可能有多个同名 `Markus Computer Use`（或同时装有
   DSH 时的 `DSH Computer Use`）条目，对应当前 runtime 的应该是页面 `helperAppPath`
-  显示的那个；`~/Library/Application Support/DeepSeek Harness/Computer Use/` 下
+  显示的那个；`~/Library/Application Support/Markus Desktop/Computer Use/` 下
   会残留多个旧 helper 副本（每次 helper 内容变化会换一个 runtime-key 目录）。带着页面显示的
   `helperAppPath` 点「在访达中显示」，在辅助功能/屏幕录制里点 `+` 选择显示的那个
   `.app` 并打开开关，再点「检测权限」。如果 macOS 要求退出重开 helper，照做即可。
