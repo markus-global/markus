@@ -99,6 +99,23 @@ describe('BrowserSessionManager', () => {
     unsub();
   });
 
+  it('exposes session, URL and current page in ownership for the activity overlay', async () => {
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('new_page', () => '3: https://example.com/docs [selected]\n'),
+    ], agentId);
+    const newPage = handlers.find(h => h.name.endsWith('__new_page'))!;
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://example.com/docs' });
+    expect(bsm.listOwnership()).toEqual([
+      expect.objectContaining({
+        pageId: 3,
+        agentId,
+        sessionId: sessionA,
+        url: 'https://example.com/docs',
+        current: true,
+      }),
+    ]);
+  });
+
   it('list_pages annotates owned vs shared vs other-session tabs', async () => {
     const handlers = bsm.wrapToolHandlers([
       makeHandler('new_page', (args) => {

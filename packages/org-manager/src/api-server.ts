@@ -15254,6 +15254,19 @@ EXPLANATION_END`;
       this.json(res, 200, { ownership: am.getBrowserTabOwnership() });
       return;
     }
+    if (path === '/api/automation/activity' && req.method === 'GET') {
+      const auth = await this.requireAuth(req, res);
+      if (!auth) return;
+      try {
+        const am = this.orgService.getAgentManager();
+        const browserPages = am.getBrowserTabOwnership();
+        const cuaSessions = await am.getCuaAutomationActivity();
+        this.json(res, 200, { browserPages, cuaSessions });
+      } catch (err) {
+        this.json(res, 500, { error: String(err) });
+      }
+      return;
+    }
     if (path === '/api/terminal/session-ownership' && req.method === 'GET') {
       const am = this.orgService.getAgentManager() as {
         getTerminalSessionOwnership?: () => Array<{ terminalId: string; agentId: string; agentName: string }>;
@@ -17194,6 +17207,7 @@ EXPLANATION_END`;
 
       exact('/api/system/status', 'GET'),
       exact('/api/browser/tab-ownership', 'GET'),
+      exact('/api/automation/activity', 'GET'),
       exact('/api/terminal/session-ownership', 'GET'),/** Disk usage: org breakdown + per-agent buckets (see note) */
 
       exact('/api/system/storage', 'GET'),

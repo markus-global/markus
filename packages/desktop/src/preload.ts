@@ -175,4 +175,11 @@ contextBridge.exposeInMainWorld('markusDesktop', {
       return () => { ipcRenderer.removeListener('terminal:event', handler); };
     },
   },
+
+  // Agent activity overlay windows (one frameless window per active agent).
+  activityOverlay: {
+    sync: (agentIds: string[]) => ipcRenderer.send('agent-activity:sync', agentIds),
+    setCollapsed: (collapsed: boolean) =>
+      ipcRenderer.invoke('agent-activity:set-collapsed', collapsed) as Promise<{ ok: boolean }>,
+  },
 });

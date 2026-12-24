@@ -1017,5 +1017,16 @@
   "openBrowserTab": "ブラウザを開く",
   "messages": "チャット履歴",
   "thisConversation": "この会話",
-  "messagesWith": "{{name}}とのチャット"
+  "messagesWith": "{{name}}とのチャット",
+  "agentActivity": {
+    "title": "エージェントのアクティビティ",
+    "browser": "ブラウザページ",
+    "cua": "デスクトップアプリ",
+    "empty": "進行中の操作はありません",
+    "collapse": "最小化",
+    "expand": "拡大",
+    "session": "セッション",
+    "current": "現在",
+    "loadFailed": "アクティビティを読み込めません"
+  }
 }

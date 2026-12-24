@@ -7,7 +7,7 @@
 > Flow, trade-offs and "which of these do I want" live in `docs/api/guides/`,
 > which is hand-written on purpose — the code cannot answer those questions.
 
-Routes: **419** · with a description: **34** · groups: **41**
+Routes: **420** · with a description: **34** · groups: **41**
 
 Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or `Authorization: Bearer <token>`.
 `min role` is the lowest org role that may call the route (`member` < `admin` < `owner`).
@@ -51,7 +51,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 - [Templates](#templates) — 4
 - [Team Templates](#team-templates) — 4
 - [Governance / Workflows](#governance-workflows) — 12
-- [System](#system) — 20
+- [System](#system) — 21
 - [Files](#files) — 7
 - [External Agents](#external-agents) — 3
 - [Handled in route(), previously missing from this table](#handled-in-route-previously-missing-from-this-table) — 16
@@ -629,6 +629,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 | POST | `/api/system/emergency-stop` | admin |  |
 | GET | `/api/system/status` | member |  |
 | GET | `/api/browser/tab-ownership` | member |  |
+| GET | `/api/automation/activity` | member |  |
 | GET | `/api/terminal/session-ownership` | member |  |
 | GET | `/api/system/storage` | member |  |
 | GET | `/api/system/info` | member |  |

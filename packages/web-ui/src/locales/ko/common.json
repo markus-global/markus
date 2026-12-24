@@ -1017,5 +1017,16 @@
   "openBrowserTab": "브라우저 열기",
   "messages": "채팅 기록",
   "thisConversation": "이 대화",
-  "messagesWith": "{{name}}와의 대화"
+  "messagesWith": "{{name}}와의 대화",
+  "agentActivity": {
+    "title": "에이전트 활동",
+    "browser": "브라우저 페이지",
+    "cua": "데스크톱 앱",
+    "empty": "진행 중인 작업 없음",
+    "collapse": "최소화",
+    "expand": "확대",
+    "session": "세션",
+    "current": "현재",
+    "loadFailed": "활동을 불러올 수 없습니다"
+  }
 }

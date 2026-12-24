@@ -1017,5 +1017,16 @@
   "openBrowserTab": "Open browser",
   "messages": "Messages",
   "thisConversation": "This conversation",
-  "messagesWith": "Messages with {{name}}"
+  "messagesWith": "Messages with {{name}}",
+  "agentActivity": {
+    "title": "Agent activity",
+    "browser": "Browser pages",
+    "cua": "Desktop apps",
+    "empty": "No active operations",
+    "collapse": "Minimize",
+    "expand": "Expand",
+    "session": "Session",
+    "current": "Current",
+    "loadFailed": "Could not load activity"
+  }
 }

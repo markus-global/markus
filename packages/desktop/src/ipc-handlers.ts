@@ -128,10 +128,10 @@ export function setupIpcHandlers(): void {
   ipcMain.handle('app:set-login-item-settings', (_event, openAtLogin: boolean) => {
     try {
       // On Windows, launch the app minimized to the tray so auto-start is
-      // unobtrusive; macOS honors openAsHidden natively.
+      // unobtrusive. Electron 44 removed the macOS openAsHidden option;
+      // main.ts uses wasOpenedAtLogin to hide login-item launches instead.
       app.setLoginItemSettings({
         openAtLogin: !!openAtLogin,
-        openAsHidden: !!openAtLogin,
         ...(process.platform === 'win32' ? { args: ['--hidden'] } : {}),
       });
       return { openAtLogin: app.getLoginItemSettings().openAtLogin };

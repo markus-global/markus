@@ -1017,5 +1017,16 @@
   "openBrowserTab": "打开浏览器",
   "messages": "聊天记录",
   "thisConversation": "当前会话",
-  "messagesWith": "与 {{name}} 的聊天记录"
+  "messagesWith": "与 {{name}} 的聊天记录",
+  "agentActivity": {
+    "title": "Agent 活动",
+    "browser": "浏览器页面",
+    "cua": "桌面应用",
+    "empty": "暂无操作",
+    "collapse": "最小化",
+    "expand": "放大",
+    "session": "会话",
+    "current": "当前",
+    "loadFailed": "无法读取活动"
+  }
 }

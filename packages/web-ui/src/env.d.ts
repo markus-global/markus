@@ -95,6 +95,12 @@ interface MarkusDesktopAPI {
       cwd?: string;
     }) => void): () => void;
   };
+  activityOverlay?: {
+    /** Tell the main process which agents currently have browser/CUA activity. */
+    sync(agentIds: string[]): void;
+    /** Collapse/expand this overlay window (per-agent window; main reads sender). */
+    setCollapsed(collapsed: boolean): Promise<{ ok: boolean }>;
+  };
 }
 
 interface Window {

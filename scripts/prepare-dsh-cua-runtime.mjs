@@ -38,8 +38,8 @@ import { fileURLToPath } from 'node:url';
 
 export const DSH_CUA_RUNTIME_VERSION = '0.3.0-rc.4';
 export const DSH_CLI_VERSION = '0.3.0-rc.4';
-/** Bump when the runtime layout changes (6 = permission-request MCP tool). */
-export const RUNTIME_LAYOUT_VERSION = 6;
+/** Bump when the runtime layout changes (8 = event-based cua_activity MCP tool). */
+export const RUNTIME_LAYOUT_VERSION = 8;
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const VENDOR_DIR = join(REPO_ROOT, 'templates', 'skills', 'computer-use', 'vendor', 'dsh-cli');
@@ -108,6 +108,81 @@ ${instructions}`);
 `);
   writeFileSync(serverFile, source);
   console.log('  Added cua_request_permission MCP tool to the bundled cua-mcp server');
+}
+
+/**
+ * Record which apps each cua_run_code session just operated and expose a
+ * read-only snapshot for the Marcus activity overlay. DSH's cuaAccess already
+ * tracks per-session app rows (sessionApps), but cua-mcp does not expose them.
+ */
+function addCuaActivityTool(staging) {
+  const serverFile = join(
+    staging, 'node_modules', '@deepseek-ai', 'dsh-cua-mcp', 'lib', 'index.js',
+  );
+  if (!existsSync(serverFile)) return;
+  let source = readFileSync(serverFile, 'utf8');
+  if (source.includes('cua_activity')) return;
+  const instructions = 'const INSTRUCTIONS = "DeepSeek Harness Computer Use:';
+  const list = '\t\t\tRESET_TOOL,\n\t\t\tPERMISSION_TOOL\n';
+  const programCheck = '\t\tif (name !== PROGRAM_TOOL || ctx.tools.get(PROGRAM_TOOL, agent) === void 0) return failure(`unknown tool ${JSON.stringify(name)}`);\n';
+  const tryStart = '\t\ttry {\n\t\t\tconst response = await agent.runMaintenance(async (maintenance) => {';
+  const cleanupReturn = '\t\t\tawait cleanup;\n\t\t\treturn response;';
+  const runTool = '\tconst runTool = async (args, signal) => {';
+  const activityStateAnchor = '\tlet calls = 0;';
+  const finallyAnchor = '\t\t} finally {\n\t\t\tsignal.removeEventListener("abort", cancel);\n\t\t}\n\t};\n\tconst resetEnvironment = () => {';
+  if (
+    !source.includes(instructions) || !source.includes(list)
+    || !source.includes(programCheck) || !source.includes(tryStart)
+    || !source.includes(cleanupReturn) || !source.includes(runTool)
+    || !source.includes(activityStateAnchor) || !source.includes(finallyAnchor)
+  ) {
+    throw new Error('Unsupported @deepseek-ai/dsh-cua-mcp server shape — cannot add activity reporting');
+  }
+  source = source.replace(instructions, `const CUA_ACTIVITY_TOOL = {
+\tname: "cua_activity",
+\ttitle: "Read current CUA sessions",
+\tdescription: "Read-only snapshot of Computer Use apps per Marcus session, for the activity overlay.",
+\tinputSchema: { type: "object", properties: {} },
+\tannotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+};
+${instructions}`);
+  source = source.replace(
+    list,
+    '\t\t\tRESET_TOOL,\n\t\t\tPERMISSION_TOOL,\n\t\t\tCUA_ACTIVITY_TOOL\n',
+  );
+  source = source.replace(programCheck, `\t\tif (name === CUA_ACTIVITY_TOOL.name) {
+\t\t\tconst store = globalThis.__markusCuaActivity;
+\t\t\tconst now = Date.now();
+\t\t\tconst sessions = store instanceof Map
+\t\t\t\t? [...store.values()].filter((entry) => entry && typeof entry.updatedAt === "number" && now - entry.updatedAt < 300000)
+\t\t\t\t: [];
+\t\t\treturn text(JSON.stringify({ sessions }));
+\t\t}
+${programCheck}`);
+  source = source.replace(activityStateAnchor, `\tlet calls = 0;
+\tlet cuaActivitySession;
+\tctx.on("cua/operation-submit", (event) => {
+\t\tconst target = event && event.target;
+\t\tif (!target || typeof target.appName !== "string" || typeof cuaActivitySession !== "string") return;
+\t\tconst now = Date.now();
+\t\tconst store = globalThis.__markusCuaActivity instanceof Map ? globalThis.__markusCuaActivity : new Map();
+\t\tglobalThis.__markusCuaActivity = store;
+\t\tconst previous = store.get(cuaActivitySession);
+\t\tconst byName = new Map((previous && Array.isArray(previous.apps) ? previous.apps : []).map((app) => [app.appName, app]));
+\t\tbyName.set(target.appName, { appName: target.appName, status: "running", lastUsedAt: now });
+\t\tstore.set(cuaActivitySession, { sessionId: cuaActivitySession, apps: [...byName.values()].filter((app) => now - app.lastUsedAt < 300000), updatedAt: now });
+\t});
+`);
+  source = source.replace(runTool, `\tconst runTool = async (args, signal) => {
+\t\tconst activitySessionId = typeof args._browserSessionId === "string" ? args._browserSessionId : agent.id;
+`);
+  source = source.replace(tryStart, `\t\ttry {
+\t\t\tcuaActivitySession = activitySessionId;
+\t\t\tconst response = await agent.runMaintenance(async (maintenance) => {`);
+  source = source.replace(cleanupReturn, '\t\t\tawait cleanup;\n\t\t\treturn response;');
+  source = source.replace(finallyAnchor, '\t\t} finally {\n\t\t\tsignal.removeEventListener("abort", cancel);\n\t\t\tif (cuaActivitySession === activitySessionId) cuaActivitySession = undefined;\n\t\t}\n\t};\n\tconst resetEnvironment = () => {');
+  writeFileSync(serverFile, source);
+  console.log('  Added cua_activity MCP tool to the bundled cua-mcp server');
 }
 
 /**
@@ -253,6 +328,7 @@ export async function ensureDshCuaRuntime(targetDir, options = {}) {
   cpSync(VENDOR_DIR, join(staging, 'dsh-cli'), { recursive: true });
   if (platform === 'darwin') {
     addPermissionRequestTool(staging);
+    addCuaActivityTool(staging);
     rebrandMacosCuaHelper(staging);
   }
   writeFileSync(

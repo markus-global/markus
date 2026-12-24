@@ -9,6 +9,7 @@ import { createMainWindow, getMainWindow, restoreOrCreateWindow } from './window
 import { setupMenu } from './menu.js';
 import { setupTray, destroyTray } from './tray.js';
 import { setupIpcHandlers } from './ipc-handlers.js';
+import { installAgentActivityOverlay } from './agent-activity-overlay.js';
 import { setupAutoUpdater, subscribeUpdateState } from './updater.js';
 import { registerProtocol, handleSecondInstanceArgs, consumePendingLaunchUrl, setProtocolBackendUrl } from './protocol.js';
 import { startNotificationBridge, stopNotificationBridge } from './notifications.js';
@@ -252,6 +253,7 @@ app.whenReady().then(async () => {
 
   registerProtocol();
   setupIpcHandlers();
+  installAgentActivityOverlay(() => backendUrl);
   // The chromium proxy applier is registered at MODULE scope (the backend
   // chain can reach installEgress before app-ready) and carries its own
   // isReady() guard — one setting, one meaning, no re-registration here.
@@ -262,12 +264,12 @@ app.whenReady().then(async () => {
   // item.setSavePath(), Electron shows the native save dialog so the user picks
   // the destination and confirms overwrites. Do NOT pin a path here.
 
-  // Detect a hidden auto-start launch (macOS: openAsHidden; Windows: --hidden
+  // Detect an auto-start launch (macOS: wasOpenedAtLogin; Windows: the --hidden
   // arg we register with setLoginItemSettings). The window is still created and
   // the backend still starts — the window just stays in the tray until the user
   // opens it, so booting the machine doesn't pop the app to the foreground.
   const startHidden = process.argv.includes('--hidden')
-    || (() => { try { return app.getLoginItemSettings().wasOpenedAsHidden; } catch { return false; } })();
+    || (() => { try { return app.getLoginItemSettings().wasOpenedAtLogin; } catch { return false; } })();
 
   // Show splash / loading window while backend starts
   const win = createMainWindow(!startHidden);

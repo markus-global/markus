@@ -64,6 +64,9 @@ export class BrowserSessionManager {
   /** ownerKey → the page ID this session is currently working on. */
   private currentPage = new Map<string, number>();
 
+  /** pageId → last URL observed in chrome-devtools page listings (activity overlay only). */
+  private pageUrls = new Map<number, string>();
+
   /**
    * Per-agent mutex: only one browser operation runs at a time per MCP process.
    * This prevents session A's "select → operate" from being interleaved with
@@ -111,12 +114,35 @@ export class BrowserSessionManager {
   }
 
   /** Snapshot of currently owned tabs for UI hydration. */
-  listOwnership(): Array<{ pageId: number; agentId: string; ownerKey: string }> {
-    const out: Array<{ pageId: number; agentId: string; ownerKey: string }> = [];
+  listOwnership(): Array<{
+    pageId: number;
+    agentId: string;
+    ownerKey: string;
+    sessionId?: string;
+    url?: string;
+    current: boolean;
+  }> {
+    const out: Array<{
+      pageId: number;
+      agentId: string;
+      ownerKey: string;
+      sessionId?: string;
+      url?: string;
+      current: boolean;
+    }> = [];
     for (const [ownerKey, owned] of this.ownedPages) {
       const agentId = this.agentIdFromOwnerKey(ownerKey);
+      const sessionId = ownerKey.includes('::') ? ownerKey.slice(ownerKey.indexOf('::') + 2) : undefined;
       for (const pageId of owned) {
-        out.push({ pageId, agentId, ownerKey });
+        const url = this.pageUrls.get(pageId);
+        out.push({
+          pageId,
+          agentId,
+          ownerKey,
+          ...(sessionId ? { sessionId } : {}),
+          ...(url ? { url } : {}),
+          current: this.currentPage.get(ownerKey) === pageId,
+        });
       }
     }
     return out;
@@ -188,6 +214,7 @@ export class BrowserSessionManager {
    */
   handleTabClosed(pageId: number | undefined): void {
     if (pageId === undefined) return;
+    this.pageUrls.delete(pageId);
     for (const key of [...this.ownedPages.keys()]) {
       if (this.releasePage(key, pageId)) {
         log.debug(`Removed closed page ${pageId} from ownership set ${key}`);
@@ -337,8 +364,10 @@ export class BrowserSessionManager {
     const regex = /^(\d+):\s+(\S+)(.*)/gm;
     let match;
     while ((match = regex.exec(text)) !== null) {
+      const id = parseInt(match[1], 10);
+      this.pageUrls.set(id, match[2]);
       entries.push({
-        id: parseInt(match[1], 10),
+        id,
         url: match[2],
         selected: match[3]?.includes('[selected]') ?? false,
       });

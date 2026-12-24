@@ -835,6 +835,10 @@ describe('APIServer Route Table (405 Method Not Allowed)', () => {
     expect(table.find(r => r.test('/api/settings/computer-use/reveal-helper'))?.methods).toContain('POST');
   });
 
+  it('has the automation activity snapshot route', () => {
+    expect(table.find(r => r.test('/api/automation/activity'))?.methods).toContain('GET');
+  });
+
   it('returns 405 for wrong method on known route', async () => {
     process.env['AUTH_ENABLED'] = 'false';
     const { server } = createTestServer();

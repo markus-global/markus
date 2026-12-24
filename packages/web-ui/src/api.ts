@@ -262,6 +262,28 @@ export interface ComputerUsePermissionRequestResponse {
   error?: string;
 }
 
+export interface AutomationBrowserPage {
+  pageId: number;
+  agentId: string;
+  agentName: string;
+  sessionId?: string;
+  url?: string;
+  current: boolean;
+}
+
+export interface AutomationCuaSession {
+  agentId: string;
+  agentName: string;
+  sessionId: string;
+  apps: Array<{ appName: string; status: string; lastUsedAt: number }>;
+  updatedAt: number;
+}
+
+export interface AutomationActivityResponse {
+  browserPages: AutomationBrowserPage[];
+  cuaSessions: AutomationCuaSession[];
+}
+
 export interface GovernancePolicyInfo {
   defaultApprovalTier: string;
   maxTasksPerAgent?: number;
@@ -2340,7 +2362,10 @@ export const api = {
   },
   browser: {
     tabOwnership: () =>
-      request<{ ownership: Array<{ pageId: number; agentId: string; agentName: string }> }>('/browser/tab-ownership'),
+      request<{ ownership: Array<{ pageId: number; agentId: string; agentName: string; sessionId?: string; url?: string; current?: boolean }> }>('/browser/tab-ownership'),
+  },
+  automation: {
+    activity: () => request<AutomationActivityResponse>('/automation/activity'),
   },
   terminal: {
     sessionOwnership: () =>

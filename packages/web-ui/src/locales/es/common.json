@@ -1017,5 +1017,16 @@
   "openBrowserTab": "Abrir navegador",
   "messages": "Mensajes",
   "thisConversation": "Esta conversación",
-  "messagesWith": "Mensajes con {{name}}"
+  "messagesWith": "Mensajes con {{name}}",
+  "agentActivity": {
+    "title": "Actividad del agente",
+    "browser": "Páginas del navegador",
+    "cua": "Aplicaciones de escritorio",
+    "empty": "Sin operaciones activas",
+    "collapse": "Minimizar",
+    "expand": "Ampliar",
+    "session": "Sesión",
+    "current": "Actual",
+    "loadFailed": "No se pudo cargar la actividad"
+  }
 }

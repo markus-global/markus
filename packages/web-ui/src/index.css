@@ -1188,3 +1188,11 @@ html.light .hljs-deletion { color: #b31d28; background-color: #ffeef0; }
   content-visibility: auto;
   contain-intrinsic-size: auto 180px;
 }
+
+/* Frameless agent activity overlay: header drags its BrowserWindow. */
+.agent-activity-drag {
+  -webkit-app-region: drag;
+}
+.agent-activity-drag button {
+  -webkit-app-region: no-drag;
+}

@@ -1025,15 +1025,83 @@ export class AgentManager {
   }
 
   /** Current agent→page ownership for embedded-browser UI badges. */
-  getBrowserTabOwnership(): Array<{ pageId: number; agentId: string; agentName: string }> {
-    return this.browserSessionManager.listOwnership().map(({ pageId, agentId }) => {
+  getBrowserTabOwnership(): Array<{
+    pageId: number;
+    agentId: string;
+    agentName: string;
+    sessionId?: string;
+    url?: string;
+    current: boolean;
+  }> {
+    return this.browserSessionManager.listOwnership().map(({ pageId, agentId, sessionId, url, current }) => {
       let agentName = agentId;
       try {
         const agent = this.agents.get(agentId);
         if (agent) agentName = agent.config.name || agentId;
       } catch { /* agent may be mid-removal */ }
-      return { pageId, agentId, agentName };
+      return {
+        pageId,
+        agentId,
+        agentName,
+        ...(sessionId ? { sessionId } : {}),
+        ...(url ? { url } : {}),
+        current,
+      };
     });
+  }
+
+  /**
+   * Current desktop-app targets reported by each connected cua-mcp server.
+   * The cua-mcp activity tool is an internal read-only snapshot: one row per
+   * Markus session because the same agent can drive several sessions at once.
+   */
+  async getCuaAutomationActivity(): Promise<Array<{
+    agentId: string;
+    agentName: string;
+    sessionId: string;
+    apps: Array<{ appName: string; status: string; lastUsedAt: number }>;
+    updatedAt: number;
+  }>> {
+    const out: Array<{
+      agentId: string;
+      agentName: string;
+      sessionId: string;
+      apps: Array<{ appName: string; status: string; lastUsedAt: number }>;
+      updatedAt: number;
+    }> = [];
+    for (const server of this.mcpManager.listServers()) {
+      if (!server.name.startsWith('cua::')) continue;
+      const agentId = server.name.slice('cua::'.length);
+      const agent = this.agents.get(agentId);
+      if (!agent || !(agent.config.skills ?? []).includes('computer-use')) continue;
+      try {
+        const result = await this.mcpManager.callToolScoped('cua', agentId, 'cua_activity', {});
+        const text = typeof result === 'string' ? result : result.content;
+        const parsed = JSON.parse(text) as {
+          sessions?: Array<{
+            sessionId?: unknown;
+            apps?: Array<{ appName?: unknown; status?: unknown; lastUsedAt?: unknown }>;
+            updatedAt?: unknown;
+          }>;
+        };
+        for (const session of parsed.sessions ?? []) {
+          if (typeof session.sessionId !== 'string' || typeof session.updatedAt !== 'number') continue;
+          const apps = (session.apps ?? []).filter((app): app is { appName: string; status: string; lastUsedAt: number } =>
+            typeof app.appName === 'string' && typeof app.status === 'string' && typeof app.lastUsedAt === 'number');
+          if (apps.length === 0) continue;
+          out.push({
+            agentId,
+            agentName: agent.config.name || agentId,
+            sessionId: session.sessionId,
+            apps,
+            updatedAt: session.updatedAt,
+          });
+        }
+      } catch (err) {
+        log.debug('Computer Use activity snapshot failed', { agentId, error: String(err) });
+      }
+    }
+    return out;
   }
 
   async runQuickBrowserTest(): Promise<BrowserTestResult> {

@@ -70,10 +70,27 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   （`POST /api/settings/computer-use/reveal-helper`）。授权对象是 helper，**不是
   Markus.app**；`~/Library/Application Support/Markus Desktop/Computer Use/` 里可能留下
   旧版本的 helper 生成物（同名不同副本），请在系统权限列表点 `+` 选择页面显示的那个路径；
-- 一次性准备步骤与安全边界说明（assignmentOnly / consent allow / machineLock / 禁输凭据）。
-
 `GET /api/settings/computer-use` 是便宜的状态读取，不启动任何进程。Windows 11 不显示
 权限按钮（不需要额外系统权限）；macOS 13 及更早 / Linux 显示 unsupported 说明。
+
+## Agent 活动浮窗
+
+每个正在使用浏览器或 CUA 的 agent 有一个独立的原生浮窗（同一 agent 多个会话时在窗内分组显示）：
+
+- 数据源 `GET /api/automation/activity` 返回 `{ browserPages, cuaSessions }`。
+  `browserPages` 来自 `BrowserSessionManager`，带 `agentId / sessionId / pageId / url / current`；
+  URL 从 `list_pages` / `new_page` 等页面列表结果缓存。
+- `cuaSessions` 来自 bundled `cua-mcp` 中新增的只读 `cua_activity` 工具：cua-mcp 监听
+  `cua/operation-submit` 的 `target.appName`，按工具参数 `_browserSessionId`（即 Markus
+  会话）记录最近操作的 appName / 时间；不依赖 DSH 的 `sessionApps`（cua-mcp profile
+  下该列表为空）。同一 agent 多个 session 因此不会互相覆盖。
+- `packages/desktop/src/agent-activity-overlay.ts` 在主进程为每个活动 agent 创建一个
+  transparent frameless BrowserWindow，加载 `#/agent-activity?agentId=...`。主窗口
+  renderer 每 2 秒读活动接口并通过 preload `activityOverlay.sync(agentIds)` 告诉主进程；
+  窗口可拖动、调整大小、折叠成 42px、展开；主窗口隐藏/最小化时一起隐藏。
+- 不用普通的 fixed DOM 浮层：Electron WebContentsView 画在 HTML 之上，CSS z-index
+  盖不住它；活动窗是独立原生窗口，所以任意 Markus 页面上都可见。
+- 只显示 URL / 应用名 / 当前页，不保存截图或页面正文；活动行 5 分钟后从快照过期。
 
 ## 安全边界
 

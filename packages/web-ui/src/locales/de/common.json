@@ -1017,5 +1017,16 @@
   "openBrowserTab": "Browser öffnen",
   "messages": "Nachrichten",
   "thisConversation": "Diese Unterhaltung",
-  "messagesWith": "Nachrichten mit {{name}}"
+  "messagesWith": "Nachrichten mit {{name}}",
+  "agentActivity": {
+    "title": "Agent-Aktivität",
+    "browser": "Browserseiten",
+    "cua": "Desktop-Apps",
+    "empty": "Keine aktiven Aktionen",
+    "collapse": "Minimieren",
+    "expand": "Erweitern",
+    "session": "Sitzung",
+    "current": "Aktuell",
+    "loadFailed": "Aktivität konnte nicht geladen werden"
+  }
 }
