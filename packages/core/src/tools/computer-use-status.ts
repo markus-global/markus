@@ -8,6 +8,7 @@
  * - `openComputerUsePermissionSettings` opens the macOS Privacy panes.
  */
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { homedir, release as osRelease } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -41,6 +42,8 @@ export interface ComputerUseCapabilitiesResult {
   screenRecording?: boolean;
   sessionLocked?: boolean | null;
   systemInput?: boolean;
+  /** macOS helper app (the copy in Application Support once launched) the permissions must belong to. */
+  helperAppPath?: string;
   error?: string;
 }
 
@@ -56,7 +59,11 @@ export function describeComputerUsePlatform(
 ): { label: string; supported: boolean } {
   if (platform === 'darwin') {
     const darwinMajor = Number.parseInt(release.split('.')[0] ?? '', 10);
-    const version = Number.isFinite(darwinMajor) ? darwinMajor - 9 : NaN;
+    // macOS 11–15 were Darwin 20–24 (`-9`); macOS 26 (Tahoe, Darwin 25)
+    // switched to year-based version names (`Darwin + 1` from there on).
+    const version = Number.isFinite(darwinMajor)
+      ? (darwinMajor >= 25 ? darwinMajor + 1 : darwinMajor - 9)
+      : NaN;
     return {
       label: Number.isFinite(version) ? `macOS ${version}` : 'macOS',
       supported: Number.isFinite(version) ? version >= 14 : true,
@@ -202,6 +209,42 @@ export async function getComputerUseStatus(opts: {
   };
 }
 
+/**
+ * The `.app` macOS actually attributes Accessibility / Screen Recording to.
+ * DSH copies the signed helper out of the nested app bundle to
+ * `~/Library/Application Support/DeepSeek Harness/Computer Use/<sha256>/`
+ * before launching it; multiple generations can coexist there and look alike
+ * in System Settings.
+ */
+export function resolveCuaHelperAppPath(
+  env: NodeJS.ProcessEnv = process.env,
+  opts: { includeDefaultRoots?: boolean } = {},
+): string | undefined {
+  if (process.platform !== 'darwin') return undefined;
+  const runtime = resolveBundledCuaRuntime(env, opts);
+  if (!runtime) return undefined;
+  try {
+    const arch = process.arch === 'x64' ? 'x64' : 'arm64';
+    const binDir = join(
+      runtime.dir, 'node_modules', '@deepseek-ai', 'dsh-cua-macos',
+      'native', 'bin', `darwin-${arch}`,
+    );
+    const receipt = JSON.parse(readFileSync(join(binDir, 'current.json'), 'utf8')) as { bundle?: unknown };
+    if (typeof receipt.bundle !== 'string') return undefined;
+    const bundledApp = join(binDir, receipt.bundle, 'DSH Computer Use.app');
+    const executable = join(bundledApp, 'Contents', 'MacOS', 'dsh-cua-native');
+    if (!existsSync(executable)) return undefined;
+    const runtimeKey = createHash('sha256').update(readFileSync(executable)).digest('hex');
+    const sharedApp = join(
+      homedir(), 'Library', 'Application Support', 'DeepSeek Harness',
+      'Computer Use', runtimeKey, 'DSH Computer Use.app',
+    );
+    return existsSync(sharedApp) ? sharedApp : bundledApp;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseCapabilityObject(text: string): Record<string, unknown> | undefined {
   try {
     const parsed = JSON.parse(text) as unknown;
@@ -288,7 +331,10 @@ export async function probeComputerUseCapabilities(
       );
       timer.unref?.();
     });
-    return await Promise.race([work, timeout]);
+    const result = await Promise.race([work, timeout]);
+    const helperAppPath = resolveCuaHelperAppPath();
+    if (helperAppPath) result.helperAppPath = helperAppPath;
+    return result;
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   } finally {
@@ -312,6 +358,23 @@ export async function openComputerUsePermissionSettings(
   }
   try {
     await execFileAsync('open', [MACOS_PRIVACY_PANES[pane]], { timeout: 5000 });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Reveal the exact helper app in Finder so it can be dragged into the permission list. */
+export async function revealComputerUseHelperApp(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ ok: boolean; error?: string }> {
+  if (process.platform !== 'darwin') {
+    return { ok: false, error: 'Computer Use helper settings are only available on macOS' };
+  }
+  const appPath = resolveCuaHelperAppPath(env);
+  if (!appPath) return { ok: false, error: 'DSH Computer Use helper app not found' };
+  try {
+    await execFileAsync('open', ['-R', appPath], { timeout: 5000 });
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

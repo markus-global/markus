@@ -380,6 +380,8 @@ export {
   capabilitiesResultFromText,
   probeComputerUseCapabilities,
   openComputerUsePermissionSettings,
+  resolveCuaHelperAppPath,
+  revealComputerUseHelperApp,
   type ComputerUseAgentRef,
   type ComputerUseStatus,
   type ComputerUseCapabilitiesResult,

@@ -7,7 +7,7 @@
 > Flow, trade-offs and "which of these do I want" live in `docs/api/guides/`,
 > which is hand-written on purpose — the code cannot answer those questions.
 
-Routes: **417** · with a description: **34** · groups: **41**
+Routes: **418** · with a description: **34** · groups: **41**
 
 Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or `Authorization: Bearer <token>`.
 `min role` is the lowest org role that may call the route (`member` < `admin` < `owner`).
@@ -38,7 +38,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 - [Message](#message) — 1
 - [Skills](#skills) — 9
 - [Model Catalog](#model-catalog) — 5
-- [Settings](#settings) — 61
+- [Settings](#settings) — 62
 - [Integrations](#integrations) — 21
 - [Approvals](#approvals) — 3
 - [Usage](#usage) — 2
@@ -414,6 +414,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 | GET | `/api/settings/computer-use` | member |  |
 | POST | `/api/settings/computer-use/check` | admin |  |
 | POST | `/api/settings/computer-use/open-settings` | admin |  |
+| POST | `/api/settings/computer-use/reveal-helper` | admin |  |
 | GET | `/api/settings/search` | member |  |
 | POST | `/api/settings/search` | admin | see GET /api/settings/search |
 | POST | `/api/settings/search/test` | admin |  |

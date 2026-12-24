@@ -650,7 +650,10 @@
     "securityAssignment": "Only agents explicitly assigned the computer-use skill can see or activate it in discover_tools. Revoking the assignment removes its cua__* tools.",
     "securityConsent": "DSH_CUA_CONSENT=allow is set, so the provider skips its own app-level consent prompts. The agent is instructed to call request_user_input before any desktop action — that guardrail is prompt-level, not a hard permission gate.",
     "securityLock": "A machine-wide cua-desktop lock allows one cua_run_code call at a time. Another agent receives a Desktop is busy error rather than interleaving input.",
-    "securitySecrets": "Never type passwords, tokens or 2FA codes with Computer Use, and never let it click Markus' own approval dialogs or task cards."
+    "securitySecrets": "Never type passwords, tokens or 2FA codes with Computer Use, and never let it click Markus' own approval dialogs or task cards.",
+    "helperApp": "Helper app to authorize",
+    "helperAppHint": "macOS grants Accessibility and Screen Recording to this DSH Computer Use.app, not to Markus.app. In the permission list click + and choose this app; older DSH Computer Use entries may point to a previous copy.",
+    "revealHelper": "Show in Finder"
   },
   "dataStorage": {
     "title": "Data & Storage",

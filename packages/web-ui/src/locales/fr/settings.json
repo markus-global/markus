@@ -650,7 +650,10 @@
     "securityAssignment": "Seuls les agents avec la skill computer-use explicitement attribuée peuvent la voir ou l'activer dans discover_tools. Retirer l'attribution supprime aussi ses outils cua__*.",
     "securityConsent": "DSH_CUA_CONSENT=allow est défini, le fournisseur saute donc ses propres consentements par application. L'agent reçoit l'instruction d'appeler request_user_input avant toute action — c'est une règle de prompt, pas une barrière d'autorisation stricte.",
     "securityLock": "Un verrou global cua-desktop n'autorise qu'un appel cua_run_code à la fois. Un autre agent reçoit l'erreur « Desktop is busy » au lieu d'entrées entremêlées.",
-    "securitySecrets": "Ne saisissez jamais de mots de passe, jetons ou codes 2FA via Computer Use, et ne laissez jamais l'agent cliquer sur les boîtes d'approbation ou cartes de tâches de Markus."
+    "securitySecrets": "Ne saisissez jamais de mots de passe, jetons ou codes 2FA via Computer Use, et ne laissez jamais l'agent cliquer sur les boîtes d'approbation ou cartes de tâches de Markus.",
+    "helperApp": "Application d’aide à autoriser",
+    "helperAppHint": "macOS accorde Accessibilité et Enregistrement d’écran à cette application DSH Computer Use, pas à Markus.app. Dans la liste des autorisations, cliquez sur + et choisissez cette application ; les anciennes entrées « DSH Computer Use » peuvent pointer vers une copie précédente.",
+    "revealHelper": "Afficher dans le Finder"
   },
   "dataStorage": {
     "title": "Données et stockage",

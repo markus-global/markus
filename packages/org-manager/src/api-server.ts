@@ -11831,6 +11831,15 @@ EXPLANATION_END`;
       return;
     }
 
+    if (path === '/api/settings/computer-use/reveal-helper' && req.method === 'POST') {
+      const auth = await this.requireAuth(req, res);
+      if (!auth) return;
+      const { revealComputerUseHelperApp } = await import('@markus/core');
+      const result = await revealComputerUseHelperApp();
+      this.json(res, 200, result);
+      return;
+    }
+
     // Settings — Chrome Extension: download zip
     if (path === '/api/settings/browser/extension.zip' && req.method === 'GET') {
       const auth = await this.requireAuth(req, res);
@@ -17023,6 +17032,7 @@ EXPLANATION_END`;
       exact('/api/settings/computer-use', 'GET'),
       exact('/api/settings/computer-use/check', 'POST'),
       exact('/api/settings/computer-use/open-settings', 'POST'),
+      exact('/api/settings/computer-use/reveal-helper', 'POST'),
       exact('/api/settings/search', 'GET', 'POST'),
       exact('/api/settings/search/test', 'POST'),
       exact('/api/settings/env-models', 'GET', 'POST'),

@@ -650,7 +650,10 @@
     "securityAssignment": "computer-use 스킬이 명시적으로 할당된 에이전트만 discover_tools에서 보고 활성화할 수 있습니다. 할당을 해제하면 cua__* 도구도 함께 제거됩니다.",
     "securityConsent": "DSH_CUA_CONSENT=allow가 설정되어 있어 공급자의 앱별 동의는 생략됩니다. 에이전트는 모든 데스크톱 작업 전에 request_user_input을 호출하도록 지시받지만 이는 프롬프트 수준 제한이지 강제 권한 게이트가 아닙니다.",
     "securityLock": "컴퓨터 전체의 cua-desktop 잠금으로 한 번에 하나의 cua_run_code 호출만 허용됩니다. 다른 에이전트는 입력이 섞이는 대신 Desktop is busy 오류를 받습니다.",
-    "securitySecrets": "Computer Use로 비밀번호, 토큰, 2FA 코드를 입력하지 마세요. Markus 자체의 승인 대화상자나 작업 카드를 클릭하게 해서도 안 됩니다."
+    "securitySecrets": "Computer Use로 비밀번호, 토큰, 2FA 코드를 입력하지 마세요. Markus 자체의 승인 대화상자나 작업 카드를 클릭하게 해서도 안 됩니다.",
+    "helperApp": "권한을 부여할 도우미 앱",
+    "helperAppHint": "macOS의 손쉬운 사용 및 화면 기록 권한은 Markus.app이 아니라 이 DSH Computer Use.app에 부여됩니다. 권한 목록에서 +를 눌러 이 앱을 선택하세요. 이전의 'DSH Computer Use' 항목은 이전 복사본을 가리킬 수 있습니다.",
+    "revealHelper": "Finder에서 보기"
   },
   "dataStorage": {
     "title": "데이터 및 저장소",

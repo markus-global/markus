@@ -650,7 +650,10 @@
     "securityAssignment": "只有显式分配 computer-use 技能的 agent 才能在 discover_tools 里看到并激活它。解除分配会同时移除它的 cua__* 工具。",
     "securityConsent": "已设置 DSH_CUA_CONSENT=allow，供应商不会弹出自己的应用级同意。技能要求 agent 在任何桌面动作前调用 request_user_input，但这是提示词级约束，不是硬权限闸。",
     "securityLock": "机器级 cua-desktop 锁让同一时刻只有一个 cua_run_code 调用。另一个 agent 会收到 Desktop is busy 错误，而不是交错输入。",
-    "securitySecrets": "绝不要用 Computer Use 输入密码、token 或 2FA 验证码，也绝不要让它点击 Markus 自己的审批弹窗或任务卡。"
+    "securitySecrets": "绝不要用 Computer Use 输入密码、token 或 2FA 验证码，也绝不要让它点击 Markus 自己的审批弹窗或任务卡。",
+    "helperApp": "需要授权的 helper 应用",
+    "helperAppHint": "macOS 的辅助功能与屏幕录制权限授予的是这个 DSH Computer Use.app，不是 Markus.app。请在系统权限列表里点 + 选择它；之前遗留的同名 DSH Computer Use 条目可能指向旧副本。",
+    "revealHelper": "在访达中显示"
   },
   "dataStorage": {
     "title": "数据与存储",

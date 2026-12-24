@@ -49,6 +49,12 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   `{ pane: "accessibility" | "screen-recording" }` → macOS 的
   `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility`
   或 `?Privacy_ScreenCapture`；
+- 权限检查结果还带 **helperAppPath**（当前真正持有 TCC 权限的 `DSH Computer Use.app`，
+  通常在 `~/Library/Application Support/DeepSeek Harness/Computer Use/<runtime-key>/`），
+  页面显示完整路径 + 「在访达中显示」按钮
+  （`POST /api/settings/computer-use/reveal-helper`）。授权对象是 helper，**不是
+  Markus.app**；`~/Library/Application Support/DeepSeek Harness/Computer Use/` 里可能留下
+  旧版本的 helper 生成物（同名不同副本），请在系统权限列表点 `+` 选择页面显示的那个路径；
 - 一次性准备步骤与安全边界说明（assignmentOnly / consent allow / machineLock / 禁输凭据）。
 
 `GET /api/settings/computer-use` 是便宜的状态读取，不启动任何进程。Windows 11 不显示
@@ -133,6 +139,11 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   不在白名单里。
 - macOS 权限缺失：错误消息原文（`APP_ACCESS_DENIED` / capabilities 里缺 permissions）
   原样回到模型；请用户到系统设置授权后重试。锁屏/睡眠请先解锁。
+- **已授权却显示未授权**：系统设置里同名 `DSH Computer Use` 可能对应
+  `~/Library/Application Support/DeepSeek Harness/Computer Use/` 下**旧的 helper 副本**
+  （每次 DSH helper 更新内容会换一个 runtime-key 目录）；带着页面显示的
+  `helperAppPath` 点「在访达中显示」，在辅助功能/屏幕录制里点 `+` 选择显示的那个
+  `.app` 并打开开关，再点「检测权限」。如果 macOS 要求退出重开 helper，照做即可。
 - 工具清单与 DSH 新版本不一致：`skill.json` 的 `toolDescriptors` 是 **0.3.0-rc.4** 的
   快照。DSH 升级后重发工具列表（`dsh --profile cua-mcp` 的 `tools/list`）并更新快照。
   实际连接成功后收到的新 `tools/list` 目前不会动态替换已注册的 snapshot handler。

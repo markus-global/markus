@@ -650,7 +650,10 @@
     "securityAssignment": "Nur Agenten mit ausdrücklich zugewiesenem computer-use-Skill sehen oder aktivieren ihn in discover_tools. Widerruf der Zuweisung entfernt seine cua__*-Tools.",
     "securityConsent": "DSH_CUA_CONSENT=allow ist gesetzt; der Anbieter überspringt seine eigenen App-Einwilligungen. Der Agent soll vor jeder Desktop-Aktion request_user_input aufrufen — das ist jedoch nur eine Prompt-Regel, kein harter Rechte-Schutz.",
     "securityLock": "Ein maschinenweiter cua-desktop-Lock erlaubt jeweils nur einen cua_run_code-Aufruf. Ein anderer Agent erhält den Fehler „Desktop is busy“ statt ineinanderlaufender Eingaben.",
-    "securitySecrets": "Tippe mit Computer Use niemals Passwörter, Tokens oder 2FA-Codes ein und lass es niemals Markus' eigene Genehmigungsdialoge oder Aufgabenkarten anklicken."
+    "securitySecrets": "Tippe mit Computer Use niemals Passwörter, Tokens oder 2FA-Codes ein und lass es niemals Markus' eigene Genehmigungsdialoge oder Aufgabenkarten anklicken.",
+    "helperApp": "Zu autorisierende Hilfs-App",
+    "helperAppHint": "macOS erteilt Bedienungshilfen und Bildschirmaufnahme dieser DSH Computer Use.app, nicht Markus.app. Klicke in der Berechtigungsliste auf + und wähle diese App; ältere Einträge „DSH Computer Use“ können auf eine frühere Kopie zeigen.",
+    "revealHelper": "Im Finder anzeigen"
   },
   "dataStorage": {
     "title": "Daten & Speicher",

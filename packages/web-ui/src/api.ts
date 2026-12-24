@@ -251,6 +251,7 @@ export interface ComputerUseCapabilitiesResponse {
   screenRecording?: boolean;
   sessionLocked?: boolean | null;
   systemInput?: boolean;
+  helperAppPath?: string;
   error?: string;
 }
 
@@ -2390,6 +2391,11 @@ export const api = {
       request<{ ok: boolean; error?: string }>('/settings/computer-use/open-settings', {
         method: 'POST',
         body: JSON.stringify({ pane }),
+      }),
+    revealComputerUseHelper: () =>
+      request<{ ok: boolean; error?: string }>('/settings/computer-use/reveal-helper', {
+        method: 'POST',
+        body: JSON.stringify({}),
       }),
     testAutoClick: () => request<{
       checkResult: { platform: string; supported: boolean; accessibilityPermission: boolean; chromeRunning: boolean; binaryAvailable: boolean };

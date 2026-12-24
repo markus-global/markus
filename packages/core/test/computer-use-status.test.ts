@@ -7,6 +7,7 @@ import {
   describeComputerUsePlatform,
   getComputerUseStatus,
   resolveBundledCuaRuntime,
+  resolveCuaHelperAppPath,
   resolveDshBinary,
 } from '../src/tools/computer-use-status.js';
 
@@ -24,6 +25,10 @@ describe('describeComputerUsePlatform', () => {
   it('maps Darwin 23 to macOS 14 and rejects older macOS', () => {
     expect(describeComputerUsePlatform('darwin', '23.6.0')).toEqual({ label: 'macOS 14', supported: true });
     expect(describeComputerUsePlatform('darwin', '22.6.0').supported).toBe(false);
+  });
+
+  it('labels Darwin 25 as macOS 26 (year-based naming)', () => {
+    expect(describeComputerUsePlatform('darwin', '25.4.0')).toEqual({ label: 'macOS 26', supported: true });
   });
 
   it('requires Windows 11 build 22000+', () => {
@@ -109,6 +114,29 @@ describe('getComputerUseStatus', () => {
     expect(status.dsh.source).toBe('bundled');
     expect(status.dsh.version).toBe('0.3.0-rc.4');
     expect(status.dsh.path).toBe(runtime.bin);
+  });
+});
+
+describe('resolveCuaHelperAppPath', () => {
+  it('resolves the current helper app from the bundled runtime receipt', () => {
+    const runtime = join(dir, 'dsh-cua');
+    const arch = process.arch === 'x64' ? 'x64' : 'arm64';
+    const binDir = join(runtime, 'node_modules', '@deepseek-ai', 'dsh-cua-macos', 'native', 'bin', `darwin-${arch}`);
+    const bundle = 'a'.repeat(64);
+    const app = join(binDir, bundle, 'DSH Computer Use.app');
+    mkdirSync(join(app, 'Contents', 'MacOS'), { recursive: true });
+    mkdirSync(join(runtime, 'dsh-cli', 'lib'), { recursive: true });
+    writeFileSync(join(runtime, 'dsh-cli', 'lib', 'bin.js'), 'export {};\n');
+    writeFileSync(join(binDir, 'current.json'), JSON.stringify({ bundle }));
+    writeFileSync(join(app, 'Contents', 'MacOS', 'dsh-cua-native'), 'helper');
+    expect(resolveCuaHelperAppPath({ MARKUS_CUA_RUNTIME: runtime }, { includeDefaultRoots: false })).toBe(app);
+  });
+
+  it('returns undefined without a runtime', () => {
+    expect(resolveCuaHelperAppPath(
+      { MARKUS_CUA_RUNTIME: join(dir, 'nope') },
+      { includeDefaultRoots: false },
+    )).toBeUndefined();
   });
 });
 

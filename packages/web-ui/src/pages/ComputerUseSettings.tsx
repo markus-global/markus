@@ -93,6 +93,18 @@ export function ComputerUseSettings() {
     }
   }, [t]);
 
+  const revealHelper = useCallback(async () => {
+    setOpenMessage(null);
+    try {
+      const result = await api.settings.revealComputerUseHelper();
+      if (!result.ok) {
+        setOpenMessage(t('computerUse.openFailed', { error: result.error || 'unknown' }));
+      }
+    } catch (error) {
+      setOpenMessage(t('computerUse.openFailed', { error: errorMessage(error) }));
+    }
+  }, [t]);
+
   const isMac = status?.platform === 'darwin';
   const isWin = status?.platform === 'win32';
   const busy = loading || checking;
@@ -235,6 +247,24 @@ export function ComputerUseSettings() {
           </div>
           {openMessage && (
             <p role="alert" className={`${TYPE.hint} ${FG.danger}`}>{openMessage}</p>
+          )}
+          {caps?.helperAppPath && (
+            <div className={`${CARD} space-y-1.5 p-4`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className={`${TYPE.label} ${FG.strong}`}>{t('computerUse.helperApp')}</span>
+                <button
+                  type="button"
+                  className={BTN_SECONDARY}
+                  onClick={() => void revealHelper()}
+                >
+                  {t('computerUse.revealHelper')}
+                </button>
+              </div>
+              <code className="block break-all text-[11px] leading-relaxed text-fg-tertiary">
+                {caps.helperAppPath}
+              </code>
+              <p className={`${TYPE.hint} ${FG.desc}`}>{t('computerUse.helperAppHint')}</p>
+            </div>
           )}
           {caps?.ok && caps.sessionLocked === true && (
             <p className={`${TYPE.hint} ${FG.warn}`}>{t('computerUse.sessionLocked')}</p>

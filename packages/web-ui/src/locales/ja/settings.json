@@ -650,7 +650,10 @@
     "securityAssignment": "computer-use スキルを明示的に割り当てられたエージェントだけが discover_tools で表示・有効化できます。割り当てを外すと cua__* ツールも削除されます。",
     "securityConsent": "DSH_CUA_CONSENT=allow が設定されているため、プロバイダー自身のアプリ単位の同意は省略されます。実行前に request_user_input を呼ぶようエージェントに指示していますが、これはプロンプトレベルの制約で厳密な権限ゲートではありません。",
     "securityLock": "マシン全体の cua-desktop ロックにより、同時に実行できる cua_run_code は 1 つだけです。別のエージェントは入力が混ざる代わりに Desktop is busy エラーを受け取ります。",
-    "securitySecrets": "Computer Use でパスワード・トークン・2FA コードを入力しないでください。Markus 自身の承認ダイアログやタスクカードをクリックさせてはいけません。"
+    "securitySecrets": "Computer Use でパスワード・トークン・2FA コードを入力しないでください。Markus 自身の承認ダイアログやタスクカードをクリックさせてはいけません。",
+    "helperApp": "許可するヘルパーアプリ",
+    "helperAppHint": "macOS のアクセシビリティと画面収録は Markus.app ではなく、この DSH Computer Use.app に付与されます。権限一覧の + からこのアプリを選んでください。以前の「DSH Computer Use」エントリは古いコピーを指している場合があります。",
+    "revealHelper": "Finder で表示"
   },
   "dataStorage": {
     "title": "データとストレージ",

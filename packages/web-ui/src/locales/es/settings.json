@@ -636,7 +636,10 @@
     "securityAssignment": "Solo los agentes con la skill computer-use asignada explícitamente pueden verla o activarla en discover_tools. Revocar la asignación elimina sus herramientas cua__*.",
     "securityConsent": "DSH_CUA_CONSENT=allow está activado, así que el proveedor omite sus propias solicitudes de consentimiento por app. Se instruye al agente para llamar a request_user_input antes de cualquier acción — esa barrera es solo del prompt, no un permiso duro.",
     "securityLock": "Un bloqueo global cua-desktop permite una llamada cua_run_code cada vez. Otro agente recibe el error «Desktop is busy» en lugar de entradas entremezcladas.",
-    "securitySecrets": "Nunca escribas contraseñas, tokens o códigos 2FA con Computer Use ni dejes que haga clic en los diálogos de aprobación o tarjetas de tareas de Markus."
+    "securitySecrets": "Nunca escribas contraseñas, tokens o códigos 2FA con Computer Use ni dejes que haga clic en los diálogos de aprobación o tarjetas de tareas de Markus.",
+    "helperApp": "App auxiliar que debes autorizar",
+    "helperAppHint": "macOS concede Accesibilidad y Grabación de pantalla a esta app DSH Computer Use, no a Markus.app. En la lista de permisos pulsa + y elige esta app; las entradas antiguas «DSH Computer Use» pueden apuntar a una copia anterior.",
+    "revealHelper": "Mostrar en Finder"
   },
   "dataStorage": {
     "title": "Almacenamiento de datos",
