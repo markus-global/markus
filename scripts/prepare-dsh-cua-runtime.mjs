@@ -38,8 +38,8 @@ import { fileURLToPath } from 'node:url';
 
 export const DSH_CUA_RUNTIME_VERSION = '0.3.0-rc.4';
 export const DSH_CLI_VERSION = '0.3.0-rc.4';
-/** Bump when the runtime layout changes (5 = Markus-branded helper + icon + support path). */
-export const RUNTIME_LAYOUT_VERSION = 5;
+/** Bump when the runtime layout changes (6 = permission-request MCP tool). */
+export const RUNTIME_LAYOUT_VERSION = 6;
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const VENDOR_DIR = join(REPO_ROOT, 'templates', 'skills', 'computer-use', 'vendor', 'dsh-cli');
@@ -53,6 +53,61 @@ function readMarker(file) {
   } catch {
     return null;
   }
+}
+
+/**
+ * DSH's cua-mcp frontend only exposes cua_run_code, cua_reset and the API
+ * reference. The permission-request operation lives behind the host-only
+ * `cuaAccess` service. Add one small MCP tool for our Settings page so a
+ * request opens DSH's native drag guide while the MCP connection stays alive.
+ */
+function addPermissionRequestTool(staging) {
+  const serverFile = join(
+    staging, 'node_modules', '@deepseek-ai', 'dsh-cua-mcp', 'lib', 'index.js',
+  );
+  if (!existsSync(serverFile)) return;
+  let source = readFileSync(serverFile, 'utf8');
+  if (source.includes('cua_request_permission')) return;
+  const instructions = 'const INSTRUCTIONS = "DeepSeek Harness Computer Use:';
+  const resetCall = '\t\tif (name === RESET_TOOL.name) return resetEnvironment();\n';
+  const list = '\t\t\tREFERENCE_TOOL,\n\t\t\t...definition === void 0 ? [] : [projectProgramTool(definition)],\n\t\t\tRESET_TOOL\n';
+  if (!source.includes(instructions) || !source.includes(resetCall) || !source.includes(list)) {
+    throw new Error('Unsupported @deepseek-ai/dsh-cua-mcp server shape — cannot add permission-request tool');
+  }
+  source = source.replace(instructions, `const PERMISSION_TOOL = {
+\tname: "cua_request_permission",
+\ttitle: "Request system permission",
+\tdescription: "Request macOS Accessibility or Screen Recording permission for the Computer Use helper. Opens the native guide and System Settings; the user must still enable the permission.",
+\tinputSchema: {
+\t\ttype: "object",
+\t\tproperties: {
+\t\t\tpermission: { type: "string", enum: ["accessibility", "screenRecording"] },
+\t\t\tlocale: { type: "string" }
+\t\t},
+\t\trequired: ["permission"]
+\t},
+\tannotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+};
+${instructions}`);
+  source = source.replace(
+    list,
+    '\t\t\tREFERENCE_TOOL,\n\t\t\t...definition === void 0 ? [] : [projectProgramTool(definition)],\n\t\t\tRESET_TOOL,\n\t\t\tPERMISSION_TOOL\n',
+  );
+  source = source.replace(resetCall, `${resetCall}\t\tif (name === PERMISSION_TOOL.name) return (async () => {
+\t\t\tconst permission = args && args.permission;
+\t\t\tif (permission !== "accessibility" && permission !== "screenRecording") return failure("permission must be accessibility or screenRecording");
+\t\t\tconst access = ctx.get("cuaAccess");
+\t\t\tif (access === void 0) return failure("cuaAccess service is unavailable");
+\t\t\ttry {
+\t\t\t\tconst state = await access.requestPermission(permission, typeof args.locale === "string" ? args.locale : "en");
+\t\t\t\treturn text(JSON.stringify(state));
+\t\t\t} catch (error) {
+\t\t\t\treturn failure("requestPermission failed: " + (error && error.message ? error.message : String(error)));
+\t\t\t}
+\t\t})();
+`);
+  writeFileSync(serverFile, source);
+  console.log('  Added cua_request_permission MCP tool to the bundled cua-mcp server');
 }
 
 /**
@@ -196,7 +251,10 @@ export async function ensureDshCuaRuntime(targetDir, options = {}) {
   }
 
   cpSync(VENDOR_DIR, join(staging, 'dsh-cli'), { recursive: true });
-  if (platform === 'darwin') rebrandMacosCuaHelper(staging);
+  if (platform === 'darwin') {
+    addPermissionRequestTool(staging);
+    rebrandMacosCuaHelper(staging);
+  }
   writeFileSync(
     join(staging, '.markus-dsh-cua.json'),
     `${JSON.stringify({

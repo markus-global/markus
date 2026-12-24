@@ -255,6 +255,13 @@ export interface ComputerUseCapabilitiesResponse {
   error?: string;
 }
 
+export interface ComputerUsePermissionRequestResponse {
+  ok: boolean;
+  accessibility?: boolean;
+  screenRecording?: boolean;
+  error?: string;
+}
+
 export interface GovernancePolicyInfo {
   defaultApprovalTier: string;
   maxTasksPerAgent?: number;
@@ -2387,6 +2394,11 @@ export const api = {
     getComputerUseStatus: () => request<ComputerUseStatusResponse>('/settings/computer-use'),
     checkComputerUsePermissions: () =>
       request<ComputerUseCapabilitiesResponse>('/settings/computer-use/check', { method: 'POST', body: JSON.stringify({}) }),
+    requestComputerUsePermission: (pane: 'accessibility' | 'screen-recording', locale: string) =>
+      request<ComputerUsePermissionRequestResponse>('/settings/computer-use/request-permission', {
+        method: 'POST',
+        body: JSON.stringify({ pane, locale }),
+      }),
     openComputerUsePermissionSettings: (pane: 'accessibility' | 'screen-recording') =>
       request<{ ok: boolean; error?: string }>('/settings/computer-use/open-settings', {
         method: 'POST',

@@ -11816,6 +11816,31 @@ EXPLANATION_END`;
       return;
     }
 
+    if (path === '/api/settings/computer-use/request-permission' && req.method === 'POST') {
+      const auth = await this.requireAuth(req, res);
+      if (!auth) return;
+      const body = await this.readBody(req).catch(() => ({} as Record<string, unknown>));
+      const pane = body['pane'];
+      if (pane !== 'accessibility' && pane !== 'screen-recording') {
+        this.json(res, 400, { ok: false, error: 'pane must be accessibility or screen-recording' });
+        return;
+      }
+      try {
+        const { requestComputerUsePermission } = await import('@markus/core');
+        const config = this.skillRegistry?.get('computer-use')?.manifest.mcpServers?.cua;
+        if (!config) {
+          this.json(res, 400, { ok: false, error: 'computer-use skill is not registered' });
+          return;
+        }
+        const locale = typeof body['locale'] === 'string' ? body['locale'].slice(0, 40) : 'en';
+        const result = await requestComputerUsePermission(config, pane, locale);
+        this.json(res, 200, result);
+      } catch (err) {
+        this.json(res, 500, { ok: false, error: String(err) });
+      }
+      return;
+    }
+
     if (path === '/api/settings/computer-use/open-settings' && req.method === 'POST') {
       const auth = await this.requireAuth(req, res);
       if (!auth) return;
@@ -17031,6 +17056,7 @@ EXPLANATION_END`;
       exact('/api/settings/browser/test-concurrent', 'POST', 'DELETE'),
       exact('/api/settings/computer-use', 'GET'),
       exact('/api/settings/computer-use/check', 'POST'),
+      exact('/api/settings/computer-use/request-permission', 'POST'),
       exact('/api/settings/computer-use/open-settings', 'POST'),
       exact('/api/settings/computer-use/reveal-helper', 'POST'),
       exact('/api/settings/search', 'GET', 'POST'),

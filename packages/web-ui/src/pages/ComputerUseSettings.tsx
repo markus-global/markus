@@ -40,13 +40,15 @@ function permissionDescKey(key: PermissionKey): string {
  *   and reads cua.getCapabilities(), on demand and behind an explicit button.
  */
 export function ComputerUseSettings() {
-  const { t } = useTranslation(['settings', 'common']);
+  const { t, i18n } = useTranslation(['settings', 'common']);
   const [status, setStatus] = useState<ComputerUseStatusResponse | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [caps, setCaps] = useState<ComputerUseCapabilitiesResponse | null>(null);
   const [checking, setChecking] = useState(false);
   const [openMessage, setOpenMessage] = useState<string | null>(null);
+  const [requestNotice, setRequestNotice] = useState<string | null>(null);
+  const [requestingPane, setRequestingPane] = useState<PermissionKey | null>(null);
 
   const refreshStatus = useCallback(async () => {
     setLoading(true);
@@ -81,17 +83,28 @@ export function ComputerUseSettings() {
     refreshAll();
   }, [refreshAll]);
 
-  const openPane = useCallback(async (pane: 'accessibility' | 'screen-recording') => {
+  const requestPane = useCallback(async (pane: 'accessibility' | 'screen-recording') => {
     setOpenMessage(null);
+    setRequestNotice(null);
+    setRequestingPane(pane === 'accessibility' ? 'accessibility' : 'screenRecording');
     try {
-      const result = await api.settings.openComputerUsePermissionSettings(pane);
+      const result = await api.settings.requestComputerUsePermission(pane, i18n.language || 'en');
       if (!result.ok) {
         setOpenMessage(t('computerUse.openFailed', { error: result.error || 'unknown' }));
+      } else {
+        setCaps((current) => current ? {
+          ...current,
+          accessibility: result.accessibility === true,
+          screenRecording: result.screenRecording === true,
+        } : current);
+        setRequestNotice(t('computerUse.requestOpened'));
       }
     } catch (error) {
       setOpenMessage(t('computerUse.openFailed', { error: errorMessage(error) }));
+    } finally {
+      setRequestingPane(null);
     }
-  }, [t]);
+  }, [t, i18n.language]);
 
   const revealHelper = useCallback(async () => {
     setOpenMessage(null);
@@ -235,7 +248,8 @@ export function ComputerUseSettings() {
                   <button
                     type="button"
                     className={BTN_SECONDARY}
-                    onClick={() => void openPane(key === 'accessibility' ? 'accessibility' : 'screen-recording')}
+                    disabled={requestingPane !== null}
+                    onClick={() => void requestPane(key === 'accessibility' ? 'accessibility' : 'screen-recording')}
                   >
                     {t(key === 'accessibility'
                       ? 'computerUse.openAccessibility'
@@ -247,6 +261,9 @@ export function ComputerUseSettings() {
           </div>
           {openMessage && (
             <p role="alert" className={`${TYPE.hint} ${FG.danger}`}>{openMessage}</p>
+          )}
+          {requestNotice && (
+            <p role="status" className={`${TYPE.hint} ${FG.desc}`}>{requestNotice}</p>
           )}
           {caps?.helperAppPath && (
             <div className={`${CARD} space-y-1.5 p-4`}>

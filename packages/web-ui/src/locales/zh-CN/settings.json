@@ -653,7 +653,8 @@
     "securitySecrets": "绝不要用 Computer Use 输入密码、token 或 2FA 验证码，也绝不要让它点击 Markus 自己的审批弹窗或任务卡。",
     "helperApp": "Markus Computer Use 组件",
     "helperAppHint": "macOS 的辅助功能与屏幕录制权限授予的是这个 Markus Computer Use.app（Markus 内置的桌面控制组件），不是 Markus.app。请在系统权限列表里点 + 选择它。如果同时装了 DeepSeek Harness，请注意不要选到它的 DSH Computer Use 条目。",
-    "revealHelper": "在访达中显示"
+    "revealHelper": "在访达中显示",
+    "requestOpened": "已打开系统授权指引。按屏幕提示将 Markus Computer Use 拖入列表并打开开关，然后点“检测权限”。"
   },
   "dataStorage": {
     "title": "数据与存储",

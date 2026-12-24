@@ -653,7 +653,8 @@
     "securitySecrets": "Tippe mit Computer Use niemals Passwörter, Tokens oder 2FA-Codes ein und lass es niemals Markus' eigene Genehmigungsdialoge oder Aufgabenkarten anklicken.",
     "helperApp": "Markus Computer Use (Hilfs-App)",
     "helperAppHint": "macOS erteilt Bedienungshilfen und Bildschirmaufnahme an diese Markus Computer Use.app (die mit Markus mitgelieferte Desktop-Steuerung), nicht an Markus.app. Klicke in der Berechtigungsliste auf + und wähle diese App. Wenn du DeepSeek Harness installiert hast, wähle nicht dessen Einträge namens DSH Computer Use.",
-    "revealHelper": "Im Finder anzeigen"
+    "revealHelper": "Im Finder anzeigen",
+    "requestOpened": "Die Systemberechtigungs-Anleitung wurde geöffnet. Folge den Anweisungen auf dem Bildschirm, ziehe Markus Computer Use in die Liste und aktiviere den Schalter, dann klicke erneut auf Berechtigungen prüfen."
   },
   "dataStorage": {
     "title": "Daten & Speicher",

@@ -639,7 +639,8 @@
     "securitySecrets": "Nunca escribas contraseñas, tokens o códigos 2FA con Computer Use ni dejes que haga clic en los diálogos de aprobación o tarjetas de tareas de Markus.",
     "helperApp": "App auxiliar Markus Computer Use",
     "helperAppHint": "macOS concede Accesibilidad y Grabación de pantalla a esta app Markus Computer Use (el componente de control de escritorio incluido con Markus), no a Markus.app. En la lista de permisos pulsa + y elige esta app. Si también tienes DeepSeek Harness, no elijas sus entradas DSH Computer Use.",
-    "revealHelper": "Mostrar en Finder"
+    "revealHelper": "Mostrar en Finder",
+    "requestOpened": "Se abrió la guía de permisos del sistema. Sigue las instrucciones en pantalla para arrastrar Markus Computer Use a la lista y activarlo; después pulsa Comprobar permisos de nuevo."
   },
   "dataStorage": {
     "title": "Almacenamiento de datos",

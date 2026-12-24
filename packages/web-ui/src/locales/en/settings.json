@@ -653,7 +653,8 @@
     "securitySecrets": "Never type passwords, tokens or 2FA codes with Computer Use, and never let it click Markus' own approval dialogs or task cards.",
     "helperApp": "Markus Computer Use helper",
     "helperAppHint": "macOS grants Accessibility and Screen Recording to this Markus Computer Use.app (the desktop-control helper bundled with Markus), not to Markus.app. In the permission list click + and choose this app. If you also use DeepSeek Harness, do not pick its DSH Computer Use entries.",
-    "revealHelper": "Show in Finder"
+    "revealHelper": "Show in Finder",
+    "requestOpened": "System permission guide opened. Follow the on-screen instructions to drag Markus Computer Use into the list and enable it, then click Check permissions again."
   },
   "dataStorage": {
     "title": "Data & Storage",

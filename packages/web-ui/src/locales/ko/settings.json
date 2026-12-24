@@ -653,7 +653,8 @@
     "securitySecrets": "Computer Use로 비밀번호, 토큰, 2FA 코드를 입력하지 마세요. Markus 자체의 승인 대화상자나 작업 카드를 클릭하게 해서도 안 됩니다.",
     "helperApp": "Markus Computer Use 도우미",
     "helperAppHint": "macOS의 손쉬운 사용 및 화면 기록 권한은 Markus.app이 아니라 이 Markus Computer Use.app(Markus에 번들된 데스크톱 제어 구성 요소)에 부여됩니다. 권한 목록에서 +를 눌러 이 앱을 선택하세요. DeepSeek Harness도 설치되어 있다면 해당 DSH Computer Use 항목을 선택하지 마세요.",
-    "revealHelper": "Finder에서 보기"
+    "revealHelper": "Finder에서 보기",
+    "requestOpened": "시스템 권한 안내를 열었습니다. 화면의 안내에 따라 Markus Computer Use를 목록에 끌어 놓고 스위치를 켠 다음 권한 검사를 다시 클릭하세요."
   },
   "dataStorage": {
     "title": "데이터 및 저장소",

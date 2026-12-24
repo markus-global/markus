@@ -830,6 +830,7 @@ describe('APIServer Route Table (405 Method Not Allowed)', () => {
   it('has the Computer Use settings routes', () => {
     expect(table.find(r => r.test('/api/settings/computer-use'))?.methods).toContain('GET');
     expect(table.find(r => r.test('/api/settings/computer-use/check'))?.methods).toContain('POST');
+    expect(table.find(r => r.test('/api/settings/computer-use/request-permission'))?.methods).toContain('POST');
     expect(table.find(r => r.test('/api/settings/computer-use/open-settings'))?.methods).toContain('POST');
     expect(table.find(r => r.test('/api/settings/computer-use/reveal-helper'))?.methods).toContain('POST');
   });

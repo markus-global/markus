@@ -353,6 +353,96 @@ export async function probeComputerUseCapabilities(
   }
 }
 
+export interface ComputerUsePermissionRequestResult {
+  ok: boolean;
+  accessibility?: boolean;
+  screenRecording?: boolean;
+  error?: string;
+}
+
+const PERMISSION_REQUEST_KEEPALIVE_MS = 10 * 60 * 1000;
+let activePermissionRequest: { manager: MCPClientManager; timer: ReturnType<typeof setTimeout> } | undefined;
+let permissionRequestQueue: Promise<void> = Promise.resolve();
+
+async function closeActivePermissionRequest(): Promise<void> {
+  const active = activePermissionRequest;
+  if (!active) return;
+  activePermissionRequest = undefined;
+  clearTimeout(active.timer);
+  await active.manager.disconnectAll().catch((err) => {
+    log.debug('Computer Use permission request cleanup failed', { error: String(err) });
+  });
+}
+
+export function requestComputerUsePermission(
+  config: MCPServerConfig,
+  pane: ComputerUsePermissionPane,
+  locale = 'en',
+): Promise<ComputerUsePermissionRequestResult> {
+  const run = permissionRequestQueue.then(
+    () => requestPermissionInner(config, pane, locale),
+    () => requestPermissionInner(config, pane, locale),
+  );
+  permissionRequestQueue = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/**
+ * Ask the DSH provider to show its native drag guide for a permission. The MCP
+ * connection must stay alive while the guide is visible (the guide owns this
+ * request), so we keep the manager for 10 minutes instead of using a short
+ * probe. Requesting never grants the permission by itself.
+ */
+async function requestPermissionInner(
+  config: MCPServerConfig,
+  pane: ComputerUsePermissionPane,
+  locale: string,
+): Promise<ComputerUsePermissionRequestResult> {
+  if (process.platform !== 'darwin') {
+    return { ok: false, error: 'Computer Use system permission requests are only available on macOS' };
+  }
+  await closeActivePermissionRequest();
+  const manager = new MCPClientManager();
+  const scopeId = `settings-permission-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    const requestConfig: MCPServerConfig = {
+      ...config,
+      callTimeoutMs: Math.min(config.callTimeoutMs ?? PROBE_TIMEOUT_MS, PROBE_TIMEOUT_MS),
+    };
+    delete requestConfig.machineLock;
+    await manager.connectServerScoped('cua', requestConfig, scopeId);
+    const result = await manager.callToolScoped('cua', scopeId, 'cua_request_permission', {
+      permission: pane === 'accessibility' ? 'accessibility' : 'screenRecording',
+      locale,
+    });
+    const text = typeof result === 'string' ? result : result.content;
+    let state: Record<string, unknown>;
+    try {
+      state = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      await manager.disconnectAll().catch(() => {});
+      return { ok: false, error: `Computer Use permission request failed: ${text.slice(0, 500)}` };
+    }
+    if (state.platform !== 'darwin' || typeof state.accessibility !== 'boolean' || typeof state.screenRecording !== 'boolean') {
+      await manager.disconnectAll().catch(() => {});
+      return { ok: false, error: 'Unexpected Computer Use permission response' };
+    }
+    const timer = setTimeout(() => {
+      void closeActivePermissionRequest();
+    }, PERMISSION_REQUEST_KEEPALIVE_MS);
+    timer.unref?.();
+    activePermissionRequest = { manager, timer };
+    return {
+      ok: true,
+      accessibility: state.accessibility,
+      screenRecording: state.screenRecording,
+    };
+  } catch (err) {
+    await manager.disconnectAll().catch(() => {});
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 const MACOS_PRIVACY_PANES: Record<ComputerUsePermissionPane, string> = {
   accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
   'screen-recording': 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
