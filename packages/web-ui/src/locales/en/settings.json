@@ -602,7 +602,7 @@
     "extensionOpenError": "Failed to open Chrome extensions page"
   },
   "computerUse": {
-    "intro": "Computer Use lets an agent observe and operate desktop applications through the DeepSeek Harness Computer Use MCP provider. The bundled provider supports macOS 14+ and Windows 11 only. An agent can use it only when the computer-use skill is assigned to it, and it must ask for your confirmation before acting.",
+    "intro": "Let your agents operate desktop apps on this computer. Only agents assigned the computer-use skill can use it.",
     "loadFailed": "Could not load Computer Use status: {{error}}",
     "statusTitle": "Runtime",
     "statusDesc": "What this machine still needs before an agent can control the desktop.",
@@ -623,10 +623,10 @@
     "skillBundled": "Bundled",
     "skillMissing": "Not registered",
     "assignedLabel": "Assigned agents",
-    "noAssigned": "Not assigned to any agent yet. Add the computer-use skill to the agent that should get desktop access.",
+    "noAssigned": "Not assigned to any agent yet. Add the computer-use skill to an agent in Agent settings → Skills.",
     "unsupportedNote": "Computer Use needs macOS 14+ or Windows 11. This machine cannot use the bundled provider.",
     "permissionsTitle": "System permissions",
-    "permissionsDesc": "macOS grants these to the bundled Markus Computer Use helper app, not to Markus.app itself. On Windows 11 no extra system permission is required.",
+    "permissionsDesc": "These permissions must be granted to the bundled Markus Computer Use helper.",
     "checkButton": "Check permissions",
     "checkFailed": "Could not read Computer Use capabilities: {{error}}",
     "granted": "Granted",
@@ -636,8 +636,8 @@
     "screenRecording": "Screen Recording",
     "accessibilityDesc": "Reads the accessibility tree and sends mouse and keyboard input.",
     "screenRecordingDesc": "Captures window screenshots for visual observation.",
-    "openAccessibility": "Open Accessibility settings",
-    "openScreenRecording": "Open Screen Recording settings",
+    "openAccessibility": "Grant Accessibility",
+    "openScreenRecording": "Grant Screen Recording",
     "openFailed": "Could not open System Settings: {{error}}",
     "sessionLocked": "The desktop session is locked. Unlock it before an agent can use Computer Use.",
     "permissionsHint": "After changing a permission, quit and reopen the helper if macOS asks for it, then check again. A locked screen reports SESSION_LOCKED, and elevated windows cannot be controlled.",
@@ -654,7 +654,8 @@
     "helperApp": "Markus Computer Use helper",
     "helperAppHint": "macOS grants Accessibility and Screen Recording to this Markus Computer Use.app (the desktop-control helper bundled with Markus), not to Markus.app. In the permission list click + and choose this app. If you also use DeepSeek Harness, do not pick its DSH Computer Use entries.",
     "revealHelper": "Show in Finder",
-    "requestOpened": "System permission guide opened. Follow the on-screen instructions to drag Markus Computer Use into the list and enable it, then click Check permissions again."
+    "requestOpened": "Follow the on-screen permission guide. This page will update automatically when you're done.",
+    "ready": "System permissions are ready. Computer Use is available."
   },
   "dataStorage": {
     "title": "Data & Storage",

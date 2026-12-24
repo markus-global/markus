@@ -602,7 +602,7 @@
     "extensionOpenError": "Impossible d'ouvrir la page des extensions Chrome"
   },
   "computerUse": {
-    "intro": "Computer Use permet à un agent d'observer et de manipuler des applications de bureau via le fournisseur MCP Computer Use de DeepSeek Harness. Le fournisseur intégré prend en charge uniquement macOS 14+ et Windows 11. Un agent ne peut l'utiliser que si la skill computer-use lui est attribuée, et il doit demander votre confirmation avant toute action.",
+    "intro": "Permettez à vos agents d’utiliser les applications de bureau de cet ordinateur. Seuls les agents dotés de la compétence computer-use peuvent le faire.",
     "loadFailed": "Impossible de charger l'état de Computer Use : {{error}}",
     "statusTitle": "Exécution",
     "statusDesc": "Ce qui manque encore sur cette machine pour qu'un agent puisse contrôler le bureau.",
@@ -623,10 +623,10 @@
     "skillBundled": "Intégrée",
     "skillMissing": "Non enregistrée",
     "assignedLabel": "Agents attribués",
-    "noAssigned": "Attribuez la skill computer-use à l'agent qui doit avoir accès au bureau. Aucun agent ne l'a encore.",
+    "noAssigned": "Pas encore attribuée à un agent. Ajoutez la compétence computer-use à un agent dans Paramètres des agents → Compétences.",
     "unsupportedNote": "Computer Use nécessite macOS 14+ ou Windows 11. Cette machine ne peut pas utiliser le fournisseur intégré.",
     "permissionsTitle": "Autorisations système",
-    "permissionsDesc": "macOS accorde ces autorisations à l’application d’aide fournie Markus Computer Use, pas à Markus.app. Windows 11 ne nécessite aucune autorisation système supplémentaire.",
+    "permissionsDesc": "Ces autorisations doivent être accordées au composant fourni Markus Computer Use.",
     "checkButton": "Vérifier les autorisations",
     "checkFailed": "Impossible de lire les capacités de Computer Use : {{error}}",
     "granted": "Accordée",
@@ -636,8 +636,8 @@
     "screenRecording": "Enregistrement d'écran",
     "accessibilityDesc": "Lit l'arbre d'accessibilité et envoie les entrées souris et clavier.",
     "screenRecordingDesc": "Capture des fenêtres pour l'observation visuelle.",
-    "openAccessibility": "Ouvrir les réglages Accessibilité",
-    "openScreenRecording": "Ouvrir les réglages Enregistrement d'écran",
+    "openAccessibility": "Autoriser Accessibilité",
+    "openScreenRecording": "Autoriser l’enregistrement d’écran",
     "openFailed": "Impossible d'ouvrir les Réglages Système : {{error}}",
     "sessionLocked": "La session de bureau est verrouillée. Déverrouillez-la avant qu'un agent puisse utiliser Computer Use.",
     "permissionsHint": "Après un changement d'autorisation, quittez puis rouvrez l'application d'aide si macOS le demande, puis vérifiez à nouveau. Un écran verrouillé renvoie SESSION_LOCKED et les fenêtres élevées ne peuvent pas être contrôlées.",
@@ -654,7 +654,8 @@
     "helperApp": "Application d’aide Markus Computer Use",
     "helperAppHint": "macOS accorde Accessibilité et Enregistrement d’écran à cette application Markus Computer Use (le composant de contrôle du bureau fourni avec Markus), pas à Markus.app. Dans la liste des autorisations, cliquez sur + et choisissez cette application. Si DeepSeek Harness est aussi installé, ne choisissez pas ses entrées DSH Computer Use.",
     "revealHelper": "Afficher dans le Finder",
-    "requestOpened": "Le guide des autorisations système est ouvert. Suivez les instructions à l’écran pour glisser Markus Computer Use dans la liste et l’activer, puis cliquez de nouveau sur Vérifier les autorisations."
+    "requestOpened": "Suivez le guide des autorisations à l’écran. Cette page se mettra à jour automatiquement à la fin.",
+    "ready": "Les autorisations système sont prêtes. Computer Use est disponible."
   },
   "dataStorage": {
     "title": "Données et stockage",

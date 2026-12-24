@@ -56,6 +56,9 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   DSH 的 `cuaAccess.requestPermission`。这会打开系统设置并显示 DSH 原生的浮窗拖拽指引；
   请求持有的 MCP 连接保留 10 分钟（指引与连接同生命周期，连接断开指引就消失），再次请求
   会先关闭上一个指引。**请求不会自动授予权限**，用户仍需把 helper 拖入列表并打开开关。
+  设置页请求成功后会自动轮询检测；一旦观察到所请求的权限已授予，检测会先关闭请求连接、
+  等旧 helper 退出，再用新 helper 重读权限（macOS 的 Screen Recording 授权只对
+  新进程生效），所以**不需要用户重启 Markus**。
   纯打开面板的 `POST /api/settings/computer-use/open-settings` 仍保留（`x-apple...` URL）；
 - 权限检查结果还带 **helperAppPath**（当前真正持有 TCC 权限的 `Markus Computer Use.app`，
   通常在 `~/Library/Application Support/Markus Desktop/Computer Use/<runtime-key>/`），

@@ -602,7 +602,7 @@
     "extensionOpenError": "Chrome-Erweiterungsseite konnte nicht geöffnet werden"
   },
   "computerUse": {
-    "intro": "Computer Use erlaubt einem Agenten, Desktop-Anwendungen über den DeepSeek-Harness-Computer-Use-MCP-Anbieter zu beobachten und zu bedienen. Der mitgelieferte Anbieter unterstützt nur macOS 14+ und Windows 11. Ein Agent kann ihn nur nutzen, wenn ihm der computer-use-Skill zugewiesen ist, und muss vor jeder Aktion deine Bestätigung einholen.",
+    "intro": "Lass deine Agenten Desktop-Apps auf diesem Computer bedienen. Nur Agenten mit der Fähigkeit computer-use können sie nutzen.",
     "loadFailed": "Computer-Use-Status konnte nicht geladen werden: {{error}}",
     "statusTitle": "Laufzeit",
     "statusDesc": "Was auf dieser Maschine noch fehlt, bevor ein Agent den Desktop steuern kann.",
@@ -623,10 +623,10 @@
     "skillBundled": "Mitgeliefert",
     "skillMissing": "Nicht registriert",
     "assignedLabel": "Zugewiesene Agenten",
-    "noAssigned": "Noch keinem Agenten zugewiesen. Füge den computer-use-Skill dem Agenten hinzu, der Desktopzugriff erhalten soll.",
+    "noAssigned": "Noch keinem Agenten zugewiesen. Füge einem Agenten unter Agenteneinstellungen → Fähigkeiten die Fähigkeit computer-use hinzu.",
     "unsupportedNote": "Computer Use benötigt macOS 14+ oder Windows 11. Diese Maschine kann den mitgelieferten Anbieter nicht nutzen.",
     "permissionsTitle": "Systemrechte",
-    "permissionsDesc": "macOS erteilt diese Berechtigungen der mitgelieferten Hilfs-App Markus Computer Use, nicht Markus.app selbst. Unter Windows 11 sind keine zusätzlichen Systemberechtigungen nötig.",
+    "permissionsDesc": "Diese Berechtigungen müssen der mitgelieferten Hilfe Markus Computer Use erteilt werden.",
     "checkButton": "Rechte prüfen",
     "checkFailed": "Computer-Use-Fähigkeiten konnten nicht gelesen werden: {{error}}",
     "granted": "Erteilt",
@@ -636,8 +636,8 @@
     "screenRecording": "Bildschirmaufnahme",
     "accessibilityDesc": "Liest den Barrierefreiheitsbaum und sendet Maus- und Tastatureingaben.",
     "screenRecordingDesc": "Nimmt Fenster-Screenshots für die visuelle Beobachtung auf.",
-    "openAccessibility": "Barrierefreiheit-Einstellungen öffnen",
-    "openScreenRecording": "Bildschirmaufnahme-Einstellungen öffnen",
+    "openAccessibility": "Bedienungshilfen erlauben",
+    "openScreenRecording": "Bildschirmaufnahme erlauben",
     "openFailed": "Systemeinstellungen konnten nicht geöffnet werden: {{error}}",
     "sessionLocked": "Die Desktop-Sitzung ist gesperrt. Entsperre sie, bevor ein Agent Computer Use nutzen kann.",
     "permissionsHint": "Nach einer Rechteänderung die Hilfsapp beenden und neu öffnen, falls macOS dazu auffordert, und erneut prüfen. Ein gesperrter Bildschirm meldet SESSION_LOCKED; erhöhte Fenster können nicht gesteuert werden.",
@@ -654,7 +654,8 @@
     "helperApp": "Markus Computer Use (Hilfs-App)",
     "helperAppHint": "macOS erteilt Bedienungshilfen und Bildschirmaufnahme an diese Markus Computer Use.app (die mit Markus mitgelieferte Desktop-Steuerung), nicht an Markus.app. Klicke in der Berechtigungsliste auf + und wähle diese App. Wenn du DeepSeek Harness installiert hast, wähle nicht dessen Einträge namens DSH Computer Use.",
     "revealHelper": "Im Finder anzeigen",
-    "requestOpened": "Die Systemberechtigungs-Anleitung wurde geöffnet. Folge den Anweisungen auf dem Bildschirm, ziehe Markus Computer Use in die Liste und aktiviere den Schalter, dann klicke erneut auf Berechtigungen prüfen."
+    "requestOpened": "Folge der Anleitung auf dem Bildschirm. Diese Seite aktualisiert sich danach automatisch.",
+    "ready": "Die Systemberechtigungen sind bereit. Computer Use ist verfügbar."
   },
   "dataStorage": {
     "title": "Daten & Speicher",

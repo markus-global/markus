@@ -602,7 +602,7 @@
     "extensionOpenError": "Chrome の拡張機能ページを開けませんでした"
   },
   "computerUse": {
-    "intro": "Computer Use を使うと、エージェントは DeepSeek Harness Computer Use MCP プロバイダー経由でデスクトップアプリを観察・操作できます。同梱プロバイダーは macOS 14+ と Windows 11 のみ対応です。computer-use スキルが明示的に割り当てられたエージェントだけが利用でき、実行前に必ず確認を求めます。",
+    "intro": "エージェントがこのコンピューターのデスクトップアプリを操作できるようにします。computer-use スキルが割り当てられたエージェントだけが利用できます。",
     "loadFailed": "Computer Use の状態を読み込めませんでした：{{error}}",
     "statusTitle": "ランタイム",
     "statusDesc": "エージェントがデスクトップを操作するために、このマシンにあと何が必要か。",
@@ -623,10 +623,10 @@
     "skillBundled": "同梱",
     "skillMissing": "未登録",
     "assignedLabel": "割り当て済みエージェント",
-    "noAssigned": "まだどのエージェントにも割り当てられていません。デスクトップ操作を許可するエージェントに computer-use スキルを追加してください。",
+    "noAssigned": "まだどのエージェントにも割り当てられていません。エージェント設定 → スキル で computer-use スキルを割り当ててください。",
     "unsupportedNote": "Computer Use には macOS 14+ または Windows 11 が必要です。このマシンでは同梱プロバイダーを利用できません。",
     "permissionsTitle": "システム権限",
-    "permissionsDesc": "macOS ではこれらの権限を、Markus に同梱された Markus Computer Use ヘルパーアプリに付与します（Markus.app 本体ではありません）。Windows 11 では追加のシステム権限は不要です。",
+    "permissionsDesc": "次の権限は、同梱の Markus Computer Use ヘルパーに付与してください。",
     "checkButton": "権限を確認",
     "checkFailed": "Computer Use の機能を取得できませんでした：{{error}}",
     "granted": "許可済み",
@@ -636,8 +636,8 @@
     "screenRecording": "画面収録",
     "accessibilityDesc": "アクセシビリティツリーを読み、マウス・キーボード入力を送ります。",
     "screenRecordingDesc": "視覚的な観察のためにウィンドウのスクリーンショットを取得します。",
-    "openAccessibility": "アクセシビリティ設定を開く",
-    "openScreenRecording": "画面収録設定を開く",
+    "openAccessibility": "アクセシビリティを許可",
+    "openScreenRecording": "画面収録を許可",
     "openFailed": "システム設定を開けませんでした：{{error}}",
     "sessionLocked": "デスクトップセッションがロックされています。エージェントが Computer Use を使う前にロックを解除してください。",
     "permissionsHint": "権限を変更した後、macOS に求められたらヘルパーを終了・再起動してから再確認してください。ロック画面は SESSION_LOCKED を返し、昇格したウィンドウは操作できません。",
@@ -654,7 +654,8 @@
     "helperApp": "Markus Computer Use ヘルパー",
     "helperAppHint": "macOS のアクセシビリティと画面収録は Markus.app ではなく、この Markus Computer Use.app（Markus に同梱されたデスクトップ操作コンポーネント）に付与されます。権限一覧の + からこのアプリを選んでください。DeepSeek Harness もインストールしている場合は、その DSH Computer Use の項目を選ばないでください。",
     "revealHelper": "Finder で表示",
-    "requestOpened": "システム権限のガイドを開きました。画面の指示に従って Markus Computer Use を一覧にドラッグしてオンにし、その後「権限を検証」を再度クリックしてください。"
+    "requestOpened": "画面の権限ガイドに従ってください。完了するとこのページは自動的に更新されます。",
+    "ready": "システム権限は準備完了です。Computer Use を利用できます。"
   },
   "dataStorage": {
     "title": "データとストレージ",

@@ -308,7 +308,7 @@ const PROBE_TIMEOUT_MS = 30_000;
  * strips `machineLock` so opening the settings page never races a real agent
  * for the desktop lock, and uses a shorter tools/call ceiling.
  */
-export async function probeComputerUseCapabilities(
+async function probeCapabilitiesOnce(
   config: MCPServerConfig,
 ): Promise<ComputerUseCapabilitiesResult> {
   const manager = new MCPClientManager();
@@ -353,6 +353,27 @@ export async function probeComputerUseCapabilities(
   }
 }
 
+/**
+ * Probe capabilities, but when a Settings permission request was just granted
+ * for the running helper, end that request's connection and probe with a fresh
+ * helper. macOS only delivers a Screen Recording grant to a new process, so a
+ * still-open request connection would otherwise keep reporting the old grant.
+ */
+export async function probeComputerUseCapabilities(
+  config: MCPServerConfig,
+): Promise<ComputerUseCapabilitiesResult> {
+  const active = activePermissionRequest;
+  const result = await probeCapabilitiesOnce(config);
+  if (!active || active !== activePermissionRequest || !result.ok) return result;
+  const granted = active.pane === 'accessibility'
+    ? result.accessibility === true
+    : result.screenRecording === true;
+  if (!granted) return result;
+  await closeActivePermissionRequest();
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  return probeCapabilitiesOnce(config);
+}
+
 export interface ComputerUsePermissionRequestResult {
   ok: boolean;
   accessibility?: boolean;
@@ -361,7 +382,11 @@ export interface ComputerUsePermissionRequestResult {
 }
 
 const PERMISSION_REQUEST_KEEPALIVE_MS = 10 * 60 * 1000;
-let activePermissionRequest: { manager: MCPClientManager; timer: ReturnType<typeof setTimeout> } | undefined;
+let activePermissionRequest: {
+  manager: MCPClientManager;
+  timer: ReturnType<typeof setTimeout>;
+  pane: ComputerUsePermissionPane;
+} | undefined;
 let permissionRequestQueue: Promise<void> = Promise.resolve();
 
 async function closeActivePermissionRequest(): Promise<void> {
@@ -431,7 +456,7 @@ async function requestPermissionInner(
       void closeActivePermissionRequest();
     }, PERMISSION_REQUEST_KEEPALIVE_MS);
     timer.unref?.();
-    activePermissionRequest = { manager, timer };
+    activePermissionRequest = { manager, timer, pane };
     return {
       ok: true,
       accessibility: state.accessibility,

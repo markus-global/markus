@@ -602,7 +602,7 @@
     "extensionOpenError": "打开 Chrome 扩展页面失败"
   },
   "computerUse": {
-    "intro": "Computer Use 允许 agent 通过 DeepSeek Harness Computer Use MCP 供应商观察并操作桌面应用。内置供应商仅支持 macOS 14+ 与 Windows 11。只有被显式分配 computer-use 技能的 agent 才能使用，且执行动作前必须向你确认。",
+    "intro": "用你的 agent 操作此电脑上的桌面应用。只有被分配 computer-use 技能的 agent 才能使用。",
     "loadFailed": "读取 Computer Use 状态失败：{{error}}",
     "statusTitle": "运行状态",
     "statusDesc": "这台机器还缺什么，agent 才能控制桌面。",
@@ -623,10 +623,10 @@
     "skillBundled": "已内置",
     "skillMissing": "未注册",
     "assignedLabel": "已分配 agent",
-    "noAssigned": "尚未分配给任何 agent。请把 computer-use 技能添加到需要桌面权限的 agent。",
+    "noAssigned": "尚未分配给任何 agent。请在智能体设置 → 技能里分配 computer-use。",
     "unsupportedNote": "Computer Use 需要 macOS 14+ 或 Windows 11，本机无法使用内置供应商。",
     "permissionsTitle": "系统权限",
-    "permissionsDesc": "macOS 将这些权限授予 Markus 随包内置的 Markus Computer Use 桌面控制组件，而不是 Markus 应用本身。Windows 11 无需额外系统权限。",
+    "permissionsDesc": "以下权限需要授权给 Markus 内置的 Markus Computer Use 组件。",
     "checkButton": "检测权限",
     "checkFailed": "读取 Computer Use 能力失败：{{error}}",
     "granted": "已授权",
@@ -636,8 +636,8 @@
     "screenRecording": "屏幕录制",
     "accessibilityDesc": "读取无障碍树，并发送鼠标与键盘输入。",
     "screenRecordingDesc": "截取窗口画面用于视觉观察。",
-    "openAccessibility": "打开辅助功能设置",
-    "openScreenRecording": "打开屏幕录制设置",
+    "openAccessibility": "授权辅助功能",
+    "openScreenRecording": "授权屏幕录制",
     "openFailed": "打开系统设置失败：{{error}}",
     "sessionLocked": "桌面会话已锁定。请先解锁，agent 才能使用 Computer Use。",
     "permissionsHint": "修改权限后，若 macOS 要求重启 helper，请退出并重新打开它，然后再次检测。锁屏会返回 SESSION_LOCKED，提权窗口无法控制。",
@@ -654,7 +654,8 @@
     "helperApp": "Markus Computer Use 组件",
     "helperAppHint": "macOS 的辅助功能与屏幕录制权限授予的是这个 Markus Computer Use.app（Markus 内置的桌面控制组件），不是 Markus.app。请在系统权限列表里点 + 选择它。如果同时装了 DeepSeek Harness，请注意不要选到它的 DSH Computer Use 条目。",
     "revealHelper": "在访达中显示",
-    "requestOpened": "已打开系统授权指引。按屏幕提示将 Markus Computer Use 拖入列表并打开开关，然后点“检测权限”。"
+    "requestOpened": "请按屏幕上的系统指引完成授权；完成后此页会自动更新。",
+    "ready": "系统权限已就绪，Computer Use 可以使用。"
   },
   "dataStorage": {
     "title": "数据与存储",
