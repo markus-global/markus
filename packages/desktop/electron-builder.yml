@@ -13,6 +13,10 @@ directories:
 files:
   - dist/**/*
   - "!dist/**/*.map"
+  # electron-builder inserts !**/node_modules/** just before the first positive
+  # node_modules pattern. This entry must come first so the DSH CUA dependency
+  # closure shipped inside dist/dsh-cua is included in the packaged app.
+  - dist/dsh-cua/node_modules/**/*
   - node_modules/node-pty/**/*
   - node_modules/node-addon-api/**/*
   # Windows x64 builds must not ship arm64 ConPTY helpers (wrong arch + extra
@@ -28,6 +32,7 @@ asarUnpack:
   - dist/docs/**
   - dist/markus-browser-extension.zip
   - dist/data/**
+  - dist/dsh-cua/**
   - node_modules/node-pty/**/*
   - "!**/node-pty/prebuilds/win32-arm64/**"
   - "!**/node-pty/third_party/conpty/**/win10-arm64/**"

@@ -94,4 +94,19 @@ describe('bundled computer-use skill', () => {
     expect(content).toContain('cua-mcp');
     expect(() => execFileSync(process.execPath, ['--check', launcher])).not.toThrow();
   });
+
+  it('launcher prefers the bundled runtime and ships the explicit runCli wrapper + DSH CLI boot layer', () => {
+    const launcher = readFileSync(join(skillDir, 'cua-mcp-server.mjs'), 'utf8');
+    expect(launcher).toContain('MARKUS_CUA_RUNTIME');
+    expect(launcher).toContain('dsh-run-cli.mjs');
+    expect(launcher).toContain('ELECTRON_RUN_AS_NODE');
+    const runner = join(skillDir, 'dsh-run-cli.mjs');
+    expect(existsSync(runner)).toBe(true);
+    expect(() => execFileSync(process.execPath, ['--check', runner])).not.toThrow();
+    const vendor = join(skillDir, 'vendor', 'dsh-cli');
+    expect(existsSync(join(vendor, 'lib', 'bin.js'))).toBe(true);
+    expect(existsSync(join(vendor, 'lib', 'profile-boot.js'))).toBe(true);
+    expect(existsSync(join(vendor, 'package.json'))).toBe(true);
+    expect(existsSync(join(vendor, 'LICENSE'))).toBe(true);
+  });
 });

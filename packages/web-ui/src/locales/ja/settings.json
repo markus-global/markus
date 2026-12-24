@@ -614,6 +614,7 @@
     "dshLabel": "DSH CLI",
     "dshMissingHint": "DeepSeek Harness CLI をインストール（npm i -g @deepseek-ai/dsh）するか、MARKUS_CUA_DSH に dsh の絶対パスを設定して、このページを開き直してください。",
     "dshInstalled": "インストール済み",
+    "dshBundled": "同梱",
     "dshMissing": "未検出",
     "profileLabel": "cua-mcp プロファイル",
     "profileReady": "準備完了",

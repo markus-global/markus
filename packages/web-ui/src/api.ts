@@ -238,7 +238,7 @@ export interface ComputerUseStatusResponse {
   platform: string;
   platformLabel: string;
   platformSupported: boolean;
-  dsh: { available: boolean; path?: string; version?: string };
+  dsh: { available: boolean; path?: string; version?: string; source?: 'bundled' | 'cli' };
   profile: { exists: boolean };
   skillAvailable: boolean;
   assignedAgents: Array<{ id: string; name: string }>;

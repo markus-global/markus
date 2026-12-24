@@ -9,10 +9,15 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 
 ## 启用（只给指定 agent）
 
-1. 安装并验证 DSH CLI：`dsh --version`。`cua-mcp` profile 在第一次启动时由模板创建。
-   CLI 不在 PATH 时，在启动 Markus 的环境里设置 `MARKUS_CUA_DSH=/absolute/path/to/dsh`
-   （launcher 也支持 `DSH_CUA_BIN`；两者都没有时依次查 PATH、`/opt/homebrew/bin/dsh`、
-   `/usr/local/bin/dsh`、`~/.local/bin/dsh`、`~/.npm-global/bin/dsh`）。
+1. **Markus Desktop 自带运行时，不需要用户安装 DSH CLI 或 Node**：打包产物在
+   `resources/app.asar.unpacked/dist/dsh-cua/` 带一份固定版本的 DSH Computer Use
+   运行时——`@deepseek-ai/dsh-cua-mcp@0.3.0-rc.4` 的依赖闭包、DSH 0.3.0-rc.4 的
+   CLI boot 层（`vendor/dsh-cli`）以及 Node.js 24.22.3（macOS arm64+x64）。
+   `cua-mcp` profile 仍会在 `~/.dsh/profiles/cua-mcp` 首次启动时自动创建。
+   源码开发没有跑 desktop build 时仍可用全局 `dsh`（`dsh --version`）：launcher
+   优先用 bundled runtime，没有时回退 `MARKUS_CUA_DSH`（或 `DSH_CUA_BIN`）→ PATH →
+   `/opt/homebrew/bin/dsh`、`/usr/local/bin/dsh`、`~/.local/bin/dsh`、`~/.npm-global/bin/dsh`。
+   可用 `MARKUS_CUA_RUNTIME` 显式指向别的 runtime 目录。
 2. **macOS 一次性授权**：在「系统设置 → 隐私与安全性」里给 `DSH Computer Use`
    helper 打开 **无障碍** 与 **屏幕录制**。helper 在第一次启动 cua-mcp 时出现。
    这一步必须由人完成，锁屏时会返回 `SESSION_LOCKED`。
@@ -31,7 +36,8 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 
 **设置 → 工具与能力 → Computer Use**（`#settings/computer-use`，admin only）显示：
 
-- 平台是否受支持（macOS 14+ / Windows 11）、DSH CLI 是否安装及版本、`cua-mcp` profile
+- 平台是否受支持（macOS 14+ / Windows 11）、DSH 运行时是否可用及版本（**Bundled** 或
+  CLI installed）、`cua-mcp` profile
   是否已创建（首次启动自动创建）、`computer-use` skill 是否注册、当前分配了该 skill 的
   agent 名称；
 - macOS 的 **辅助功能 / 屏幕录制** 两个权限的当前观测状态（经
@@ -103,6 +109,10 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 | `templates/skills/computer-use/skill.json` | skill manifest；`cua` server 配置、3 个工具的静态描述符快照 |
 | `templates/skills/computer-use/SKILL.md` | 模型使用守则（先读 API 参考、先问人、优先 invoke、一次程序做完、禁碰自审批） |
 | `templates/skills/computer-use/cua-mcp-server.mjs` | stdio launcher：解析 `dsh`、设置 `DSH_CUA_CONSENT=allow` / `DSH_CUA_WORKSPACE=~/.markus/cua-workspace`，转接 stdio |
+| `templates/skills/computer-use/dsh-run-cli.mjs` | 显式调用 DSH 的 `runCli()`，不依赖 `import.meta.main`（Electron 35 的 Node 22.16 没有该字段） |
+| `templates/skills/computer-use/vendor/dsh-cli/` | 从 `@deepseek-ai/dsh@0.3.0-rc.4` vendor 的 CLI boot 层（MIT，含 LICENSE） |
+| `scripts/prepare-dsh-cua-runtime.mjs` | desktop build 时装配 `dist/dsh-cua`：npm 依赖闭包 + vendor + Node 24.22.3（sha256 校验，缓存到 `node_modules/.cache`） |
+| `scripts/dsh-cua-runtime.package-lock.json` | 运行时 npm 闭包的 lockfile（构建走 `npm ci`，固定 122 个包） |
 | `packages/core/src/tools/mcp-result.ts` | MCP content blocks → Markus `{ content, images }` |
 | `packages/core/src/tools/machine-lock.ts` | 机器级文件锁（pid 存活检测 / token 校验释放） |
 | `packages/core/src/tools/mcp-client.ts` | 超时、lazy 注册、锁、结果转换的接线 |
@@ -111,8 +121,13 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 
 ## 排障
 
-- `dsh --version` 不存在 / 启动失败：设 `MARKUS_CUA_DSH`，或在 `~/.markus/skills/computer-use/`
-  放一份本地副本后改其 `skill.json` 的 `env`（模板目录属于安装包，升级会覆盖）。
+- 打包版提示找不到运行时：确认安装包里有 `resources/app.asar.unpacked/dist/dsh-cua/`
+  （`electron-builder.yml` 的 `asarUnpack` 必须包含它）；重跑 desktop build 会调用
+  `scripts/prepare-dsh-cua-runtime.mjs` 补齐。源码开发可设 `MARKUS_CUA_DSH`，或在
+  `~/.markus/skills/computer-use/` 放本地副本后改其 `skill.json` 的 `env`。
+- 为什么还带 Node：DSH 的 profile loader 使用与 Node 运行时指纹绑定的 native addon，
+  不接受 Electron 35 内嵌的 Node 22.16（报 `node-addon-require-builtin unsupported`）。
+  launcher 用纯 JS 的 Electron-as-Node 启动，然后以自带的 Node 24.22.3 跑 DSH CLI。
 - macOS 权限缺失：错误消息原文（`APP_ACCESS_DENIED` / capabilities 里缺 permissions）
   原样回到模型；请用户到系统设置授权后重试。锁屏/睡眠请先解锁。
 - 工具清单与 DSH 新版本不一致：`skill.json` 的 `toolDescriptors` 是 **0.3.0-rc.4** 的
@@ -131,3 +146,10 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   但 DeskDive 没有在本仓库测试。
 - 静态 `toolDescriptors` 是快照（见排障）；没有快照的 lazy skill 在 `discover_tools`
   激活时连接而不是首次工具调用。
+- **Desktop 运行时增重**：`dist/dsh-cua` 约 376 MB（npm 闭包 121 MB + 两个 arch 的
+  Node 24 二进制）；`pnpm --filter @markus/desktop build:electron` 会为 macOS 构建
+  两个 arch。构建时需联网下载 Node 包与 npm 依赖（有缓存）。设置
+  `MARKUS_SKIP_CUA_RUNTIME=1` 可跳过（此时仍需全局 `dsh`）。
+- **仅 Desktop 自带**：从 Linux 上发布的 npm `@markus-global/cli` 包暂不含此运行时
+  （publish-npm 在 Linux runner 构建，无法带 macOS helper）；CLI/npm 形态仍按
+  `MARKUS_CUA_DSH` / PATH 找 `dsh`。

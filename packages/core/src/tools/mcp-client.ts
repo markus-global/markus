@@ -167,11 +167,21 @@ export class MCPClientManager {
     this.serverConfigs.set(key, { displayName, config });
 
     const resolvedConfig = optimizeNpxConfig(config);
-    log.info(`Connecting to MCP server: ${displayName}`, { command: resolvedConfig.command, key });
+    const spawnEnv: NodeJS.ProcessEnv = { ...process.env, ...resolvedConfig.env };
+    let spawnCommand = resolvedConfig.command;
+    if (spawnCommand === 'node') {
+      // The packaged desktop app has no system `node` on PATH. Use the current
+      // runtime: Node when running the CLI, Electron-as-Node inside Electron.
+      spawnCommand = process.execPath;
+      if ((process.versions as unknown as Record<string, string | undefined>).electron) {
+        spawnEnv.ELECTRON_RUN_AS_NODE = '1';
+      }
+    }
+    log.info(`Connecting to MCP server: ${displayName}`, { command: spawnCommand, key });
 
-    const proc = spawn(resolvedConfig.command, resolvedConfig.args ?? [], {
+    const proc = spawn(spawnCommand, resolvedConfig.args ?? [], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, ...resolvedConfig.env },
+      env: spawnEnv,
       shell: process.platform === 'win32',
     });
 

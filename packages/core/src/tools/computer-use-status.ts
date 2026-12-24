@@ -8,9 +8,10 @@
  * - `openComputerUsePermissionSettings` opens the macOS Privacy panes.
  */
 import { execFile } from 'node:child_process';
-import { accessSync, constants, existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { homedir, release as osRelease } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createLogger, type MCPServerConfig } from '@markus/shared';
 import { MCPClientManager } from './mcp-client.js';
@@ -27,7 +28,7 @@ export interface ComputerUseStatus {
   platform: string;
   platformLabel: string;
   platformSupported: boolean;
-  dsh: { available: boolean; path?: string; version?: string };
+  dsh: { available: boolean; path?: string; version?: string; source?: 'bundled' | 'cli' };
   profile: { exists: boolean };
   skillAvailable: boolean;
   assignedAgents: ComputerUseAgentRef[];
@@ -123,26 +124,76 @@ export async function getDshVersion(dshPath: string): Promise<string | undefined
   }
 }
 
+export interface BundledCuaRuntime {
+  dir: string;
+  bin: string;
+  version?: string;
+}
+
+/**
+ * The minimal DSH Computer Use runtime built by scripts/prepare-dsh-cua-runtime.mjs.
+ * Desktop main sets MARKUS_CUA_RUNTIME / MARKUS_TEMPLATES_DIR; the repo/compiled
+ * module paths cover a dev checkout after `pnpm --filter @markus/desktop build:electron`.
+ */
+export function resolveBundledCuaRuntime(
+  env: NodeJS.ProcessEnv = process.env,
+  opts: { includeDefaultRoots?: boolean } = {},
+): BundledCuaRuntime | undefined {
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    env.MARKUS_CUA_RUNTIME?.trim(),
+    env.MARKUS_TEMPLATES_DIR?.trim()
+      ? join(env.MARKUS_TEMPLATES_DIR.trim(), '..', 'dsh-cua')
+      : undefined,
+  ];
+  if (opts.includeDefaultRoots !== false) {
+    candidates.push(
+      resolve(moduleDir, '..', '..', '..', 'desktop', 'dist', 'dsh-cua'),
+      join(process.cwd(), 'packages', 'desktop', 'dist', 'dsh-cua'),
+      join(process.cwd(), 'packages', 'cli', 'dist', 'dsh-cua'),
+    );
+  }
+  for (const dir of candidates) {
+    if (!dir) continue;
+    const bin = join(dir, 'dsh-cli', 'lib', 'bin.js');
+    if (!existsSync(bin)) continue;
+    let version: string | undefined;
+    try {
+      const manifest = JSON.parse(readFileSync(join(dir, 'dsh-cli', 'package.json'), 'utf8')) as { version?: unknown };
+      if (typeof manifest.version === 'string') version = manifest.version;
+    } catch {
+      // version is display-only; a runtime without a readable manifest is still usable
+    }
+    return { dir, bin, ...(version ? { version } : {}) };
+  }
+  return undefined;
+}
+
 export async function getComputerUseStatus(opts: {
   skillAvailable: boolean;
   assignedAgents: ComputerUseAgentRef[];
   platform?: string;
   release?: string;
   env?: NodeJS.ProcessEnv;
+  /** Explicit runtime override (tests): null disables bundled-runtime detection. */
+  bundledRuntime?: BundledCuaRuntime | null;
 }): Promise<ComputerUseStatus> {
   const platform = opts.platform ?? process.platform;
   const env = opts.env ?? process.env;
   const platformInfo = describeComputerUsePlatform(platform, opts.release);
+  const bundled = opts.bundledRuntime === undefined
+    ? resolveBundledCuaRuntime(env)
+    : opts.bundledRuntime;
   const dshPath = resolveDshBinary(env, platform);
-  const version = dshPath ? await getDshVersion(dshPath) : undefined;
+  const version = bundled?.version ?? (dshPath ? await getDshVersion(dshPath) : undefined);
   const dshHome = env.DSH_HOME?.trim() || join(homedir(), '.dsh');
   return {
     platform,
     platformLabel: platformInfo.label,
     platformSupported: platformInfo.supported,
     dsh: {
-      available: !!dshPath,
-      ...(dshPath ? { path: dshPath } : {}),
+      available: !!(bundled || dshPath),
+      ...(bundled ? { path: bundled.bin, source: 'bundled' as const } : dshPath ? { path: dshPath, source: 'cli' as const } : {}),
       ...(version ? { version } : {}),
     },
     profile: { exists: existsSync(join(dshHome, 'profiles', 'cua-mcp')) },

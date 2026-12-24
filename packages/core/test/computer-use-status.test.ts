@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   capabilitiesResultFromText,
   describeComputerUsePlatform,
   getComputerUseStatus,
+  resolveBundledCuaRuntime,
   resolveDshBinary,
 } from '../src/tools/computer-use-status.js';
 
@@ -53,6 +54,29 @@ describe('resolveDshBinary', () => {
   });
 });
 
+describe('resolveBundledCuaRuntime', () => {
+  it('detects the dist/dsh-cua layout from MARKUS_CUA_RUNTIME', () => {
+    const runtime = join(dir, 'dsh-cua');
+    const bin = join(runtime, 'dsh-cli', 'lib', 'bin.js');
+    const libDir = join(runtime, 'dsh-cli', 'lib');
+    mkdirSync(libDir, { recursive: true });
+    writeFileSync(bin, 'export function runCli() {}\n');
+    writeFileSync(join(runtime, 'dsh-cli', 'package.json'), JSON.stringify({ version: '0.3.0-rc.4' }));
+    const found = resolveBundledCuaRuntime({ MARKUS_CUA_RUNTIME: runtime }, { includeDefaultRoots: false });
+    expect(found?.dir).toBe(runtime);
+    expect(found?.bin).toBe(bin);
+    expect(found?.version).toBe('0.3.0-rc.4');
+  });
+
+  it('returns undefined when no runtime is present', () => {
+    const missing = join(dir, 'not-built');
+    expect(resolveBundledCuaRuntime(
+      { MARKUS_CUA_RUNTIME: missing, MARKUS_TEMPLATES_DIR: join(dir, 'templates') },
+      { includeDefaultRoots: false },
+    )).toBeUndefined();
+  });
+});
+
 describe('getComputerUseStatus', () => {
   it('reports platform, missing DSH and missing profile without starting anything', async () => {
     const status = await getComputerUseStatus({
@@ -61,6 +85,7 @@ describe('getComputerUseStatus', () => {
       platform: 'darwin',
       release: '24.1.0',
       env: { PATH: '', MARKUS_CUA_DSH: join(dir, 'missing'), DSH_HOME: join(dir, 'dsh-home') },
+      bundledRuntime: null,
     });
     expect(status.platformLabel).toBe('macOS 15');
     expect(status.platformSupported).toBe(true);
@@ -68,6 +93,22 @@ describe('getComputerUseStatus', () => {
     expect(status.profile.exists).toBe(false);
     expect(status.skillAvailable).toBe(true);
     expect(status.assignedAgents).toEqual([{ id: 'agt_1', name: 'Desktop Operator' }]);
+  });
+
+  it('reports a bundled runtime as available without calling the CLI', async () => {
+    const runtime = { dir: join(dir, 'dsh-cua'), bin: join(dir, 'dsh-cua', 'dsh-cli', 'lib', 'bin.js'), version: '0.3.0-rc.4' };
+    const status = await getComputerUseStatus({
+      skillAvailable: true,
+      assignedAgents: [],
+      platform: 'darwin',
+      release: '24.1.0',
+      env: { PATH: '', MARKUS_CUA_DSH: join(dir, 'missing'), DSH_HOME: join(dir, 'dsh-home') },
+      bundledRuntime: runtime,
+    });
+    expect(status.dsh.available).toBe(true);
+    expect(status.dsh.source).toBe('bundled');
+    expect(status.dsh.version).toBe('0.3.0-rc.4');
+    expect(status.dsh.path).toBe(runtime.bin);
   });
 });
 

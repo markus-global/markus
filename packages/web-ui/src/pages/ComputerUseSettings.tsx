@@ -140,7 +140,7 @@ export function ComputerUseSettings() {
             >
               {status.dsh.available ? (
                 <Badge tone="ok">
-                  {t('computerUse.dshInstalled')}
+                  {t(status.dsh.source === 'bundled' ? 'computerUse.dshBundled' : 'computerUse.dshInstalled')}
                   {status.dsh.version ? ` · v${status.dsh.version}` : ''}
                 </Badge>
               ) : (

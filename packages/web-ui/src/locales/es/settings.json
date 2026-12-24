@@ -600,6 +600,7 @@
     "dshLabel": "DSH CLI",
     "dshMissingHint": "Instala DeepSeek Harness CLI (npm i -g @deepseek-ai/dsh) o define MARKUS_CUA_DSH con la ruta absoluta de dsh y vuelve a abrir esta página.",
     "dshInstalled": "Instalado",
+    "dshBundled": "Incluido",
     "dshMissing": "No encontrado",
     "profileLabel": "perfil cua-mcp",
     "profileReady": "Listo",

@@ -106,6 +106,18 @@ describe('MCPClientManager', () => {
     expect(result).toBe('echo: hi');
   });
 
+  it('maps command "node" to the current Node/Electron runtime', async () => {
+    const connectPromise = manager.connectServer('node-server', {
+      command: 'node',
+      args: ['launcher.mjs'],
+    });
+    await completeHandshake(proc, []);
+    await connectPromise;
+    const call = spawnMock.mock.calls.at(-1) as unknown[] | undefined;
+    expect(call?.[0]).toBe(process.execPath);
+    expect(call?.[1]).toEqual(['launcher.mjs']);
+  });
+
   it('returns JSON string when tool result has no text content', async () => {
     await connectAndRespond();
     const callPromise = manager.callTool('test-server', 'echo', {});
