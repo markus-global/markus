@@ -195,7 +195,13 @@ native business-tool face.
   helpers (`feishu_send_message` / `feishu_send_image`) are registered when
   Feishu is configured and also appear in `markus tool list`. MCP tools never
   enter the native schema and, once registered, need no sticky activation gate.
-  `assignmentOnly` skills still require explicit assignment before use.
+  Per-agent access is therefore "is this tool registered on this agent":
+  global MCP servers apply to all agents; an assigned skill's `<server>__*`
+  tools connect only for that agent. `assignmentOnly` skills (computer-use)
+  are hidden and denied by the skill catalog / activation paths for unassigned
+  agents, and removing the assignment deactivates their MCP tools. The
+  per-agent profile `toolWhitelist` / `toolBlacklist` now also filters the
+  gateway catalog and calls, and the per-turn `allowedTools` guard remains.
 - **Native set**: `AGENT_TOOL_GATEWAY_NATIVE_NAMES` in `capability-packs.ts`
   (shell_execute, view_image, generate_image, notify_user, request_user_input,
   end_turn, schedule/cancel wakeup, heartbeat interval, rest, right-panel

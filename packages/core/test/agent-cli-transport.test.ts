@@ -147,6 +147,16 @@ describe('agent CLI tool transport', () => {
     expect(taskAsyncContext.getStore()).toBeUndefined();
   });
 
+  it('gateway catalog and calls respect the per-agent profile tool allowlist', async () => {
+    const agent = makeAgent();
+    (agent.config as unknown as { profile: { toolWhitelist: string[] } }).profile = { toolWhitelist: ['task_list'] };
+    const names = agent.getGatewayToolCatalog().map((t) => t.name);
+    expect(names).toContain('task_list');
+    expect(names).not.toContain('file_read');
+    const denied = JSON.parse(await agent.invokeGatewayTool('file_read', { path: 'x' }, 'profile-session'));
+    expect(denied.status).toBe('denied');
+  });
+
   it('gateway skill use registers MCP tools and makes them callable via the CLI catalog', async () => {
     const registry = new InMemorySkillRegistry();
     registry.register({

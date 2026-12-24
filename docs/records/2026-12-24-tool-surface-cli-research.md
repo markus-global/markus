@@ -635,8 +635,8 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 ### 9.4 验证
 
 - `pnpm exec tsc -b packages/core packages/org-manager packages/cli` 通过。
-- `pnpm exec vitest run --project node packages/core/test`：**358 个文件、4204 passed、14 skipped**（包含本 cut 的 `agent-tool-gateway`、`agent-cli-transport`、`shell-agent-gateway-env`）。
-- 合并跑 `packages/core/test` + `packages/org-manager/test` + `packages/cli/test`：**539 个文件通过，6667 passed；1 个失败是 `commands-start-integration.test.ts` 的 `auto-runs quickInit when config is missing`**。该用例需要监听 8056，本机正在运行的 Markus.app 占用了该端口（`lsof` 已确认）；与 12-21 记录里的 pre-existing CLI integration timeout 同类，不是本 cut 的代码路径。新增 `commands-tool.test.ts` 5 个测试通过；`packages/org-manager/test/agent-tool-gateway.test.ts` 7 个测试通过；gateway/core 相关测试见上。
+- `pnpm exec vitest run --project node packages/core/test`：**358 个文件、4205 passed、14 skipped**（包含本 cut 的 `agent-tool-gateway`、`agent-cli-transport`、`shell-agent-gateway-env`）。
+- 合并跑 `packages/core/test` + `packages/org-manager/test` + `packages/cli/test`：**539 个文件通过，6668 passed；1 个失败是 `commands-start-integration.test.ts` 的 `auto-runs quickInit when config is missing`**。该用例需要监听 8056，本机正在运行的 Markus.app 占用了该端口（`lsof` 已确认）；与 12-21 记录里的 pre-existing CLI integration timeout 同类，不是本 cut 的代码路径。新增 `commands-tool.test.ts` 5 个测试通过；`packages/org-manager/test/agent-tool-gateway.test.ts` 7 个测试通过；gateway/core 相关测试见上。
 - 根 `pnpm typecheck` 仍会报 2 个 `packages/desktop` Electron 类型错误（`openAsHidden`、`wasOpenedAsHidden`，文件未在本 cut 改动）；packages/core / org-manager / cli 的类型检查通过。
 
 ---
@@ -925,7 +925,7 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 - **Coding tool context**：`coding-tools/context-injector.ts` 不再注入 `markus task progress/note`，改为请子会话返回摘要、由父 agent 经 gateway 更新任务。
 - **Web UI 引导文案**：7 个 locale 的 `settings.json` 把 `discover_tools({name:["computer-use"]})` 改为 `markus tool skill use computer-use`。旧记录显示用的 `common.json` 的 `discover_tools` 标签保留（为了历史 tool call 可读）。
 - **Living docs**：architecture / guides 的相关文件顶部加 CLI-only 说明并修正 discover/旧 CLI 引用（`tool-system.md §1.4` 为当前规则）；`docs/records/` 里的历史记录原样保留。
-- **测试**：`coding-tools/context-injector.test.ts` 已跟随新注入文本更新；core 358 files / 4204 passed，typecheck 通过。全仓 grep 的剩余 `discover_tools` 只在历史记录、兼容代码、注释、日志、旧 UI 标签/测试或 prompt 里的“retired — do not call”提示中。
+- **测试**：`coding-tools/context-injector.test.ts` 已跟随新注入文本更新；core 358 files / 4205 passed，typecheck 通过。全仓 grep 的剩余 `discover_tools` 只在历史记录、兼容代码、注释、日志、旧 UI 标签/测试或 prompt 里的“retired — do not call”提示中。
 
 ### 9.6 运行时上下文注入审计（CLI-only 后续）
 
@@ -934,7 +934,7 @@ CLI 网关仍走 `executeTool → executeToolInternal`，所以工具以前从�
 - **下划线参数**：`effectiveArgs` 继续注入 `_shellContextId`、`_browserSessionId`、`_terminalSessionId`，值来自 token 解析出的 sessionId（`markus tool call` 也走同一条 `executeTool`）。
 - **HTTP 回调的新 AsyncLocalStorage**：最初只恢复了 `sessionWorkspaceStore`，这是不完整的。现已把 `taskAsyncContext`（`taskId` / `requirementId` / `workUnitRef` / 任务级 `tools` / `subagentProgress` / `submission`）、`mailboxTurnContext`、`chatSubagentContext` 和调用链的 held-locks 上下文在 `executeToolInternal` 捕获，在 `runInGatewaySessionContext` 嵌套重入。这样 `task_submit_review` 仍能在任务执行会话中自动填 task_id / reviewer / branch，并写入同一份 submission 结果；`getCurrentRequirementId`、`turnWorkUnitRef`、`getCurrentActivityId` 的关联仍正确；任务级工具映射与 held-lock 可重入也一致。
 - **任务级工具映射**：`getGatewayToolCatalog` / `isGatewayToolAvailable` 已改为读 `taskAsyncContext.getStore()?.tools ?? this.tools`，和执行路径一致；否则会列出或拒绝错位的工具。
-- **回归测试**：`agent-cli-transport.test.ts` 新增 ALS 上下文（task/requirement/workUnit/submission/session）与 held-lock 重入两个用例，并断言三个下划线参数照常注入。core：358 files、4204 passed、14 skipped。
+- **回归测试**：`agent-cli-transport.test.ts` 新增 ALS 上下文（task/requirement/workUnit/submission/session）与 held-lock 重入两个用例，并断言三个下划线参数照常注入。core：358 files、4205 passed、14 skipped。
 
 
 ### 9.7 外部 CLI 调用与鉴权边界（CLI-only 后续）
@@ -958,3 +958,14 @@ MCP 不另开通道，仍复用同一个网关：
 4. **实现侧**：`getGatewayToolCatalog` / `isGatewayToolAvailable` 读 `this.tools`（在任务内改读 task-scoped tools），不再有 `isSkillOrMcpToolName` 的 sticky 门禁。新增 `agent-cli-transport` 测试验证 gateway `skill use` 注册 MCP 工具后可 describe/call。Chrome / feishu / computer-use / markitdown / markus-hub-connector 的 SKILL.md 增加了 CLI invocation 段。
 
 注意：MCP 服务器自身的工具名、认证/凭据、网络/进程权限仍由各自 server 配置决定；网关只负责用同一 `executeTool` 路径执行、授权和记录。
+
+
+### 9.9 MCP 的 per-agent 访问控制（CLI-only 后续）
+
+- **工具属于哪个 agent**：gateway 的 `list/describe/call` 只看 token 对应 agent 自己的 `this.tools`（任务内看 task-scoped tools），不存在全局工具目录。token 绑定 `agentId + sessionId`，不能跨 agent 使用。
+- **MCP server 的注册范围**：`globalMcpServers`（例如配置 Feishu 后的 `feishu-lark`）会为每个 agent 连接并注册；skill 的 `mcpServers` 只在 skill 被分配到该 agent 时于启动阶段连接。未分配 skill 的 server 不在该 agent 的 `this.tools` 里，所以不出现在 `markus tool list`。
+- **`assignmentOnly` 仍是硬门禁**：`getVisibleSkillManifests` / `isSkillAvailableToAgent` / `handleDiscoverTools` 对未分配 agent 隐藏并拒绝其 skill；`deactivateSkill` 在解除分配时移除该 skill 对应 server 的工具。`computer-use` 目前用它。取消分配后 `markus tool list` 也不再显示其 `cua__*`。
+- **非 assignmentOnly skill**：属于 global skill library，任何 agent 都能用 `markus tool skill use` 连接其 MCP server（这与旧 `discover_tools` 语义一致）。如果某 MCP 必须只给某些 agent，要给它所在的 skill 加 `assignmentOnly: true` 并显式分配；或在该 agent profile 的 `toolWhitelist` / `toolBlacklist` 里限制。
+- **profile 与 per-turn allowedTools**：执行 `executeTool` 时原本就检查 `config.profile.toolWhitelist` / `toolBlacklist`；现在 gateway 的 catalog/describe/call 也先按同一 whitelist 过滤，`allowedTools` 的 per-turn 交集仍保留。gateway 不再应用 pack/scenario/work-context/loop 的 schema 选择门禁（那是模型工具面不是权限）。
+- **不再有 sticky 激活门禁**：移除 `isSkillOrMcpToolName` / 激活集合的检查，只是让「已注册」的 MCP 工具直接出现在 CLI catalog；并未移除上面的注册范围和 assignment 控制。
+- **测试**：core 新增 profile whitelist 过滤 gateway catalog/call 的用例；`agent-manager-coverage` 仍覆盖 `assignmentOnly` 隐藏/拒绝/解除分配，`agent-cli-transport` 覆盖 gateway skill use 注册 MCP 后可 describe/call。

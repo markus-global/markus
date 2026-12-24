@@ -9520,6 +9520,9 @@ export class Agent {
     if (isAgentToolGatewayNativeName(name)) return false;
     if (AGENT_TOOL_GATEWAY_RETIRED_NAMES.has(name)) return false;
     if (!(taskAsyncContext.getStore()?.tools ?? this.tools).has(name)) return false;
+    const profile = this.config.profile;
+    if (profile?.toolWhitelist && !profile.toolWhitelist.includes(name)) return false;
+    if (profile?.toolBlacklist?.includes(name)) return false;
     // Work-context / loop gates only describe which schemas the model should
     // see in this turn. A gateway caller is already authenticated as an agent
     // and supplies ordinary tool arguments explicitly (task_id, etc.); its
