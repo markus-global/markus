@@ -26,6 +26,42 @@ export interface PackageDependencies {
   env?: string[];
 }
 
+/** MCP tool descriptor snapshot — same shape returned by MCP `tools/list`. */
+export interface MCPToolDescriptor {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/**
+ * MCP server configuration (shared by skill manifests and global config).
+ *
+ * The timeouts and `toolDescriptors` are optional extensions over the plain
+ * `command / args / env` MCP shape; servers that omit them keep the client
+ * defaults (5 min idle, 120 s `tools/call`, connect at agent creation).
+ */
+export interface MCPServerConfig {
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  /** Per-server `tools/call` timeout in ms. Omitted → client default (120 s). */
+  callTimeoutMs?: number;
+  /** Per-server idle disconnect in ms. 0 disables idle disconnect. Omitted → client default (5 min). */
+  idleTimeoutMs?: number;
+  /**
+   * Static tool descriptors used by `skill.lazy` skills: register these without
+   * spawning the server; the first actual tool call connects.
+   */
+  toolDescriptors?: MCPToolDescriptor[];
+  /** Skill-manifest escape hatch: use the globally configured server of this name. */
+  reuseGlobal?: boolean;
+  /**
+   * Machine-wide exclusive lock name held for the duration of every tools/call.
+   * A second agent gets a clear "busy" error instead of interleaved desktop input.
+   */
+  machineLock?: string;
+}
+
 // ─── Type-specific sections ─────────────────────────────────────────────────
 
 export interface AgentSection {
@@ -62,11 +98,23 @@ export interface TeamSection {
 export interface SkillSection {
   skillFile: string;
   requiredPermissions?: ('shell' | 'file' | 'network' | 'browser')[];
-  mcpServers?: Record<string, { command: string; args?: string[]; env?: Record<string, string> }>;
+  mcpServers?: Record<string, MCPServerConfig>;
   /** MCP server isolation mode. 'per-agent' spawns a separate MCP process per agent (needed for stateful tools like browser). */
   isolation?: 'shared' | 'per-agent';
   /** If true, instructions are auto-injected into every agent (not just available for discovery) */
   alwaysOn?: boolean;
+  /**
+   * If true, do NOT connect this skill's MCP servers when an agent is created
+   * or restored. With `toolDescriptors` the tools are registered but the
+   * process starts on the first call; without them the server connects on the
+   * first `discover_tools` activation.
+   */
+  lazy?: boolean;
+  /**
+   * If true, only agents that explicitly list this skill in `config.skills`
+   * can see or activate it (used to gate Computer Use to chosen agents).
+   */
+  assignmentOnly?: boolean;
 }
 
 // ─── Top-level manifest ─────────────────────────────────────────────────────
@@ -197,6 +245,8 @@ export function buildManifest(
       requiredPermissions: (skillSection?.requiredPermissions ?? raw.requiredPermissions) as SkillSection['requiredPermissions'],
       mcpServers: (skillSection?.mcpServers ?? raw.mcpServers) as SkillSection['mcpServers'],
       isolation: (skillSection?.isolation ?? raw.isolation) as SkillSection['isolation'],
+      lazy: (skillSection?.lazy ?? raw.lazy) as SkillSection['lazy'],
+      assignmentOnly: (skillSection?.assignmentOnly ?? raw.assignmentOnly) as SkillSection['assignmentOnly'],
     };
     // Pull version/author from raw if present
     if (!base.version || base.version === '1.0.0') {

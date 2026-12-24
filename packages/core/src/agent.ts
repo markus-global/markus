@@ -119,7 +119,7 @@ import {
 } from './capability-packs.js';
 import { shouldEnterDeepSleep, nextDeepSleepIntervalMs, resetIdleOnWake } from './deep-sleep.js';
 import { recordSkillActivation } from './learning-loop.js';
-import type { SkillRegistry } from './skills/types.js';
+import type { SkillManifest, SkillRegistry } from './skills/types.js';
 import { writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, resolve as resolvePath } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -834,7 +834,7 @@ export class Agent {
   private availableSkillCatalog: Array<{ name: string; description: string; category: string }> = [];
   private skillMcpActivator?: (
     skillName: string,
-    mcpServers: Record<string, { command: string; args?: string[]; env?: Record<string, string> }>,
+    mcpServers: NonNullable<SkillManifest['mcpServers']>,
   ) => Promise<AgentToolHandler[]>;
   private skillSearcher?: (query: string) => Promise<Array<{ name: string; description: string; source: string; slug?: string; author?: string; githubRepo?: string; githubSkillPath?: string }>>;
   private skillInstaller?: (request: Record<string, unknown>) => Promise<{ installed: boolean; name: string; method: string }>;
@@ -5347,6 +5347,29 @@ export class Agent {
 
   deactivateSkill(skillName: string): void {
     this.activatedSkills().delete(skillName);
+    // Hand back the tool surface of this skill's MCP servers (assignment
+    // revocation, not just instruction removal). Skip a server another
+    // assigned skill still uses; its handlers must stay.
+    const manifest = this.skillRegistry?.get(skillName)?.manifest;
+    if (!manifest?.mcpServers) return;
+    const stillAssignedServers = new Set<string>();
+    for (const other of this.config.skills ?? []) {
+      if (other === skillName) continue;
+      for (const serverName of Object.keys(this.skillRegistry?.get(other)?.manifest.mcpServers ?? {})) {
+        stillAssignedServers.add(serverName);
+      }
+    }
+    const sticky = this.stickyTools();
+    for (const serverName of Object.keys(manifest.mcpServers)) {
+      if (stillAssignedServers.has(serverName)) continue;
+      const prefix = `${serverName}__`;
+      for (const toolName of [...this.tools.keys()]) {
+        if (!toolName.startsWith(prefix)) continue;
+        this.tools.delete(toolName);
+        sticky.activated.delete(toolName);
+        sticky.recent = sticky.recent.filter((name) => name !== toolName);
+      }
+    }
   }
 
   setAvailableSkillCatalog(catalog: Array<{ name: string; description: string; category: string }>): void {
@@ -5354,13 +5377,31 @@ export class Agent {
   }
 
   getAvailableSkillCatalog(): Array<{ name: string; description: string; category: string }> {
-    return this.availableSkillCatalog;
+    // Filter at read time: assigning/removing a skill through the API mutates
+    // config.skills in place without rebuilding the catalog snapshot.
+    return this.availableSkillCatalog.filter((c) => this.isSkillAvailableToAgent(c.name));
+  }
+
+  /**
+   * `assignmentOnly` skills (Computer Use) are invisible/activatable only for
+   * agents that explicitly list them in config.skills — the discover_tools
+   * catalog is global otherwise.
+   */
+  private isSkillAvailableToAgent(name: string): boolean {
+    const manifest = this.skillRegistry?.get(name)?.manifest;
+    return !manifest?.assignmentOnly || (this.config.skills ?? []).includes(manifest.name);
+  }
+
+  private getVisibleSkillManifests(): SkillManifest[] {
+    return (this.skillRegistry?.list() ?? []).filter(
+      (s) => !s.assignmentOnly || (this.config.skills ?? []).includes(s.name),
+    );
   }
 
   setSkillMcpActivator(
     cb: (
       skillName: string,
-      mcpServers: Record<string, { command: string; args?: string[]; env?: Record<string, string> }>,
+      mcpServers: NonNullable<SkillManifest['mcpServers']>,
     ) => Promise<AgentToolHandler[]>,
   ): void {
     this.skillMcpActivator = cb;
@@ -6514,7 +6555,7 @@ export class Agent {
       dynamicContext: this.getDynamicContext(),
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
-      availableSkills: this.availableSkillCatalog,
+      availableSkills: this.getAvailableSkillCatalog(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: isLightweight ? undefined : this.workflowContextFetcher?.(),
@@ -7289,7 +7330,7 @@ export class Agent {
       dynamicContext: this.getDynamicContext(),
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
-      availableSkills: this.availableSkillCatalog,
+      availableSkills: this.getAvailableSkillCatalog(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: this.workflowContextFetcher?.(),
@@ -8115,7 +8156,7 @@ export class Agent {
       dynamicContext: this.getDynamicContext(),
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
-      availableSkills: this.availableSkillCatalog,
+      availableSkills: this.getAvailableSkillCatalog(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: this.workflowContextFetcher?.(),
@@ -8749,7 +8790,7 @@ export class Agent {
       dynamicContext: this.getDynamicContext(),
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
-      availableSkills: this.availableSkillCatalog,
+      availableSkills: this.getAvailableSkillCatalog(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: this.workflowContextFetcher?.(),
@@ -10026,7 +10067,7 @@ export class Agent {
         builderArtifactsDir: this.pathPolicy.builderArtifactsDir,
       } : undefined,
       agentDataDir: this.dataDir,
-      availableSkills: this.availableSkillCatalog,
+      availableSkills: this.getAvailableSkillCatalog(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       ...this.getTeamContextParams(),
@@ -10188,7 +10229,7 @@ export class Agent {
       isReview: context?.isReview,
       isChat: context?.isChat,
       humanFacing: context?.humanFacing,
-      skillCatalog: this.skillRegistry?.list(),
+      skillCatalog: this.getVisibleSkillManifests(),
       pack,
       scenario: context?.scenario,
       // discover_tools activations (sticky for the session)
@@ -10313,7 +10354,7 @@ export class Agent {
     }
 
     if (mode === 'list_skills') {
-      const skills = this.skillRegistry?.list() ?? [];
+      const skills = this.getVisibleSkillManifests();
       if (skills.length === 0) {
         return JSON.stringify({
           status: 'ok',
@@ -10452,6 +10493,11 @@ export class Agent {
       if (this.skillRegistry) {
         const skill = this.skillRegistry.get(name);
         if (skill) {
+          if (skill.manifest.assignmentOnly
+            && !(this.config.skills ?? []).includes(skill.manifest.name)) {
+            unknown.push(name);
+            continue;
+          }
           if (skill.manifest.instructions) {
             this.activatedSkills().set(name, this.augmentSkillInstructions(name, skill.manifest.instructions));
           }

@@ -126,6 +126,8 @@ export function discoverSkillsInDir(dir: string): Array<{ manifest: SkillManifes
         mcpServers: resolveMcpServerPaths(pkg.skill?.mcpServers, skillDir),
         isolation: pkg.skill?.isolation,
         alwaysOn: pkg.skill?.alwaysOn ?? undefined,
+        lazy: pkg.skill?.lazy ?? undefined,
+        assignmentOnly: pkg.skill?.assignmentOnly ?? undefined,
         sourcePath: skillDir,
       };
       results.push({ manifest, path: skillDir, source: dir });

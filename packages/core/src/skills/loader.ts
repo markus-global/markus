@@ -1,5 +1,5 @@
 import { createLogger, readManifest, tokenizeSearchQuery, scoreKeywordHaystack } from '@markus/shared';
-import type { SkillManifest, SkillInstance, SkillCategory } from './types.js';
+import type { SkillManifest, SkillInstance, SkillCategory, SkillMcpServerConfig } from './types.js';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -10,9 +10,9 @@ const log = createLogger('skill-loader');
  * reference bundled scripts relative to their own directory.
  */
 export function resolveMcpServerPaths(
-  servers: Record<string, { command: string; args?: string[]; env?: Record<string, string> }> | undefined,
+  servers: Record<string, SkillMcpServerConfig> | undefined,
   skillDir: string,
-): Record<string, { command: string; args?: string[]; env?: Record<string, string> }> | undefined {
+): Record<string, SkillMcpServerConfig> | undefined {
   if (!servers) return undefined;
   const resolved: typeof servers = {};
   for (const [name, cfg] of Object.entries(servers)) {
@@ -124,6 +124,8 @@ export class SkillLoader {
             requiredPermissions: pkg_.skill?.requiredPermissions,
             mcpServers: resolveMcpServerPaths(pkg_.skill?.mcpServers, skillDir),
             isolation: pkg_.skill?.isolation,
+            lazy: pkg_.skill?.lazy,
+            assignmentOnly: pkg_.skill?.assignmentOnly,
             sourcePath: skillDir,
           };
 

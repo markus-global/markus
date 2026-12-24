@@ -39,7 +39,7 @@ import { RoleLoader } from './role-loader.js';
 import { EventBus } from './events.js';
 import { initTokenCounter } from './token-counter.js';
 import { createBuiltinTools } from './tools/builtin.js';
-import { MCPClientManager } from './tools/mcp-client.js';
+import { MCPClientManager, type MCPServerConfig } from './tools/mcp-client.js';
 import { BrowserSessionManager } from './tools/browser-session.js';
 import { createManagerTools, createPackageTools, createSecretaryTools, type SecretaryToolsContext } from './tools/manager.js';
 import { createWorkflowTools, type WorkflowToolsContext } from './tools/workflow-tools.js';
@@ -70,6 +70,7 @@ import { createRecallTool, type RecallCallbacks } from './tools/recall.js';
 import { createSessionTool, createMemorySessionRepo, type SessionRepo, type SessionCompactor, type SessionSlotStore, type SessionFragmentStore } from './tools/session.js';
 import { SemanticMemorySearch, OpenAIEmbeddingProvider, LocalVectorStore } from './memory/semantic-search.js';
 import type { SkillRegistry } from './skills/types.js';
+import type { ToolHandlerResult } from './image-attachment.js';
 import {
   buildSkillWarnings,
   setAgentSkillWarnings,
@@ -332,11 +333,7 @@ export interface TaskServiceBridge {
   updateScheduleFields?(taskId: string, fields: { every?: string; cron?: string; maxRuns?: number; timezone?: string }): Promise<{ id: string; title: string; status: string }>;
 }
 
-export interface MCPServerConfig {
-  command: string;
-  args?: string[];
-  env?: Record<string, string>;
-}
+export type { MCPServerConfig } from './tools/mcp-client.js';
 
 export interface CreateAgentRequest {
   name: string;
@@ -1210,7 +1207,10 @@ export class AgentManager {
       description: `[MCP:${serverName}] ${tool.description}`,
       inputSchema: tool.inputSchema,
       execute: async (args: Record<string, unknown>) => {
-        const finalize = (content: string) => (tool.name === 'take_screenshot' ? screenshotToolResult(content) : content);
+        const finalize = (content: string | ToolHandlerResult): ToolHandlerResult =>
+          tool.name === 'take_screenshot' && typeof content === 'string'
+            ? screenshotToolResult(content)
+            : content;
         if (this.browserMode === 'system-chrome') {
           // System Chrome mode: extension only — no embedded fallback.
           if (this.browserBridge.connected) {
@@ -1246,6 +1246,59 @@ export class AgentManager {
       }
     });
     return mcpTools;
+  }
+
+  /**
+   * BrowserSessionManager's generic wrapper refuses every call when the agent
+   * owns no Chrome tab ("no owned tabs yet"). Only browser-shaped tool sets
+   * should opt into that lock — a per-agent Computer Use server
+   * (cua__cua_run_code, …) must not be blocked by Chrome tab ownership.
+   */
+  private wrapBrowserSessionToolsIfNeeded(
+    tools: AgentToolHandler[],
+    agentId: string,
+  ): AgentToolHandler[] {
+    const browserOps = new Set([
+      'new_page',
+      'open_page',
+      'list_pages',
+      'select_page',
+      'close_page',
+      'navigate_page',
+    ]);
+    const hasBrowserTools = tools.some((tool) =>
+      browserOps.has((tool.name.split('__').pop() ?? tool.name)),
+    );
+    return hasBrowserTools ? this.browserSessionManager.wrapToolHandlers(tools, agentId) : tools;
+  }
+
+  /**
+   * Register a lazy skill MCP server's handlers from the manifest's static
+   * descriptor snapshot. No process is spawned: MCPClientManager connects on
+   * the first actual tool call. Returns undefined when the manifest has no
+   * snapshot — in that case the server connects on `discover_tools` activation.
+   */
+  private registerLazySkillMcpHandlers(
+    agentId: string,
+    serverName: string,
+    rawServerConfig: MCPServerConfig,
+    isolation: string | undefined,
+  ): AgentToolHandler[] | undefined {
+    const descriptors = rawServerConfig.toolDescriptors;
+    if (!descriptors || descriptors.length === 0) return undefined;
+    const serverConfig = this.enrichChromeDevtoolsConfig(serverName, rawServerConfig);
+    let handlers: AgentToolHandler[];
+    if (isolation === 'per-agent' || isolation === 'pooled') {
+      handlers = this.mcpManager.registerLazyScoped(serverName, serverConfig, agentId, descriptors);
+      handlers = this.wrapBrowserSessionToolsIfNeeded(handlers, agentId);
+      this.browserSessionManager.setReconnector(agentId, serverName, async () => {
+        await this.mcpManager.disconnectServerScoped(serverName, agentId);
+        await this.mcpManager.connectServerScoped(serverName, serverConfig, agentId);
+      });
+    } else {
+      handlers = this.mcpManager.registerLazy(serverName, serverConfig, descriptors);
+    }
+    return handlers;
   }
 
   setTaskService(taskService: TaskServiceBridge): void {
@@ -1655,6 +1708,22 @@ export class AgentManager {
           const isolation = skill.manifest.isolation ?? 'shared';
           for (const [serverName, rawServerConfig] of Object.entries(skill.manifest.mcpServers)) {
             try {
+              if (skill.manifest.lazy) {
+                const lazyTools = this.registerLazySkillMcpHandlers(
+                  id, serverName, rawServerConfig, isolation,
+                );
+                if (!lazyTools) {
+                  log.info(`Skill ${skillName} MCP server ${serverName} deferred (lazy) for agent ${id}`, {
+                    isolation,
+                  });
+                  continue;
+                }
+                for (const tool of lazyTools) agent.registerTool(tool);
+                log.info(`Skill ${skillName} MCP server ${serverName} registered lazily for agent ${id}`, {
+                  toolCount: lazyTools.length, isolation, live: false,
+                });
+                continue;
+              }
               let mcpTools: AgentToolHandler[];
               const serverConfig = this.enrichChromeDevtoolsConfig(serverName, rawServerConfig);
               if (serverName === 'chrome-devtools') {
@@ -1664,7 +1733,7 @@ export class AgentManager {
               } else if (isolation === 'per-agent' || isolation === 'pooled') {
                 await this.mcpManager.connectServerScoped(serverName, serverConfig, id);
                 mcpTools = this.mcpManager.getToolHandlersScoped(serverName, id);
-                mcpTools = this.browserSessionManager.wrapToolHandlers(mcpTools, id);
+                mcpTools = this.wrapBrowserSessionToolsIfNeeded(mcpTools, id);
                 this.browserSessionManager.setReconnector(id, serverName, async () => {
                   await this.mcpManager.disconnectServerScoped(serverName, id);
                   await this.mcpManager.connectServerScoped(serverName, serverConfig, id);
@@ -1694,12 +1763,12 @@ export class AgentManager {
 
     // Set skill MCP activator callback for runtime activation via discover_tools
     agent.setSkillMcpActivator(async (skillName, mcpServers) => {
-      let tools: AgentToolHandler[] = [];
+      const tools: AgentToolHandler[] = [];
       const skill = this.skillRegistry?.get(skillName);
       const isolation = skill?.manifest.isolation ?? 'shared';
       for (const [serverName, rawSrvConfig] of Object.entries(mcpServers)) {
         // reuseGlobal: reuse the globally-configured MCP server (with real credentials from config)
-        if ((rawSrvConfig as Record<string, unknown>).reuseGlobal === true) {
+        if (rawSrvConfig.reuseGlobal === true) {
           const globalConfig = this.globalMcpServers?.[serverName];
           if (globalConfig) {
             const gc = this.enrichChromeDevtoolsConfig(serverName, globalConfig);
@@ -1709,29 +1778,32 @@ export class AgentManager {
           if (handlers.length > 0) tools.push(...handlers);
           continue;
         }
+        if (skill?.manifest.lazy) {
+          const lazyTools = this.registerLazySkillMcpHandlers(
+            id, serverName, rawSrvConfig, isolation,
+          );
+          if (lazyTools) {
+            tools.push(...lazyTools);
+            continue;
+          }
+        }
         const srvConfig = this.enrichChromeDevtoolsConfig(serverName, rawSrvConfig);
+        let serverTools: AgentToolHandler[];
         if (serverName === 'chrome-devtools') {
-          const chromeTools = await this.registerChromeDevtoolsLazy(id, serverName, srvConfig);
-          tools.push(...chromeTools);
+          serverTools = await this.registerChromeDevtoolsLazy(id, serverName, srvConfig);
         } else if (isolation === 'per-agent' || isolation === 'pooled') {
           await this.mcpManager.connectServerScoped(serverName, srvConfig, id);
-          tools.push(...this.mcpManager.getToolHandlersScoped(serverName, id));
-        } else {
-          await this.mcpManager.connectServer(serverName, srvConfig);
-          tools.push(...this.mcpManager.getToolHandlers(serverName));
-        }
-      }
-      // Wrap with BrowserSessionManager for per-agent tools (tab isolation)
-      const hasChromeDevtools = Object.keys(mcpServers).includes('chrome-devtools');
-      if (!hasChromeDevtools && (isolation === 'per-agent' || isolation === 'pooled')) {
-        tools = this.browserSessionManager.wrapToolHandlers(tools, id);
-        for (const [serverName, rawSrvConfig] of Object.entries(mcpServers)) {
-          const srvConfig = this.enrichChromeDevtoolsConfig(serverName, rawSrvConfig);
+          serverTools = this.mcpManager.getToolHandlersScoped(serverName, id);
+          serverTools = this.wrapBrowserSessionToolsIfNeeded(serverTools, id);
           this.browserSessionManager.setReconnector(id, serverName, async () => {
             await this.mcpManager.disconnectServerScoped(serverName, id);
             await this.mcpManager.connectServerScoped(serverName, srvConfig, id);
           });
+        } else {
+          await this.mcpManager.connectServer(serverName, srvConfig);
+          serverTools = this.mcpManager.getToolHandlers(serverName);
         }
+        tools.push(...serverTools);
       }
       return tools;
     });
@@ -2551,6 +2623,30 @@ export class AgentManager {
         if (skill?.manifest.mcpServers) {
           const isolation = skill.manifest.isolation ?? 'shared';
           for (const [serverName, rawServerConfig] of Object.entries(skill.manifest.mcpServers)) {
+            if (skill.manifest.lazy) {
+              mcpConnections.push((async () => {
+                try {
+                  const lazyTools = this.registerLazySkillMcpHandlers(
+                    id, serverName, rawServerConfig, isolation,
+                  );
+                  if (!lazyTools) {
+                    log.info(`Skill ${skillName} MCP server ${serverName} deferred (lazy) for agent ${id}`, {
+                      isolation,
+                    });
+                    return;
+                  }
+                  for (const tool of lazyTools) agent.registerTool(tool);
+                  log.info(`Skill ${skillName} MCP server ${serverName} restored lazily for agent ${id}`, {
+                    toolCount: lazyTools.length, isolation, live: false,
+                  });
+                } catch (error) {
+                  log.warn(`Failed to register lazy skill ${skillName} MCP server ${serverName} for agent ${id}`, {
+                    error: String(error),
+                  });
+                }
+              })());
+              continue;
+            }
             if (serverName === 'chrome-devtools') {
               mcpConnections.push((async () => {
                 try {
@@ -2573,7 +2669,7 @@ export class AgentManager {
                   const serverConfig = this.enrichChromeDevtoolsConfig(serverName, rawServerConfig);
                   await this.mcpManager.connectServerScoped(serverName, serverConfig, id);
                   mcpTools = this.mcpManager.getToolHandlersScoped(serverName, id);
-                  mcpTools = this.browserSessionManager.wrapToolHandlers(mcpTools, id);
+                  mcpTools = this.wrapBrowserSessionToolsIfNeeded(mcpTools, id);
                   this.browserSessionManager.setReconnector(id, serverName, async () => {
                     await this.mcpManager.disconnectServerScoped(serverName, id);
                     await this.mcpManager.connectServerScoped(serverName, serverConfig, id);
@@ -2629,12 +2725,12 @@ export class AgentManager {
 
     // Set skill MCP activator callback for runtime activation via discover_tools
     agent.setSkillMcpActivator(async (skillName, mcpServers) => {
-      let tools: AgentToolHandler[] = [];
+      const tools: AgentToolHandler[] = [];
       const skill = this.skillRegistry?.get(skillName);
       const isolation = skill?.manifest.isolation ?? 'shared';
       for (const [serverName, rawSrvConfig] of Object.entries(mcpServers)) {
         // reuseGlobal: reuse the globally-configured MCP server (with real credentials from config)
-        if ((rawSrvConfig as Record<string, unknown>).reuseGlobal === true) {
+        if (rawSrvConfig.reuseGlobal === true) {
           const globalConfig = this.globalMcpServers?.[serverName];
           if (globalConfig) {
             const gc = this.enrichChromeDevtoolsConfig(serverName, globalConfig);
@@ -2644,28 +2740,32 @@ export class AgentManager {
           if (handlers.length > 0) tools.push(...handlers);
           continue;
         }
+        if (skill?.manifest.lazy) {
+          const lazyTools = this.registerLazySkillMcpHandlers(
+            id, serverName, rawSrvConfig, isolation,
+          );
+          if (lazyTools) {
+            tools.push(...lazyTools);
+            continue;
+          }
+        }
         const srvConfig = this.enrichChromeDevtoolsConfig(serverName, rawSrvConfig);
+        let serverTools: AgentToolHandler[];
         if (serverName === 'chrome-devtools') {
-          const chromeTools = await this.registerChromeDevtoolsLazy(id, serverName, srvConfig);
-          tools.push(...chromeTools);
+          serverTools = await this.registerChromeDevtoolsLazy(id, serverName, srvConfig);
         } else if (isolation === 'per-agent' || isolation === 'pooled') {
           await this.mcpManager.connectServerScoped(serverName, srvConfig, id);
-          tools.push(...this.mcpManager.getToolHandlersScoped(serverName, id));
-        } else {
-          await this.mcpManager.connectServer(serverName, srvConfig);
-          tools.push(...this.mcpManager.getToolHandlers(serverName));
-        }
-      }
-      const hasChromeDevtools = Object.keys(mcpServers).includes('chrome-devtools');
-      if (!hasChromeDevtools && (isolation === 'per-agent' || isolation === 'pooled')) {
-        tools = this.browserSessionManager.wrapToolHandlers(tools, id);
-        for (const [serverName, rawSrvConfig] of Object.entries(mcpServers)) {
-          const srvConfig = this.enrichChromeDevtoolsConfig(serverName, rawSrvConfig);
+          serverTools = this.mcpManager.getToolHandlersScoped(serverName, id);
+          serverTools = this.wrapBrowserSessionToolsIfNeeded(serverTools, id);
           this.browserSessionManager.setReconnector(id, serverName, async () => {
             await this.mcpManager.disconnectServerScoped(serverName, id);
             await this.mcpManager.connectServerScoped(serverName, srvConfig, id);
           });
+        } else {
+          await this.mcpManager.connectServer(serverName, srvConfig);
+          serverTools = this.mcpManager.getToolHandlers(serverName);
         }
+        tools.push(...serverTools);
       }
       return tools;
     });

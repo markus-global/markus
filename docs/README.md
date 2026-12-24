@@ -71,7 +71,7 @@ One table of evidence-backed conclusions; everything else is a projection of it.
 |---|---|
 | [api/reference.md](./api/reference.md) | REST endpoints, generated from the route table |
 | [api/guides/websocket.md](./api/guides/websocket.md) | WebSocket events (hand-written — a guide, not a contract) |
-| [guides/](./guides/) | Task-oriented how-tos: development, coding tools, release, community, skill ecosystem, mailbox audit |
+| [guides/](./guides/) | Task-oriented how-tos: development, coding tools, release, community, skill ecosystem, mailbox audit, [Computer Use](./guides/computer-use.md) |
 | [design/](./design/) | Proposals that are not shipped yet. A design leaves this folder when it ships. |
 | [records/](./records/) | Point-in-time engineering records. Frozen; superseded by the living docs above. |
 

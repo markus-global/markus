@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync, openSyn
 import { resolve } from 'node:path';
 import type { CapabilityRoutingConfig } from '../types/model-catalog.js';
 import type { AgentConcurrentConfig } from '../types/agent.js';
+import type { MCPServerConfig } from '../types/package.js';
 import { markusConfigPath } from './config-paths.js';
 
 /**
@@ -92,11 +93,7 @@ export interface MarkusConfig {
   hub?: {
     url: string;
   };
-  mcpServers?: Record<string, {
-    command: string;
-    args?: string[];
-    env?: Record<string, string>;
-  }>;
+  mcpServers?: Record<string, MCPServerConfig>;
   agent?: {
     /** Safety cap on tool iterations per agent turn (default: 200) */
     maxToolIterations?: number;

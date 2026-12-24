@@ -2,8 +2,18 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { createLogger, APP_VERSION } from '@markus/shared';
+import {
+  createLogger,
+  APP_VERSION,
+  type MCPServerConfig,
+  type MCPToolDescriptor,
+} from '@markus/shared';
 import type { AgentToolHandler } from '../agent.js';
+import type { ToolHandlerResult } from '../image-attachment.js';
+import { mcpResultToToolResult } from './mcp-result.js';
+import { withMachineLock } from './machine-lock.js';
+
+export type { MCPServerConfig, MCPToolDescriptor };
 
 const log = createLogger('mcp-client');
 
@@ -51,18 +61,6 @@ function optimizeNpxConfig(config: MCPServerConfig): MCPServerConfig {
     // Package not locally installed — fall back to npx
   }
   return config;
-}
-
-interface MCPServerConfig {
-  command: string;
-  args?: string[];
-  env?: Record<string, string>;
-}
-
-export interface MCPToolDescriptor {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
 }
 
 interface PendingRequest {
@@ -128,7 +126,13 @@ export class MCPClientManager {
     const existing = this.idleTimers.get(key);
     if (existing) clearTimeout(existing);
 
-    if (this.idleTimeoutMs <= 0) return;
+    // Per-server override (0 disables idle disconnect); otherwise the manager
+    // default set by setIdleTimeout() applies (5 min unless changed).
+    const configured = this.serverConfigs.get(key)?.config.idleTimeoutMs;
+    const timeoutMs = typeof configured === 'number' && Number.isFinite(configured)
+      ? configured
+      : this.idleTimeoutMs;
+    if (timeoutMs <= 0) return;
 
     const timer = setTimeout(() => {
       this.idleTimers.delete(key);
@@ -136,7 +140,7 @@ export class MCPClientManager {
         log.info(`MCP server idle timeout reached, disconnecting: ${key}`);
         this.disconnectServer(key).catch(() => {});
       }
-    }, this.idleTimeoutMs);
+    }, timeoutMs);
     timer.unref();
     this.idleTimers.set(key, timer);
   }
@@ -285,7 +289,7 @@ export class MCPClientManager {
     }
   }
 
-  private async callToolByKey(key: string, toolName: string, args: Record<string, unknown>): Promise<string> {
+  private async callToolByKey(key: string, toolName: string, args: Record<string, unknown>): Promise<ToolHandlerResult> {
     let server = this.servers.get(key);
 
     if (!server) {
@@ -306,20 +310,42 @@ export class MCPClientManager {
 
     this.resetIdleTimer(key);
 
-    const result = await this.sendRequest(server.process, 'tools/call', {
-      name: toolName,
-      arguments: args,
-    });
-    const content = (result as { content?: Array<{ text?: string }> })?.content;
-    if (content?.[0]?.text) return content[0].text;
-    return JSON.stringify(result);
+    const invoke = async (): Promise<ToolHandlerResult> => {
+      try {
+        const configured = this.serverConfigs.get(key)?.config.callTimeoutMs;
+        const timeoutMs =
+          typeof configured === 'number' && Number.isFinite(configured) && configured > 0
+            ? configured
+            : undefined;
+        const result = await this.sendRequest(
+          server.process,
+          'tools/call',
+          { name: toolName, arguments: args },
+          timeoutMs,
+        );
+        // MCP text + image blocks → Markus `{ content, images }` (images are
+        // persisted to temp files; base64 never enters the tool text).
+        return mcpResultToToolResult(result, { toolName });
+      } finally {
+        // Idle time starts when the call finished, not when it started — a long
+        // `cua_run_code` program must not lose its connection right after it ends.
+        if (this.servers.has(key)) this.resetIdleTimer(key);
+      }
+    };
+
+    const lockName = this.serverConfigs.get(key)?.config.machineLock;
+    if (lockName) {
+      const scope = key.includes('::') ? key.slice(key.indexOf('::') + 2) : undefined;
+      return withMachineLock(lockName, invoke, { owner: scope ? `agent ${scope}` : `server ${key}` });
+    }
+    return invoke();
   }
 
-  async callTool(serverName: string, toolName: string, args: Record<string, unknown>): Promise<string> {
+  async callTool(serverName: string, toolName: string, args: Record<string, unknown>): Promise<ToolHandlerResult> {
     return this.callToolByKey(serverName, toolName, args);
   }
 
-  async callToolScoped(serverName: string, scopeId: string, toolName: string, args: Record<string, unknown>): Promise<string> {
+  async callToolScoped(serverName: string, scopeId: string, toolName: string, args: Record<string, unknown>): Promise<ToolHandlerResult> {
     return this.callToolByKey(MCPClientManager.scopedKey(serverName, scopeId), toolName, args);
   }
 
@@ -347,12 +373,31 @@ export class MCPClientManager {
     const key = MCPClientManager.scopedKey(name, scopeId);
     const displayName = `${name}[${scopeId}]`;
     this.serverConfigs.set(key, { displayName, config });
+    this.toolCache.set(name, tools);
     return tools.map((tool) => ({
       name: `${name}__${tool.name}`,
       description: `[MCP:${name}] ${tool.description}`,
       inputSchema: tool.inputSchema,
       execute: async (args: Record<string, unknown>) => {
         return this.callToolByKey(key, tool.name, args);
+      },
+    }));
+  }
+
+  /**
+   * Shared-server counterpart of registerLazyScoped: register handlers from a
+   * static descriptor snapshot without starting the process. The first call
+   * goes through callToolByKey's saved-config auto-connect path.
+   */
+  registerLazy(name: string, config: MCPServerConfig, tools: MCPToolDescriptor[]): AgentToolHandler[] {
+    this.serverConfigs.set(name, { displayName: name, config });
+    this.toolCache.set(name, tools);
+    return tools.map((tool) => ({
+      name: `${name}__${tool.name}`,
+      description: `[MCP:${name}] ${tool.description}`,
+      inputSchema: tool.inputSchema,
+      execute: async (args: Record<string, unknown>) => {
+        return this.callToolByKey(name, tool.name, args);
       },
     }));
   }
@@ -481,12 +526,12 @@ export class MCPClientManager {
     }
   }
 
-  private sendRequest(proc: ChildProcess, method: string, params: unknown): Promise<unknown> {
+  private sendRequest(proc: ChildProcess, method: string, params: unknown, timeoutMsOverride?: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = ++this.requestId;
       const message = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
 
-      const timeoutMs = method === 'tools/call' ? 120_000 : 60_000;
+      const timeoutMs = timeoutMsOverride ?? (method === 'tools/call' ? 120_000 : 60_000);
       const timer = setTimeout(() => {
         this.pendingRequests.delete(id);
         reject(new Error(`MCP request timeout for ${method} (id=${id}, ${timeoutMs}ms)`));
