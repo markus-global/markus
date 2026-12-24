@@ -507,13 +507,13 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 
 ---
 
-## 8. 现有 `markus` CLI 功能盘点
+## 8. `markus` CLI 改造前功能盘点（历史）
 
-> 本节讲**现在已有的 `markus` 命令**。§4.10 的 `markus tool …` 是提议新增的子命令；不要把两者混成一个东西。现有 `markus` 是运维 / 初始配置 / 少量管理 API 客户端，不是 agent 的通用工具入口。
+> 本节记录 **2026-12-24 实施前** 的 `markus` CLI 功能；改造后的现状见 §9。§4.10 的 `markus tool …` 是新增子命令；不要把两者混成一个东西。改造前的 `markus` 是运维 / 初始配置 / 少量管理 API 客户端，不是 agent 的通用工具入口。
 
 ### 8.1 顶层命令
 
-`markus` 是单 binary、npm 包 `@markus-global/cli`（[`package.json`](../../packages/cli/package.json)），根命令带 `-v`/`--version`、`-h`/`--help`。`registerCommands()` 在 [`index.ts`](../../packages/cli/src/index.ts#L41-L86) 里注册下列命令：
+`markus` 是单 binary、npm 包 `@markus-global/cli`（[`package.json`](../../packages/cli/package.json)），根命令带 `-v`/`--version`、`-h`/`--help`。`registerCommands()` 在 [`index.ts`](../../packages/cli/src/index.ts#L47-L69) 里（改造前）注册下列命令：
 
 | 顶层命令 | 主要功能与常用子命令 | 实际运行位置 |
 |---|---|---|
@@ -537,7 +537,7 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 
 ### 8.2 全局选项与运行时环境
 
-[`packages/cli/src/index.ts`](../../packages/cli/src/index.ts#L24-L38) 定义：
+[`packages/cli/src/index.ts`](../../packages/cli/src/index.ts#L24-L38) 定义（改造前的全局选项；`--server` / `--api-key` / `--json` 现为隐藏的 break-glass 用）：
 
 | 选项 | 含义 | 注意 |
 |---|---|---|
