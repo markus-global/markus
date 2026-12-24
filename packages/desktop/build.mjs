@@ -170,8 +170,8 @@ async function main() {
 
   // Minimal DSH Computer Use runtime: shift the dependency from "user installs
   // the DSH CLI globally" to "Markus Desktop ships it". dist/dsh-cua is outside
-  // app.asar (see asarUnpack) because the launcher spawns it with a real Node
-  // binary and the macOS helper .app cannot run from inside an asar.
+  // app.asar (see asarUnpack) because Electron-as-Node must resolve its real
+  // node_modules and the macOS helper .app cannot run from inside an asar.
   console.log('  Preparing bundled DSH Computer Use runtime...');
   const { ensureDshCuaRuntime } = await import('../../scripts/prepare-dsh-cua-runtime.mjs');
   await ensureDshCuaRuntime(resolve(__dirname, 'dist', 'dsh-cua'));

@@ -10,7 +10,9 @@ These files are the small CLI boot layer. The actual Computer Use MCP
 dependencies (the `@deepseek-ai/dsh-cua-mcp@0.3.0-rc.4` closure) are installed
 by `scripts/prepare-dsh-cua-runtime.mjs` at build time into
 `<runtime>/node_modules`, so the packaged Markus Desktop app does not need a
-global `dsh` installation.
+global `dsh` installation or a separate Node binary. The launcher runs this
+layer through Electron 44.11.5's embedded Node 24.22.3 (`ELECTRON_RUN_AS_NODE`);
+that pair is in `node-addon-require-builtin`'s exact runtime fingerprint list.
 
 Do not edit these files by hand. To upgrade, bump the pinned version in
 `scripts/prepare-dsh-cua-runtime.mjs` and copy the matching `lib/` + `package.json`

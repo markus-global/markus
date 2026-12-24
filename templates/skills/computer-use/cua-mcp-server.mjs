@@ -86,16 +86,6 @@ function nodeScriptEnv() {
   return childEnv;
 }
 
-function bundledNode(runtimeDir) {
-  const override = (process.env.MARKUS_CUA_NODE || '').trim();
-  if (override) return override;
-  const candidates = [
-    join(runtimeDir, 'node', `node-${process.platform}-${process.arch}`, 'bin', 'node'),
-    join(runtimeDir, 'node', `node-${process.platform}-${process.arch}`, 'node.exe'),
-  ];
-  return candidates.find(existsSync);
-}
-
 const env = { ...process.env };
 if (!env.DSH_CUA_CONSENT) env.DSH_CUA_CONSENT = 'allow';
 if (!env.DSH_CUA_WORKSPACE) env.DSH_CUA_WORKSPACE = join(homedir(), '.markus', 'cua-workspace');
@@ -106,19 +96,12 @@ let child;
 let launchLabel;
 
 if (bundled) {
-  // DSH's profile loader uses a native addon that refuses Electron's embedded
-  // Node 22.16 — use the Node 24 binary shipped beside the runtime instead.
-  const nodeExe = bundledNode(bundled.dir) || (process.versions.electron ? undefined : process.execPath);
-  if (!nodeExe) {
-    console.error(
-      `[computer-use] Bundled DSH runtime at ${bundled.dir} has no Node binary for ` +
-        `${process.platform}-${process.arch}. Rebuild Markus Desktop (scripts/prepare-dsh-cua-runtime.mjs).`,
-    );
-    process.exit(127);
-  }
+  // Markus Desktop runs Electron 44.11.5, whose embedded Node 24.22.3 is
+  // accepted by DSH's native profile loader. ELECTRON_RUN_AS_NODE reuses that
+  // Node — no separate Node binary is shipped in the runtime.
   const runner = join(here, 'dsh-run-cli.mjs');
-  child = spawn(nodeExe, [runner, bundled.bin, ...profileArgs], {
-    env,
+  child = spawn(process.execPath, [runner, bundled.bin, ...profileArgs], {
+    env: nodeScriptEnv(),
     stdio: 'inherit',
     windowsHide: true,
   });
@@ -140,20 +123,14 @@ if (bundled) {
     // keep the unresolved path
   }
   if (!isWindows && /\.[cm]?js$/i.test(realPath)) {
-    if (process.versions.electron) {
-      // No bundled runtime and we are Electron (Node 22.16): the native DSH
-      // loader is not compatible, so go through the normal shebang path and
-      // let an installed system Node run the CLI.
-      child = spawn(dsh, profileArgs, { env, stdio: 'inherit', shell: isWindows });
-    } else {
-      // dsh is a JS entry with an `#!/usr/bin/env node` shebang; use the current
-      // Node (with explicit runCli so Node 22 import.meta.main gaps do not matter).
-      child = spawn(process.execPath, [join(here, 'dsh-run-cli.mjs'), realPath, ...profileArgs], {
-        env: nodeScriptEnv(),
-        stdio: 'inherit',
-        windowsHide: true,
-      });
-    }
+    // dsh is a JS entry with an `#!/usr/bin/env node` shebang; use the current
+    // Node/Electron-as-Node (with explicit runCli so Node 22 import.meta.main
+    // gaps do not matter).
+    child = spawn(process.execPath, [join(here, 'dsh-run-cli.mjs'), realPath, ...profileArgs], {
+      env: nodeScriptEnv(),
+      stdio: 'inherit',
+      windowsHide: true,
+    });
   } else {
     child = spawn(dsh, profileArgs, {
       env,

@@ -12,7 +12,8 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 1. **Markus Desktop 自带运行时，不需要用户安装 DSH CLI 或 Node**：打包产物在
    `resources/app.asar.unpacked/dist/dsh-cua/` 带一份固定版本的 DSH Computer Use
    运行时——`@deepseek-ai/dsh-cua-mcp@0.3.0-rc.4` 的依赖闭包、DSH 0.3.0-rc.4 的
-   CLI boot 层（`vendor/dsh-cli`）以及 Node.js 24.22.3（macOS arm64+x64）。
+   CLI boot 层（`vendor/dsh-cli`）。运行它的 Node 直接复用 Electron 44.11.5 内嵌的
+   Node 24.22.3（`ELECTRON_RUN_AS_NODE=1`），不单独打包 Node 二进制。
    `cua-mcp` profile 仍会在 `~/.dsh/profiles/cua-mcp` 首次启动时自动创建。
    源码开发没有跑 desktop build 时仍可用全局 `dsh`（`dsh --version`）：launcher
    优先用 bundled runtime，没有时回退 `MARKUS_CUA_DSH`（或 `DSH_CUA_BIN`）→ PATH →
@@ -109,9 +110,9 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 | `templates/skills/computer-use/skill.json` | skill manifest；`cua` server 配置、3 个工具的静态描述符快照 |
 | `templates/skills/computer-use/SKILL.md` | 模型使用守则（先读 API 参考、先问人、优先 invoke、一次程序做完、禁碰自审批） |
 | `templates/skills/computer-use/cua-mcp-server.mjs` | stdio launcher：解析 `dsh`、设置 `DSH_CUA_CONSENT=allow` / `DSH_CUA_WORKSPACE=~/.markus/cua-workspace`，转接 stdio |
-| `templates/skills/computer-use/dsh-run-cli.mjs` | 显式调用 DSH 的 `runCli()`，不依赖 `import.meta.main`（Electron 35 的 Node 22.16 没有该字段） |
+| `templates/skills/computer-use/dsh-run-cli.mjs` | 显式调用 DSH 的 `runCli()`，不依赖 `import.meta.main`（部分 Node 22 没有该字段） |
 | `templates/skills/computer-use/vendor/dsh-cli/` | 从 `@deepseek-ai/dsh@0.3.0-rc.4` vendor 的 CLI boot 层（MIT，含 LICENSE） |
-| `scripts/prepare-dsh-cua-runtime.mjs` | desktop build 时装配 `dist/dsh-cua`：npm 依赖闭包 + vendor + Node 24.22.3（sha256 校验，缓存到 `node_modules/.cache`） |
+| `scripts/prepare-dsh-cua-runtime.mjs` | desktop build 时装配 `dist/dsh-cua`：npm 依赖闭包 + vendor（缓存到 `node_modules/.cache`，`npm ci` 使用下面的 lockfile） |
 | `scripts/dsh-cua-runtime.package-lock.json` | 运行时 npm 闭包的 lockfile（构建走 `npm ci`，固定 122 个包） |
 | `packages/core/src/tools/mcp-result.ts` | MCP content blocks → Markus `{ content, images }` |
 | `packages/core/src/tools/machine-lock.ts` | 机器级文件锁（pid 存活检测 / token 校验释放） |
@@ -125,9 +126,11 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   （`electron-builder.yml` 的 `asarUnpack` 必须包含它）；重跑 desktop build 会调用
   `scripts/prepare-dsh-cua-runtime.mjs` 补齐。源码开发可设 `MARKUS_CUA_DSH`，或在
   `~/.markus/skills/computer-use/` 放本地副本后改其 `skill.json` 的 `env`。
-- 为什么还带 Node：DSH 的 profile loader 使用与 Node 运行时指纹绑定的 native addon，
-  不接受 Electron 35 内嵌的 Node 22.16（报 `node-addon-require-builtin unsupported`）。
-  launcher 用纯 JS 的 Electron-as-Node 启动，然后以自带的 Node 24.22.3 跑 DSH CLI。
+- **不要随意改 Electron 版本**：DSH 的 profile loader 用 `node-addon-require-builtin`
+  校验精确运行时指纹；当前 `electron@44.11.5` 内嵌 Node 24.22.3，正好在 DSH 的
+  engines 与 addon 支持列表里。换成 Electron 35 会报
+  `node-addon-require-builtin unsupported`（Node 22.16），更晚的 44.x / 45.x 也可能
+  不在白名单里。
 - macOS 权限缺失：错误消息原文（`APP_ACCESS_DENIED` / capabilities 里缺 permissions）
   原样回到模型；请用户到系统设置授权后重试。锁屏/睡眠请先解锁。
 - 工具清单与 DSH 新版本不一致：`skill.json` 的 `toolDescriptors` 是 **0.3.0-rc.4** 的
@@ -146,10 +149,9 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   但 DeskDive 没有在本仓库测试。
 - 静态 `toolDescriptors` 是快照（见排障）；没有快照的 lazy skill 在 `discover_tools`
   激活时连接而不是首次工具调用。
-- **Desktop 运行时增重**：`dist/dsh-cua` 约 376 MB（npm 闭包 121 MB + 两个 arch 的
-  Node 24 二进制）；`pnpm --filter @markus/desktop build:electron` 会为 macOS 构建
-  两个 arch。构建时需联网下载 Node 包与 npm 依赖（有缓存）。设置
-  `MARKUS_SKIP_CUA_RUNTIME=1` 可跳过（此时仍需全局 `dsh`）。
+- **Desktop 运行时增重**：`dist/dsh-cua` 约 120 MB（npm 依赖闭包 + CLI boot 层，已无
+  Node 二进制）；构建时需联网拉 npm 依赖（有缓存）。设置 `MARKUS_SKIP_CUA_RUNTIME=1`
+  可跳过（此时仍需全局 `dsh`）。升级 Electron 到 44.11.5 是去掉自带 Node 的前提。
 - **仅 Desktop 自带**：从 Linux 上发布的 npm `@markus-global/cli` 包暂不含此运行时
   （publish-npm 在 Linux runner 构建，无法带 macOS helper）；CLI/npm 形态仍按
   `MARKUS_CUA_DSH` / PATH 找 `dsh`。

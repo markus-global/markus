@@ -109,4 +109,16 @@ describe('bundled computer-use skill', () => {
     expect(existsSync(join(vendor, 'package.json'))).toBe(true);
     expect(existsSync(join(vendor, 'LICENSE'))).toBe(true);
   });
+
+  it('pins Electron 44.11.5 and no longer downloads a separate Node binary', () => {
+    const desktopPkg = JSON.parse(
+      readFileSync(join(repoRoot, 'packages/desktop/package.json'), 'utf8'),
+    ) as { devDependencies: Record<string, string> };
+    // Electron 44.11.5 embeds Node 24.22.3, which DSH's engines and native
+    // runtime fingerprint both accept; other Electron versions may not.
+    expect(desktopPkg.devDependencies.electron).toBe('44.11.5');
+    const prepare = readFileSync(join(repoRoot, 'scripts/prepare-dsh-cua-runtime.mjs'), 'utf8');
+    expect(prepare).not.toContain('nodejs.org/dist');
+    expect(prepare).not.toContain('BUNDLED_NODE_VERSION');
+  });
 });
