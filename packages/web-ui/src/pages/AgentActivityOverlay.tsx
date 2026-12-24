@@ -6,6 +6,7 @@ import {
   type AutomationBrowserPage,
   type AutomationCuaSession,
 } from '../api.ts';
+import { useTheme } from '../hooks/useTheme.ts';
 
 function readAgentId(): string {
   const query = window.location.hash.split('?')[1];
@@ -65,6 +66,7 @@ export function AgentActivityBridge() {
 /** Small always-on-top window rendered in its own BrowserWindow. */
 export function AgentActivityOverlay() {
   const { t } = useTranslation('common');
+  useTheme();
   const [agentId] = useState(readAgentId);
   const [data, setData] = useState<AutomationActivityResponse | null>(null);
   const [failed, setFailed] = useState(false);

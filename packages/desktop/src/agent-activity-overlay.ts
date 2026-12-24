@@ -59,6 +59,8 @@ function createOverlay(agentId: string, index: number): OverlayEntry {
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
+    acceptFirstMouse: true,
+    ...(process.platform === 'darwin' ? { type: 'panel' as const } : {}),
     parent: main ?? undefined,
     webPreferences: {
       preload: preloadPath(),

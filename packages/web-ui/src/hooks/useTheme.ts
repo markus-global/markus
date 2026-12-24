@@ -50,5 +50,15 @@ export function useTheme() {
     applyTheme(mode);
   }, [mode]);
 
+  // The desktop activity windows share the same origin and localStorage. When
+  // the main window switches theme, follow it without requiring a reload.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY) setModeState(getStored());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   return { mode, setMode } as const;
 }
