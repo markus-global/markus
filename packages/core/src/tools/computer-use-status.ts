@@ -11,7 +11,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { homedir, release as osRelease } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createLogger, type MCPServerConfig } from '@markus/shared';
@@ -231,13 +231,18 @@ export function resolveCuaHelperAppPath(
     );
     const receipt = JSON.parse(readFileSync(join(binDir, 'current.json'), 'utf8')) as { bundle?: unknown };
     if (typeof receipt.bundle !== 'string') return undefined;
-    const bundledApp = join(binDir, receipt.bundle, 'DSH Computer Use.app');
+    const bundle = receipt.bundle;
+    // Current runtime builds rebrand the helper to Markus Computer Use; the
+    // DSH name remains a fallback for older runtimes / unit-test fixtures.
+    const bundledApp = ['Markus Computer Use.app', 'DSH Computer Use.app']
+      .map((name) => join(binDir, bundle, name))
+      .find((candidate) => existsSync(join(candidate, 'Contents', 'MacOS', 'dsh-cua-native')));
+    if (!bundledApp) return undefined;
     const executable = join(bundledApp, 'Contents', 'MacOS', 'dsh-cua-native');
-    if (!existsSync(executable)) return undefined;
     const runtimeKey = createHash('sha256').update(readFileSync(executable)).digest('hex');
     const sharedApp = join(
       homedir(), 'Library', 'Application Support', 'DeepSeek Harness',
-      'Computer Use', runtimeKey, 'DSH Computer Use.app',
+      'Computer Use', runtimeKey, basename(bundledApp),
     );
     return existsSync(sharedApp) ? sharedApp : bundledApp;
   } catch {
@@ -372,7 +377,7 @@ export async function revealComputerUseHelperApp(
     return { ok: false, error: 'Computer Use helper settings are only available on macOS' };
   }
   const appPath = resolveCuaHelperAppPath(env);
-  if (!appPath) return { ok: false, error: 'DSH Computer Use helper app not found' };
+  if (!appPath) return { ok: false, error: 'Markus Computer Use helper app not found' };
   try {
     await execFileAsync('open', ['-R', appPath], { timeout: 5000 });
     return { ok: true };

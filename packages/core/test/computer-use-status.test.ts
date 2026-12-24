@@ -123,7 +123,7 @@ describe('resolveCuaHelperAppPath', () => {
     const arch = process.arch === 'x64' ? 'x64' : 'arm64';
     const binDir = join(runtime, 'node_modules', '@deepseek-ai', 'dsh-cua-macos', 'native', 'bin', `darwin-${arch}`);
     const bundle = 'a'.repeat(64);
-    const app = join(binDir, bundle, 'DSH Computer Use.app');
+    const app = join(binDir, bundle, 'Markus Computer Use.app');
     mkdirSync(join(app, 'Contents', 'MacOS'), { recursive: true });
     mkdirSync(join(runtime, 'dsh-cli', 'lib'), { recursive: true });
     writeFileSync(join(runtime, 'dsh-cli', 'lib', 'bin.js'), 'export {};\n');

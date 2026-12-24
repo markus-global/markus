@@ -120,5 +120,7 @@ describe('bundled computer-use skill', () => {
     const prepare = readFileSync(join(repoRoot, 'scripts/prepare-dsh-cua-runtime.mjs'), 'utf8');
     expect(prepare).not.toContain('nodejs.org/dist');
     expect(prepare).not.toContain('BUNDLED_NODE_VERSION');
+    expect(prepare).toContain('Markus Computer Use.app');
+    expect(prepare).toContain('com.markus.computer-use');
   });
 });

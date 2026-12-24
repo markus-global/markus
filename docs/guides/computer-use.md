@@ -10,8 +10,8 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 ## 启用（只给指定 agent）
 
 1. **Markus Desktop 自带运行时，不需要用户安装 DSH CLI 或 Node**：打包产物在
-   `resources/app.asar.unpacked/dist/dsh-cua/` 带一份固定版本的 DSH Computer Use
-   运行时——`@deepseek-ai/dsh-cua-mcp@0.3.0-rc.4` 的依赖闭包、DSH 0.3.0-rc.4 的
+   `resources/app.asar.unpacked/dist/dsh-cua/` 带一份固定版本的 Computer Use
+   运行时（来自 DSH CUA）——`@deepseek-ai/dsh-cua-mcp@0.3.0-rc.4` 的依赖闭包、DSH 0.3.0-rc.4 的
    CLI boot 层（`vendor/dsh-cli`）。运行它的 Node 直接复用 Electron 44.11.5 内嵌的
    Node 24.22.3（`ELECTRON_RUN_AS_NODE=1`），不单独打包 Node 二进制。
    `cua-mcp` profile 仍会在 `~/.dsh/profiles/cua-mcp` 首次启动时自动创建。
@@ -19,7 +19,7 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
    优先用 bundled runtime，没有时回退 `MARKUS_CUA_DSH`（或 `DSH_CUA_BIN`）→ PATH →
    `/opt/homebrew/bin/dsh`、`/usr/local/bin/dsh`、`~/.local/bin/dsh`、`~/.npm-global/bin/dsh`。
    可用 `MARKUS_CUA_RUNTIME` 显式指向别的 runtime 目录。
-2. **macOS 一次性授权**：在「系统设置 → 隐私与安全性」里给 `DSH Computer Use`
+2. **macOS 一次性授权**：在「系统设置 → 隐私与安全性」里给 `Markus Computer Use`
    helper 打开 **无障碍** 与 **屏幕录制**。helper 在第一次启动 cua-mcp 时出现。
    这一步必须由人完成，锁屏时会返回 `SESSION_LOCKED`。
 3. 给目标 agent 分配内置 skill **`computer-use`**（智能体设置 → 技能）。manifest 带
@@ -49,7 +49,7 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   `{ pane: "accessibility" | "screen-recording" }` → macOS 的
   `x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility`
   或 `?Privacy_ScreenCapture`；
-- 权限检查结果还带 **helperAppPath**（当前真正持有 TCC 权限的 `DSH Computer Use.app`，
+- 权限检查结果还带 **helperAppPath**（当前真正持有 TCC 权限的 `Markus Computer Use.app`，
   通常在 `~/Library/Application Support/DeepSeek Harness/Computer Use/<runtime-key>/`），
   页面显示完整路径 + 「在访达中显示」按钮
   （`POST /api/settings/computer-use/reveal-helper`）。授权对象是 helper，**不是
@@ -118,7 +118,7 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 | `templates/skills/computer-use/cua-mcp-server.mjs` | stdio launcher：解析 `dsh`、设置 `DSH_CUA_CONSENT=allow` / `DSH_CUA_WORKSPACE=~/.markus/cua-workspace`，转接 stdio |
 | `templates/skills/computer-use/dsh-run-cli.mjs` | 显式调用 DSH 的 `runCli()`，不依赖 `import.meta.main`（部分 Node 22 没有该字段） |
 | `templates/skills/computer-use/vendor/dsh-cli/` | 从 `@deepseek-ai/dsh@0.3.0-rc.4` vendor 的 CLI boot 层（MIT，含 LICENSE） |
-| `scripts/prepare-dsh-cua-runtime.mjs` | desktop build 时装配 `dist/dsh-cua`：npm 依赖闭包 + vendor（缓存到 `node_modules/.cache`，`npm ci` 使用下面的 lockfile） |
+| `scripts/prepare-dsh-cua-runtime.mjs` | desktop build 时装配 `dist/dsh-cua`：npm 依赖闭包 + vendor（缓存到 `node_modules/.cache`，`npm ci` 使用下面的 lockfile）；把 macOS helper 改名为 `Markus Computer Use.app`、bundle id 改为 `com.markus.computer-use` 并 ad-hoc 重签（发布打包时 electron-builder 会再用 Developer ID 签嵌套代码） |
 | `scripts/dsh-cua-runtime.package-lock.json` | 运行时 npm 闭包的 lockfile（构建走 `npm ci`，固定 122 个包） |
 | `packages/core/src/tools/mcp-result.ts` | MCP content blocks → Markus `{ content, images }` |
 | `packages/core/src/tools/machine-lock.ts` | 机器级文件锁（pid 存活检测 / token 校验释放） |
@@ -139,9 +139,10 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
   不在白名单里。
 - macOS 权限缺失：错误消息原文（`APP_ACCESS_DENIED` / capabilities 里缺 permissions）
   原样回到模型；请用户到系统设置授权后重试。锁屏/睡眠请先解锁。
-- **已授权却显示未授权**：系统设置里同名 `DSH Computer Use` 可能对应
-  `~/Library/Application Support/DeepSeek Harness/Computer Use/` 下**旧的 helper 副本**
-  （每次 DSH helper 更新内容会换一个 runtime-key 目录）；带着页面显示的
+- **已授权却显示未授权**：系统设置里可能有多个同名 `Markus Computer Use`（或同时装有
+  DSH 时的 `DSH Computer Use`）条目，对应当前 runtime 的应该是页面 `helperAppPath`
+  显示的那个；`~/Library/Application Support/DeepSeek Harness/Computer Use/` 下
+  会残留多个旧 helper 副本（每次 helper 内容变化会换一个 runtime-key 目录）。带着页面显示的
   `helperAppPath` 点「在访达中显示」，在辅助功能/屏幕录制里点 `+` 选择显示的那个
   `.app` 并打开开关，再点「检测权限」。如果 macOS 要求退出重开 helper，照做即可。
 - 工具清单与 DSH 新版本不一致：`skill.json` 的 `toolDescriptors` 是 **0.3.0-rc.4** 的

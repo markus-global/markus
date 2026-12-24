@@ -38,7 +38,7 @@ process per agent; `cua_run_code` variables and app/window objects persist betwe
 ## Failure handling
 
 - `APP_ACCESS_DENIED` / `SESSION_LOCKED` / missing permissions: report the exact message and
-  stop; do not work around it. On macOS the user must grant the `DSH Computer Use` helper
+  stop; do not work around it. On macOS the user must grant the `Markus Computer Use` helper
   Accessibility and Screen Recording in System Settings.
 - If the server is unavailable, check `dsh --version` and that the `cua-mcp` profile starts.
   Do not install software or change settings without asking.

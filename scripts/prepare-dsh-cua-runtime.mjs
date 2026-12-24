@@ -19,19 +19,26 @@
  *   <target>/dsh-cli/run.mjs + lib/...        vendored DSH CLI boot layer (install anchor)
  *   <target>/.markus-dsh-cua.json             cache marker
  *
+ * macOS permissions are attributed to the signed helper `.app`, so the DSH
+ * helper is rebranded to `Markus Computer Use.app` (`com.markus.computer-use`)
+ * after install to avoid users confusing it with a separately installed DSH
+ * helper. Its Info.plist and DSH provider lookup name are patched, then the
+ * helper is re-signed (ad-hoc here; electron-builder re-signs nested code with
+ * the release identity when a certificate is configured).
+ *
  * The skill launcher searches `<skillDir>/../../../dsh-cua` (desktop layout)
  * and env MARKUS_CUA_RUNTIME. Keeping this as a build step means no global
  * `dsh` installation is required by end users.
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const DSH_CUA_RUNTIME_VERSION = '0.3.0-rc.4';
 export const DSH_CLI_VERSION = '0.3.0-rc.4';
-/** Bump when the runtime layout changes (2 = Electron-as-Node, no bundled Node). */
-export const RUNTIME_LAYOUT_VERSION = 2;
+/** Bump when the runtime layout changes (3 = Markus-branded macOS helper). */
+export const RUNTIME_LAYOUT_VERSION = 3;
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const VENDOR_DIR = join(REPO_ROOT, 'templates', 'skills', 'computer-use', 'vendor', 'dsh-cli');
@@ -43,6 +50,59 @@ function readMarker(file) {
     return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return null;
+  }
+}
+
+/**
+ * Rename the signed DSH Computer Use helper to Markus Computer Use before it
+ * ever reaches a user's System Settings list. Changing Info.plist invalidates
+ * the vendor signature, so the helper must be re-signed immediately.
+ */
+function rebrandMacosCuaHelper(staging) {
+  const providerRoot = join(staging, 'node_modules', '@deepseek-ai', 'dsh-cua-macos');
+  const indexFile = join(providerRoot, 'lib', 'index.js');
+  if (!existsSync(indexFile)) return;
+  const source = readFileSync(indexFile, 'utf8');
+  const patched = source
+    .replaceAll('DSH Computer Use Dev.app', 'Markus Computer Use Dev.app')
+    .replaceAll('DSH Computer Use.app', 'Markus Computer Use.app');
+  if (patched !== source) writeFileSync(indexFile, patched);
+
+  const binRoot = join(providerRoot, 'native', 'bin');
+  if (!existsSync(binRoot)) return;
+  for (const entry of readdirSync(binRoot)) {
+    if (!entry.startsWith('darwin-')) continue;
+    const directory = join(binRoot, entry);
+    let bundle;
+    try {
+      bundle = JSON.parse(readFileSync(join(directory, 'current.json'), 'utf8'))?.bundle;
+    } catch {
+      continue;
+    }
+    if (typeof bundle !== 'string') continue;
+    const app = join(directory, bundle, 'Markus Computer Use.app');
+    const original = join(directory, bundle, 'DSH Computer Use.app');
+    if (!existsSync(app)) {
+      if (!existsSync(original)) {
+        console.warn(`  macOS CUA helper missing for ${entry} — leaving runtime without rebranded helper`);
+        continue;
+      }
+      renameSync(original, app);
+    }
+    try {
+      const plist = join(app, 'Contents', 'Info.plist');
+      for (const [key, value] of [
+        ['CFBundleDisplayName', 'Markus Computer Use'],
+        ['CFBundleName', 'Markus Computer Use'],
+        ['CFBundleIdentifier', 'com.markus.computer-use'],
+      ]) {
+        execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${value}`, plist], { stdio: 'inherit' });
+      }
+      execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], { stdio: 'inherit' });
+    } catch (err) {
+      throw new Error(`Failed to rebrand and ad-hoc sign the macOS Computer Use helper (${app})`, { cause: err });
+    }
+    console.log(`  Rebranded macOS CUA helper (${entry}) → Markus Computer Use`);
   }
 }
 
@@ -113,6 +173,7 @@ export async function ensureDshCuaRuntime(targetDir, options = {}) {
   }
 
   cpSync(VENDOR_DIR, join(staging, 'dsh-cli'), { recursive: true });
+  if (platform === 'darwin') rebrandMacosCuaHelper(staging);
   writeFileSync(
     join(staging, '.markus-dsh-cua.json'),
     `${JSON.stringify({
