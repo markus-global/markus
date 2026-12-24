@@ -19,7 +19,7 @@
     "providers": "模型配置",
     "execution": "智能体配置",
     "browser": "浏览器自动化",
-    "computerUse": "Computer Use（桌面操作）",
+    "computerUse": "Computer Use",
     "search": "网络搜索",
     "codingTools": "编程工具",
     "storage": "数据与存储",
