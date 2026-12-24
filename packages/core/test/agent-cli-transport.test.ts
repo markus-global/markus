@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Agent, type AgentToolHandler } from '../src/agent.js';
+import { Agent, taskAsyncContext, type AgentToolHandler } from '../src/agent.js';
+import { sessionWorkspaceStore } from '../src/session-workspace.js';
 import type { LLMRouter } from '../src/llm/router.js';
 import { createBuiltinTools } from '../src/tools/builtin.js';
 
@@ -76,6 +77,87 @@ describe('agent CLI tool transport', () => {
     expect(names).not.toContain('task_list');
     expect(names).not.toContain('file_read');
     expect(names).not.toContain('discover_tools');
+  });
+
+  it('gateway callbacks inherit task/session ALS context and task-scoped tools', async () => {
+    const agent = makeAgent();
+    const workspace = (agent as unknown as { workspace: () => { activeScenario: string; currentSessionId?: string } }).workspace();
+    workspace.activeScenario = 'chat';
+    workspace.currentSessionId = 'gw-session';
+
+    const seen: Record<string, unknown> = {};
+    const submission = { submitted: false };
+    const inspect: AgentToolHandler = {
+      ...handler('inspect_context'),
+      execute: async (args) => {
+        seen.injectedArgs = args;
+        seen.taskId = agent.getCurrentTaskId();
+        seen.requirementId = (agent as unknown as { getCurrentRequirementId: () => string | undefined }).getCurrentRequirementId();
+        seen.workUnitRef = agent.turnWorkUnitRef();
+        seen.sessionId = agent.getCurrentSessionId();
+        taskAsyncContext.getStore()!.submission!.submitted = true;
+        return JSON.stringify({ status: 'success' });
+      },
+    };
+    const bridge: AgentToolHandler = {
+      ...handler('bridge_context'),
+      execute: async () => agent.invokeGatewayTool('inspect_context', {}, 'gw-session'),
+    };
+    const scopedTools = new Map<string, AgentToolHandler>([
+      ['bridge_context', bridge],
+      ['inspect_context', inspect],
+    ]);
+
+    await sessionWorkspaceStore.run(workspace, () => taskAsyncContext.run({
+      taskId: 'tsk_ctx', requirementId: 'req_ctx', workUnitRef: 'task_tsk_ctx_r1', submission, tools: scopedTools,
+    }, async () => {
+      const out = await (agent as unknown as {
+        executeToolInternal: (call: { id: string; name: string; arguments: Record<string, unknown> }, onOutput: undefined, sessionId: string) => Promise<string>;
+      }).executeToolInternal({ id: 'bridge', name: 'bridge_context', arguments: {} }, undefined, 'gw-session');
+      expect(JSON.parse(out).status).toBe('success');
+    }));
+
+    expect(seen).toMatchObject({
+      taskId: 'tsk_ctx', requirementId: 'req_ctx', workUnitRef: 'task_tsk_ctx_r1', sessionId: 'gw-session',
+    });
+    expect(seen.injectedArgs).toMatchObject({
+      _shellContextId: 'gw-session', _browserSessionId: 'gw-session', _terminalSessionId: 'gw-session',
+    });
+    expect(submission.submitted).toBe(true);
+    expect(taskAsyncContext.getStore()).toBeUndefined();
+  });
+
+  it('gateway callbacks inherit the held-lock context of the calling tool turn', async () => {
+    const agent = makeAgent();
+    const workspace = (agent as unknown as { workspace: () => { activeScenario: string; currentSessionId?: string } }).workspace();
+    workspace.activeScenario = 'chat';
+    workspace.currentSessionId = 'gw-lock-session';
+
+    let sawInspect = false;
+    const inspect: AgentToolHandler = {
+      ...handler('lock_inspect'),
+      execute: async () => {
+        sawInspect = true;
+        return JSON.stringify({ status: 'success' });
+      },
+    };
+    const bridge: AgentToolHandler = {
+      ...handler('lock_bridge'),
+      execute: async () => agent.invokeGatewayTool('lock_inspect', {}, 'gw-lock-session'),
+    };
+    agent.registerTool(inspect);
+    agent.registerTool(bridge);
+
+    const locks = (agent as unknown as {
+      resourceLocks: { withLock: (req: { domain: string; sub: string }, fn: () => Promise<void>) => Promise<void> };
+    }).resourceLocks;
+    await sessionWorkspaceStore.run(workspace, () => locks.withLock({ domain: 'tool', sub: 'lock_inspect' }, async () => {
+      const out = await (agent as unknown as {
+        executeToolInternal: (call: { id: string; name: string; arguments: Record<string, unknown> }, onOutput: undefined, sessionId: string) => Promise<string>;
+      }).executeToolInternal({ id: 'lock-bridge', name: 'lock_bridge', arguments: {} }, undefined, 'gw-lock-session');
+      expect(JSON.parse(out).status).toBe('success');
+    }));
+    expect(sawInspect).toBe(true);
   });
 
   it('gateway catalog exposes business tools only and denies native control tools', async () => {

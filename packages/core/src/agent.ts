@@ -140,7 +140,7 @@ import { isToolErrorResult } from './tools/result.js';
 import { pendingCallbackRegistry, type CallbackType, type CallbackDelivery } from './pending-callback.js';
 import { AgentMailbox, type EnqueueOptions, type DeliveryOrigin, type MailboxIdentityPort } from './mailbox.js';
 import { AttentionController, type AttentionDelegate } from './attention.js';
-import { ResourceLockRegistry, GLOBAL_LOCK_DOMAIN, type LockRequest } from './resource-locks.js';
+import { ResourceLockRegistry, GLOBAL_LOCK_DOMAIN, type LockRequest, captureHeldLocksContext, runWithHeldLocksContext } from './resource-locks.js';
 import { extractShellWriteTargets } from './write-guard.js';
 import { shellSessionIdFor } from './tools/shell-session.js';
 import { requestHistoryWindow } from './history-window.js';
@@ -239,6 +239,15 @@ interface ChatSubagentContext {
   subagentProgress: SubagentProgressCallback;
 }
 const chatSubagentContext = new AsyncLocalStorage<ChatSubagentContext>();
+
+/** All ALS contexts a CLI gateway callback needs from the originating tool turn. */
+interface GatewayExecutionContext {
+  workspace: SessionWorkspace;
+  taskContext?: TaskAsyncContext;
+  mailboxContext?: { workUnitRef: string | null };
+  chatSubagentContext?: ChatSubagentContext;
+  heldLocks?: unknown;
+}
 
 import { TaskExecutor, AgentStateManager } from './concurrent/index.js';
 import { TaskPriority, TaskStatus } from './concurrent/task-queue.js';
@@ -749,12 +758,15 @@ export class Agent {
   private toolSurfaceBySession = new Map<string, { scope: string; schemas: LLMTool[] }>();
 
   /**
-   * HTTP gateway calls arrive on a fresh async context, so Agent.workspace()
-   * would otherwise fall back to rootWorkspace (wrong activeScenario / task /
-   * session). Capture the real worker workspace at tool-call time and re-enter
-   * it for each gateway list/describe/call/skill request.
+   * HTTP gateway calls arrive on a fresh async context, so every turn-scoped
+   * AsyncLocalStorage would fall back to defaults: Agent.workspace() would lose
+   * activeScenario/currentSessionId/currentTaskId, taskAsyncContext would lose
+   * taskId/requirementId/workUnitRef/tools/subagentProgress/submission, and the
+   * write-lock registry would forget which locks the calling shell_execute
+   * already owns. Capture all of them at tool-call time and re-enter for each
+   * gateway list/describe/call/skill request.
    */
-  private gatewayWorkspacesBySession = new Map<string, SessionWorkspace>();
+  private gatewayContextsBySession = new Map<string, GatewayExecutionContext>();
 
   /** 当前分身工作区：ALS 上下文内是当前 worker 的，否则是根工作区。 */
   private workspace(): SessionWorkspace {
@@ -9468,10 +9480,35 @@ export class Agent {
     return this.tools;
   }
 
-  /** Run a gateway callback inside the worker workspace that made the shell call. */
+  /** Run a gateway callback inside every turn-scoped async context of the shell call. */
   private runInGatewaySessionContext<T>(sessionId: string | undefined, fn: () => T): T {
-    const ws = sessionId ? this.gatewayWorkspacesBySession.get(sessionId) : undefined;
-    return ws ? sessionWorkspaceStore.run(ws, fn) : fn();
+    const captured = sessionId ? this.gatewayContextsBySession.get(sessionId) : undefined;
+    if (!captured) return fn();
+    let run = fn;
+    if (captured.heldLocks) {
+      const inner = run;
+      run = () => runWithHeldLocksContext(captured.heldLocks, inner);
+    }
+    if (captured.chatSubagentContext) {
+      const inner = run;
+      const ctx = captured.chatSubagentContext;
+      run = () => chatSubagentContext.run(ctx, inner);
+    }
+    if (captured.mailboxContext) {
+      const inner = run;
+      const ctx = captured.mailboxContext;
+      run = () => mailboxTurnContext.run(ctx, inner);
+    }
+    if (captured.taskContext) {
+      const inner = run;
+      const ctx = captured.taskContext;
+      run = () => taskAsyncContext.run(ctx, inner);
+    }
+    {
+      const inner = run;
+      run = () => sessionWorkspaceStore.run(captured.workspace, inner);
+    }
+    return run();
   }
 
   /**
@@ -9482,7 +9519,7 @@ export class Agent {
   private isGatewayToolAvailable(name: string, sessionId?: string): boolean {
     if (isAgentToolGatewayNativeName(name)) return false;
     if (AGENT_TOOL_GATEWAY_RETIRED_NAMES.has(name)) return false;
-    if (!this.tools.has(name)) return false;
+    if (!(taskAsyncContext.getStore()?.tools ?? this.tools).has(name)) return false;
     const scenario = this.activeScenario ?? this.lastTurnScenario;
     const pack = scenarioToPack(scenario ?? 'chat');
     if (isWorkContextBoundTool(name) && !allowsWorkContextBoundTools(pack, scenario)) return false;
@@ -9496,7 +9533,8 @@ export class Agent {
   getGatewayToolCatalog(sessionId?: string): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
     return this.runInGatewaySessionContext(sessionId, () => {
       const rows: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> = [];
-      for (const [name, handler] of this.tools) {
+      const tools = taskAsyncContext.getStore()?.tools ?? this.tools;
+      for (const [name, handler] of tools) {
         if (!this.isGatewayToolAvailable(name, sessionId)) continue;
         rows.push({
           name,
@@ -11075,11 +11113,17 @@ export class Agent {
     // session-scoped gateway call. (shell_execute uses this exact contextId.)
     const gwSessionId = sessionId ?? this.currentSessionId;
     if (gwSessionId) {
-      this.gatewayWorkspacesBySession.set(gwSessionId, this.workspace());
-      while (this.gatewayWorkspacesBySession.size > 128) {
-        const first = this.gatewayWorkspacesBySession.keys().next().value;
+      this.gatewayContextsBySession.set(gwSessionId, {
+        workspace: this.workspace(),
+        taskContext: taskAsyncContext.getStore(),
+        mailboxContext: mailboxTurnContext.getStore(),
+        chatSubagentContext: chatSubagentContext.getStore(),
+        heldLocks: captureHeldLocksContext(),
+      });
+      while (this.gatewayContextsBySession.size > 128) {
+        const first = this.gatewayContextsBySession.keys().next().value;
         if (first === undefined) break;
-        this.gatewayWorkspacesBySession.delete(first);
+        this.gatewayContextsBySession.delete(first);
       }
     }
     const raw = await this.runTool(toolCall, onOutput, sessionId);

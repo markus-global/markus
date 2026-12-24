@@ -165,8 +165,13 @@ native business-tool face.
   approval callbacks, activity logs and result offloads still apply. Skills are
   loaded through `markus tool skill use`, which injects instructions and
   registers its MCP tools; the gateway does not need a sticky activation gate
-  because no business schema is emitted. The worker workspace is restored via `sessionWorkspaceStore.run`
-  because a separate HTTP callback does not inherit the turn's AsyncLocalStorage.
+  because no business schema is emitted. A separate HTTP callback does not
+  inherit the turn's AsyncLocalStorage, so `executeToolInternal` captures the
+  worker workspace, `taskAsyncContext` (taskId / requirementId / workUnitRef /
+  task-scoped tools / submission), `mailboxTurnContext`, `chatSubagentContext`
+  and the caller's held-lock context; `runInGatewaySessionContext` re-enters all
+  of them. `effectiveArgs` still injects `_shellContextId`,
+  `_browserSessionId` and `_terminalSessionId` from the token's session id.
 - **Native set**: `AGENT_TOOL_GATEWAY_NATIVE_NAMES` in `capability-packs.ts`
   (shell_execute, view_image, generate_image, notify_user, request_user_input,
   end_turn, schedule/cancel wakeup, heartbeat interval, rest, right-panel

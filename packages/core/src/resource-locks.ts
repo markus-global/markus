@@ -106,6 +106,20 @@ interface HeldLocks {
 const heldLocksStore = new AsyncLocalStorage<HeldLocks>();
 
 /**
+ * Capture/re-enter the caller's held-lock context for a nested gateway call from
+ * the same turn (e.g. shell_execute → markus tool call). Without this, a tool
+ * call from the gateway would forget which locks the parent tool call already
+ * owns and could queue behind itself on a conflicting resource domain.
+ */
+export function captureHeldLocksContext(): unknown {
+  return heldLocksStore.getStore();
+}
+
+export function runWithHeldLocksContext<T>(context: unknown, fn: () => T): T {
+  return context ? heldLocksStore.run(context as HeldLocks, fn) : fn();
+}
+
+/**
  * 链内嵌套冲突：同一调用链已持有域 X，又申请与之冲突的域 Y。
  *
  * 这在旧实现里会**永久挂起**（`pump` 把调用链自己的锁也算作冲突，于是等自己）。
