@@ -124,7 +124,7 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 | `templates/skills/computer-use/cua-mcp-server.mjs` | stdio launcher：解析 `dsh`、设置 `DSH_CUA_CONSENT=allow` / `DSH_CUA_WORKSPACE=~/.markus/cua-workspace`，转接 stdio |
 | `templates/skills/computer-use/dsh-run-cli.mjs` | 显式调用 DSH 的 `runCli()`，不依赖 `import.meta.main`（部分 Node 22 没有该字段） |
 | `templates/skills/computer-use/vendor/dsh-cli/` | 从 `@deepseek-ai/dsh@0.3.0-rc.4` vendor 的 CLI boot 层（MIT，含 LICENSE） |
-| `scripts/prepare-dsh-cua-runtime.mjs` | desktop build 时装配 `dist/dsh-cua`：npm 依赖闭包 + vendor（缓存到 `node_modules/.cache`，`npm ci` 使用下面的 lockfile）；把 macOS helper 改名为 `Markus Computer Use.app`、bundle id 改为 `com.markus.computer-use` 并 ad-hoc 重签（发布打包时 electron-builder 会再用 Developer ID 签嵌套代码） |
+| `scripts/prepare-dsh-cua-runtime.mjs` | desktop build 时装配 `dist/dsh-cua`：npm 依赖闭包 + vendor（缓存到 `node_modules/.cache`，`npm ci` 使用下面的 lockfile）；把 macOS helper 改名为 `Markus Computer Use.app`、bundle id 改为 `com.markus.computer-use`、换成 Markus 图标，并 ad-hoc 重签（发布打包时 electron-builder 会再用 Developer ID 签嵌套代码） |
 | `scripts/dsh-cua-runtime.package-lock.json` | 运行时 npm 闭包的 lockfile（构建走 `npm ci`，固定 122 个包） |
 | `packages/core/src/tools/mcp-result.ts` | MCP content blocks → Markus `{ content, images }` |
 | `packages/core/src/tools/machine-lock.ts` | 机器级文件锁（pid 存活检测 / token 校验释放） |

@@ -20,7 +20,7 @@
  *   <target>/.markus-dsh-cua.json             cache marker
  *
  * macOS permissions are attributed to the signed helper `.app`, so the DSH
- * helper is rebranded to `Markus Computer Use.app` (`com.markus.computer-use`)
+ * helper is rebranded to `Markus Computer Use.app` (`com.markus.computer-use`) with the Markus icon
  * after install to avoid users confusing it with a separately installed DSH
  * helper. Its Info.plist and DSH provider lookup name are patched, then the
  * helper is re-signed (ad-hoc here; electron-builder re-signs nested code with
@@ -37,11 +37,12 @@ import { fileURLToPath } from 'node:url';
 
 export const DSH_CUA_RUNTIME_VERSION = '0.3.0-rc.4';
 export const DSH_CLI_VERSION = '0.3.0-rc.4';
-/** Bump when the runtime layout changes (3 = Markus-branded macOS helper). */
-export const RUNTIME_LAYOUT_VERSION = 3;
+/** Bump when the runtime layout changes (4 = Markus-branded helper + icon). */
+export const RUNTIME_LAYOUT_VERSION = 4;
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const VENDOR_DIR = join(REPO_ROOT, 'templates', 'skills', 'computer-use', 'vendor', 'dsh-cli');
+const MARKUS_ICON_PNG = join(REPO_ROOT, 'packages', 'desktop', 'build', 'icon.png');
 const RUNTIME_LOCK_FILE = join(REPO_ROOT, 'scripts', 'dsh-cua-runtime.package-lock.json');
 const CACHE_ROOT = process.env.npm_config_cache || join(REPO_ROOT, 'node_modules', '.cache', 'dsh-cua-npm');
 
@@ -91,10 +92,18 @@ function rebrandMacosCuaHelper(staging) {
     }
     try {
       const plist = join(app, 'Contents', 'Info.plist');
+      const resources = join(app, 'Contents', 'Resources');
+      execFileSync(
+        'sips',
+        ['-s', 'format', 'icns', MARKUS_ICON_PNG, '--out', join(resources, 'MarkusComputerUse.icns')],
+        { stdio: 'ignore' },
+      );
+      rmSync(join(resources, 'DSHComputerUse.icns'), { force: true });
       for (const [key, value] of [
         ['CFBundleDisplayName', 'Markus Computer Use'],
         ['CFBundleName', 'Markus Computer Use'],
         ['CFBundleIdentifier', 'com.markus.computer-use'],
+        ['CFBundleIconFile', 'MarkusComputerUse.icns'],
       ]) {
         execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${value}`, plist], { stdio: 'inherit' });
       }
