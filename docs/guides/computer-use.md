@@ -22,6 +22,12 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 2. **macOS 一次性授权**：在「系统设置 → 隐私与安全性」里给 `Markus Computer Use`
    helper 打开 **无障碍** 与 **屏幕录制**。helper 在第一次启动 cua-mcp 时出现。
    这一步必须由人完成，锁屏时会返回 `SESSION_LOCKED`。
+   > 为什么不是直接授权 `Markus.app`：真正调用 Accessibility / 截图等接口的是
+   > DSH CUA 的独立 Swift helper 进程，macOS TCC 权限归属于它所在的、单独签名的
+   > app bundle；给 Electron 主进程授权不会作用到 helper。用带 `Markus` 前缀、
+   > 独立 bundle id（`com.markus.computer-use`）的 `Markus Computer Use.app` 是
+   > Apple 的 helper 命名惯例。也不要把它改成与主应用同名的 `Markus`，否则系统
+   > 权限列表里会出现两个无法分辨的同名应用，而授权仍不会自动迁移。
 3. 给目标 agent 分配内置 skill **`computer-use`**（智能体设置 → 技能）。manifest 带
    `assignmentOnly: true`：没有在 `config.skills` 里显式列出该技能的 agent 在
    `discover_tools` 里看不到它，也无法激活它。运行中通过
