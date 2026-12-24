@@ -9,7 +9,8 @@ interface OverlayEntry {
 }
 
 const EXPANDED = { width: 330, height: 230 };
-const COLLAPSED_HEIGHT = 42;
+// Includes the CSS p-1 gutter + 40px title row.
+const COLLAPSED_HEIGHT = 50;
 const MIN_WIDTH = 260;
 
 let getBackendUrl = (): string => 'http://localhost:8056';
@@ -128,7 +129,7 @@ function applyWanted(): void {
   for (const agentId of wanted) {
     const existing = entries.get(agentId);
     if (existing) {
-      if (!existing.window.isDestroyed()) existing.window.showInactive();
+      if (!existing.window.isDestroyed() && !existing.window.isVisible()) existing.window.showInactive();
       continue;
     }
     createOverlay(agentId, index++);

@@ -87,7 +87,7 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 - `packages/desktop/src/agent-activity-overlay.ts` 在主进程为每个活动 agent 创建一个
   transparent frameless BrowserWindow，加载 `#/agent-activity?agentId=...`。主窗口
   renderer 每 2 秒读活动接口并通过 preload `activityOverlay.sync(agentIds)` 告诉主进程；
-  窗口可拖动、调整大小、折叠成 42px、展开；主窗口隐藏/最小化时一起隐藏。
+  窗口可拖动、调整大小、折叠成 50px、展开；主窗口隐藏/最小化时一起隐藏。
 - 不用普通的 fixed DOM 浮层：Electron WebContentsView 画在 HTML 之上，CSS z-index
   盖不住它；活动窗是独立原生窗口，所以任意 Markus 页面上都可见。
 - 只显示 URL / 应用名 / 当前页，不保存截图或页面正文；活动行 5 分钟后从快照过期。
