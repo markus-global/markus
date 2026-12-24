@@ -610,8 +610,8 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 
 - **Core gateway token registry** — 新增 [`agent-tool-gateway.ts`](../../packages/core/src/tools/agent-tool-gateway.ts)：进程内 opaque `mkt_*` token、`agentId + sessionId` 绑定、默认 30 分钟 TTL、撤销/清理、endpoint env 生成。token 只证明“是谁”，权限由 gateway 每次从活体 agent 状态重算。
 - **Shell 注入** — [`shell.ts`](../../packages/core/src/tools/shell.ts) 与 [`shell-session.ts`](../../packages/core/src/tools/shell-session.ts) 为 `shell_execute` 子进程注入 `MARKUS_AGENT_ENDPOINT` / `MARKUS_AGENT_TOKEN`；一次性 spawn 走 env 对象，持久 shell 在每条命令前 `export`（Windows `set`）。token 不进 argv，不写 `.env`。
-- **APIServer loopback gateway** — [`api-server.ts`](../../packages/org-manager/src/api-server.ts) 新增 `/api/agent-tools/list`、`describe`、`call`、`skill` 路由：只接受 loopback + `Authorization: Bearer <mkt_…>`，不认 web cookie；调用进入同一 `Agent` 执行路径。server `start()` 把实际监听端口写入 gateway endpoint 环境。
-- **Agent 执行入口** — [`agent.ts`](../../packages/core/src/agent.ts) 新增 `getGatewayToolCatalog`、`invokeGatewayTool`、`invokeGatewaySkill`，并保存 shell 调用时的 worker workspace（HTTP 回调不继承 ALS，必须显式 `sessionWorkspaceStore.run`），避免并发 worker 取错 `activeScenario` / `task` / `session`。gateway 仍走 `executeTool`：profile 白名单、scenario/work-context/loop 门禁、写锁、审批回调、活动日志、结果 offload 均保留；`allowedTools` 的 per-turn 交集也记入 workspace。`markus tool skill use` 负责注入说明并注册 MCP 工具；gateway 不再另加 sticky 激活门禁（`discover_tools` 已退场，所有已注册业务工具可直接 list/describe/call）。
+- **APIServer gateway** — [`api-server.ts`](../../packages/org-manager/src/api-server.ts) 新增 `/api/agent-tools/list`、`describe`、`call`、`skill` 路由：接受 `Authorization: Bearer <mkt_…>`，不认 web cookie；不按来源地址判断权限，server bind 地址决定网络可达性。调用进入同一 `Agent` 执行路径。server `start()` 把实际监听端口写入 gateway endpoint 环境。
+- **Agent 执行入口** — [`agent.ts`](../../packages/core/src/agent.ts) 新增 `getGatewayToolCatalog`、`invokeGatewayTool`、`invokeGatewaySkill`，并保存 shell 调用时的 worker workspace（HTTP 回调不继承 ALS，必须显式 `sessionWorkspaceStore.run`），避免并发 worker 取错 `activeScenario` / `task` / `session`。gateway 仍走 `executeTool`：profile 白名单、写锁、审批回调、活动日志、结果 offload 均保留；`allowedTools` 的 per-turn 交集也记入 workspace。模型回合的 scenario/work-context/loop 选择门禁不用于 gateway：调用者显式传参（如 `task_id`），由工具 schema 校验。`markus tool skill use` 负责注入说明并注册 MCP 工具；gateway 不再另加 sticky 激活门禁（`discover_tools` 已退场，所有已注册业务工具可直接 list/describe/call）。
 - **CLI `markus tool`** — 新增 [`commands/tool.ts`](../../packages/cli/src/commands/tool.ts)：`list`、`describe <name>`、`call <name> --args-file -` / `--args`、`skill list|describe|use|search|install`。agent 面只读 `MARKUS_AGENT_ENDPOINT` / `MARKUS_AGENT_TOKEN`（或 `MARKUS_AGENT_TOKEN_FILE`）；支持错误码映射（401/403→4、404→3、tool error→1）。
 - **CLI-only tool face** — native 模式已删除（pre-1.0 不做 API 兼容）。`buildToolDefinitions` 始终只留下控制面 native tools，补回被 selector 延迟的 native 工具（`view_image`、`generate_image`、terminal 等，按原 scenario gate），移除 `discover_tools` 和非 native 业务 schema。`handleDiscoverTools` 的输出、系统 prompt 的 discover/内置工具说明已全部切到 `markus tool`。`TOOL_SURFACE_VERSION` 4→5：旧会话的 native `toolSchemas` 不再被采信（历史消息照常读取/展示），下一次请求重建 CLI-only face。
 - **Human CLI 收口** — `index.ts` 顶层只注册 `start`、`init`、`doctor`、`update`、`tool`；`admin` 隐藏为内部监管入口（`system` 子命令仍可用作 break-glass，`supervise` 可用）。不再注册顶层 `agent`、`task`、`requirement`、`project`、`skill`、`model`、`models`、`auth`、`install`。相关模块文件保留，可被测试/工具直接 import，但不再是 CLI 顶层命令。
@@ -624,7 +624,7 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 ### 9.3 与设计的差距 / 已知限制
 
 - **原生业务工具模式已删除**（pre-1.0，不做 API 兼容）；没有 per-agent/session 的 transport 字段，也没有回滚开关。
-- **gateway 走 loopback HTTP（复用 APIServer 端口），没有另开 Unix socket / named pipe**；设计里的 UDS 是更隔离的后续选项。
+- **gateway 走 APIServer HTTP（默认 `http://localhost:8056`，复用 APIServer 端口），没有另开 Unix socket / named pipe**；是否跨机可达由 server 绑定决定，认证只靠 Bearer token。UDS 是更隔离的后续选项。
 - **审批仍调用既有 blocking `approvalCallback`**；没有实现 `approval_required` + `approval_id` 的异步 resume 协议。CLI 调需审批的工具会在 shell 超时窗口内等待人工批准（30 分钟上限）；长审批仍需后续异步协议。
 - **`discover_tools` 的代码仍在**（`invokeGatewaySkill` 复用 `handleDiscoverTools`），但它已不进模型 schema；`discover_tools.description` 中 skill 目录也随之消失。
 - **token 生命周期是进程内 Map**：重启后全部失效，默认 30 分钟；没有持久化、也没有把 token 与单次 turn 的归属做额外滚动撤销。`getGatewayToolCatalog` / `invokeGatewayTool` 仍要求活体 agent 存在。
@@ -635,8 +635,8 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 ### 9.4 验证
 
 - `pnpm exec tsc -b packages/core packages/org-manager packages/cli` 通过。
-- `pnpm exec vitest run --project node packages/core/test`：**358 个文件、4201 passed、14 skipped**（包含本 cut 的 `agent-tool-gateway`、`agent-cli-transport`、`shell-agent-gateway-env`）。
-- 合并跑 `packages/core/test` + `packages/org-manager/test` + `packages/cli/test`：**539 个文件通过，6663 passed；1 个失败是 `commands-start-integration.test.ts` 的 `auto-runs quickInit when config is missing`**。该用例需要监听 8056，本机正在运行的 Markus.app 占用了该端口（`lsof` 已确认）；与 12-21 记录里的 pre-existing CLI integration timeout 同类，不是本 cut 的代码路径。新增 `commands-tool.test.ts` 4 个测试通过；`packages/org-manager/test/agent-tool-gateway.test.ts` 7 个测试通过；gateway/core 相关测试见上。
+- `pnpm exec vitest run --project node packages/core/test`：**358 个文件、4203 passed、14 skipped**（包含本 cut 的 `agent-tool-gateway`、`agent-cli-transport`、`shell-agent-gateway-env`）。
+- 合并跑 `packages/core/test` + `packages/org-manager/test` + `packages/cli/test`：**539 个文件通过，6666 passed；1 个失败是 `commands-start-integration.test.ts` 的 `auto-runs quickInit when config is missing`**。该用例需要监听 8056，本机正在运行的 Markus.app 占用了该端口（`lsof` 已确认）；与 12-21 记录里的 pre-existing CLI integration timeout 同类，不是本 cut 的代码路径。新增 `commands-tool.test.ts` 5 个测试通过；`packages/org-manager/test/agent-tool-gateway.test.ts` 7 个测试通过；gateway/core 相关测试见上。
 - 根 `pnpm typecheck` 仍会报 2 个 `packages/desktop` Electron 类型错误（`openAsHidden`、`wasOpenedAsHidden`，文件未在本 cut 改动）；packages/core / org-manager / cli 的类型检查通过。
 
 ---
@@ -925,7 +925,7 @@ gateway 不能直接改 DB，也不能另写一套工具实现。它要调用与
 - **Coding tool context**：`coding-tools/context-injector.ts` 不再注入 `markus task progress/note`，改为请子会话返回摘要、由父 agent 经 gateway 更新任务。
 - **Web UI 引导文案**：7 个 locale 的 `settings.json` 把 `discover_tools({name:["computer-use"]})` 改为 `markus tool skill use computer-use`。旧记录显示用的 `common.json` 的 `discover_tools` 标签保留（为了历史 tool call 可读）。
 - **Living docs**：architecture / guides 的相关文件顶部加 CLI-only 说明并修正 discover/旧 CLI 引用（`tool-system.md §1.4` 为当前规则）；`docs/records/` 里的历史记录原样保留。
-- **测试**：`coding-tools/context-injector.test.ts` 已跟随新注入文本更新；core 358 files / 4201 passed，typecheck 通过。全仓 grep 的剩余 `discover_tools` 只在历史记录、兼容代码、注释、日志、旧 UI 标签/测试或 prompt 里的“retired — do not call”提示中。
+- **测试**：`coding-tools/context-injector.test.ts` 已跟随新注入文本更新；core 358 files / 4203 passed，typecheck 通过。全仓 grep 的剩余 `discover_tools` 只在历史记录、兼容代码、注释、日志、旧 UI 标签/测试或 prompt 里的“retired — do not call”提示中。
 
 ### 9.6 运行时上下文注入审计（CLI-only 后续）
 
@@ -934,4 +934,13 @@ CLI 网关仍走 `executeTool → executeToolInternal`，所以工具以前从�
 - **下划线参数**：`effectiveArgs` 继续注入 `_shellContextId`、`_browserSessionId`、`_terminalSessionId`，值来自 token 解析出的 sessionId（`markus tool call` 也走同一条 `executeTool`）。
 - **HTTP 回调的新 AsyncLocalStorage**：最初只恢复了 `sessionWorkspaceStore`，这是不完整的。现已把 `taskAsyncContext`（`taskId` / `requirementId` / `workUnitRef` / 任务级 `tools` / `subagentProgress` / `submission`）、`mailboxTurnContext`、`chatSubagentContext` 和调用链的 held-locks 上下文在 `executeToolInternal` 捕获，在 `runInGatewaySessionContext` 嵌套重入。这样 `task_submit_review` 仍能在任务执行会话中自动填 task_id / reviewer / branch，并写入同一份 submission 结果；`getCurrentRequirementId`、`turnWorkUnitRef`、`getCurrentActivityId` 的关联仍正确；任务级工具映射与 held-lock 可重入也一致。
 - **任务级工具映射**：`getGatewayToolCatalog` / `isGatewayToolAvailable` 已改为读 `taskAsyncContext.getStore()?.tools ?? this.tools`，和执行路径一致；否则会列出或拒绝错位的工具。
-- **回归测试**：`agent-cli-transport.test.ts` 新增 ALS 上下文（task/requirement/workUnit/submission/session）与 held-lock 重入两个用例，并断言三个下划线参数照常注入。core：358 files、4201 passed、14 skipped。
+- **回归测试**：`agent-cli-transport.test.ts` 新增 ALS 上下文（task/requirement/workUnit/submission/session）与 held-lock 重入两个用例，并断言三个下划线参数照常注入。core：358 files、4203 passed、14 skipped。
+
+
+### 9.7 外部 CLI 调用与鉴权边界（CLI-only 后续）
+
+- **`markus tool` 是普通 HTTP CLI**：不再要求调用来自 `shell_execute` 的进程。`MARKUS_AGENT_ENDPOINT` → `--server` → `MARKUS_API_URL` → `http://localhost:8056` 依次取 endpoint；`MARKUS_AGENT_TOKEN` 或 `MARKUS_AGENT_TOKEN_FILE` 提供 per-agent bearer token。任何其他 agent 运行时 / 脚本只要参数和认证正确即可调用同一 `list / describe / call / skill`。
+- **鉴权只看 token**：`/api/agent-tools/*` 不再额外拒绝非 loopback 来源（server 绑定决定网络可达）；token 仍绑定 agent+session，服务端按活体 agent 的 profile、allowedTools、写锁、审批、审计等重算权限。不会接受 human cookie 或 `MARKUS_API_KEY`。
+- **模型回合门禁与调用权限分开**：pack/scenario/work-context/loop 属于「本轮给模型哪些 schema」的选择逻辑，不能拿来限制持 token 的外部 CLI 调用；gateway 里已移除这些选择门禁。调用者必须自己传对参数（如 task_submit_review 的 `task_id`），否则工具 schema/参数校验会返回错误。内部 `shell_execute` 调用仍可凭捕获的回合上下文自动补 `task_id` 等。
+- **仍存在的边界**：token 是 bearer capability（被泄露即可在 TTL 内调用，和原设计一致），默认 30 分钟、进程内 Map、重启失效；没有跨机的 TLS 终止保证，部署方需要控制 server 绑定和网络。
+- **测试**：`commands-tool.test.ts` 现在有 5 个测试（含仅 token 用默认 endpoint）；`agent-cli-transport.test.ts` 6 个测试（含无回合上下文、显式 `task_id` 的 gateway 调用）。

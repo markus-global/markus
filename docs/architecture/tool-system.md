@@ -156,14 +156,17 @@ native business-tool face.
   process-local `mkt_*` token bound to the agent and `_shellContextId` and
   injects `MARKUS_AGENT_ENDPOINT`/`MARKUS_AGENT_TOKEN` (persistent shells export
   it before the command; one-shot spawns pass it in `env`). The endpoint is the
-  API server's loopback port. The token never enters argv.
+  API server's URL (default `http://localhost:8056`). The token never enters argv.
 - **HTTP gateway**: `/api/agent-tools/list`, `describe`, `call`, `skill` require
-  loopback + `Authorization: Bearer <agent-tool-token>` and deliberately do not
-  accept the human session cookie. APIServer resolves the token to
+  `Authorization: Bearer <agent-tool-token>` and deliberately do not accept the
+  human session cookie. Source address is not an authorization boundary; the
+  server bind address controls reachability. APIServer resolves the token to
   agent/session and calls the same Agent execution path (`executeTool`) so
-  profile allowlists, pack/scenario/work-context/loop gates, write locks,
-  approval callbacks, activity logs and result offloads still apply. Skills are
-  loaded through `markus tool skill use`, which injects instructions and
+  profile allowlists, write locks, approval callbacks, activity logs and result
+  offloads still apply. The model-turn schema gates (pack / scenario /
+  work-context / loop) are not applied here: a gateway caller supplies explicit
+  tool args (for example `task_id`), and the tool schema validates them. Skills
+  are loaded through `markus tool skill use`, which injects instructions and
   registers its MCP tools; the gateway does not need a sticky activation gate
   because no business schema is emitted. A separate HTTP callback does not
   inherit the turn's AsyncLocalStorage, so `executeToolInternal` captures the
@@ -172,6 +175,13 @@ native business-tool face.
   and the caller's held-lock context; `runInGatewaySessionContext` re-enters all
   of them. `effectiveArgs` still injects `_shellContextId`,
   `_browserSessionId` and `_terminalSessionId` from the token's session id.
+  This capture is internal convenience for `shell_execute` callers; an external
+  CLI caller needs only a valid endpoint + token and explicit arguments.
+- **CLI client**: `markus tool` is a normal HTTP client. It reads the endpoint
+  from `MARKUS_AGENT_ENDPOINT`, `--server`, `MARKUS_API_URL`, then defaults to
+  `http://localhost:8056`; the token comes from `MARKUS_AGENT_TOKEN` or
+  `MARKUS_AGENT_TOKEN_FILE`. `shell_execute` provides them for Markus agents,
+  but any other agent runtime or script with the same token can invoke it.
 - **Native set**: `AGENT_TOOL_GATEWAY_NATIVE_NAMES` in `capability-packs.ts`
   (shell_execute, view_image, generate_image, notify_user, request_user_input,
   end_turn, schedule/cancel wakeup, heartbeat interval, rest, right-panel

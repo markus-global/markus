@@ -2,9 +2,11 @@
  * `markus tool ...` — the agent-facing tool gateway CLI.
  *
  * This namespace is NOT the human operator CLI. It talks to the local
- * APIServer gateway with the short-lived MARKUS_AGENT_TOKEN that shell_execute
- * injects into the agent's shell. It deliberately has no --server / --api-key
- * options: those are human API credentials, not an agent identity.
+ * APIServer gateway with an agent capability token. `shell_execute` injects
+ * MARKUS_AGENT_ENDPOINT / MARKUS_AGENT_TOKEN for Markus agents, but the CLI is
+ * a normal client: any process (including another agent runtime) can call it
+ * with the same endpoint + bearer token in its environment. Human API
+ * credentials are not used here.
  */
 import type { Command } from 'commander';
 import { readFileSync } from 'node:fs';
@@ -12,6 +14,15 @@ import { readFileSync } from 'node:fs';
 interface GatewayEnv {
   endpoint: string;
   token: string;
+}
+
+let rootProgram: Command | undefined;
+
+function resolveEndpoint(): string {
+  const fromEnv = process.env['MARKUS_AGENT_ENDPOINT']?.trim();
+  const fromGlobal = (rootProgram?.optsWithGlobals()['server'] as string | undefined)?.trim();
+  const fromApiUrl = process.env['MARKUS_API_URL']?.trim();
+  return (fromEnv || fromGlobal || fromApiUrl || 'http://localhost:8056').replace(/\/+$/, '');
 }
 
 class GatewayHttpError extends Error {
@@ -22,7 +33,6 @@ class GatewayHttpError extends Error {
 }
 
 function gatewayEnv(): GatewayEnv | undefined {
-  const endpoint = process.env['MARKUS_AGENT_ENDPOINT']?.trim().replace(/\/+$/, '');
   let token = process.env['MARKUS_AGENT_TOKEN']?.trim();
   if (!token) {
     const tokenFile = process.env['MARKUS_AGENT_TOKEN_FILE']?.trim();
@@ -30,8 +40,8 @@ function gatewayEnv(): GatewayEnv | undefined {
       try { token = readFileSync(tokenFile, 'utf8').trim(); } catch { /* treated as missing */ }
     }
   }
-  if (!endpoint || !token) return undefined;
-  return { endpoint, token };
+  if (!token) return undefined;
+  return { endpoint: resolveEndpoint(), token };
 }
 
 function exitCodeForStatus(status: number): number {
@@ -53,7 +63,7 @@ async function request(
 ): Promise<unknown> {
   const env = gatewayEnv();
   if (!env) {
-    fail('MARKUS_AGENT_ENDPOINT / MARKUS_AGENT_TOKEN are not set. Run this from a Markus agent shell (shell_execute), not from the human CLI.', 4);
+    fail('no agent token. Set MARKUS_AGENT_TOKEN (or MARKUS_AGENT_TOKEN_FILE) to a valid gateway token; the endpoint comes from MARKUS_AGENT_ENDPOINT / MARKUS_API_URL / --server (default http://localhost:8056).', 4);
     throw new Error('gateway env missing');
   }
   let res: Response;
@@ -109,9 +119,11 @@ function parseJsonObject(raw: string, label: string): Record<string, unknown> {
 }
 
 export function registerToolCommands(program: Command): void {
+  rootProgram = program;
   const tool = program
     .command('tool')
-    .description('Agent-facing tool gateway (used from shell_execute; requires MARKUS_AGENT_TOKEN)');
+    .description('Agent-facing tool gateway (requires MARKUS_AGENT_TOKEN; works from any authenticated process)')
+    .addHelpText('after', '\nEnvironment:\n  MARKUS_AGENT_ENDPOINT   gateway base URL (default: --server / MARKUS_API_URL / http://localhost:8056)\n  MARKUS_AGENT_TOKEN      per-agent bearer token\n  MARKUS_AGENT_TOKEN_FILE file containing the token (alternative to the env var)\n\nThe same CLI can be called by another agent runtime or script that has a valid token and endpoint.\n');
 
   tool
     .command('list')

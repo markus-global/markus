@@ -42,6 +42,16 @@ describe('markus tool commands', () => {
     expect(errSpy.mock.calls.flat().join(' ')).toContain('MARKUS_AGENT_ENDPOINT');
   });
 
+  it('works with just a token and defaults to localhost:8056 (external-caller usage)', async () => {
+    process.env['MARKUS_AGENT_TOKEN'] = 'mkt_external';
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ tools: [], count: 0 }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    await makeProgram().parseAsync(['node', 'markus', 'tool', 'list']);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url] = fetchSpy.mock.calls[0] as [string];
+    expect(url).toBe('http://localhost:8056/api/agent-tools/list');
+  });
+
   it('sends a Bearer token and prints the gateway list JSON', async () => {
     process.env['MARKUS_AGENT_ENDPOINT'] = 'http://127.0.0.1:8056';
     process.env['MARKUS_AGENT_TOKEN'] = 'mkt_test';

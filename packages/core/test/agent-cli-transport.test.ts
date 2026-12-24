@@ -79,6 +79,24 @@ describe('agent CLI tool transport', () => {
     expect(names).not.toContain('discover_tools');
   });
 
+  it('gateway lists work-context tools without an active task turn (explicit args + token)', () => {
+    const agent = makeAgent();
+    (agent as unknown as { activeScenario: string }).activeScenario = 'chat';
+    agent.registerTool(handler('task_submit_review'));
+    agent.registerTool(handler('task_note'));
+    const names = agent.getGatewayToolCatalog().map((t) => t.name);
+    expect(names).toContain('task_submit_review');
+    expect(names).toContain('task_note');
+  });
+
+  it('invokes a task tool with an explicit arg and no captured turn context (external caller path)', async () => {
+    const agent = makeAgent();
+    (agent as unknown as { activeScenario: string }).activeScenario = 'chat';
+    agent.registerTool(handler('task_note'));
+    const result = JSON.parse(await agent.invokeGatewayTool('task_note', { task_id: 'tsk_explicit', note: 'from CLI' }, 'external-session'));
+    expect(result.status).toBe('success');
+  });
+
   it('gateway callbacks inherit task/session ALS context and task-scoped tools', async () => {
     const agent = makeAgent();
     const workspace = (agent as unknown as { workspace: () => { activeScenario: string; currentSessionId?: string } }).workspace();

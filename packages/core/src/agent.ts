@@ -9516,14 +9516,15 @@ export class Agent {
    * gateway. This is the live authorization check, not a token claim: the
    * gateway re-runs it for every list/describe/call.
    */
-  private isGatewayToolAvailable(name: string, sessionId?: string): boolean {
+  private isGatewayToolAvailable(name: string): boolean {
     if (isAgentToolGatewayNativeName(name)) return false;
     if (AGENT_TOOL_GATEWAY_RETIRED_NAMES.has(name)) return false;
     if (!(taskAsyncContext.getStore()?.tools ?? this.tools).has(name)) return false;
-    const scenario = this.activeScenario ?? this.lastTurnScenario;
-    const pack = scenarioToPack(scenario ?? 'chat');
-    if (isWorkContextBoundTool(name) && !allowsWorkContextBoundTools(pack, scenario)) return false;
-    if (isLoopOnlyTool(name) && !allowsLoopOnlyTools(scenario)) return false;
+    // Work-context / loop gates only describe which schemas the model should
+    // see in this turn. A gateway caller is already authenticated as an agent
+    // and supplies ordinary tool arguments explicitly (task_id, etc.); its
+    // schema/argument checks own validity. Gating by the last model scenario
+    // would reject an external CLI caller outside a task turn.
     const turnAllowed = this.workspace().gatewayTurnAllowedTools;
     if (turnAllowed && !turnAllowed.includes(name)) return false;
     return true;
@@ -9535,7 +9536,7 @@ export class Agent {
       const rows: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> = [];
       const tools = taskAsyncContext.getStore()?.tools ?? this.tools;
       for (const [name, handler] of tools) {
-        if (!this.isGatewayToolAvailable(name, sessionId)) continue;
+        if (!this.isGatewayToolAvailable(name)) continue;
         rows.push({
           name,
           description: handler.getDescription?.() ?? handler.description,
@@ -9554,7 +9555,7 @@ export class Agent {
    */
   async invokeGatewayTool(name: string, args: Record<string, unknown>, sessionId?: string): Promise<string> {
     return this.runInGatewaySessionContext(sessionId, async () => {
-      if (!this.isGatewayToolAvailable(name, sessionId)) {
+      if (!this.isGatewayToolAvailable(name)) {
         return JSON.stringify({ status: 'denied', error: `Tool '${name}' is not available through the agent tool gateway in this context` });
       }
       const toolCall = { id: `gw_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`, name, arguments: args };

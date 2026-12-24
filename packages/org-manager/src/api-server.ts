@@ -3899,8 +3899,10 @@ export class APIServer {
 
   /**
    * Agent-facing tool gateway. Authentication is a process-local, short-lived
-   * capability token (never the human session cookie) and the caller must be
-   * loopback: the CLI runs inside shell_execute on the same host.
+   * capability token bound to an agent+session (never the human session
+   * cookie). Source address is not an authorization boundary: any process that
+   * has the endpoint and a valid token may call the CLI, including another
+   * agent runtime. The server bind address controls network reachability.
    */
   private async handleAgentToolGateway(
     req: IncomingMessage,
@@ -3908,12 +3910,6 @@ export class APIServer {
     path: string,
     url: URL,
   ): Promise<void> {
-    const remote = req.socket?.remoteAddress ?? '';
-    const loopback = remote === '' || remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
-    if (!loopback) {
-      this.json(res, 403, { error: 'Agent tool gateway is loopback-only' });
-      return;
-    }
     const authz = req.headers['authorization'];
     const token = typeof authz === 'string' && authz.startsWith('Bearer ')
       ? authz.slice(7).trim()
