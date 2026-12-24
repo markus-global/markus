@@ -1,6 +1,15 @@
 import { Tray, Menu, nativeImage, app, shell } from 'electron';
 import { join } from 'node:path';
 import { restoreOrCreateWindow } from './window.js';
+import { getLocale, i18n } from './menu.js';
+
+/**
+ * Tray labels come from the SAME table as the native menu (menu.ts#i18n) and
+ * the same resolver (getLocale → getUiLocale): the tray used to read
+ * `app.getLocale()` directly, so a user who picked English in Settings still
+ * got a Chinese tray on a Chinese macOS. One writer, every shipped language.
+ */
+const trayLabel = (key: string): string => i18n[getLocale()]?.[key] ?? i18n.en[key] ?? key;
 
 let tray: Tray | null = null;
 
@@ -16,19 +25,18 @@ export function setupTray(backendUrl: string): void {
   tray = new Tray(icon);
   tray.setToolTip('Markus');
 
-  const isZh = app.getLocale().startsWith('zh');
   const contextMenu = Menu.buildFromTemplate([
     {
-      label: isZh ? '显示窗口' : 'Show Window',
+      label: trayLabel('showWindow'),
       click: () => restoreOrCreateWindow(backendUrl),
     },
     {
-      label: isZh ? '在浏览器中打开' : 'Open in Browser',
+      label: trayLabel('openInBrowser'),
       click: () => shell.openExternal(backendUrl),
     },
     { type: 'separator' },
     {
-      label: isZh ? '退出 Markus' : 'Quit Markus',
+      label: trayLabel('quit'),
       click: () => app.quit(),
     },
   ]);

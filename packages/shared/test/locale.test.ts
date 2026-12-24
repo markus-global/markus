@@ -61,17 +61,21 @@ describe('resolveUiLocale', () => {
     expect(resolveUiLocale(null, 'zh-Hans-CN')).toBe('zh-CN');
     expect(resolveUiLocale(null, 'zh_TW')).toBe('zh-CN');
     expect(resolveUiLocale(null, 'es-419')).toBe('es');
+    expect(resolveUiLocale(null, 'ja-JP')).toBe('ja');
+    expect(resolveUiLocale(null, 'ko-KR')).toBe('ko');
+    expect(resolveUiLocale(null, 'fr-FR')).toBe('fr');
+    expect(resolveUiLocale(null, 'de-DE')).toBe('de');
   });
 
   it('falls back to English for languages we do not ship', () => {
-    expect(resolveUiLocale(null, 'fr-FR')).toBe('en');
-    expect(resolveUiLocale('de', 'ja-JP')).toBe('en');
+    expect(resolveUiLocale(null, 'pt-BR')).toBe('en');
+    expect(resolveUiLocale('it', 'ko-KR')).toBe('ko'); // stored 'it' is not shipped → OS decides
     expect(resolveUiLocale(null, null)).toBe('en');
   });
 
   it('ignores a stored value that is not a shipped locale (never guesses)', () => {
-    // e.g. a stale 'fr' from a build that briefly shipped French: the OS decides.
-    expect(resolveUiLocale('fr', 'zh-CN')).toBe('zh-CN');
+    // e.g. a stale 'pt' from a build that briefly shipped Portuguese: the OS decides.
+    expect(resolveUiLocale('pt', 'zh-CN')).toBe('zh-CN');
   });
 });
 

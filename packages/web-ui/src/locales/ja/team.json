@@ -252,6 +252,10 @@
       "taskCreate": "エージェント \"{{agentName}}\" がタスク \"{{title}}\" を作成しようとしています（優先度: {{priority}}）。",
       "taskReview": "タスク \"{{title}}\" がレビューのため提出されました。{{tail}}"
     },
+    "notes": {
+      "approvalFreeform": "入力が必要な選択肢はここでは完了できません — Markus アプリ内で回答してください。",
+      "approvalForm": "→ この質問は完全な入力が必要です（複数項目/文字入力）— Markus アプリ内で回答してください。"
+    },
     "optionLabels": {
       "approve": "承認",
       "requestChanges": "修正を依頼",

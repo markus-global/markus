@@ -30,12 +30,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PLATFORM_MANIFESTS } from '../src/platforms/registry.js';
 import type { PlatformField, PlatformManifest } from '../src/platforms/registry.js';
+import { SUPPORTED_UI_LOCALES } from '@markus/shared';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const localesDir = join(here, '..', '..', 'web-ui', 'src', 'locales');
 
-/** Every locale the app ships. Adding a locale means adding it here. */
-const LOCALES = ['zh-CN', 'en', 'es'] as const;
+/** Every locale the app ships — derived from the single source, never hardcoded. */
+const LOCALES = SUPPORTED_UI_LOCALES;
 
 type Dict = Record<string, unknown>;
 

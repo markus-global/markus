@@ -136,20 +136,20 @@ const elapsed = (label: string): void => {
 // after the splash loads, so the copy is rendered with the locale re-resolved
 // once `app` is ready (module-scope getUiLocale() may fall back to 'en' when
 // app.getLocale() is not available yet).
-type SplashMsg = { kind: 'step'; step: string } | { kind: 'text'; en: string; zh: string };
+type SplashMsg = { kind: 'step'; step: string };
 let pendingSplash: SplashMsg | null = null;
 
-// Splash copy is owned HERE, keyed by the stage id the backend reports: the
-// backend's own `message` strings are English diagnostics and belong in the
-// log, not on screen (SPLASH_COPY table, shared/locale.ts).
+// Splash copy is owned in SPLASH_COPY (shared/locale.ts), keyed by the stage
+// id: the backend's own `message` strings are English diagnostics and belong in
+// the log, not on screen. Boot transitions (reuse/takeover/dbCheck) are stage
+// ids too — one table, every shipped language, no inline en/zh pairs here.
 let currentUiLocale = getUiLocale();
 const splashStageText = (step: string): string => splashStatus(currentUiLocale, step);
-const t = (en: string, zh: string): string => (currentUiLocale === 'zh-CN' ? zh : en);
 
 const updateSplash = (msg: SplashMsg): Promise<void> => {
   const w = getMainWindow();
   if (w && !w.isDestroyed()) {
-    const text = msg.kind === 'step' ? splashStageText(msg.step) : t(msg.en, msg.zh);
+    const text = splashStageText(msg.step);
     return w.webContents.executeJavaScript(
       `document.getElementById('status')&&(document.getElementById('status').textContent=${JSON.stringify(text)})`,
     ).catch(() => {});
@@ -189,7 +189,7 @@ const bootPromise = gotLock
 
   if (action === 'reuse') {
     console.log('[main] reusing existing Markus server (version:', health.version, ', app:', APP_VERSION, ')');
-    void updateSplash({ kind: 'text', en: 'Connecting to running server...', zh: '正在连接已运行的服务...' });
+    void updateSplash({ kind: 'step', step: 'reuse' });
     setProtocolBackendUrl(backendUrl);
     backendReady = true;
     return null;
@@ -197,17 +197,13 @@ const bootPromise = gotLock
 
   if (action === 'takeover') {
     console.log('[main] old Markus server detected (', health.version, '→', APP_VERSION, '), restarting...');
-    void updateSplash({ kind: 'text', en: 'Restarting server (upgrading)...', zh: '正在重启服务（升级中）...' });
+    void updateSplash({ kind: 'step', step: 'takeover' });
     await stopPortProcess(port);
   }
 
   // 开库前的自愈（探测 → 备份 → 重建 → 校验 → 替换）全部发生在 startMarkusBackend 里。
   // 大库重建会阻塞主进程数分钟 —— 先把话说明白，别让用户对着不动的界面猜。
-  void updateSplash({
-    kind: 'text',
-    en: 'Checking database… (a large database may take a few minutes on first upgrade)',
-    zh: '正在检查数据库…（大库首次升级可能需要几分钟，请勿关闭）',
-  });
+  void updateSplash({ kind: 'step', step: 'dbCheck' });
   await new Promise(resolve => setTimeout(resolve, 150));
   const instance = await startMarkusBackend({
     // Only the step id crosses the boundary: the message is backend English
@@ -358,8 +354,9 @@ app.whenReady().then(async () => {
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
     console.error('[main] backend startup error:', errorMsg);
-    const errHtml = `<span style="color:#ef4444">${t('Error', '错误')}: ${errorMsg}</span><br><br>`
-      + `<span style="color:#94a3b8">${t('You can use Markus CLI instead:', '你可以改用命令行启动：')}<br><code>markus start</code></span>`;
+    const copy = SPLASH_COPY[currentUiLocale];
+    const errHtml = `<span style="color:#ef4444">${copy.statuses.errorLabel}: ${errorMsg}</span><br><br>`
+      + `<span style="color:#94a3b8">${copy.statuses.errorHint}<br><code>markus start</code></span>`;
     win.webContents.executeJavaScript(
       `document.getElementById('status')&&(document.getElementById('status').innerHTML=${JSON.stringify(errHtml)})`,
     ).catch(() => {});
