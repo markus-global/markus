@@ -666,6 +666,7 @@
     "agentsSearchPlaceholder": "Agenten nach Namen suchen…",
     "agentsNoMatch": "Keine passenden Agenten.",
     "agentsSelectAll": "Alle Agenten auswählen",
+    "agentsClearAll": "Alle Agenten abwählen",
     "agentsAllSelected": "Alle Agenten ausgewählt"
   },
   "dataStorage": {

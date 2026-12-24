@@ -666,6 +666,7 @@
     "agentsSearchPlaceholder": "名前でエージェントを検索…",
     "agentsNoMatch": "一致するエージェントがありません。",
     "agentsSelectAll": "すべてのエージェントを選択",
+    "agentsClearAll": "すべて選択解除",
     "agentsAllSelected": "すべてのエージェントを選択済み"
   },
   "dataStorage": {

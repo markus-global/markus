@@ -666,6 +666,7 @@
     "agentsSearchPlaceholder": "按名称搜索 Agent…",
     "agentsNoMatch": "没有匹配的 Agent。",
     "agentsSelectAll": "全选所有 Agent",
+    "agentsClearAll": "取消全选所有 Agent",
     "agentsAllSelected": "已全选所有 Agent"
   },
   "dataStorage": {

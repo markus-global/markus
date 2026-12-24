@@ -21,6 +21,23 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** 把单个 agent 加/移出本地 assignedAgents（乐观更新用；name 取 agents 列表，缺失时回落 id）。 */
+function withAssignment(
+  current: ComputerUseStatusResponse | null,
+  agentId: string,
+  agentName: string,
+  assigned: boolean,
+): ComputerUseStatusResponse | null {
+  if (!current) return current;
+  const rest = current.assignedAgents.filter((item) => item.id !== agentId);
+  return {
+    ...current,
+    assignedAgents: assigned
+      ? [...rest, { id: agentId, name: agentName }]
+      : rest,
+  };
+}
+
 type PermissionKey = 'accessibility' | 'screenRecording';
 
 function permissionLabelKey(key: PermissionKey): string {
@@ -196,38 +213,61 @@ export function ComputerUseSettings() {
     }
   }, [t]);
 
+  const applyLocalAssignment = useCallback((agentId: string, assigned: boolean) => {
+    setStatus((current) => withAssignment(
+      current,
+      agentId,
+      (agents ?? []).find((agent) => agent.id === agentId)?.name ?? agentId,
+      assigned,
+    ));
+  }, [agents]);
+
   const toggleAgent = useCallback(async (agent: AgentInfo) => {
     if (!status) return;
     const assigned = status.assignedAgents.some((item) => item.id === agent.id);
     setAgentSaveError(null);
     setAgentSavingId(agent.id);
+    // 乐观更新：立刻把该 agent 加/移出本地 assignedAgents，勾选状态即时反映；
+    // 请求失败时回滚（见 catch）。
+    applyLocalAssignment(agent.id, !assigned);
     try {
       if (assigned) await api.agents.removeSkill(agent.id, 'computer-use');
       else await api.agents.addSkill(agent.id, 'computer-use');
       await refreshStatus();
     } catch (error) {
+      applyLocalAssignment(agent.id, assigned);
       setAgentSaveError(t('computerUse.agentsUpdateFailed', { error: errorMessage(error) }));
     } finally {
       setAgentSavingId(null);
     }
-  }, [status, refreshStatus, t]);
+  }, [status, refreshStatus, applyLocalAssignment, t]);
 
   const selectAllAgents = useCallback(async () => {
     if (!status || !agents || agents.length === 0) return;
     const assignedIds = new Set(status.assignedAgents.map((item) => item.id));
     const unassigned = agents.filter((agent) => !assignedIds.has(agent.id));
-    if (unassigned.length === 0) return;
+    const assigned = agents.filter((agent) => assignedIds.has(agent.id));
+    // 全选 / 取消全选共用一个按钮：已全选时移除所有已分配的 agent。
+    const targets = unassigned.length > 0 ? unassigned : assigned;
+    if (targets.length === 0) return;
+    const adding = unassigned.length > 0;
     setAgentSaveError(null);
     setAgentSavingId('__all__');
+    for (const agent of targets) applyLocalAssignment(agent.id, adding);
     try {
-      await Promise.all(unassigned.map((agent) => api.agents.addSkill(agent.id, 'computer-use')));
+      await Promise.all(targets.map((agent) => (
+        adding
+          ? api.agents.addSkill(agent.id, 'computer-use')
+          : api.agents.removeSkill(agent.id, 'computer-use')
+      )));
+      await refreshStatus();
     } catch (error) {
+      for (const agent of targets) applyLocalAssignment(agent.id, !adding);
       setAgentSaveError(t('computerUse.agentsUpdateFailed', { error: errorMessage(error) }));
     } finally {
-      await refreshStatus();
       setAgentSavingId(null);
     }
-  }, [status, agents, refreshStatus, t]);
+  }, [status, agents, refreshStatus, applyLocalAssignment, t]);
 
   const isMac = status?.platform === 'darwin';
   const permissions: readonly PermissionKey[] = ['accessibility', 'screenRecording'];
@@ -299,10 +339,12 @@ export function ComputerUseSettings() {
                   <button
                     type="button"
                     className={`${TYPE.hint} ${FG.brand} disabled:opacity-40`}
-                    disabled={agentSavingId !== null || allAgentsSelected}
+                    disabled={agentSavingId !== null || (allAgentsSelected && selectedAgents.length === 0)}
                     onClick={() => void selectAllAgents()}
                   >
-                    {t(allAgentsSelected ? 'computerUse.agentsAllSelected' : 'computerUse.agentsSelectAll')}
+                    {allAgentsSelected
+                      ? t('computerUse.agentsClearAll')
+                      : t('computerUse.agentsSelectAll')}
                   </button>
                 </div>
                 <input
