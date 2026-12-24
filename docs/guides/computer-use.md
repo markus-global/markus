@@ -43,6 +43,9 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 
 **设置 → 工具与能力 → Computer Use**（`#settings/computer-use`，admin only）显示：
 
+- **可使用 Computer Use 的 Agent** 下拉多选（checkbox）：通过已有的
+  `POST /api/agents/:id/skills` / `DELETE /api/agents/:id/skills/:name` 分配或移除
+  `computer-use` skill；下个回合生效。没有选择任何 agent 时按钮显示占位文案；
 - 平台是否受支持（macOS 14+ / Windows 11）、DSH 运行时是否可用及版本（**Bundled** 或
   CLI installed）、`cua-mcp` profile
   是否已创建（首次启动自动创建）、`computer-use` skill 是否注册、当前分配了该 skill 的
@@ -50,7 +53,8 @@ DeepSeek Harness 的 `cua-mcp` profile（3 个工具：`cua_get_api_reference` /
 - macOS 的 **辅助功能 / 屏幕录制** 两个权限的当前观测状态（经
   `POST /api/settings/computer-use/check` 调 `cua_run_code` 里的
   `cua.getCapabilities()`，不会主动申请权限；该检查启动一个短命的、不带
-  `machineLock` 的 `cua-mcp` 进程，30 s 超时）；
+  `machineLock` 的 `cua-mcp` 进程，30 s 超时）；这两行始终显示授权结果；
+  其余检测项只在缺失/异常时显示；
 - 两个权限按钮调用 `POST /api/settings/computer-use/request-permission`
   `{ pane, locale }` → bundled `cua-mcp` 新增的 `cua_request_permission` MCP 工具 →
   DSH 的 `cuaAccess.requestPermission`。这会打开系统设置并显示 DSH 原生的浮窗拖拽指引；

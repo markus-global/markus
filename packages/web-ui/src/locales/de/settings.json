@@ -655,7 +655,14 @@
     "helperAppHint": "macOS erteilt Bedienungshilfen und Bildschirmaufnahme an diese Markus Computer Use.app (die mit Markus mitgelieferte Desktop-Steuerung), nicht an Markus.app. Klicke in der Berechtigungsliste auf + und wähle diese App. Wenn du DeepSeek Harness installiert hast, wähle nicht dessen Einträge namens DSH Computer Use.",
     "revealHelper": "Im Finder anzeigen",
     "requestOpened": "Folge der Anleitung auf dem Bildschirm. Diese Seite aktualisiert sich danach automatisch.",
-    "ready": "Die Systemberechtigungen sind bereit. Computer Use ist verfügbar."
+    "ready": "Die Systemberechtigungen sind bereit. Computer Use ist verfügbar.",
+    "agentsTitle": "Agenten mit Computer Use",
+    "agentsDesc": "Wähle aus, welche Agenten die Fähigkeit computer-use laden dürfen. Änderungen gelten ab ihrem nächsten Zug.",
+    "agentsPlaceholder": "Agenten auswählen",
+    "agentsSelected": "{{count}} ausgewählt",
+    "agentsEmpty": "Keine Agenten verfügbar",
+    "agentsLoadFailed": "Agenten konnten nicht geladen werden: {{error}}",
+    "agentsUpdateFailed": "Agent konnte nicht aktualisiert werden: {{error}}"
   },
   "dataStorage": {
     "title": "Daten & Speicher",

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   api,
+  type AgentInfo,
   type ComputerUseCapabilitiesResponse,
   type ComputerUseStatusResponse,
 } from '../api.ts';
@@ -9,6 +10,7 @@ import {
   Badge,
   BTN_SECONDARY,
   CARD,
+  FIELD_INPUT,
   FG,
   Section,
   SettingRow,
@@ -49,6 +51,12 @@ export function ComputerUseSettings() {
   const [requestNotice, setRequestNotice] = useState<string | null>(null);
   const [requestingPane, setRequestingPane] = useState<PermissionKey | null>(null);
   const [awaitingPermission, setAwaitingPermission] = useState<PermissionKey | null>(null);
+  const [agents, setAgents] = useState<AgentInfo[] | null>(null);
+  const [agentsError, setAgentsError] = useState<string | null>(null);
+  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  const [agentSavingId, setAgentSavingId] = useState<string | null>(null);
+  const [agentSaveError, setAgentSaveError] = useState<string | null>(null);
+  const agentMenuRef = useRef<HTMLDivElement>(null);
 
   const refreshStatus = useCallback(async () => {
     setStatusError(null);
@@ -70,15 +78,41 @@ export function ComputerUseSettings() {
     }
   }, []);
 
+  const loadAgents = useCallback(async () => {
+    setAgentsError(null);
+    try {
+      setAgents((await api.agents.list({ lean: true })).agents);
+    } catch (error) {
+      setAgentsError(errorMessage(error));
+    }
+  }, []);
+
   const refreshAll = useCallback(() => {
     setOpenMessage(null);
     void refreshStatus();
     void checkPermissions();
-  }, [refreshStatus, checkPermissions]);
+    void loadAgents();
+  }, [refreshStatus, checkPermissions, loadAgents]);
 
   useEffect(() => {
     refreshAll();
   }, [refreshAll]);
+
+  useEffect(() => {
+    if (!agentMenuOpen) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (!agentMenuRef.current?.contains(event.target as Node)) setAgentMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAgentMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [agentMenuOpen]);
 
   // After a permission request, poll only until the requested permission is
   // granted. The backend restarts the helper once the grant is observed, so
@@ -156,12 +190,34 @@ export function ComputerUseSettings() {
     }
   }, [t]);
 
+  const toggleAgent = useCallback(async (agent: AgentInfo) => {
+    if (!status) return;
+    const assigned = status.assignedAgents.some((item) => item.id === agent.id);
+    setAgentSaveError(null);
+    setAgentSavingId(agent.id);
+    try {
+      if (assigned) await api.agents.removeSkill(agent.id, 'computer-use');
+      else await api.agents.addSkill(agent.id, 'computer-use');
+      await refreshStatus();
+    } catch (error) {
+      setAgentSaveError(t('computerUse.agentsUpdateFailed', { error: errorMessage(error) }));
+    } finally {
+      setAgentSavingId(null);
+    }
+  }, [status, refreshStatus, t]);
+
   const isMac = status?.platform === 'darwin';
   const permissions: readonly PermissionKey[] = ['accessibility', 'screenRecording'];
   const missingPermissions = caps?.ok ? permissions.filter((key) => caps[key] !== true) : [];
   const hasStatusIssues = !!status && (
-    !status.dsh.available || !status.skillAvailable || status.assignedAgents.length === 0
+    !status.dsh.available || !status.skillAvailable
   );
+  const selectedAgents = status?.assignedAgents ?? [];
+  const selectedAgentsLabel = selectedAgents.length === 0
+    ? t('computerUse.agentsPlaceholder')
+    : selectedAgents.length === 1
+      ? selectedAgents[0].name
+      : t('computerUse.agentsSelected', { count: selectedAgents.length });
 
   return (
     <div className="space-y-6">
@@ -182,6 +238,62 @@ export function ComputerUseSettings() {
         </div>
       )}
 
+      {status?.platformSupported && (
+        <Section
+          title={t('computerUse.agentsTitle')}
+          description={t('computerUse.agentsDesc')}
+        >
+          <div className="relative w-full max-w-md" ref={agentMenuRef}>
+            <button
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={agentMenuOpen}
+              className={`${FIELD_INPUT} flex w-full items-center justify-between gap-2 text-left`}
+              disabled={agents === null}
+              onClick={() => setAgentMenuOpen((open) => !open)}
+            >
+              <span className={selectedAgents.length === 0 ? FG.desc : FG.strong}>
+                {selectedAgentsLabel}
+              </span>
+              <span aria-hidden="true" className="text-fg-tertiary">▾</span>
+            </button>
+            {agentMenuOpen && agents !== null && (
+              <div
+                role="listbox"
+                aria-multiselectable="true"
+                className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-border-default bg-surface-secondary p-1 shadow-xl"
+              >
+                {agents.length === 0 ? (
+                  <p className={`px-2 py-1.5 ${TYPE.hint} ${FG.desc}`}>{t('computerUse.agentsEmpty')}</p>
+                ) : agents.map((agent) => (
+                  <label
+                    key={agent.id}
+                    className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-elevated"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedAgents.some((item) => item.id === agent.id)}
+                      disabled={agentSavingId !== null}
+                      onChange={() => void toggleAgent(agent)}
+                      className="rounded"
+                    />
+                    <span className={`${TYPE.body} ${FG.strong}`}>{agent.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+          {agentsError && (
+            <p role="alert" className={`${TYPE.hint} ${FG.danger}`}>
+              {t('computerUse.agentsLoadFailed', { error: agentsError })}
+            </p>
+          )}
+          {agentSaveError && (
+            <p role="alert" className={`${TYPE.hint} ${FG.danger}`}>{agentSaveError}</p>
+          )}
+        </Section>
+      )}
+
       {status?.platformSupported && hasStatusIssues && (
         <Section title={t('computerUse.statusTitle')}>
           <div className={`${CARD} divide-y divide-border-default/40`}>
@@ -193,11 +305,6 @@ export function ComputerUseSettings() {
             {!status.skillAvailable && (
               <SettingRow label={t('computerUse.skillLabel')}>
                 <Badge tone="danger">{t('computerUse.skillMissing')}</Badge>
-              </SettingRow>
-            )}
-            {status.assignedAgents.length === 0 && (
-              <SettingRow label={t('computerUse.assignedLabel')}>
-                <span className={`${TYPE.hint} ${FG.desc}`}>{t('computerUse.noAssigned')}</span>
               </SettingRow>
             )}
           </div>

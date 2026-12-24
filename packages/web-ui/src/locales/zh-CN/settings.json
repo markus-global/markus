@@ -655,7 +655,14 @@
     "helperAppHint": "macOS 的辅助功能与屏幕录制权限授予的是这个 Markus Computer Use.app（Markus 内置的桌面控制组件），不是 Markus.app。请在系统权限列表里点 + 选择它。如果同时装了 DeepSeek Harness，请注意不要选到它的 DSH Computer Use 条目。",
     "revealHelper": "在访达中显示",
     "requestOpened": "请按屏幕上的系统指引完成授权；完成后此页会自动更新。",
-    "ready": "系统权限已就绪，Computer Use 可以使用。"
+    "ready": "系统权限已就绪，Computer Use 可以使用。",
+    "agentsTitle": "可使用 Computer Use 的 Agent",
+    "agentsDesc": "选择哪些 agent 可以加载 computer-use 技能，下个回合生效。",
+    "agentsPlaceholder": "选择 Agent",
+    "agentsSelected": "已选择 {{count}} 个",
+    "agentsEmpty": "没有可选择的 Agent",
+    "agentsLoadFailed": "读取 Agent 列表失败：{{error}}",
+    "agentsUpdateFailed": "更新 Agent 失败：{{error}}"
   },
   "dataStorage": {
     "title": "数据与存储",

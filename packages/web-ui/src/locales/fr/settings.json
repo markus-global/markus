@@ -655,7 +655,14 @@
     "helperAppHint": "macOS accorde Accessibilité et Enregistrement d’écran à cette application Markus Computer Use (le composant de contrôle du bureau fourni avec Markus), pas à Markus.app. Dans la liste des autorisations, cliquez sur + et choisissez cette application. Si DeepSeek Harness est aussi installé, ne choisissez pas ses entrées DSH Computer Use.",
     "revealHelper": "Afficher dans le Finder",
     "requestOpened": "Suivez le guide des autorisations à l’écran. Cette page se mettra à jour automatiquement à la fin.",
-    "ready": "Les autorisations système sont prêtes. Computer Use est disponible."
+    "ready": "Les autorisations système sont prêtes. Computer Use est disponible.",
+    "agentsTitle": "Agents autorisés à utiliser Computer Use",
+    "agentsDesc": "Choisissez les agents qui peuvent charger la compétence computer-use. Effet à leur prochain tour.",
+    "agentsPlaceholder": "Sélectionner des agents",
+    "agentsSelected": "{{count}} sélectionnés",
+    "agentsEmpty": "Aucun agent disponible",
+    "agentsLoadFailed": "Échec du chargement des agents : {{error}}",
+    "agentsUpdateFailed": "Échec de la mise à jour de l’agent : {{error}}"
   },
   "dataStorage": {
     "title": "Données et stockage",

@@ -655,7 +655,14 @@
     "helperAppHint": "macOS grants Accessibility and Screen Recording to this Markus Computer Use.app (the desktop-control helper bundled with Markus), not to Markus.app. In the permission list click + and choose this app. If you also use DeepSeek Harness, do not pick its DSH Computer Use entries.",
     "revealHelper": "Show in Finder",
     "requestOpened": "Follow the on-screen permission guide. This page will update automatically when you're done.",
-    "ready": "System permissions are ready. Computer Use is available."
+    "ready": "System permissions are ready. Computer Use is available.",
+    "agentsTitle": "Agents that can use Computer Use",
+    "agentsDesc": "Choose which agents can load the computer-use skill. Changes take effect on their next turn.",
+    "agentsPlaceholder": "Select agents",
+    "agentsSelected": "{{count}} selected",
+    "agentsEmpty": "No agents available",
+    "agentsLoadFailed": "Failed to load agents: {{error}}",
+    "agentsUpdateFailed": "Failed to update agent: {{error}}"
   },
   "dataStorage": {
     "title": "Data & Storage",

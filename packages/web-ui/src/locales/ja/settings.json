@@ -655,7 +655,14 @@
     "helperAppHint": "macOS のアクセシビリティと画面収録は Markus.app ではなく、この Markus Computer Use.app（Markus に同梱されたデスクトップ操作コンポーネント）に付与されます。権限一覧の + からこのアプリを選んでください。DeepSeek Harness もインストールしている場合は、その DSH Computer Use の項目を選ばないでください。",
     "revealHelper": "Finder で表示",
     "requestOpened": "画面の権限ガイドに従ってください。完了するとこのページは自動的に更新されます。",
-    "ready": "システム権限は準備完了です。Computer Use を利用できます。"
+    "ready": "システム権限は準備完了です。Computer Use を利用できます。",
+    "agentsTitle": "Computer Use を使えるエージェント",
+    "agentsDesc": "computer-use スキルを読み込めるエージェントを選択します。次のターンから有効です。",
+    "agentsPlaceholder": "エージェントを選択",
+    "agentsSelected": "{{count}} 件選択",
+    "agentsEmpty": "利用できるエージェントがありません",
+    "agentsLoadFailed": "エージェント一覧の読み込みに失敗しました: {{error}}",
+    "agentsUpdateFailed": "エージェントの更新に失敗しました: {{error}}"
   },
   "dataStorage": {
     "title": "データとストレージ",
