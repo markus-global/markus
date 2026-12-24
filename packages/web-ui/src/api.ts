@@ -726,11 +726,13 @@ export interface ValidateKeyResponse {
   models: CatalogModel[];
 }
 
-async function request<T>(path: string, opts?: RequestInit): Promise<T> {  const method = opts?.method?.toUpperCase() ?? 'GET';
+async function request<T>(path: string, opts?: RequestInit & { fresh?: boolean }): Promise<T> {  const method = opts?.method?.toUpperCase() ?? 'GET';
   const isGet = method === 'GET' && !opts?.body;
   if (isGet) {
+    // `fresh: true` = mutation 之后的显式刷新：旁路去重缓存（否则拿到的是
+    // mutation 前的陈旧响应），但照常写回缓存供后续去重读。
     const cached = _dedupCache.get(path);
-    if (cached && Date.now() - cached.ts < DEDUP_TTL_MS) return cached.promise as Promise<T>;
+    if (opts?.fresh !== true && cached && Date.now() - cached.ts < DEDUP_TTL_MS) return cached.promise as Promise<T>;
   } else {
     const basePath = path.replace(/\/[^/]+$/, '');
     for (const key of _dedupCache.keys()) {
@@ -2416,7 +2418,8 @@ export const api = {
     getBrowser: () => request<{ mode: 'embedded' | 'system-chrome'; elementSelection: 'direct' | 'jev'; bringToFront: boolean; remoteDebuggingPort: number; autoCloseTabs: boolean; autoClickAllowDialog: boolean; extensionBridgePort: number; extensionConnected: boolean }>('/settings/browser'),
     updateBrowser: (settings: { mode?: 'embedded' | 'system-chrome'; elementSelection?: 'direct' | 'jev'; bringToFront?: boolean; remoteDebuggingPort?: number; autoCloseTabs?: boolean; autoClickAllowDialog?: boolean }) =>
       request<{ mode: 'embedded' | 'system-chrome'; elementSelection: 'direct' | 'jev'; bringToFront: boolean; remoteDebuggingPort: number; autoCloseTabs: boolean; autoClickAllowDialog: boolean; extensionBridgePort: number; extensionConnected: boolean }>('/settings/browser', { method: 'POST', body: JSON.stringify(settings) }),
-    getComputerUseStatus: () => request<ComputerUseStatusResponse>('/settings/computer-use'),
+    getComputerUseStatus: (fresh?: boolean) =>
+      request<ComputerUseStatusResponse>('/settings/computer-use', fresh ? { fresh: true } : undefined),
     checkComputerUsePermissions: () =>
       request<ComputerUseCapabilitiesResponse>('/settings/computer-use/check', { method: 'POST', body: JSON.stringify({}) }),
     requestComputerUsePermission: (pane: 'accessibility' | 'screen-recording', locale: string) =>

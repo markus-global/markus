@@ -6,6 +6,11 @@
  *  2. 勾选/取消勾选后**不及时反映**：checkbox 是受控组件但 checked 只读
  *     `status.assignedAgents`，而每次点击都要等一次网络往返 + 全量 refreshStatus
  *     才翻转；请求在途期间点击看起来「没反应」，取消勾选尤其明显。
+ *  3. （2026-12-24 Owner 实测，同日二次复现）取消全选后「闪烁一下又弹回全选」：
+ *     根因在 api.ts 的 GET 去重缓存（3s TTL）——mutation 后的显式 refresh 命中
+ *     mutation 前的缓存响应，陈旧载荷覆盖乐观更新。契约：mutation 后的
+ *     refreshStatus 必须以 fresh 旁路缓存（api.test.ts 锁缓存行为，
+ *     这里锁组件传参）。
  *
  * 契约：
  *  1. 全选按钮在「已全选」时变为取消全选，点击移除所有已分配的 agent。
@@ -20,6 +25,9 @@ import { api } from '../api.ts';
 
 const addSkill = vi.fn(async (_id: string, _skill: string) => ({ ok: true, skills: ['computer-use'] }));
 const removeSkill = vi.fn(async (_id: string, _skill: string) => ({ ok: true, skills: [] }));
+/** 记录 fresh 参数：mutation 后的 refresh 必须传 true（旁路去重缓存）。 */
+const getComputerUseStatus = vi.fn(async (_fresh?: boolean) =>
+  Promise.resolve(statusPayload(serverAssigned)));
 
 const AGENTS = [
   { id: 'agt_a', name: 'Agent A', role: 'r', status: 'idle', agentRole: null, skills: [] },
@@ -29,6 +37,13 @@ const AGENTS = [
 
 /** 可变服务器状态：assignedAgents 由测试控制，refreshStatus 读它。 */
 let serverAssigned: Array<{ id: string; name: string }> = [];
+const statusPayload = (assigned: Array<{ id: string; name: string }>) => ({
+  platformSupported: true,
+  platform: 'darwin',
+  assignedAgents: assigned,
+  dsh: { available: true },
+  skillAvailable: true,
+});
 /** add/remove 成功后同步服务器状态（refreshStatus 读它）。 */
 let syncServer: (id: string, assigned: boolean) => void = () => {};
 syncServer = (id, assigned) => {
@@ -43,13 +58,7 @@ vi.mock('../api.ts', async () => {
     ...actual,
     api: {
       settings: {
-        getComputerUseStatus: async () => ({
-          platformSupported: true,
-          platform: 'darwin',
-          assignedAgents: serverAssigned,
-          dsh: { available: true },
-          skillAvailable: true,
-        }),
+        getComputerUseStatus: (fresh?: boolean) => getComputerUseStatus(fresh),
         checkComputerUsePermissions: async () => ({ ok: true, accessibility: true, screenRecording: true }),
         requestComputerUsePermission: async () => ({ ok: true }),
         revealComputerUseHelper: async () => ({ ok: true }),
@@ -100,6 +109,7 @@ async function openDropdown() {
 beforeEach(() => {
   addSkill.mockClear();
   removeSkill.mockClear();
+  getComputerUseStatus.mockClear();
   serverAssigned = [];
   syncServer = (id, assigned) => {
     const rest = serverAssigned.filter((item) => item.id !== id);
@@ -153,6 +163,21 @@ describe('ComputerUseSettings agent picker', () => {
     expect(screen.getAllByRole('alert').map((el) => el.textContent).join(' ')).toContain('boom');
     // 回滚：A 重新回到勾选态
     await waitFor(() => expect(checkedNames()).toEqual(['Agent A', 'Agent B', 'Agent C']));
+  });
+
+  it('mutation-driven refreshes bypass the dedup cache (fresh=true)', async () => {
+    await openDropdown();
+
+    // 全选：mutation 后的 refresh 必须传 fresh=true（旁路 3s 去重缓存）
+    fireEvent.click(screen.getByRole('button', { name: 'computerUse.agentsSelectAll' }));
+    await waitFor(() => expect(addSkill).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(getComputerUseStatus).toHaveBeenLastCalledWith(true));
+
+    // 取消全选：同样 fresh
+    const toggle = await screen.findByRole('button', { name: 'computerUse.agentsClearAll' });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(removeSkill).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(getComputerUseStatus).toHaveBeenLastCalledWith(true));
   });
 
   it('keeps checkboxes disabled while a save is in flight (no double submit)', async () => {

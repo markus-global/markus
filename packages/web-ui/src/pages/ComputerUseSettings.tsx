@@ -77,10 +77,12 @@ export function ComputerUseSettings() {
   const agentMenuRef = useRef<HTMLDivElement>(null);
   const agentSearchRef = useRef<HTMLInputElement>(null);
 
-  const refreshStatus = useCallback(async () => {
+  // mutation 后的 refresh 必须 fresh：api.ts 的 GET 去重缓存（3s TTL）会被
+  // mutation 前的响应占据，非 fresh 的 refresh 会拿到陈旧载荷覆盖乐观更新。
+  const refreshStatus = useCallback(async (fresh = false) => {
     setStatusError(null);
     try {
-      setStatus(await api.settings.getComputerUseStatus());
+      setStatus(await api.settings.getComputerUseStatus(fresh));
     } catch (error) {
       setStatusError(errorMessage(error));
     }
@@ -233,7 +235,7 @@ export function ComputerUseSettings() {
     try {
       if (assigned) await api.agents.removeSkill(agent.id, 'computer-use');
       else await api.agents.addSkill(agent.id, 'computer-use');
-      await refreshStatus();
+      await refreshStatus(true);
     } catch (error) {
       applyLocalAssignment(agent.id, assigned);
       setAgentSaveError(t('computerUse.agentsUpdateFailed', { error: errorMessage(error) }));
@@ -260,7 +262,7 @@ export function ComputerUseSettings() {
           ? api.agents.addSkill(agent.id, 'computer-use')
           : api.agents.removeSkill(agent.id, 'computer-use')
       )));
-      await refreshStatus();
+      await refreshStatus(true);
     } catch (error) {
       for (const agent of targets) applyLocalAssignment(agent.id, !adding);
       setAgentSaveError(t('computerUse.agentsUpdateFailed', { error: errorMessage(error) }));
