@@ -115,6 +115,14 @@ import {
   REQUIREMENT_ACTION_EVIDENCE_TOOLS,
   WORKFLOW_ACTION_ALLOWED_TOOLS,
   SCHEMA_INJECTED_TOOLS,
+  isAgentToolGatewayNativeName,
+  isAgentToolCliTransportEnabled,
+  AGENT_TOOL_GATEWAY_RETIRED_NAMES,
+  isWorkContextBoundTool,
+  isLoopOnlyTool,
+  allowsWorkContextBoundTools,
+  allowsLoopOnlyTools,
+  isSkillOrMcpToolName,
   type CapabilityPack,
 } from './capability-packs.js';
 import { shouldEnterDeepSleep, nextDeepSleepIntervalMs, resetIdleOnWake } from './deep-sleep.js';
@@ -739,6 +747,14 @@ export class Agent {
    * so a shrink would invalidate the entire prompt prefix.
    */
   private toolSurfaceBySession = new Map<string, { scope: string; schemas: LLMTool[] }>();
+
+  /**
+   * HTTP gateway calls arrive on a fresh async context, so Agent.workspace()
+   * would otherwise fall back to rootWorkspace (wrong activeScenario / task /
+   * session). Capture the real worker workspace at tool-call time and re-enter
+   * it for each gateway list/describe/call/skill request.
+   */
+  private gatewayWorkspacesBySession = new Map<string, SessionWorkspace>();
 
   /** 当前分身工作区：ALS 上下文内是当前 worker 的，否则是根工作区。 */
   private workspace(): SessionWorkspace {
@@ -5501,7 +5517,7 @@ export class Agent {
     const instructions = this.activatedSkills();
     if (instructions.size === 0) return undefined;
     const parts: string[] = ['\n## Activated Skills'];
-    parts.push('Loaded via `discover_tools`. Follow these instructions while the skill is active.');
+    parts.push('Loaded via skill activation. Follow these instructions while the skill is active.');
     for (const [name, body] of instructions) {
       parts.push(`<skill name="${name}">\n${body}\n</skill>`);
     }
@@ -6463,6 +6479,9 @@ export class Agent {
     const isLightweight = scenario !== 'chat' && scenario !== 'task_execution' && scenario !== 'review';
     const isPreemptable = scenario !== 'chat';
     this.activeScenario = scenario;
+    this.workspace().gatewayTurnAllowedTools = options?.allowedTools
+      ? [...options.allowedTools]
+      : undefined;
 
     // Track chat activity (only if not already in a heartbeat or other activity)
     let chatActivityId: string | undefined;
@@ -7193,6 +7212,7 @@ export class Agent {
       this.lastTurnScenario = scenario;
       this.lastTurnEndedViaEndTurn = this.endTurnCount > endTurnCountSnapshot;
       this.activeScenario = undefined;
+      this.workspace().gatewayTurnAllowedTools = undefined;
       await this.finalizeBrowserSession(sessionId);
     }
   }
@@ -9448,6 +9468,72 @@ export class Agent {
     return this.tools;
   }
 
+  /** Run a gateway callback inside the worker workspace that made the shell call. */
+  private runInGatewaySessionContext<T>(sessionId: string | undefined, fn: () => T): T {
+    const ws = sessionId ? this.gatewayWorkspacesBySession.get(sessionId) : undefined;
+    return ws ? sessionWorkspaceStore.run(ws, fn) : fn();
+  }
+
+  /**
+   * Whether a registered tool is available through the agent-facing CLI
+   * gateway. This is the live authorization check, not a token claim: the
+   * gateway re-runs it for every list/describe/call.
+   */
+  private isGatewayToolAvailable(name: string, sessionId?: string): boolean {
+    if (isAgentToolGatewayNativeName(name)) return false;
+    if (AGENT_TOOL_GATEWAY_RETIRED_NAMES.has(name)) return false;
+    if (!this.tools.has(name)) return false;
+    const scenario = this.activeScenario ?? this.lastTurnScenario;
+    const pack = scenarioToPack(scenario ?? 'chat');
+    if (isWorkContextBoundTool(name) && !allowsWorkContextBoundTools(pack, scenario)) return false;
+    if (isLoopOnlyTool(name) && !allowsLoopOnlyTools(scenario)) return false;
+    if (isSkillOrMcpToolName(name) && !this.stickyTools(sessionId).activated.has(name)) return false;
+    const turnAllowed = this.workspace().gatewayTurnAllowedTools;
+    if (turnAllowed && !turnAllowed.includes(name)) return false;
+    return true;
+  }
+
+  /** Catalog for `markus tool list` / `describe` (no native control-plane tools). */
+  getGatewayToolCatalog(sessionId?: string): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
+    return this.runInGatewaySessionContext(sessionId, () => {
+      const rows: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> = [];
+      for (const [name, handler] of this.tools) {
+        if (!this.isGatewayToolAvailable(name, sessionId)) continue;
+        rows.push({
+          name,
+          description: handler.getDescription?.() ?? handler.description,
+          inputSchema: handler.getInputSchema?.() ?? handler.inputSchema,
+        });
+      }
+      return rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    });
+  }
+
+  /**
+   * Invoke a tool on behalf of an authenticated CLI gateway call. The caller
+   * (APIServer) has already resolved the per-agent token to `sessionId`; this
+   * method still enforces the exact same execution path, allowed checks,
+   * approval callback and write lock as a native model tool call.
+   */
+  async invokeGatewayTool(name: string, args: Record<string, unknown>, sessionId?: string): Promise<string> {
+    return this.runInGatewaySessionContext(sessionId, async () => {
+      if (!this.isGatewayToolAvailable(name, sessionId)) {
+        return JSON.stringify({ status: 'denied', error: `Tool '${name}' is not available through the agent tool gateway in this context` });
+      }
+      const toolCall = { id: `gw_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`, name, arguments: args };
+      try {
+        return await this.executeTool(toolCall, undefined, sessionId);
+      } catch (err) {
+        return JSON.stringify({ status: 'error', error: String(err instanceof Error ? err.message : err) });
+      }
+    });
+  }
+
+  /** Skill/registry operations behind `markus tool skill ...` (same path as discover_tools). */
+  async invokeGatewaySkill(args: Record<string, unknown>, sessionId?: string): Promise<string> {
+    return this.runInGatewaySessionContext(sessionId, () => this.handleDiscoverTools(args));
+  }
+
   /**
    * Mark tool names as activated for LIVE schemas (typically after discover_tools).
    * 审计 P0-3：已激活工具在 tool-selector 中一律豁免驱逐（promote to protected），
@@ -10236,6 +10322,36 @@ export class Agent {
       activatedToolNames: context?.ignoreSticky ? undefined : sticky.activated,
     });
 
+    if (isAgentToolCliTransportEnabled()) {
+      // CLI transport: all business tools are invoked through `markus tool`.
+      // Keep only the control-plane tools that need a native schema, and add
+      // any registered native tools the selector normally defers (view_image,
+      // generate_image, terminal, ...) so they stay reachable without
+      // discover_tools. Scenario-only controls (end_turn in human chat, panels
+      // outside chat, rest outside loop) keep their original gates.
+      const nativeOnly = tools.filter((t) => isAgentToolGatewayNativeName(t.name));
+      const present = new Set(nativeOnly.map((t) => t.name));
+      const allowedNative = (name: string): boolean => {
+        if (name === 'end_turn' && context?.humanFacing) return false;
+        if ((name === 'open_right_panel' || name === 'collapse_right_panel') && !context?.isChat) return false;
+        if (name === 'rest' && context?.scenario !== 'loop') return false;
+        if (isWorkContextBoundTool(name) && !allowsWorkContextBoundTools(pack, context?.scenario)) return false;
+        if (isLoopOnlyTool(name) && !allowsLoopOnlyTools(context?.scenario)) return false;
+        return true;
+      };
+      for (const [name, handler] of effectiveTools) {
+        if (!isAgentToolGatewayNativeName(name) || present.has(name)) continue;
+        if (!allowedNative(name)) continue;
+        nativeOnly.push({
+          name,
+          description: handler.getDescription?.() ?? handler.description,
+          inputSchema: handler.getInputSchema?.() ?? handler.inputSchema,
+        });
+        present.add(name);
+      }
+      tools = nativeOnly;
+    }
+
     if (!context?.ignoreSticky && surface) {
       // A stable SET is not enough: the selector additionally appends
       // `pushUnique` tools (notebook, recall_activity, ...). Passing the whole
@@ -10334,6 +10450,12 @@ export class Agent {
    */
   private async handleDiscoverTools(args: Record<string, unknown>): Promise<string> {
     const mode = (args.mode as string) ?? 'activate';
+    const cliSkillUse = isAgentToolCliTransportEnabled()
+      ? '`markus tool skill use <name>`'
+      : '`discover_tools({ name: ["skill-name"] })`';
+    const cliSkillList = isAgentToolCliTransportEnabled()
+      ? '`markus tool skill list`'
+      : '`discover_tools({ mode: "list_skills" })`';
 
     if (mode === 'list_tools') {
       // Visible catalog for progressive disclosure: names + one-line summaries,
@@ -10372,7 +10494,7 @@ export class Agent {
       return JSON.stringify({
         status: 'ok',
         skills: catalog,
-        message: `${catalog.length} skills available. Use discover_tools({ name: ["skill-name"] }) to activate a skill (loads its instructions and MCP tools into your context).`,
+        message: `${catalog.length} skills available. Use ${cliSkillUse} to activate a skill (loads its instructions and MCP tools into your context).`,
       });
     }
 
@@ -10391,7 +10513,7 @@ export class Agent {
           status: 'ok',
           results: available,
           message: available.length > 0
-            ? `Found ${available.length} skill(s) matching "${query}". Use discover_tools({ mode: "install", ... }) to install one, then activate it.`
+            ? `Found ${available.length} skill(s) matching "${query}". Use ${isAgentToolCliTransportEnabled() ? "`markus tool skill install`" : "`discover_tools({ mode: \"install\", ... })`"} to install one, then activate it.`
             : `No uninstalled skills found for "${query}".`,
         });
       } catch (err) {
@@ -10427,7 +10549,7 @@ export class Agent {
           status: 'ok',
           installed: result.name,
           method: result.method,
-          message: `Skill "${result.name}" installed successfully. Use discover_tools({ name: ["${result.name}"] }) to activate it.`,
+          message: `Skill "${result.name}" installed successfully. Use ${cliSkillUse} to activate it.`,
         });
       } catch (err) {
         return JSON.stringify({ status: 'error', message: `Install failed: ${String(err instanceof Error ? err.message : err)}` });
@@ -10457,7 +10579,7 @@ export class Agent {
           imported: result.name,
           method: result.method,
           path: result.path,
-          message: `Skill "${result.name}" imported and normalized to Markus format. Use discover_tools({ name: ["${result.name}"] }) to activate it.`,
+          message: `Skill "${result.name}" imported and normalized to Markus format. Use ${cliSkillUse} to activate it.`,
         });
       } catch (err) {
         return JSON.stringify({ status: 'error', message: `Import failed: ${String(err instanceof Error ? err.message : err)}` });
@@ -10564,7 +10686,7 @@ export class Agent {
     if (unknown.length > 0) {
       result.unknown = unknown;
       result.hint = 'These names were not found as tools or skills. '
-        + 'Use discover_tools({ mode: "list_skills" }) to see all available skills.';
+        + `Use ${cliSkillList} to see all available skills.`;
     }
     return JSON.stringify(result);
   }
@@ -10954,6 +11076,19 @@ export class Agent {
    * writes the complete output to a file and returns a capped preview plus that path.
    */
   private async executeToolInternal(toolCall: LLMToolCall, onOutput?: ToolOutputCallback, sessionId?: string): Promise<string> {
+    // The CLI gateway is an HTTP callback into this same process while the
+    // shell tool is awaiting its child process. HTTP handlers do not inherit
+    // this turn's AsyncLocalStorage workspace, so remember it for the
+    // session-scoped gateway call. (shell_execute uses this exact contextId.)
+    const gwSessionId = sessionId ?? this.currentSessionId;
+    if (gwSessionId) {
+      this.gatewayWorkspacesBySession.set(gwSessionId, this.workspace());
+      while (this.gatewayWorkspacesBySession.size > 128) {
+        const first = this.gatewayWorkspacesBySession.keys().next().value;
+        if (first === undefined) break;
+        this.gatewayWorkspacesBySession.delete(first);
+      }
+    }
     const raw = await this.runTool(toolCall, onOutput, sessionId);
     const requested = Agent.readMaxOutputChars(toolCall.arguments as Record<string, unknown> | undefined);
     if (requested === undefined) return raw;
@@ -11964,7 +12099,9 @@ export class Agent {
           : `**Today's activity log**: No activity recorded for ${todayDate}.`,
         '',
         '**Report delivery (reflex)**: Prefer `notify_user` with a concise daily summary body.',
-        'If you need `deliverable_create`, first `discover_tools({ name: ["deliverable_create"] })` then create:',
+        (isAgentToolCliTransportEnabled()
+          ? 'If you need `deliverable_create`, call `markus tool call deliverable_create --args-file -` then create:'
+          : 'If you need `deliverable_create`, first `discover_tools({ name: ["deliverable_create"] })` then create:'),
         `- **title**: "Daily Report — ${todayDate}"`,
         '- Keep it under 500 words. Use `team_status` for your team only. No filler.',
         '- If no meaningful activity happened today, say so honestly.',

@@ -278,6 +278,19 @@ export {
   type FeishuToolsConfig,
 } from './tools/index.js';
 export {
+  issueAgentToolToken,
+  resolveAgentToolToken,
+  revokeAgentToolTokens,
+  clearAgentToolTokens,
+  setAgentToolGatewayEndpoint,
+  getAgentToolGatewayEndpoint,
+  agentToolGatewayEnv,
+  AGENT_TOOL_TOKEN_TTL_MS,
+  AGENT_TOOL_TOKEN_PREFIX,
+  type AgentToolTokenRecord,
+} from './tools/agent-tool-gateway.js';
+
+export {
   ToolLoopDetector,
   type ToolCallRecord,
   type LoopDetectionConfig,
@@ -490,3 +503,7 @@ export {
   type TurnSessionRestorePayload,
   type TurnSessionHintInput,
 } from './session-hint.js';
+
+export { isToolErrorResult, toolOk, toolErr } from './tools/result.js';
+
+export { getAgentToolTransport, isAgentToolCliTransportEnabled } from './capability-packs.js';

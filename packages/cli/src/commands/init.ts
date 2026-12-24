@@ -367,7 +367,7 @@ export async function quickInit(options?: InitOptions) {
   Next steps:
 
     markus start          Start the server
-    markus agent list     List agents
+    markus tool --help    Agent-facing tool gateway
     markus --help         Show all commands
   `);
 

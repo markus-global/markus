@@ -1,5 +1,5 @@
 import process from 'node:process';
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { APP_VERSION, checkForUpdate, loadEnvFile } from '@markus/shared';
 import { setGlobalJson } from './output.js';
 
@@ -27,9 +27,11 @@ program
   .name('markus')
   .description('Markus — AI Digital Employees Platform CLI')
   .version(`v${APP_VERSION}`, '-v, --version')
-  .option('-s, --server <url>', 'API server URL', process.env['MARKUS_API_URL'] || 'http://localhost:8056')
-  .option('-k, --api-key <key>', 'API key for authentication')
-  .option('--json', 'Output in JSON format')
+  // Human API client options stay for the hidden admin break-glass commands,
+  // but are not part of the regular simplified help: humans use the Web UI.
+  .addOption(new Option('-s, --server <url>', 'API server URL').default(process.env['MARKUS_API_URL'] || 'http://localhost:8056').hideHelp())
+  .addOption(new Option('-k, --api-key <key>', 'API key for authentication').hideHelp())
+  .addOption(new Option('--json', 'Output in JSON format').hideHelp())
   .option('-c, --config <path>', 'Path to markus.json config file')
   .option('-p, --port <number>', 'API server port override (start command)')
   .hook('preAction', (_thisCommand, actionCommand) => {
@@ -37,7 +39,11 @@ program
     if (opts.json) setGlobalJson(true);
   });
 
-// Lazy-load command modules to keep startup fast
+// Lazy-load only the human lifecycle/config surface + the agent tool gateway.
+// The human business CRUD commands (agent/task/requirement/project/skill)
+// and the separate model/auth/provider clients were retired: the Web UI and
+// the agent's `markus tool` gateway are the canonical interfaces. Their
+// modules remain importable for tests/tooling, but are not registered.
 async function registerCommands() {
   const { registerStartCommand } = await import('./commands/start.js');
   registerStartCommand(program);
@@ -45,40 +51,17 @@ async function registerCommands() {
   const { registerInitCommand } = await import('./commands/init.js');
   registerInitCommand(program);
 
-  const { registerModelCommand } = await import('./commands/model.js');
-  registerModelCommand(program);
-
-  const { registerModelsCommand } = await import('./commands/models.js');
-  registerModelsCommand(program);
-
   const { registerDoctorCommand } = await import('./commands/doctor.js');
   registerDoctorCommand(program);
-
-  const { registerAuthCommand } = await import('./commands/auth.js');
-  registerAuthCommand(program);
 
   const { registerUpdateCommand } = await import('./commands/update.js');
   registerUpdateCommand(program);
 
-  const { registerInstallAgentCommands } = await import('./commands/install-agent.js');
-  registerInstallAgentCommands(program);
+  const { registerToolCommands } = await import('./commands/tool.js');
+  registerToolCommands(program);
 
-  const { registerAgentCommands } = await import('./commands/agent.js');
-  registerAgentCommands(program);
-
-  const { registerTaskCommands } = await import('./commands/task.js');
-  registerTaskCommands(program);
-
-  const { registerRequirementCommands } = await import('./commands/requirement.js');
-  registerRequirementCommands(program);
-
-  const { registerProjectCommands } = await import('./commands/project.js');
-  registerProjectCommands(program);
-
-  const { registerSkillCommands } = await import('./commands/skill.js');
-  registerSkillCommands(program);
-
-  const admin = program.command('admin').description('System administration');
+  // Internal process supervision (systemd/self-host only) stays off top-level help.
+  const admin = program.command('admin', { hidden: true }).description('Internal process supervision');
   const { registerSystemCommands } = await import('./commands/system.js');
   registerSystemCommands(admin);
   const { registerSuperviseCommand } = await import('./commands/supervise.js');

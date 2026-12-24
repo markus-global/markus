@@ -140,6 +140,44 @@ is now a reachability assertion, not an eviction exemption.
   are added unconditionally; keyword matching is now explicitly an accelerator and a
   blank/undefined message is handled safely).
 
+
+### 1.4 Spec: CLI tool gateway (opt-in)
+
+`MARKUS_AGENT_TOOL_TRANSPORT=cli` switches the model-visible tool face to a
+small native control plane and exposes the rest of the registered tools through
+`markus tool list / describe / call` (plus `markus tool skill ...`). Default is
+`native`; the switch is process-wide for this rollout.
+
+- **Transport**: `shell_execute` is the carrier. At execution time it mints a
+  process-local `mkt_*` token bound to the agent and `_shellContextId` and
+  injects `MARKUS_AGENT_ENDPOINT`/`MARKUS_AGENT_TOKEN` (persistent shells export
+  it before the command; one-shot spawns pass it in `env`). The endpoint is the
+  API server's loopback port. The token never enters argv.
+- **HTTP gateway**: `/api/agent-tools/list`, `describe`, `call`, `skill` require
+  loopback + `Authorization: Bearer <agent-tool-token>` and deliberately do not
+  accept the human session cookie. APIServer resolves the token to
+  agent/session and calls the same Agent execution path (`executeTool`) so
+  profile allowlists, pack/scenario/work-context/loop gates, skill activation,
+  write locks, approval callbacks, activity logs and result offloads still
+  apply. The worker workspace is restored via `sessionWorkspaceStore.run`
+  because a separate HTTP callback does not inherit the turn's AsyncLocalStorage.
+- **Native set**: `AGENT_TOOL_GATEWAY_NATIVE_NAMES` in `capability-packs.ts`
+  (shell_execute, view_image, generate_image, notify_user, request_user_input,
+  end_turn, schedule/cancel wakeup, heartbeat interval, rest, right-panel
+  toggles) plus `terminal__*`. In `cli` mode non-native, non-retired tools are
+  filtered from the LLM schema, deferred native tools are added back where
+  their scenario gate allows, and `discover_tools` is removed from the face.
+  The system prompt's discovery wording switches with the same env flag.
+- **Human CLI**: the top-level `markus` lifecycle surface is `start`, `init`,
+  `doctor`, `update`, and the agent-facing `tool`; process supervision lives
+  under a hidden `admin`. The human business CRUD commands are no longer
+  registered (their modules remain for tests/tooling). `markus tool` is the
+  canonical agent-facing entry, not a human API client.
+- **Limits**: per-turn `allowedTools` (for example comment_response) is
+  respected by the gateway; approval-gated calls still use the existing
+  blocking callback (no async approval-id resume protocol), and MCP/browser
+  descriptor paths are not specially validated in this cut.
+
 ---
 
 ## 2. Tool Result Envelope

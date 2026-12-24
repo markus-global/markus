@@ -5,6 +5,8 @@ import { SHELL_TIMEOUT_DEFAULT_MS, SHELL_TIMEOUT_MAX_MS, sanitizeForLLM, isToolD
 import type { AgentToolHandler, ToolOutputCallback } from '../agent.js';
 import { defaultSecurityGuard, type SecurityGuard } from '../security.js';
 import { getShellSessionManager, shellSessionIdFor, ShellSessionLimitError } from './shell-session.js';
+import { agentToolGatewayEnv } from './agent-tool-gateway.js';
+import { isAgentToolCliTransportEnabled } from '../capability-packs.js';
 import { assertShellWriteAllowed } from '../write-guard.js';
 
 export interface ShellAgentMeta {
@@ -203,6 +205,13 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
       // pattern as _browserSessionId / _terminalSessionId). The default shell
       // is keyed by it so concurrent conversations run separate shell processes.
       const contextId = typeof args['_shellContextId'] === 'string' ? args['_shellContextId'] as string : undefined;
+      // Short-lived agent/session credential for the `markus tool` CLI gateway.
+      // Only minted when the server has configured its gateway endpoint; absent in
+      // unit tests / embedding contexts that do not expose the gateway. The token
+      // is bound to the same context id used for the shell session.
+      const gatewayEnv = isAgentToolCliTransportEnabled() && agentMeta?.agentId
+        ? agentToolGatewayEnv(agentMeta.agentId, contextId ?? undefined)
+        : undefined;
 
       // ── Persistent session path ──────────────────────────────────────
       // When an agentId is available, route through the session manager.
@@ -221,6 +230,7 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
             cwd: effectiveCwd ?? undefined,
             timeoutMs,
             onOutput: onOutput ? (chunk) => onOutput(sanitizeForLLM(chunk)) : undefined,
+            env: gatewayEnv,
           });
 
           const stdout = sanitizeForLLM(result.stdout);
@@ -258,7 +268,7 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
             cwd: effectiveCwd ?? undefined,
             stdio: ['ignore', 'pipe', 'pipe'],
             detached: !isWin,
-            env: { ...process.env },
+            env: { ...process.env, ...(gatewayEnv ?? {}) },
             windowsHide: true,
           },
         );

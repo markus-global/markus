@@ -132,7 +132,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{ issuesFo
     checkOk(`Config file: ${configPath}`);
   } else {
     checkFail(`Config file not found: ${configPath}`);
-    issues.push('Run markus model or markus init to create config');
+    issues.push('Run markus init to create config (or use the Web UI Settings after start)');
   }
 
   // ── 3. LLM Provider keys ────────────────────────────────────────────────
@@ -153,7 +153,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{ issuesFo
 
   if (envProviders.length === 0 && configuredProviders.length === 0) {
     checkFail('No LLM API keys configured');
-    manualIssues.push('Run: markus model');
+    manualIssues.push('Run: markus init (or configure the provider in Web UI Settings)');
   } else {
     // Env-based keys
     for (const ep of envProviders) {
@@ -199,7 +199,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{ issuesFo
 
   if (keysToValidate.length === 0) {
     checkWarn('No valid API keys to validate');
-    manualIssues.push('Configure API keys with: markus model');
+    manualIssues.push('Configure API keys in the Web UI Settings (or rerun markus init)');
   } else {
     let allOk = true;
     await Promise.all(
@@ -217,7 +217,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{ issuesFo
           modelToUse = pickRecommendedModel(pdef, listing.models, model);
           if (model && listing.source === 'live' && !listing.models.includes(model)) {
             checkWarn(`${label} configured model "${model}" is no longer served`);
-            manualIssues.push(`Update ${label} model (not served any more): markus model`);
+            manualIssues.push(`Update ${label} model in the Web UI Settings (or rerun markus init)`);
           }
         }
 

@@ -47,6 +47,10 @@ import {
   aggregateCacheHitRate,
   computeReplayRatio,
   defaultMaxWorkers,
+  resolveAgentToolToken,
+  setAgentToolGatewayEndpoint,
+  isToolErrorResult,
+  isAgentToolCliTransportEnabled,
   type ConversationSession,
 } from '@markus/core';
 import type { ChannelMsg } from '@markus/storage';
@@ -3657,6 +3661,14 @@ export class APIServer {
       this.server.listen(this.port, host, () => {
         this.currentHost = host;
         log.info(`API server listening on ${host}:${this.port} (HTTP + WebSocket)`);
+        const address = this.server?.address();
+        const actualPort = typeof address === 'object' && address ? address.port : this.port;
+        const boundHost = this.getBoundHost();
+        const connectHost = boundHost === '0.0.0.0' ? '127.0.0.1'
+          : boundHost === '::' ? '[::1]'
+          : boundHost.includes(':') ? `[${boundHost}]`
+          : boundHost;
+        setAgentToolGatewayEndpoint(`http://${connectHost}:${actualPort}`);
         resolve();
         // Warm the routing-candidates cache in the background so the first visit
         // to Settings → Model Routing hits the cache (no empty-then-filled UI).
@@ -3886,6 +3898,118 @@ export class APIServer {
     return extra.includes(origin);
   }
 
+  /**
+   * Agent-facing tool gateway. Authentication is a process-local, short-lived
+   * capability token (never the human session cookie) and the caller must be
+   * loopback: the CLI runs inside shell_execute on the same host.
+   */
+  private async handleAgentToolGateway(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+    url: URL,
+  ): Promise<void> {
+    if (!isAgentToolCliTransportEnabled()) {
+      this.json(res, 404, { error: 'Agent tool gateway is disabled (set MARKUS_AGENT_TOOL_TRANSPORT=cli)' });
+      return;
+    }
+    const remote = req.socket?.remoteAddress ?? '';
+    const loopback = remote === '' || remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+    if (!loopback) {
+      this.json(res, 403, { error: 'Agent tool gateway is loopback-only' });
+      return;
+    }
+    const authz = req.headers['authorization'];
+    const token = typeof authz === 'string' && authz.startsWith('Bearer ')
+      ? authz.slice(7).trim()
+      : undefined;
+    const record = resolveAgentToolToken(token);
+    if (!record) {
+      this.json(res, 401, { error: 'Invalid or expired agent tool token' });
+      return;
+    }
+    let agent;
+    try {
+      agent = this.orgService.getAgentManager().getAgent(record.agentId);
+    } catch {
+      this.json(res, 404, { error: 'Agent not found for this token' });
+      return;
+    }
+    const method = req.method ?? 'GET';
+    try {
+      if (path === '/api/agent-tools/list' && method === 'GET') {
+        const query = (url.searchParams.get('query') ?? '').toLowerCase().trim();
+        const namesOnly = url.searchParams.get('namesOnly') === '1' || url.searchParams.get('namesOnly') === 'true';
+        let catalog = agent.getGatewayToolCatalog(record.sessionId);
+        if (query) {
+          catalog = catalog.filter((t) => {
+            const hay = `${t.name}\n${t.description}`.toLowerCase();
+            return hay.includes(query);
+          });
+        }
+        const tools = catalog.map((t) => (
+          namesOnly
+            ? { name: t.name }
+            : { name: t.name, description: String(t.description).split(/\r?\n/)[0]!.trim().slice(0, 240) }
+        ));
+        this.json(res, 200, { tools, count: tools.length });
+        return;
+      }
+      if (path === '/api/agent-tools/describe' && method === 'GET') {
+        const name = url.searchParams.get('name') ?? '';
+        const found = agent.getGatewayToolCatalog(record.sessionId).find((t) => t.name === name);
+        if (!found) {
+          this.json(res, 404, { error: `Tool '${name}' is not available through the agent tool gateway` });
+          return;
+        }
+        this.json(res, 200, { name: found.name, description: found.description, inputSchema: found.inputSchema });
+        return;
+      }
+      if (path === '/api/agent-tools/call' && method === 'POST') {
+        const body = await this.readBody(req);
+        const name = typeof body['name'] === 'string' ? body['name'] : '';
+        const args = body['args'];
+        if (!name) {
+          this.json(res, 400, { error: 'name is required' });
+          return;
+        }
+        if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) {
+          this.json(res, 400, { error: 'args must be a JSON object' });
+          return;
+        }
+        const started = Date.now();
+        const text = await agent.invokeGatewayTool(name, (args ?? {}) as Record<string, unknown>, record.sessionId);
+        const ok = !isToolErrorResult(text);
+        let parsed: unknown = text;
+        try { parsed = JSON.parse(text); } catch { /* plain text tool result */ }
+        this.json(res, 200, {
+          ok,
+          result: parsed,
+          ...(ok ? {} : { error: 'tool returned an error; see result.error' }),
+          durationMs: Date.now() - started,
+        });
+        return;
+      }
+      if (path === '/api/agent-tools/skill' && method === 'POST') {
+        const body = await this.readBody(req);
+        const mode = typeof body['mode'] === 'string' ? body['mode'] : '';
+        if (!['list_skills', 'search_registry', 'install', 'activate'].includes(mode)) {
+          this.json(res, 400, { error: 'unsupported skill mode' });
+          return;
+        }
+        const text = await agent.invokeGatewaySkill(body, record.sessionId);
+        let parsed: unknown = text;
+        try { parsed = JSON.parse(text); } catch { /* plain text */ }
+        this.json(res, 200, { ok: true, result: parsed });
+        return;
+      }
+      this.json(res, 404, { error: 'Unknown agent-tools route' });
+    } catch (err) {
+      log.warn('Agent tool gateway request failed', { path, error: String(err) });
+      this.json(res, 500, { error: 'Agent tool gateway request failed' });
+    }
+  }
+
   private handleRequest(req: IncomingMessage, res: ServerResponse): void {
     // CORS: only echo back origins we actually trust. `*` combined with any
     // unauthenticated route let a visited web page drive this API.
@@ -3977,6 +4101,15 @@ export class APIServer {
       if (!ct.includes('multipart/form-data')) {
         await this.readBody(req, { maxBytes: maxBodyBytesForPath(path) });
       }
+    }
+
+    // ── Agent tool gateway (per-agent capability token, local shell only) ───
+    // This is deliberately NOT the human session cookie path. It validates the
+    // short-lived token minted by shell_execute, then routes through the same
+    // Agent.executeTool implementation used by native model tool calls.
+    if (path.startsWith('/api/agent-tools/')) {
+      await this.handleAgentToolGateway(req, res, path, url);
+      return;
     }
 
     // ── Deny-by-default authentication gate ─────────────────────────────────
