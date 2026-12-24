@@ -626,7 +626,7 @@
     "noAssigned": "아직 어떤 에이전트에도 할당되지 않았습니다. 에이전트 설정 → 스킬에서 computer-use 스킬을 추가하세요.",
     "unsupportedNote": "Computer Use는 macOS 14+ 또는 Windows 11이 필요합니다. 이 컴퓨터는 번들 공급자를 사용할 수 없습니다.",
     "permissionsTitle": "시스템 권한",
-    "permissionsDesc": "다음 권한은 번들로 제공되는 Markus Computer Use 도우미에 부여해야 합니다.",
+    "permissionsDesc": "번들로 제공되는 Markus Computer Use 도우미의 macOS 권한 상태입니다.",
     "checkButton": "권한 확인",
     "checkFailed": "Computer Use 기능을 읽지 못했습니다: {{error}}",
     "granted": "허용됨",

@@ -157,10 +157,8 @@ export function ComputerUseSettings() {
   }, [t]);
 
   const isMac = status?.platform === 'darwin';
-  const missingPermissions: PermissionKey[] = caps?.ok
-    ? (['accessibility', 'screenRecording'] as const).filter((key) => caps[key] !== true)
-    : [];
-  const allPermissionsGranted = caps?.ok === true && missingPermissions.length === 0;
+  const permissions: readonly PermissionKey[] = ['accessibility', 'screenRecording'];
+  const missingPermissions = caps?.ok ? permissions.filter((key) => caps[key] !== true) : [];
   const hasStatusIssues = !!status && (!status.dsh.available || !status.skillAvailable);
 
   return (
@@ -222,27 +220,34 @@ export function ComputerUseSettings() {
               {t('computerUse.checkFailed', { error: caps.error || 'unknown' })}
             </div>
           )}
-          {caps?.ok && missingPermissions.length > 0 && (
+          {caps?.ok && (
             <div className={`${CARD} divide-y divide-border-default/40`}>
-              {missingPermissions.map((key) => (
-                <SettingRow
-                  key={key}
-                  label={t(permissionLabelKey(key))}
-                  hint={t(permissionDescKey(key))}
-                >
-                  <Badge tone="warn">{t('computerUse.notGranted')}</Badge>
-                  <button
-                    type="button"
-                    className={BTN_SECONDARY}
-                    disabled={requestingPane !== null}
-                    onClick={() => void requestPane(key === 'accessibility' ? 'accessibility' : 'screen-recording')}
+              {permissions.map((key) => {
+                const granted = caps[key] === true;
+                return (
+                  <SettingRow
+                    key={key}
+                    label={t(permissionLabelKey(key))}
+                    hint={t(permissionDescKey(key))}
                   >
-                    {t(key === 'accessibility'
-                      ? 'computerUse.openAccessibility'
-                      : 'computerUse.openScreenRecording')}
-                  </button>
-                </SettingRow>
-              ))}
+                    <Badge tone={granted ? 'ok' : 'warn'}>
+                      {t(granted ? 'computerUse.granted' : 'computerUse.notGranted')}
+                    </Badge>
+                    {!granted && (
+                      <button
+                        type="button"
+                        className={BTN_SECONDARY}
+                        disabled={requestingPane !== null}
+                        onClick={() => void requestPane(key === 'accessibility' ? 'accessibility' : 'screen-recording')}
+                      >
+                        {t(key === 'accessibility'
+                          ? 'computerUse.openAccessibility'
+                          : 'computerUse.openScreenRecording')}
+                      </button>
+                    )}
+                  </SettingRow>
+                );
+              })}
             </div>
           )}
           {caps?.ok && missingPermissions.length > 0 && (
@@ -262,9 +267,6 @@ export function ComputerUseSettings() {
           )}
           {caps?.ok && caps.sessionLocked === true && (
             <p className={`${TYPE.hint} ${FG.warn}`}>{t('computerUse.sessionLocked')}</p>
-          )}
-          {allPermissionsGranted && (
-            <p className={`${TYPE.body} ${FG.desc}`}>{t('computerUse.ready')}</p>
           )}
         </Section>
       )}

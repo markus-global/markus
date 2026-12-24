@@ -626,7 +626,7 @@
     "noAssigned": "Noch keinem Agenten zugewiesen. Füge einem Agenten unter Agenteneinstellungen → Fähigkeiten die Fähigkeit computer-use hinzu.",
     "unsupportedNote": "Computer Use benötigt macOS 14+ oder Windows 11. Diese Maschine kann den mitgelieferten Anbieter nicht nutzen.",
     "permissionsTitle": "Systemrechte",
-    "permissionsDesc": "Diese Berechtigungen müssen der mitgelieferten Hilfe Markus Computer Use erteilt werden.",
+    "permissionsDesc": "macOS-Berechtigungsstatus für die mitgelieferte Hilfe Markus Computer Use.",
     "checkButton": "Rechte prüfen",
     "checkFailed": "Computer-Use-Fähigkeiten konnten nicht gelesen werden: {{error}}",
     "granted": "Erteilt",

@@ -626,7 +626,7 @@
     "noAssigned": "まだどのエージェントにも割り当てられていません。エージェント設定 → スキル で computer-use スキルを割り当ててください。",
     "unsupportedNote": "Computer Use には macOS 14+ または Windows 11 が必要です。このマシンでは同梱プロバイダーを利用できません。",
     "permissionsTitle": "システム権限",
-    "permissionsDesc": "次の権限は、同梱の Markus Computer Use ヘルパーに付与してください。",
+    "permissionsDesc": "同梱の Markus Computer Use ヘルパーに対する macOS の権限状態です。",
     "checkButton": "権限を確認",
     "checkFailed": "Computer Use の機能を取得できませんでした：{{error}}",
     "granted": "許可済み",

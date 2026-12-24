@@ -626,7 +626,7 @@
     "noAssigned": "尚未分配给任何 agent。请在智能体设置 → 技能里分配 computer-use。",
     "unsupportedNote": "Computer Use 需要 macOS 14+ 或 Windows 11，本机无法使用内置供应商。",
     "permissionsTitle": "系统权限",
-    "permissionsDesc": "以下权限需要授权给 Markus 内置的 Markus Computer Use 组件。",
+    "permissionsDesc": "以下为 macOS 对 Markus 内置的 Markus Computer Use 组件的授权状态。",
     "checkButton": "检测权限",
     "checkFailed": "读取 Computer Use 能力失败：{{error}}",
     "granted": "已授权",

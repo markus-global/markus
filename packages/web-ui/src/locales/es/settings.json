@@ -612,7 +612,7 @@
     "noAssigned": "Aún no está asignada a ningún agente. Añade la habilidad computer-use a un agente en Configuración de agentes → Habilidades.",
     "unsupportedNote": "Computer Use necesita macOS 14+ o Windows 11. Esta máquina no puede usar el proveedor incluido.",
     "permissionsTitle": "Permisos del sistema",
-    "permissionsDesc": "Estos permisos deben concederse al componente auxiliar incluido Markus Computer Use.",
+    "permissionsDesc": "Estado de los permisos de macOS para el componente auxiliar incluido Markus Computer Use.",
     "checkButton": "Comprobar permisos",
     "checkFailed": "No se pudieron leer las capacidades de Computer Use: {{error}}",
     "granted": "Concedido",

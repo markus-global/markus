@@ -626,7 +626,7 @@
     "noAssigned": "Not assigned to any agent yet. Add the computer-use skill to an agent in Agent settings → Skills.",
     "unsupportedNote": "Computer Use needs macOS 14+ or Windows 11. This machine cannot use the bundled provider.",
     "permissionsTitle": "System permissions",
-    "permissionsDesc": "These permissions must be granted to the bundled Markus Computer Use helper.",
+    "permissionsDesc": "macOS permission status for the bundled Markus Computer Use helper.",
     "checkButton": "Check permissions",
     "checkFailed": "Could not read Computer Use capabilities: {{error}}",
     "granted": "Granted",
