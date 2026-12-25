@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, statSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, statSync, existsSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import {
   markusBinDir, shimFileName, renderCliShim, withMarkusBinOnPath,
-  ensureMarkusCliShim, installBundledCli,
+  ensureMarkusCliShim, installBundledCli, fishBinPathInit, shBinPathFixCmd,
 } from './cli-shim.js';
 
 describe('cli-shim (bundled markus CLI)', () => {
@@ -115,5 +116,44 @@ describe('cli-shim (bundled markus CLI)', () => {
 
   it('bin dir lives under ~/.markus/bin', () => {
     expect(markusBinDir().endsWith(join('.markus', 'bin'))).toBe(true);
+  });
+});
+
+describe('shell-side PATH repair (bundled CLI wins over stale global markus)', () => {
+  it('fish hook re-asserts MARKUS_BIN_DIR on fish_postinit (after rc files)', () => {
+    const cmd = fishBinPathInit();
+    expect(cmd).toContain('fish_postinit');
+    expect(cmd).toContain('MARKUS_BIN_DIR');
+    expect(cmd).toContain('string match -v'); // dedupe prior occurrences
+    expect(cmd).toContain('functions --erase'); // one-shot: no repeated firing
+  });
+
+  it('POSIX snippet is a no-op without MARKUS_BIN_DIR and exports PATH with it', () => {
+    const cmd = shBinPathFixCmd();
+    expect(cmd).toContain('MARKUS_BIN_DIR');
+    expect(cmd).toContain('export PATH');
+  });
+
+  it('functional: fish -C hook makes the bundled bin dir win a polluted PATH', (ctx) => {
+    const fish = ['/opt/homebrew/bin/fish', '/usr/local/bin/fish'].find(f => existsSync(f));
+    if (!fish) { ctx.skip(); return; }
+    const dir = mkdtempSync(join(tmpdir(), 'markus-pathfix-'));
+    try {
+      const binDir = join(dir, 'bin');
+      mkdirSync(binDir, { recursive: true });
+      const shim = join(binDir, 'markus');
+      writeFileSync(shim, '#!/bin/sh\necho bundled\n');
+      chmodSync(shim, 0o755);
+      // Polluted PATH: the bin dir sits LAST (a stale global markus would win
+      // without the hook) — mirrors what rc files do after main.ts prepends.
+      const res = spawnSync(fish, ['-C', fishBinPathInit(), '-c', 'which markus'], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `/usr/bin:/bin:${binDir}`, MARKUS_BIN_DIR: binDir },
+      });
+      expect(res.status).toBe(0);
+      expect(res.stdout.trim()).toBe(shim);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

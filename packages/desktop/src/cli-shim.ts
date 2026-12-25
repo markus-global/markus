@@ -74,6 +74,38 @@ export function withMarkusBinOnPath(currentPath: string | undefined, binDir: str
 }
 
 /**
+ * Shell-side PATH repair for the embedded terminal.
+ *
+ * main.ts puts the bundled bin dir FIRST on `process.env.PATH`, but an
+ * interactive shell's rc files (fish config / fish_user_paths, brew shellenv,
+ * …) re-prepend their own dirs AFTER startup, pushing the bundled shim behind
+ * a stale global `markus`. These snippets run after the rc files have loaded
+ * and re-assert the bundled dir at the front (dedup, idempotent).
+ *
+ * Both read `$MARKUS_BIN_DIR` from the PTY env (set by embedded-terminal.ts),
+ * so they no-op when no bundle exists (dev runs). Pure strings — testable.
+ */
+export function fishBinPathInit(): string {
+  // fish_postinit fires after ALL config is loaded → last word on PATH order.
+  return (
+    'function __markus_bin_path --on-event fish_postinit; '
+    + 'if set -q MARKUS_BIN_DIR; '
+    + 'set -gx PATH $MARKUS_BIN_DIR (string match -v -- $MARKUS_BIN_DIR $PATH); '
+    + 'end; functions --erase __markus_bin_path; end; __markus_bin_path'
+  );
+}
+
+export function shBinPathFixCmd(): string {
+  // POSIX (zsh + bash): dedupe every existing occurrence, then prepend one.
+  return (
+    'if [ -n "$MARKUS_BIN_DIR" ]; then '
+    + 'PATH="$MARKUS_BIN_DIR:$(printf %s "$PATH" | tr \':\' \'\\n\' '
+    + '| grep -vxF "$MARKUS_BIN_DIR" | grep -v \'^$\' | paste -sd: -)"; '
+    + 'export PATH; fi; true'
+  );
+}
+
+/**
  * Write (or refresh) the shim. Idempotent: identical content on disk is a
  * no-op ('unchanged'), so launch-time churn stays at zero once settled.
  * The POSIX shim gets the executable bit; Windows relies on the .cmd suffix.
