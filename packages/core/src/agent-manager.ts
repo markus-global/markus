@@ -1352,14 +1352,23 @@ export class AgentManager {
 
   setSkillSearcher(cb: (query: string) => Promise<Array<{ name: string; description: string; source: string; slug?: string; author?: string; githubRepo?: string; githubSkillPath?: string }>>): void {
     this.skillSearcher = cb;
+    for (const info of this.listAgents()) {
+      try { this.getAgent(info.id).setSkillSearcher(cb); } catch (err) { log.debug('Failed to set skill searcher on agent', { agentId: info.id, error: String(err) }); }
+    }
   }
 
   setSkillInstaller(cb: (request: Record<string, unknown>) => Promise<{ installed: boolean; name: string; method: string }>): void {
     this.skillInstaller = cb;
+    for (const info of this.listAgents()) {
+      try { this.getAgent(info.id).setSkillInstaller(cb); } catch (err) { log.debug('Failed to set skill installer on agent', { agentId: info.id, error: String(err) }); }
+    }
   }
 
   setSkillImporter(cb: (request: { path: string; name?: string; targetDir?: string; force?: boolean; sourceUrl?: string }) => Promise<{ name: string; method: string; path: string }>): void {
     this.skillImporter = cb;
+    for (const info of this.listAgents()) {
+      try { this.getAgent(info.id).setSkillImporter(cb); } catch (err) { log.debug('Failed to set skill importer on agent', { agentId: info.id, error: String(err) }); }
+    }
   }
 
   setUserApprovalRequester(cb: (opts: {

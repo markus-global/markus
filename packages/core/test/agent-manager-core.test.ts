@@ -168,6 +168,28 @@ describe('AgentManager constructor', () => {
   });
 });
 
+describe('skill callback backfill', () => {
+  // Startup restores agents from DB BEFORE the skill wiring runs
+  // (start.ts: loadFromDB precedes agentManager.setSkillSearcher). The
+  // manager setters must backfill existing agents, exactly like
+  // setUserApprovalRequester / setUserNotifier already do — otherwise every
+  // restored agent answers `markus tool skill search` with "not available".
+  it('setSkillSearcher/Installer/Importer reach agents created before the wiring', async () => {
+    const manager = createManager();
+    const created = await manager.createAgent({ name: 'Late Skill Agent', roleName: 'custom', tools: [] });
+    const fake = created as unknown as {
+      setSkillSearcher: ReturnType<typeof vi.fn>;
+      setSkillInstaller: ReturnType<typeof vi.fn>;
+    };
+    const searcher = async (query: string) => [{ name: 'x', description: 'd', source: 'hub' }];
+    const installer = async () => ({ installed: true, name: 'x', method: 'hub' });
+    manager.setSkillSearcher(searcher);
+    manager.setSkillInstaller(installer);
+    expect(fake.setSkillSearcher).toHaveBeenCalledWith(searcher);
+    expect(fake.setSkillInstaller).toHaveBeenCalledWith(installer);
+  });
+});
+
 describe('createAgent', () => {
   it('throws when name is empty', async () => {
     const manager = createManager();
