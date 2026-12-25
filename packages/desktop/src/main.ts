@@ -16,6 +16,7 @@ import { ensureWindowsShortcuts } from './windows-shortcuts.js';
 import { setAppQuitting } from './app-lifecycle.js';
 import { installBundledCli, markusBinDir, withMarkusBinOnPath } from './cli-shim.js';
 import { decideBackendAction } from './version-compare.js';
+import { detectHiddenLaunch } from './hidden-launch.js';
 
 app.setName('Markus');
 
@@ -282,12 +283,14 @@ app.whenReady().then(async () => {
   // item.setSavePath(), Electron shows the native save dialog so the user picks
   // the destination and confirms overwrites. Do NOT pin a path here.
 
-  // Detect a hidden auto-start launch (macOS: openAsHidden; Windows: --hidden
-  // arg we register with setLoginItemSettings). The window is still created and
-  // the backend still starts — the window just stays in the tray until the user
-  // opens it, so booting the machine doesn't pop the app to the foreground.
-  const startHidden = process.argv.includes('--hidden')
-    || (() => { try { return app.getLoginItemSettings().wasOpenedAsHidden; } catch { return false; } })();
+  // Detect a hidden auto-start launch. Electron 44 removed openAsHidden /
+  // wasOpenedAsHidden from the login-item APIs, so the `--hidden` arg we
+  // register with setLoginItemSettings is the primary signal; the login-item
+  // probe is a best-effort fallback for launches we did not register
+  // (see hidden-launch.ts). The window is still created and the backend still
+  // starts — it just stays in the tray until the user opens it, so booting the
+  // machine doesn't pop the app to the foreground.
+  const startHidden = detectHiddenLaunch(process.argv, () => app.getLoginItemSettings());
 
   // Show splash / loading window while backend starts
   const win = createMainWindow(!startHidden);

@@ -133,7 +133,9 @@ export class LockNestingConflictError extends Error {
       `Lock nesting conflict: this call chain already holds ${held.domain}`
       + `${held.sub ? `:${held.sub}` : ''} and requested ${requested.domain}`
       + `${requested.sub ? `:${requested.sub}` : ''}, which conflicts with it. `
-      + 'A tool must not nest a conflicting write-lock acquisition — this would self-deadlock.',
+      + 'A tool must not nest a conflicting write-lock acquisition — this would self-deadlock. '
+      + 'Fix: call this tool directly at the top level (from the terminal / agent loop), '
+      + 'instead of nested inside a shell_execute call chain.',
     );
     this.name = 'LockNestingConflictError';
   }

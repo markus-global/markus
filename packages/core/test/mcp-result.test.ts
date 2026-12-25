@@ -111,4 +111,35 @@ describe('mcpResultToToolResult', () => {
     if (typeof result === 'string') throw new Error('expected structured result');
     expect(result.images).toHaveLength(1);
   });
+
+  // 飞书 MCP -32602 三段式漏一段时，服务器把整坨 zod issue JSON 塞进一行文本。
+  // 网关侧必须精简成「一行指明缺什么/该传什么」，而不是吐大坨 schema。
+  it('condenses a -32602 validation error (zod issues JSON) into one line', () => {
+    const issues = [
+      { expected: 'string', code: 'invalid_type', path: ['path', 'table_id'], message: 'Invalid input: expected string, received undefined' },
+    ];
+    const raw = `MCP error -32602: Input validation error: Invalid arguments for tool bitable_v1_appTableField_list: ${JSON.stringify(issues, null, 2)}`;
+    const result = mcpResultToToolResult({ isError: true, content: [{ type: 'text', text: raw }] });
+    expect(result).toBe(
+      'MCP error -32602: Input validation error: Invalid arguments for tool bitable_v1_appTableField_list — path.table_id: Invalid input: expected string, received undefined',
+    );
+    expect(String(result).length).toBeLessThan(200);
+  });
+
+  it('condenses every issue of a multi-issue -32602 error on one line', () => {
+    const issues = [
+      { path: ['path', 'table_id'], message: 'Invalid input: expected string, received undefined' },
+      { path: ['data', 'records'], expected: 'array', received: null },
+    ];
+    const raw = `MCP error -32602: Invalid arguments for tool X: ${JSON.stringify(issues)}`;
+    const result = mcpResultToToolResult({ isError: true, content: [{ type: 'text', text: raw }] });
+    expect(result).toBe(
+      'MCP error -32602: Invalid arguments for tool X — path.table_id: Invalid input: expected string, received undefined; data.records: expected array, received null',
+    );
+  });
+
+  it('leaves a -32602 error untouched when the trailing payload is not an issue array', () => {
+    const raw = 'MCP error -32602: Something went wrong: not-json';
+    expect(mcpResultToToolResult({ content: [{ type: 'text', text: raw }] })).toBe(raw);
+  });
 });

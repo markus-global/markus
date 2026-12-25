@@ -3957,7 +3957,10 @@ export class APIServer {
         return;
       }
       if (path === '/api/agent-tools/call' && method === 'POST') {
-        const body = await this.readBody(req);
+        // Route-level pre-read already parsed the body; a second readBody must
+        // not re-apply the 64 KB webhook cap (cached BODY_TOO_LARGE would
+        // reject a perfectly valid >64 KB tool call).
+        const body = await this.readBody(req).catch(() => ({} as Record<string, unknown>));
         const name = typeof body['name'] === 'string' ? body['name'] : '';
         const args = body['args'];
         if (!name) {
@@ -3982,7 +3985,7 @@ export class APIServer {
         return;
       }
       if (path === '/api/agent-tools/skill' && method === 'POST') {
-        const body = await this.readBody(req);
+        const body = await this.readBody(req).catch(() => ({} as Record<string, unknown>));
         const mode = typeof body['mode'] === 'string' ? body['mode'] : '';
         if (!['list_skills', 'search_registry', 'install', 'activate'].includes(mode)) {
           this.json(res, 400, { error: 'unsupported skill mode' });

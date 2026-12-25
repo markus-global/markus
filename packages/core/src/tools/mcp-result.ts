@@ -62,6 +62,46 @@ export function imageExtensionForMime(mimeType: string): string | undefined {
   return IMAGE_EXT_BY_MIME[mimeType.trim().toLowerCase()];
 }
 
+/**
+ * Condense a `-32602` (invalid params) error text into ONE line.
+ *
+ * Servers (e.g. Feishu/Lark) embed the whole zod-issue array as pretty-printed
+ * JSON inside the error message, so a single missing field arrives as a wall of
+ * schema. Rewrite `...: [ {issue...} ]` into `... — path.field: message; …`.
+ * Anything that does not parse as an issue array is returned untouched.
+ */
+export function condenseMcpParamError(text: string): string {
+  const marker = text.indexOf(': [');
+  if (marker === -1) return text;
+  const head = text.slice(0, marker);
+  const tail = text.slice(marker + 1).trim();
+  if (!tail.startsWith('[') || !tail.endsWith(']')) return text;
+  let issues: unknown;
+  try {
+    issues = JSON.parse(tail);
+  } catch {
+    return text;
+  }
+  if (!Array.isArray(issues) || issues.length === 0) return text;
+  const parts: string[] = [];
+  for (const issue of issues) {
+    if (!issue || typeof issue !== 'object') return text;
+    const rec = issue as Record<string, unknown>;
+    const path = Array.isArray(rec['path']) ? rec['path'].join('.') : '(root)';
+    const detail = typeof rec['message'] === 'string'
+      ? rec['message']
+      : `expected ${String(rec['expected'] ?? 'unknown')}, received ${
+          'received' in rec
+            ? JSON.stringify(rec['received'])
+            : 'actual' in rec
+              ? JSON.stringify(rec['actual'])
+              : 'unknown'
+        }`;
+    parts.push(`${path}: ${detail}`);
+  }
+  return `${head} — ${parts.join('; ')}`;
+}
+
 let imageSequence = 0;
 
 function mib(bytes: number): string {
@@ -99,7 +139,7 @@ export function mcpResultToToolResult(
   for (const block of blocks) {
     if (!block || typeof block !== 'object') continue;
     if ((block.type === 'text' || block.type === undefined) && typeof block.text === 'string') {
-      texts.push(block.text);
+      texts.push(response.isError ? condenseMcpParamError(block.text) : block.text);
       sawStructuredContent = true;
       continue;
     }

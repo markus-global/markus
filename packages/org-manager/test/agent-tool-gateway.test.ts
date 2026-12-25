@@ -70,6 +70,24 @@ describe('agent tool gateway', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
+  it('call accepts a tool payload larger than the 64 KB webhook cap', async () => {
+    // The route-level pre-read caches BODY_TOO_LARGE under the webhook cap for
+    // /api/agent-tools/* paths; the route-local readBody must fall back to the
+    // cached body instead of re-rejecting, or a big `args` blob silently fails.
+    const { server, agentManager } = createTestServer();
+    const agent = agentManager.getAgent(AGENT_A) as unknown as Record<string, unknown>;
+    const big = 'x'.repeat(100 * 1024);
+    agent['invokeGatewayTool'] = vi.fn(async () => JSON.stringify({ status: 'ok' }));
+    const token = issueAgentToolToken(AGENT_A);
+    const res = await request(server, 'POST', '/api/agent-tools/call', {
+      name: 'task_list', args: { blob: big },
+    }, bearer(token));
+    expect(res.status).toBe(200);
+    expect(agent['invokeGatewayTool']).toHaveBeenCalledWith(
+      'task_list', { blob: big }, undefined,
+    );
+  });
+
   it('a token for an agent that does not exist is a 404', async () => {
     const { server } = createTestServer();
     const token = issueAgentToolToken(AGENT_B + '-missing');
