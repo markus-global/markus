@@ -131,6 +131,7 @@ import { join, resolve as resolvePath } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ConcurrentHandoffLog } from './concurrent-handoff.js';
 import { createBuiltinTools } from './tools/builtin.js';
+import type { ShellAgentMeta } from './tools/shell.js';
 import { resolveOutputReserve } from './context-budgets.js';
 import { DEFAULT_COMPACT_KEEP_LAST } from './context-budget.js';
 import { selectBalancedCutoff } from './compaction-policy.js';
@@ -474,6 +475,13 @@ export interface AgentOptions {
   memory?: IMemoryStore;
   /** Multi-tier path access policy for this agent */
   pathPolicy?: PathAccessPolicy;
+  /**
+   * Agent identity handed to shell_execute so the `markus tool` gateway
+   * credentials (MARKUS_AGENT_TOKEN/ENDPOINT) are minted per agent/session.
+   * Must also be carried by every shell_execute rebuild (see
+   * rebuildShellToolWithApproval) or the gateway env silently disappears.
+   */
+  shellAgentMeta?: ShellAgentMeta;
   /** Restored state from DB (used during server restart recovery) */
   restoredState?: { tokensUsedToday?: number };
   /** Safety cap on tool iterations per agent turn (from system config) */
@@ -1111,6 +1119,7 @@ export class Agent {
     return this.memory.getSession(dbSessionId) ? dbSessionId : undefined;
   }
   private orgContext?: OrgContext;
+  private shellAgentMeta?: ShellAgentMeta;
   private contextMdPath?: string;
   private handbookPath?: string;
   private teamDataDir?: string;
@@ -1458,6 +1467,7 @@ export class Agent {
     this.role = options.role;
     this.llmRouter = options.llmRouter;
     this.orgContext = options.orgContext;
+    this.shellAgentMeta = options.shellAgentMeta;
     this.contextMdPath = options.contextMdPath;
     this.handbookPath = options.handbookPath;
 
@@ -5927,6 +5937,7 @@ export class Agent {
     const wp = this.pathPolicy?.primaryWorkspace;
     const newShell = createBuiltinTools({
       agentId: this.id,
+      agentMeta: this.shellAgentMeta,
       workspacePath: wp,
       pathPolicy: this.pathPolicy,
       onCommandApproval: this.getCommandApprovalCallback(),
