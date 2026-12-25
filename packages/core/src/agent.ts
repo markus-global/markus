@@ -11137,6 +11137,11 @@ export class Agent {
     const rawCwd = typeof args['cwd'] === 'string' && args['cwd'] ? args['cwd'] : undefined;
     const cwd = rawCwd ? resolvePath(opts?.workspacePath ?? process.cwd(), rawCwd) : opts?.workspacePath;
     for (const target of extractShellWriteTargets(command)) {
+      // /dev/null (and Windows NUL) is a discard sink, not a shared resource.
+      // Locking it turns ordinary `2>/dev/null` commands into a shared fs
+      // subkey; two concurrent shell_execute calls can then deadlock via the
+      // same-domain wait queue (see pump()).
+      if (target === '/dev/null' || target.toLowerCase() === 'nul') continue;
       locks.push(Agent.fsLockForPath(target, cwd, opts?.dataDir));
     }
     return locks;

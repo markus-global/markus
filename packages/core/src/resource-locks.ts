@@ -222,8 +222,12 @@ export class ResourceLockRegistry {
   }
 
   /**
-   * 冲突感知的授予循环：只要某域队头不与当前持有集合冲突就授予它。
-   * 域内 FIFO（队头未授予则后续等待），域间互不阻塞。
+   * 冲突感知的授予循环：授予队列里第一个**不与当前持有集合冲突**的请求。
+   * 不按域队头硬等：同域不同子键（例如 `fs:/dev/null` 与 `fs:/tmp/x`）
+   * 本来就能并行，若一个等待 `/dev/null` 的调用堵住队头，会反过来挡住
+   * 持有 `/dev/null`、正在申请 `/tmp/x` 的调用，形成经典的同域队头死锁。
+   * 因此只在「冲突语义」上排队，不把不冲突的子键绑成 FIFO 队。同类锁仍保持
+   * 先来先得（扫描顺序就是入队顺序）。域间互不阻塞。
    *
    * 自死锁已由 `acquireChain` 的嵌套冲突检测（快速失败）排除，因此这里
    * 可以安全地按「真实持有集合」判冲突，不需要链标识豁免。
@@ -234,16 +238,21 @@ export class ResourceLockRegistry {
     while (progress) {
       progress = false;
       for (const [domain, queue] of this.queues) {
-        const head = queue[0];
-        if (!head) {
-          if (queue.length === 0) emptied.push(domain);
+        if (queue.length === 0) {
+          emptied.push(domain);
           continue;
         }
-        if (this.active.some(held => locksConflict(held, head.req))) continue;
-        queue.shift();
-        this.active.push(head.req);
+        // Do not let a waiter for one subkey block unrelated subkeys in the
+        // same domain (e.g. /dev/null vs /tmp/x). Choose the first grantable
+        // waiter; waiters that DO conflict with it keep their relative order.
+        const index = queue.findIndex(waiter =>
+          !this.active.some(held => locksConflict(held, waiter.req)));
+        if (index === -1) continue;
+        const [waiter] = queue.splice(index, 1);
+        if (queue.length === 0) emptied.push(domain);
+        this.active.push(waiter.req);
         // 先登记再唤醒：被唤醒的 fn 可能在微任务里立即再次申请锁。
-        head.resolve();
+        waiter.resolve();
         progress = true;
       }
     }

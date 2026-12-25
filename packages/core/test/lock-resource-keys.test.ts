@@ -105,6 +105,18 @@ describe('同一资源 ⇒ 同一锁键（P0-1 / P0-2 回归守卫）', () => {
   });
 });
 
+describe('shell 写目标锁', () => {
+  it('2>/dev/null 不做 fs 锁，真实写目标仍然上锁', () => {
+    const locks = cls.resourceLocksFor({
+      name: 'shell_execute',
+      arguments: { command: 'echo hi 2>/dev/null > /tmp/out 2>&1' },
+    }, { agentId: 'a', contextSessionId: 's' });
+    expect(locks.some(l => l.domain === 'fs' && l.sub === '/dev/null')).toBe(false);
+    expect(locks.some(l => l.domain === 'fs' && l.sub?.endsWith('/tmp/out'))).toBe(true);
+    expect(locks.some(l => l.domain === 'shell-session')).toBe(true);
+  });
+});
+
 describe('别名互斥实际生效（并发）', () => {
   it('notebook_upsert 与 notebook_clear 并发时严格串行', async () => {
     const registry = new ResourceLockRegistry();
