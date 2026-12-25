@@ -997,7 +997,7 @@ export class ContextEngine {
       stable.push('');
       stable.push('**Multi-modal / generation pre-flight**: use `markus tool call llm_get_capability_routing --args-file -` to find a provider/model supporting image-generation and pass that exact provider+model to `generate_image` (a native control tool). Do not guess; if unsure, ask the user.');
       stable.push('');
-      stable.push('**Business tools**: use `markus tool list [--query ...]` to see what is available; use `markus tool describe <name>` for the exact JSON schema before calling. Do not guess parameters. Every business tool is callable this way in the same turn — no per-tool activation is needed.');
+      stable.push('**Business tools**: use `markus tool list [--query ...]` to see what is available; use `markus tool describe <name>` for the exact JSON schema before calling. If you are unsure how a tool is used, `markus tool describe <name>` is the authority — check its usage via the CLI rather than guessing parameters. Every business tool is callable this way in the same turn — no per-tool activation is needed.');
       stable.push('');
       stable.push('**Skills**: use `markus tool skill list` to see available skills and `markus tool skill use <name>` to inject a skill\'s SOP/procedures before relying on it; this also activates its MCP tools for the session. A "(load error)" skill has no readable SOP. Use `markus tool skill search` / `install` for remote registries.');
 
