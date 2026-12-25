@@ -1,5 +1,7 @@
 # Agent Memory System
 
+> **2026-12-24 — CLI-only tool transport:** business tools are now invoked through `markus tool list/describe/call` and skills through `markus tool skill ...`; `discover_tools` was retired. Sections below that mention `discover_tools` describe the prior native disclosure mechanism. Current rules: [tool-system.md §1.4](./tool-system.md).
+
 Architecture and data flows for the Markus agent memory system. Persistent cognition uses
 **NOTEBOOK.md** (cognitive workspace) plus **`knowledge.md`** as the single long-term store
 (permanent curated knowledge + the observation buffer). The former second half of the old

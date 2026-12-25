@@ -50,9 +50,9 @@ ANALYZE → DESIGN → IMPLEMENT → VALIDATE → DOCUMENT
 
 | Action | Tool | When to Use |
 |--------|------|-------------|
-| Check existing skills | Dynamic context skill list, `discover_tools` | Avoid duplicating existing capabilities |
+| Check existing skills | Dynamic context skill list, `markus tool skill list` | Avoid duplicating existing capabilities |
 | Understand use cases | `task_comment` (with `mentions`) | Clarify workflows, expected behavior, target roles |
-| Assess tool needs | `discover_tools` | Determine if instruction-based skill suffices or MCP tools are needed |
+| Assess tool needs | `markus tool list` / `describe` and the skill catalog | Determine if instruction-based skill suffices or MCP tools are needed |
 | Review built-in tools | Dynamic context | Confirm built-in tools (`shell_execute`, `file_read`, etc.) cannot already solve the problem |
 
 **Analysis outputs:**
@@ -264,7 +264,7 @@ Skill design is not done in isolation. Validate with the agents who will use the
 - Use `task_comment` (with `mentions`) for use case clarification and validation feedback
 - Use `task_note` for design decisions, scope boundaries, and version changes
 - Use `deliverable_create` for completed skills and design pattern decisions
-- Use `discover_tools` before assuming a capability gap exists
+- Use `markus tool skill list` before assuming a capability gap exists
 
 ---
 

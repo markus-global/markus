@@ -142,6 +142,21 @@ async function main() {
     throw new Error('build/icon.ico missing — Windows shortcuts would have no brand icon');
   }
 
+  // Bundled `markus` CLI (plan B, 2026-12-25): ship the CLI bundle inside the
+  // app so agent shells + the embedded terminal get a version-locked `markus`
+  // via the ~/.markus/bin shim (src/cli-shim.ts) — no global npm install.
+  // release.sh and build-desktop.sh run `pnpm --filter @markus-global/cli
+  // build:bundle` before this step; fail loudly when it never ran.
+  const cliBundle = resolve(__dirname, '../cli/dist/markus.mjs');
+  const cliDest = resolve(__dirname, 'dist/markus.mjs');
+  if (!existsSync(cliBundle)) {
+    throw new Error(
+      'CLI bundle missing (packages/cli/dist/markus.mjs) — run `pnpm --filter @markus-global/cli build:bundle` first',
+    );
+  }
+  cpSync(cliBundle, cliDest);
+  console.log(`  Bundled markus CLI (${Math.round(readFileSync(cliDest).length / 1024)} KB)`);
+
   // Copy web-ui dist if available
   const webUiDist = resolve(__dirname, '../web-ui/dist');
   const webUiDest = resolve(__dirname, 'dist/web-ui');

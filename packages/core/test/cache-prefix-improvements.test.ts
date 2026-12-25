@@ -280,7 +280,7 @@ describe('session tool surface is monotonic within a scope', () => {
     defaultPolicies: [], builtIn: false,
   };
 
-  it('does not drop keyword-selected tools on the next unrelated user message', () => {
+  it('keeps the CLI control face stable on the next unrelated user message', () => {
     const agent = new Agent({
       config: {
         id: 'agt_tool_surface', name: 'Tool Surface Agent', roleId: 'test-role',
@@ -314,15 +314,16 @@ describe('session tool surface is monotonic within a scope', () => {
       defs({ ...opts, userMessage: '请抓取这个项目网页的 URL，并总结模型信息' }).map((t) => t.name));
     const second = sessionWorkspaceStore.run(ws2, () =>
       defs({ ...opts, userMessage: 'hello there' }).map((t) => t.name));
-    expect(first).toContain('web_extract');
-    // Long-tail packs stay visible in the catalog but do not inflate the chat
-    // header merely because "项目"/"模型" appeared in the message.
+    expect(first).toContain('shell_execute');
+    // Business tools are behind `markus tool` now; keyword hits must not
+    // reintroduce their schemas into the native control face.
+    expect(first).not.toContain('web_extract');
     expect(first).not.toContain('milestone_list');
     expect(first).not.toContain('llm_switch_model');
     expect(second).toEqual(first);
   });
 
-  it('appends an explicitly introduced tool after the stable baseline without reordering it', () => {
+  it('does not re-add a business tool through extraRecentToolNames after the CLI cut', () => {
     const agent = new Agent({
       config: {
         id: 'agt_tool_surface_append', name: 'Tool Surface Append Agent', roleId: 'test-role',
@@ -345,18 +346,14 @@ describe('session tool surface is monotonic within a scope', () => {
     const firstDefs = sessionWorkspaceStore.run(ws, () =>
       defs({ ...opts, userMessage: '项目 模型 里程碑' }));
     const first = firstDefs.map((t) => t.name);
+    expect(first).toContain('shell_execute');
     expect(first).not.toContain('llm_switch_model');
     expect(first).not.toContain('milestone_list');
-    // Deferred tools stay VISIBLE in the discover_tools catalog description.
-    const discover = firstDefs.find((t) => t.name === 'discover_tools')!;
-    expect(discover.description).toContain('On-demand tools');
-    expect(discover.description).toContain('llm_switch_model');
-    expect(discover.description).toContain('milestone_list');
+    expect(first).not.toContain('discover_tools');
     const second = sessionWorkspaceStore.run(ws, () =>
       defs({ ...opts, userMessage: 'hello', extraRecentToolNames: ['llm_switch_model'] }).map((t) => t.name));
-    expect(second.slice(0, first.length)).toEqual(first);
-    expect(second).toContain('llm_switch_model');
-    expect(second.indexOf('llm_switch_model')).toBeGreaterThanOrEqual(first.length);
+    expect(second).toEqual(first);
+    expect(second).not.toContain('llm_switch_model');
   });
 
   it('exposes the full registered catalog via discover_tools mode=list_tools, sorted by name', async () => {
@@ -440,8 +437,8 @@ describe('session tool surface is monotonic within a scope', () => {
     const first = firstDefs.map((t) => t.name);
     const second = secondDefs.map((t) => t.name);
 
-    expect(first).toContain('web_extract');
-    expect(second).toContain('web_extract');
+    expect(first).toContain('shell_execute');
+    expect(first).not.toContain('web_extract');
     expect(second).toEqual(first);
     expect(secondDefs).toEqual(firstDefs);
   });

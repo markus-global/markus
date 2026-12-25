@@ -15,7 +15,7 @@
  *
  * | 域 | 语义 | 例子 |
  * |---|---|---|
- * | `'*'` | 全局独占 —— 与**任何**请求冲突 | `package_install` / `hub_install` / `process` |
+ * | `'*'` | 全局独占 —— 与**任何**请求冲突 | `apply_patch` 写集未知时的保守兜底 |
  * | `'shell-session'` + `sub` | 同一持久 shell 进程互斥（物理串行），不同进程并行 | `shell_execute`（按执行上下文细分） |
  * | `'fs'` + `sub` | 同一文件互斥，不同文件并行 | `file_write {path}`、`apply_patch`、shell 静态写目标 |
  * | `'memory'` / `'notebook'` / … | 单体资源互斥 | `memory_save` |
@@ -106,6 +106,20 @@ interface HeldLocks {
 const heldLocksStore = new AsyncLocalStorage<HeldLocks>();
 
 /**
+ * Capture/re-enter the caller's held-lock context for a nested gateway call from
+ * the same turn (e.g. shell_execute → markus tool call). Without this, a tool
+ * call from the gateway would forget which locks the parent tool call already
+ * owns and could queue behind itself on a conflicting resource domain.
+ */
+export function captureHeldLocksContext(): unknown {
+  return heldLocksStore.getStore();
+}
+
+export function runWithHeldLocksContext<T>(context: unknown, fn: () => T): T {
+  return context ? heldLocksStore.run(context as HeldLocks, fn) : fn();
+}
+
+/**
  * 链内嵌套冲突：同一调用链已持有域 X，又申请与之冲突的域 Y。
  *
  * 这在旧实现里会**永久挂起**（`pump` 把调用链自己的锁也算作冲突，于是等自己）。
@@ -119,7 +133,9 @@ export class LockNestingConflictError extends Error {
       `Lock nesting conflict: this call chain already holds ${held.domain}`
       + `${held.sub ? `:${held.sub}` : ''} and requested ${requested.domain}`
       + `${requested.sub ? `:${requested.sub}` : ''}, which conflicts with it. `
-      + 'A tool must not nest a conflicting write-lock acquisition — this would self-deadlock.',
+      + 'A tool must not nest a conflicting write-lock acquisition — this would self-deadlock. '
+      + 'Fix: call this tool directly at the top level (from the terminal / agent loop), '
+      + 'instead of nested inside a shell_execute call chain.',
     );
     this.name = 'LockNestingConflictError';
   }
@@ -206,8 +222,12 @@ export class ResourceLockRegistry {
   }
 
   /**
-   * 冲突感知的授予循环：只要某域队头不与当前持有集合冲突就授予它。
-   * 域内 FIFO（队头未授予则后续等待），域间互不阻塞。
+   * 冲突感知的授予循环：授予队列里第一个**不与当前持有集合冲突**的请求。
+   * 不按域队头硬等：同域不同子键（例如 `fs:/dev/null` 与 `fs:/tmp/x`）
+   * 本来就能并行，若一个等待 `/dev/null` 的调用堵住队头，会反过来挡住
+   * 持有 `/dev/null`、正在申请 `/tmp/x` 的调用，形成经典的同域队头死锁。
+   * 因此只在「冲突语义」上排队，不把不冲突的子键绑成 FIFO 队。同类锁仍保持
+   * 先来先得（扫描顺序就是入队顺序）。域间互不阻塞。
    *
    * 自死锁已由 `acquireChain` 的嵌套冲突检测（快速失败）排除，因此这里
    * 可以安全地按「真实持有集合」判冲突，不需要链标识豁免。
@@ -218,16 +238,21 @@ export class ResourceLockRegistry {
     while (progress) {
       progress = false;
       for (const [domain, queue] of this.queues) {
-        const head = queue[0];
-        if (!head) {
-          if (queue.length === 0) emptied.push(domain);
+        if (queue.length === 0) {
+          emptied.push(domain);
           continue;
         }
-        if (this.active.some(held => locksConflict(held, head.req))) continue;
-        queue.shift();
-        this.active.push(head.req);
+        // Do not let a waiter for one subkey block unrelated subkeys in the
+        // same domain (e.g. /dev/null vs /tmp/x). Choose the first grantable
+        // waiter; waiters that DO conflict with it keep their relative order.
+        const index = queue.findIndex(waiter =>
+          !this.active.some(held => locksConflict(held, waiter.req)));
+        if (index === -1) continue;
+        const [waiter] = queue.splice(index, 1);
+        if (queue.length === 0) emptied.push(domain);
+        this.active.push(waiter.req);
         // 先登记再唤醒：被唤醒的 fn 可能在微任务里立即再次申请锁。
-        head.resolve();
+        waiter.resolve();
         progress = true;
       }
     }

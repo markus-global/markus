@@ -293,7 +293,7 @@ function parseMcpServer(dir: string, fs: DetectFs, opts: SkillImportOptions): No
     requiredPermissions: mcp ? ['shell'] : undefined,
     mcpServers: mcp,
     instructions: body || (mcp
-      ? `This skill provides the following MCP server(s): ${Object.keys(mcp).join(', ')}. Activate it with discover_tools and call the exposed tools by their exact names.`
+      ? `This skill provides the following MCP server(s): ${Object.keys(mcp).join(', ')}. Activate it with \`markus tool skill use <name>\` and call the exposed tools by their exact names.`
       : undefined),
     extraFiles,
   };

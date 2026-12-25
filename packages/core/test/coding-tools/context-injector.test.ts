@@ -193,12 +193,14 @@ describe('context injector', () => {
     expect(content).toContain('Never log secrets.');
   });
 
-  it('buildContextContent includes CLI reporting instructions', async () => {
+  it('buildContextContent points progress reporting at the parent agent gateway', async () => {
     const { buildContextContent } = await import('../../src/coding-tools/context-injector.js');
     const content = buildContextContent(makeTaskContext(), '/usr/local/bin/markus');
 
     expect(content).toContain('## Reporting Progress');
-    expect(content).toContain('/usr/local/bin/markus task progress task-001');
-    expect(content).toContain('/usr/local/bin/markus task note task-001');
+    expect(content).toContain('markus tool');
+    expect(content).toContain('parent Markus agent');
+    expect(content).not.toContain('markus task progress');
   });
+
 });

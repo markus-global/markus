@@ -1,4 +1,4 @@
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { existsSync, writeFileSync, mkdirSync, readFileSync, readdirSync, copyFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { execSync } from 'node:child_process';
@@ -259,10 +259,13 @@ export async function importSkillFromDirectory(
   });
 
   // Register / refresh runtime SkillRegistry so the skill is immediately usable.
+  // discoverSkillsInDir scans the CHILD directories of its argument, so the
+  // parent of the imported skill dir is what must be scanned — passing
+  // result.path itself finds nothing and the registration silently no-ops.
   if (skillRegistry) {
     try {
-      const discovered = discoverSkillsInDir(result.path).find(
-        d => d.manifest.name === result.name || d.path === result.path,
+      const discovered = discoverSkillsInDir(dirname(result.path)).find(
+        d => d.path === result.path || d.manifest.name === result.name,
       );
       if (discovered) {
         discovered.manifest.sourcePath = discovered.path;

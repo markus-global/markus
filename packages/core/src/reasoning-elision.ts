@@ -21,11 +21,12 @@ import { SESSION_REQUEST_HISTORY_BLOCK, type LLMMessage } from '@markus/shared';
  *
  * CACHE CONTRACT
  * --------------
- * The boundary is quantised on the SAME 100-message grid as
- * `historyRewriteEpoch`. Within a block the transform is byte-identical on
+ * The boundary is quantised on the SAME context-derived history-rewrite block
+ * as `historyRewriteEpoch` (`resolveHistoryRewriteBlock`; 100 messages at the
+ * 262k calibration window). Within a block the transform is byte-identical on
  * every call (the boundary does not slide with the append-only history); it
  * only moves when the message count crosses a block boundary, so this adds at
- * most one prefix break per 100 messages — not one per call. The stored
+ * most one prefix break per block — not one per call. The stored
  * messages are never mutated; callers get a copy.
  */
 
@@ -44,7 +45,8 @@ export interface ReasoningElideResult {
  * 112,923 uncached tokens on the next call. The other four moves freed 4.2%-
  * 13.2% and paid back. Skip moves whose newly-exposed reasoning is below this
  * share; stepping down block-by-block is deterministic, so a skipped band
- * stays stable until a later, worthwhile band is reached.
+ * stays stable until a later, worthwhile band is reached. The block itself
+ * is derived from the model context budget (`resolveHistoryRewriteBlock`).
  */
 export const REASONING_ELISION_MIN_BAND_SHARE = 0.02;
 
@@ -52,7 +54,8 @@ export const REASONING_ELISION_MIN_BAND_SHARE = 0.02;
  * Exclusive index: assistant messages before it have stale reasoning blanked.
  *
  * This is the start of the CURRENT block (`floor(count / block) * block`), so
- * the retained reasoning window is at most one block (100 messages by default).
+ * the retained reasoning window is at most one block (context-derived; 100
+ * messages at the 262k calibration window).
  * The value is constant between block boundaries, which is what keeps the
  * outgoing prefix byte-stable for the whole block.
  */

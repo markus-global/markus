@@ -127,6 +127,33 @@ describe('ResourceLockRegistry', () => {
     expect(order).toEqual(['fs-a', 'wide']);
   });
 
+  it('同域队列不因一个被阻塞的子键挡住不冲突的后来者（/dev/null 队头死锁回归）', async () => {
+    const locks = new ResourceLockRegistry();
+    const order: string[] = [];
+    let releaseDev: (() => void) | undefined;
+
+    // A holds fs:/dev/null and is waiting for another resource (/tmp/x).
+    const holdDev = locks.withLock({ domain: 'fs', sub: '/dev/null' }, async () => {
+      await new Promise<void>(resolve => { releaseDev = resolve; });
+    });
+    await tick(5);
+
+    // B queues behind A for the same /dev/null and must not block A's /tmp/x.
+    const waitSame = locks.withLock({ domain: 'fs', sub: '/dev/null' }, async () => { order.push('dev-waiter'); });
+    await tick(5);
+    const temp = locks.withLock({ domain: 'fs', sub: '/tmp/x' }, async () => { order.push('tmp'); });
+
+    const tempWon = await Promise.race([
+      temp.then(() => true),
+      tick(80).then(() => false),
+    ]);
+    expect(tempWon).toBe(true);
+    releaseDev?.();
+    await Promise.all([holdDev, waitSame]);
+
+    expect(order).toEqual(['tmp', 'dev-waiter']);
+  });
+
   it('域内 FIFO：先到先得，不饥饿', async () => {
     const locks = new ResourceLockRegistry();
     const order: string[] = [];

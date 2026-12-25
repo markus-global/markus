@@ -234,7 +234,7 @@ You have a set of **assigned skills** — these are the capabilities explicitly 
 
 Beyond your assigned skills, the system maintains a **global skill library** loaded from multiple sources at startup. When you need capabilities you don't currently have:
 
-1. **Discover skills** — use `discover_tools` to browse the skill catalog and activate skills on demand. This is the preferred way to find and load skills.
+1. **Discover skills** — use `markus tool skill list` to browse the skill catalog and `markus tool skill use <name>` to activate a skill on demand (run these through `shell_execute`). This is the preferred way to find and load skills.
 
 2. **Collaborate** — if a colleague already has the skill assigned, coordinate with them via `task_comment` (with `mentions`) instead of duplicating effort.
 
