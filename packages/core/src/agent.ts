@@ -305,6 +305,113 @@ function dreamPathMode(): 'clock' | 'dual' {
 }
 
 /**
+ * Group assignment for the prompt-side gateway tool catalog (Owner 2026-12-25:
+ * grouped names + one-line summaries, no schemas).
+ *
+ * Two data-driven layers — new skill/MCP servers must NOT require editing code
+ * here (Owner 2026-12-25: 「尽量不要硬编码，以后可能会更多扩展，尤其是 skill 或者 mcp」):
+ *
+ *  1. **MCP / skill namespace first.** Every skill-activated tool is named
+ *     `<server>__<tool>` (see `agent-manager.ts` registration), so the server
+ *     name IS its group: a newly installed skill lands in the catalog grouped
+ *     by its own server with zero changes. `MCP_SERVER_GROUP_LABELS` only
+ *     curates display names; an unmapped server auto-formats
+ *     (`my-server` → "My Server").
+ *  2. **Built-in platform tools** via a prefix table (data, not an if-chain).
+ *     Unmatched → "Other".
+ */
+/** Curated display labels for known MCP servers; everything else auto-formats. */
+const MCP_SERVER_GROUP_LABELS: Readonly<Record<string, string>> = {
+  'feishu-lark': 'Feishu & Lark',
+  'chrome-devtools': 'Browser & Web',
+  'cua': 'Computer Use',
+  'terminal': 'Terminal & Panels',
+};
+
+/** Built-in (non-namespaced) tool families → catalog group. First match wins. */
+const BUILTIN_TOOL_GROUP_PREFIXES: ReadonlyArray<readonly [prefix: string, group: string]> = [
+  ['terminal__', 'Terminal & Panels'],
+  ['feishu', 'Feishu & Lark'], // native feishu_send_* tools (no MCP namespace)
+  ['chrome', 'Browser & Web'],
+  ['browser', 'Browser & Web'],
+  ['web_', 'Browser & Web'],
+  ['llm_', 'LLM & Models'],
+  ['memory_', 'Memory & Knowledge'],
+  ['knowledge', 'Memory & Knowledge'],
+  ['notebook', 'Memory & Knowledge'],
+  ['recall', 'Memory & Knowledge'],
+  ['session', 'Memory & Knowledge'],
+  ['fact_', 'Memory & Knowledge'],
+  ['file_', 'Files & Search'],
+  ['glob', 'Files & Search'],
+  ['grep', 'Files & Search'],
+  ['list_directory', 'Files & Search'],
+  ['deliverable', 'Files & Search'],
+  ['read_', 'Files & Search'],
+  ['apply_patch', 'Files & Search'],
+  ['task', 'Tasks & Governance'],
+  ['subtask', 'Tasks & Governance'],
+  ['requirement', 'Tasks & Governance'],
+  ['project', 'Tasks & Governance'],
+  ['workflow', 'Tasks & Governance'],
+  ['review', 'Tasks & Governance'],
+  ['comment', 'Tasks & Governance'],
+  ['milestone', 'Tasks & Governance'],
+  ['generate_', 'Media Generation'],
+  ['view_image', 'Media Generation'],
+  ['image', 'Media Generation'],
+  ['video', 'Media Generation'],
+  ['audio', 'Media Generation'],
+  ['tts', 'Media Generation'],
+  ['speech', 'Media Generation'],
+  ['spawn', 'Subagents & Platform'],
+  ['agent', 'Subagents & Platform'],
+  ['team', 'Subagents & Platform'],
+  ['package', 'Subagents & Platform'],
+  ['hub', 'Subagents & Platform'],
+  ['builder', 'Subagents & Platform'],
+  ['skill', 'Subagents & Platform'],
+  ['markus', 'Subagents & Platform'],
+  ['schedule', 'Scheduling & Interaction'],
+  ['cancel_wakeup', 'Scheduling & Interaction'],
+  ['heartbeat', 'Scheduling & Interaction'],
+  ['rest', 'Scheduling & Interaction'],
+  ['notify', 'Scheduling & Interaction'],
+  ['request_user', 'Scheduling & Interaction'],
+  ['end_turn', 'Scheduling & Interaction'],
+  ['open_right', 'Scheduling & Interaction'],
+  ['collapse_right', 'Scheduling & Interaction'],
+  ['background', 'Background & Processes'],
+  ['process', 'Background & Processes'],
+  ['cancel_wait', 'Background & Processes'],
+  ['list_waits', 'Background & Processes'],
+  ['wait', 'Background & Processes'],
+];
+
+/** `my-server` / `my_server` → "My Server"; curated labels override. */
+function formatMcpServerLabel(server: string): string {
+  const curated = MCP_SERVER_GROUP_LABELS[server];
+  if (curated) return curated;
+  return server
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+function toolCatalogGroup(name: string): string {
+  // Layer 1: MCP/skill namespace — `<server>__<tool>`. The server name is the
+  // group, so future skills/MCP servers are grouped without code changes.
+  const sep = name.indexOf('__');
+  if (sep > 0) return formatMcpServerLabel(name.slice(0, sep));
+  // Layer 2: built-in platform tools via the prefix table.
+  for (const [prefix, group] of BUILTIN_TOOL_GROUP_PREFIXES) {
+    if (name.startsWith(prefix)) return group;
+  }
+  return 'Other';
+}
+
+/**
  * dream 回合的工具白名单 —— **恰好这 7 个 memory 工具，不多不少**。
  *
  * dream 的职责是**整理既有记忆**，不是往里写新东西，所以白名单按「读 → 合并 → 删」三段挑：
@@ -6598,6 +6705,7 @@ export class Agent {
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
       availableSkills: this.getAvailableSkillCatalog(),
+      availableTools: this.getGatewayToolCatalogForPrompt(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: isLightweight ? undefined : this.workflowContextFetcher?.(),
@@ -7374,6 +7482,7 @@ export class Agent {
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
       availableSkills: this.getAvailableSkillCatalog(),
+      availableTools: this.getGatewayToolCatalogForPrompt(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: this.workflowContextFetcher?.(),
@@ -8200,6 +8309,7 @@ export class Agent {
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
       availableSkills: this.getAvailableSkillCatalog(),
+      availableTools: this.getGatewayToolCatalogForPrompt(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: this.workflowContextFetcher?.(),
@@ -8834,6 +8944,7 @@ export class Agent {
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
       availableSkills: this.getAvailableSkillCatalog(),
+      availableTools: this.getGatewayToolCatalogForPrompt(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: this.workflowContextFetcher?.(),
@@ -9544,6 +9655,25 @@ export class Agent {
     return true;
   }
 
+  /**
+   * Grouped, schema-free catalog for the SYSTEM PROMPT: group + name +
+   * one-line summary only (Owner 2026-12-25: "schema 不进提示词"). Same
+   * availability filter as `markus tool list` (profile allowlist, retired
+   * names, native control plane excluded), so what the prompt lists is
+   * exactly what the CLI will accept. Descriptions are condensed to their
+   * first line, capped at 120 chars.
+   */
+  getGatewayToolCatalogForPrompt(): Array<{ group: string; name: string; summary: string }> {
+    const rows = this.getGatewayToolCatalog();
+    const out: Array<{ group: string; name: string; summary: string }> = [];
+    for (const row of rows) {
+      const firstLine = String(row.description ?? '').split('\n')[0]!.trim();
+      const summary = firstLine.slice(0, 120);
+      out.push({ group: toolCatalogGroup(row.name), name: row.name, summary });
+    }
+    return out;
+  }
+
   /** Catalog for `markus tool list` / `describe` (no native control-plane tools). */
   getGatewayToolCatalog(sessionId?: string): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
     return this.runInGatewaySessionContext(sessionId, () => {
@@ -10206,6 +10336,7 @@ export class Agent {
       } : undefined,
       agentDataDir: this.dataDir,
       availableSkills: this.getAvailableSkillCatalog(),
+      availableTools: this.getGatewayToolCatalogForPrompt(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       ...this.getTeamContextParams(),

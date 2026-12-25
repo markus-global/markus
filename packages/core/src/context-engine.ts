@@ -867,6 +867,9 @@ export class ContextEngine {
     teamDataDir?: string;
     isTeamManager?: boolean;
     availableSkills?: Array<{ name: string; description: string; category: string }>;
+    /** Gateway business-tool catalog for the prompt: grouped names + one-line
+     *  summaries, NO schemas (schemas stay behind `markus tool describe`). */
+    availableTools?: Array<{ group: string; name: string; summary: string }>;
     mailboxContext?: {
       currentFocus?: { type: string; label: string; elapsedMs: number; taskId?: string };
       queueDepth: number;
@@ -1000,6 +1003,28 @@ export class ContextEngine {
       stable.push('**Business tools**: use `markus tool list [--query ...]` to see what is available; use `markus tool describe <name>` for the exact JSON schema before calling. If you are unsure how a tool is used, `markus tool describe <name>` is the authority — check its usage via the CLI rather than guessing parameters. Every business tool is callable this way in the same turn — no per-tool activation is needed.');
       stable.push('');
       stable.push('**Skills**: use `markus tool skill list` to see available skills and `markus tool skill use <name>` to inject a skill\'s SOP/procedures before relying on it; this also activates its MCP tools for the session. A "(load error)" skill has no readable SOP. Use `markus tool skill search` / `install` for remote registries.');
+
+      // Gateway tool catalog: grouped names + one-line summaries, NO schemas.
+      // Schemas stay behind `markus tool describe <name>`; this list exists so a
+      // fresh agent never has to guess or discover a tool name it could already
+      // see. Owner 2026-12-25: "schema 不进提示词，只包含分组、名字、一句话介绍".
+      if (opts.availableTools && opts.availableTools.length > 0) {
+        stable.push('');
+        stable.push('\n## Business Tool Catalog');
+        stable.push('Names below are callable via `markus tool call <name> --args-file -`. Full schemas: `markus tool describe <name>` — do not guess parameters.');
+        const byGroup = new Map<string, Array<{ name: string; summary: string }>>();
+        for (const t of opts.availableTools) {
+          const bucket = byGroup.get(t.group) ?? [];
+          bucket.push({ name: t.name, summary: t.summary });
+          byGroup.set(t.group, bucket);
+        }
+        for (const [group, tools] of byGroup) {
+          stable.push(`**${group}**`);
+          for (const t of tools) {
+            stable.push(`- \`${t.name}\` — ${t.summary}`);
+          }
+        }
+      }
 
       stable.push('');
       stable.push('\n## Search & Exploration Strategy');
