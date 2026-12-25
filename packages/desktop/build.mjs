@@ -168,6 +168,14 @@ async function main() {
     console.log('  Copied docs (mirrored, images excluded).');
   }
 
+  // Minimal DSH Computer Use runtime: shift the dependency from "user installs
+  // the DSH CLI globally" to "Markus Desktop ships it". dist/dsh-cua is outside
+  // app.asar (see asarUnpack) because Electron-as-Node must resolve its real
+  // node_modules and the macOS helper .app cannot run from inside an asar.
+  console.log('  Preparing bundled DSH Computer Use runtime...');
+  const { ensureDshCuaRuntime } = await import('../../scripts/prepare-dsh-cua-runtime.mjs');
+  await ensureDshCuaRuntime(resolve(__dirname, 'dist', 'dsh-cua'));
+
   // Chrome extension zip — required for Settings download; fail the build if missing
   console.log('  Ensuring Chrome extension zip...');
   const { execSync } = await import('node:child_process');

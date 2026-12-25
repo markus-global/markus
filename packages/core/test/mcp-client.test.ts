@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 type MockProc = ChildProcess & {
   stdin: { write: ReturnType<typeof vi.fn> };
@@ -103,12 +106,62 @@ describe('MCPClientManager', () => {
     expect(result).toBe('echo: hi');
   });
 
+  it('maps command "node" to the current Node/Electron runtime', async () => {
+    const connectPromise = manager.connectServer('node-server', {
+      command: 'node',
+      args: ['launcher.mjs'],
+    });
+    await completeHandshake(proc, []);
+    await connectPromise;
+    const call = spawnMock.mock.calls.at(-1) as unknown[] | undefined;
+    expect(call?.[0]).toBe(process.execPath);
+    expect(call?.[1]).toEqual(['launcher.mjs']);
+  });
+
   it('returns JSON string when tool result has no text content', async () => {
     await connectAndRespond();
     const callPromise = manager.callTool('test-server', 'echo', {});
     await replyToLastRequest(proc, { content: [{ type: 'image' }] });
     const result = await callPromise;
     expect(JSON.parse(result)).toEqual({ content: [{ type: 'image' }] });
+  });
+
+  it('joins all text blocks instead of returning only content[0]', async () => {
+    await connectAndRespond();
+    const callPromise = manager.callTool('test-server', 'echo', {});
+    await replyToLastRequest(proc, {
+      content: [
+        { type: 'text', text: 'line one' },
+        { type: 'text', text: 'line two' },
+      ],
+    });
+    expect(await callPromise).toBe('line one\nline two');
+  });
+
+  it('returns MCP image blocks as { content, images } without putting base64 in text', async () => {
+    await connectAndRespond();
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const base64 = png.toString('base64');
+    const callPromise = manager.callTool('test-server', 'echo', {});
+    await replyToLastRequest(proc, {
+      content: [
+        { type: 'text', text: 'screenshot ready' },
+        { type: 'image', data: base64, mimeType: 'image/png' },
+      ],
+    });
+    const result = await callPromise;
+    expect(typeof result).toBe('object');
+    if (typeof result === 'string') throw new Error('expected structured result');
+    expect(result.content).toBe('screenshot ready');
+    expect(result.content).not.toContain(base64);
+    expect(result.images).toHaveLength(1);
+    const file = result.images![0]!.path;
+    expect(existsSync(file)).toBe(true);
+    expect(readFileSync(file)).toEqual(png);
+    rmSync(file, { force: true });
   });
 
   it('rejects pending requests when process exits', async () => {
@@ -256,6 +309,73 @@ describe('MCPClientManager', () => {
     await connectAndRespond();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(proc.kill).not.toHaveBeenCalled();
+  });
+
+  it('honors per-server callTimeoutMs for tools/call', async () => {
+    const connectPromise = manager.connectServer('timeout-server', {
+      command: 'mock-mcp',
+      callTimeoutMs: 40,
+    });
+    await completeHandshake(proc, [{ name: 'echo', description: 'Echo', inputSchema: {} }]);
+    await connectPromise;
+
+    const callPromise = manager.callTool('timeout-server', 'echo', {});
+    await expect(callPromise).rejects.toThrow(/tools\/call.*40ms/);
+  });
+
+  it('honors per-server idleTimeoutMs', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const connectPromise = manager.connectServer('short-idle-server', {
+      command: 'mock-mcp',
+      idleTimeoutMs: 100,
+    });
+    await completeHandshake(proc, []);
+    await connectPromise;
+    await vi.advanceTimersByTimeAsync(150);
+    expect(proc.kill).toHaveBeenCalled();
+  });
+
+  it('per-server idleTimeoutMs: 0 overrides the manager idle timeout', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    manager.setIdleTimeout(1000);
+    const connectPromise = manager.connectServer('no-idle-server', {
+      command: 'mock-mcp',
+      idleTimeoutMs: 0,
+    });
+    await completeHandshake(proc, []);
+    await connectPromise;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(proc.kill).not.toHaveBeenCalled();
+  });
+
+  it('machineLock rejects a concurrent tool call with a busy error while the first is in flight', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'markus-mcp-lock-'));
+    const previousHome = process.env.MARKUS_HOME;
+    process.env.MARKUS_HOME = home;
+    try {
+      const connectPromise = manager.connectServer('locked-server', {
+        command: 'mock-mcp',
+        machineLock: 'desktop-test',
+      });
+      await completeHandshake(proc, [{ name: 'echo', description: 'Echo', inputSchema: {} }]);
+      await connectPromise;
+
+      const first = manager.callTool('locked-server', 'echo', { n: 1 });
+      await waitTick();
+      await expect(manager.callTool('locked-server', 'echo', { n: 2 }))
+        .rejects.toThrow(/Desktop is busy/);
+
+      await replyToLastRequest(proc, { content: [{ type: 'text', text: 'first' }] });
+      await expect(first).resolves.toBe('first');
+
+      const second = manager.callTool('locked-server', 'echo', { n: 3 });
+      await replyToLastRequest(proc, { content: [{ type: 'text', text: 'second' }] });
+      await expect(second).resolves.toBe('second');
+    } finally {
+      if (previousHome === undefined) delete process.env.MARKUS_HOME;
+      else process.env.MARKUS_HOME = previousHome;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('kills process when initialize handshake fails', async () => {

@@ -1048,6 +1048,202 @@ describe('AgentManager MCP skill wiring', () => {
     expect(JSON.parse(raw).status).toBe('ok');
     expect(agent.getTools().has('runtime-server__exec')).toBe(true);
   });
+
+  it('lazy skill registers handler from toolDescriptors without spawning, and connects only on first call', async () => {
+    const { InMemorySkillRegistry } = await import('../src/skills/registry.js');
+    const registry = new InMemorySkillRegistry();
+    registry.register({
+      manifest: {
+        name: 'lazy-skill',
+        version: '1.0.0',
+        description: 'Lazy MCP skill',
+        author: 'test',
+        category: 'productivity',
+        instructions: 'Lazy instructions.',
+        isolation: 'per-agent',
+        lazy: true,
+        assignmentOnly: true,
+        mcpServers: {
+          'lazy-server': {
+            command: 'mock-mcp',
+            callTimeoutMs: 600000,
+            idleTimeoutMs: 0,
+            toolDescriptors: [{
+              name: 'ping',
+              description: 'Ping the server',
+              inputSchema: { type: 'object', properties: {} },
+            }],
+          },
+        },
+      },
+    });
+
+    const manager = createManager({ skillRegistry: registry });
+    manager.setTaskService(makeTaskService());
+    const mcpManager = (manager as unknown as {
+      mcpManager: {
+        connectServerScoped: ReturnType<typeof vi.fn>;
+        callToolByKey: (...args: unknown[]) => Promise<unknown>;
+      };
+    }).mcpManager;
+    const connectSpy = vi.spyOn(mcpManager, 'connectServerScoped').mockResolvedValue([]);
+    const callSpy = vi.spyOn(mcpManager, 'callToolByKey').mockResolvedValue('pong');
+
+    const agent = await manager.createAgent({
+      name: 'Lazy Agent',
+      roleName: 'custom',
+      orgId: 'org_lazy',
+      tools: [],
+      skills: ['lazy-skill'],
+    });
+
+    // Creating the agent must not start the MCP server, but the snapshot
+    // descriptor is already registered.
+    expect(connectSpy).not.toHaveBeenCalled();
+    expect(agent.getTools().has('lazy-server__ping')).toBe(true);
+
+    const activated = JSON.parse(
+      await (agent as unknown as { handleDiscoverTools: (a: Record<string, unknown>) => Promise<string> })
+        .handleDiscoverTools({ name: ['lazy-skill'] }),
+    ) as { status: string; available_tools?: string[] };
+    expect(activated.status).toBe('ok');
+    expect(activated.available_tools).toContain('lazy-server__ping');
+    expect(connectSpy).not.toHaveBeenCalled();
+
+    // The handler must not be wrapped by BrowserSessionManager (which would
+    // reject the call for having no owned Chrome tab) and must reach the
+    // lazy auto-connect path.
+    const out = await agent.getTools().get('lazy-server__ping')!.execute({});
+    expect(out).toBe('pong');
+    expect(callSpy).toHaveBeenCalledWith('lazy-server::' + agent.id, 'ping', {});
+
+    // Revoking the assignment must also take the skill's MCP handlers out of
+    // the tool surface, not only hide its catalog entry.
+    agent.config.skills = agent.config.skills.filter((s) => s !== 'lazy-skill');
+    agent.deactivateSkill('lazy-skill');
+    expect(agent.getTools().has('lazy-server__ping')).toBe(false);
+    expect(agent.getAvailableSkillCatalog().some((s) => s.name === 'lazy-skill')).toBe(false);
+  });
+
+  it('lazy skill without descriptors connects on discover_tools activation, not at creation', async () => {
+    const { InMemorySkillRegistry } = await import('../src/skills/registry.js');
+    const registry = new InMemorySkillRegistry();
+    registry.register({
+      manifest: {
+        name: 'deferred-skill',
+        version: '1.0.0',
+        description: 'Deferred MCP skill',
+        author: 'test',
+        category: 'productivity',
+        instructions: 'Deferred instructions.',
+        isolation: 'per-agent',
+        lazy: true,
+        mcpServers: {
+          'deferred-server': { command: 'mock-mcp' },
+        },
+      },
+    });
+
+    const manager = createManager({ skillRegistry: registry });
+    manager.setTaskService(makeTaskService());
+    const mockTool = {
+      name: 'deferred-server__exec',
+      description: 'Exec',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => '{"deferred":true}',
+    };
+    const mcpManager = (manager as unknown as {
+      mcpManager: {
+        connectServerScoped: ReturnType<typeof vi.fn>;
+        getToolHandlersScoped: ReturnType<typeof vi.fn>;
+      };
+    }).mcpManager;
+    const connectSpy = vi.spyOn(mcpManager, 'connectServerScoped').mockResolvedValue([]);
+    vi.spyOn(mcpManager, 'getToolHandlersScoped').mockReturnValue([mockTool]);
+
+    const agent = await manager.createAgent({
+      name: 'Deferred Agent',
+      roleName: 'custom',
+      orgId: 'org_deferred',
+      tools: [],
+      skills: ['deferred-skill'],
+    });
+    expect(connectSpy).not.toHaveBeenCalled();
+    expect(agent.getTools().has('deferred-server__exec')).toBe(false);
+
+    await (agent as unknown as { handleDiscoverTools: (a: Record<string, unknown>) => Promise<string> })
+      .handleDiscoverTools({ name: ['deferred-skill'] });
+    expect(connectSpy).toHaveBeenCalledTimes(1);
+    expect(agent.getTools().has('deferred-server__exec')).toBe(true);
+  });
+
+  it('assignmentOnly skills are hidden/denied for unassigned agents and appear after live assignment', async () => {
+    const { InMemorySkillRegistry } = await import('../src/skills/registry.js');
+    const registry = new InMemorySkillRegistry();
+    registry.register({
+      manifest: {
+        name: 'gated-skill',
+        version: '1.0.0',
+        description: 'Assignment-gated skill',
+        author: 'test',
+        category: 'productivity',
+        instructions: 'Gated instructions.',
+        assignmentOnly: true,
+      },
+    });
+    registry.register({
+      manifest: {
+        name: 'normal-skill',
+        version: '1.0.0',
+        description: 'Visible skill',
+        author: 'test',
+        category: 'productivity',
+        instructions: 'Normal instructions.',
+      },
+    });
+
+    const manager = createManager({ skillRegistry: registry });
+    manager.setTaskService(makeTaskService());
+    const agent = await manager.createAgent({
+      name: 'Gate Agent',
+      roleName: 'custom',
+      orgId: 'org_gate',
+      tools: [],
+    });
+    const handleDiscover = (a: Record<string, unknown>) =>
+      (agent as unknown as { handleDiscoverTools: (x: Record<string, unknown>) => Promise<string> })
+        .handleDiscoverTools(a);
+
+    expect(agent.getAvailableSkillCatalog().some((s) => s.name === 'gated-skill')).toBe(false);
+    expect(agent.getAvailableSkillCatalog().some((s) => s.name === 'normal-skill')).toBe(true);
+    const list = JSON.parse(await handleDiscover({ mode: 'list_skills' })) as {
+      skills: Array<{ name: string }>;
+    };
+    expect(list.skills.some((s) => s.name === 'gated-skill')).toBe(false);
+    const denied = JSON.parse(await handleDiscover({ name: ['gated-skill'] })) as {
+      activated?: string[];
+      unknown?: string[];
+    };
+    expect(denied.activated ?? []).toEqual([]);
+    expect(denied.unknown).toContain('gated-skill');
+
+    // Live assignment mutates config.skills in place — the read-time filter
+    // must expose the skill without requiring an agent restart.
+    agent.config.skills.push('gated-skill');
+    expect(agent.getAvailableSkillCatalog().some((s) => s.name === 'gated-skill')).toBe(true);
+    const listAfter = JSON.parse(await handleDiscover({ mode: 'list_skills' })) as {
+      skills: Array<{ name: string }>;
+    };
+    expect(listAfter.skills.some((s) => s.name === 'gated-skill')).toBe(true);
+
+    // Assignment alone is not activation: the body loads via discover_tools.
+    expect(agent.hasSkillInstructions('gated-skill')).toBe(false);
+    const allowed = JSON.parse(await handleDiscover({ name: ['gated-skill'] })) as {
+      activated?: string[];
+    };
+    expect(allowed.activated?.[0]).toContain('gated-skill');
+    expect(agent.hasSkillInstructions('gated-skill')).toBe(true);
+  });
 });
 
 type PrivateAgentExec = {

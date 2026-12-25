@@ -234,6 +234,26 @@ export interface PurgeResult {
   failures: string[];
 }
 
+export interface ComputerUseStatusResponse {
+  platform: string;
+  platformLabel: string;
+  platformSupported: boolean;
+  dsh: { available: boolean; path?: string; version?: string; source?: 'bundled' | 'cli' };
+  profile: { exists: boolean };
+  skillAvailable: boolean;
+  assignedAgents: Array<{ id: string; name: string }>;
+}
+
+export interface ComputerUseCapabilitiesResponse {
+  ok: boolean;
+  platform?: string;
+  accessibility?: boolean;
+  screenRecording?: boolean;
+  sessionLocked?: boolean | null;
+  systemInput?: boolean;
+  error?: string;
+}
+
 export interface GovernancePolicyInfo {
   defaultApprovalTier: string;
   maxTasksPerAgent?: number;
@@ -2363,6 +2383,14 @@ export const api = {
     getBrowser: () => request<{ mode: 'embedded' | 'system-chrome'; elementSelection: 'direct' | 'jev'; bringToFront: boolean; remoteDebuggingPort: number; autoCloseTabs: boolean; autoClickAllowDialog: boolean; extensionBridgePort: number; extensionConnected: boolean }>('/settings/browser'),
     updateBrowser: (settings: { mode?: 'embedded' | 'system-chrome'; elementSelection?: 'direct' | 'jev'; bringToFront?: boolean; remoteDebuggingPort?: number; autoCloseTabs?: boolean; autoClickAllowDialog?: boolean }) =>
       request<{ mode: 'embedded' | 'system-chrome'; elementSelection: 'direct' | 'jev'; bringToFront: boolean; remoteDebuggingPort: number; autoCloseTabs: boolean; autoClickAllowDialog: boolean; extensionBridgePort: number; extensionConnected: boolean }>('/settings/browser', { method: 'POST', body: JSON.stringify(settings) }),
+    getComputerUseStatus: () => request<ComputerUseStatusResponse>('/settings/computer-use'),
+    checkComputerUsePermissions: () =>
+      request<ComputerUseCapabilitiesResponse>('/settings/computer-use/check', { method: 'POST', body: JSON.stringify({}) }),
+    openComputerUsePermissionSettings: (pane: 'accessibility' | 'screen-recording') =>
+      request<{ ok: boolean; error?: string }>('/settings/computer-use/open-settings', {
+        method: 'POST',
+        body: JSON.stringify({ pane }),
+      }),
     testAutoClick: () => request<{
       checkResult: { platform: string; supported: boolean; accessibilityPermission: boolean; chromeRunning: boolean; binaryAvailable: boolean };
       openedAccessibilitySettings: boolean;

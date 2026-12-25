@@ -81,6 +81,25 @@ describe('buildManifest', () => {
     expect(m.skill?.skillFile).toBe('SKILL.md');
   });
 
+  it('preserves lazy / assignmentOnly and per-server MCP timeout fields', () => {
+    const m = buildManifest('skill', {
+      name: 'desktop-skill', description: 'skill', version: '1.0.0', author: 'Me',
+      skill: {
+        skillFile: 'SKILL.md',
+        isolation: 'per-agent',
+        lazy: true,
+        assignmentOnly: true,
+        mcpServers: {
+          cua: { command: 'node', callTimeoutMs: 600000, idleTimeoutMs: 1800000 },
+        },
+      },
+    });
+    expect(m.skill?.lazy).toBe(true);
+    expect(m.skill?.assignmentOnly).toBe(true);
+    expect(m.skill?.mcpServers?.cua?.callTimeoutMs).toBe(600000);
+    expect(m.skill?.mcpServers?.cua?.idleTimeoutMs).toBe(1800000);
+  });
+
   it('does not invent pkg-* hash for Chinese name', () => {
     const m = buildManifest('agent', { name: '智库研究团队', displayName: '智库研究团队' });
     expect(m.name).toBe('智库研究团队');

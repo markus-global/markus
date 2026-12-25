@@ -63,6 +63,9 @@
     "wait-on": "^9.0.4"
   },
   "pnpm": {
+    "overrides": {
+      "node-abi": "4.45.0"
+    },
     "onlyBuiltDependencies": [
       "esbuild",
       "electron",

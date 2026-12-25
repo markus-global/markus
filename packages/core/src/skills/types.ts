@@ -1,8 +1,7 @@
-export interface SkillMcpServerConfig {
-  command: string;
-  args?: string[];
-  env?: Record<string, string>;
-}
+import type { MCPServerConfig } from '@markus/shared';
+
+/** MCP server config extended with per-server timeouts / lazy descriptor snapshots. */
+export type SkillMcpServerConfig = MCPServerConfig;
 
 export interface SkillManifest {
   name: string;
@@ -39,6 +38,15 @@ export interface SkillManifest {
   builtIn?: boolean;
   /** If true, full instructions are auto-injected into every agent (not just listed as available) */
   alwaysOn?: boolean;
+  /**
+   * Defer MCP server startup: no process is spawned at agent creation or
+   * restore. With per-server `toolDescriptors`, handlers are registered
+   * immediately and connect on the first call (or at `discover_tools`
+   * activation); without them, connect at `discover_tools` activation.
+   */
+  lazy?: boolean;
+  /** If true, only agents that explicitly list this skill in `config.skills` can see/activate it. */
+  assignmentOnly?: boolean;
   /** Icon for UI display — path relative to sourcePath or absolute URL */
   icon?: { path?: string; url?: string } | null;
 }

@@ -371,6 +371,21 @@ export {
   type AutoClickCheckResult,
   type AutoClickTestResult,
 } from './tools/chrome-dialog-clicker.js';
+export {
+  describeComputerUsePlatform,
+  resolveBundledCuaRuntime,
+  resolveDshBinary,
+  getDshVersion,
+  getComputerUseStatus,
+  capabilitiesResultFromText,
+  probeComputerUseCapabilities,
+  openComputerUsePermissionSettings,
+  type ComputerUseAgentRef,
+  type ComputerUseStatus,
+  type ComputerUseCapabilitiesResult,
+  type ComputerUsePermissionPane,
+  type BundledCuaRuntime,
+} from './tools/computer-use-status.js';
 export { MarkusBrowserBridge } from './tools/markus-browser-bridge.js';
 export { createBridgeToolHandlers, getBridgeToolDescriptors } from './tools/markus-browser-mcp.js';
 export type { EmbeddedBrowserHost, EmbeddedBrowserToolResult } from './tools/embedded-browser-host.js';
