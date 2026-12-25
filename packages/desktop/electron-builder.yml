@@ -26,6 +26,11 @@ files:
 asar: true
 asarUnpack:
   - dist/preload.js
+  # Bundled agent CLI + its only statically-imported external (ws). Unpacked so
+  # ELECTRON_RUN_AS_NODE resolves `ws` from app.asar.unpacked/node_modules by
+  # plain node walk-up instead of relying on the asar ESM loader patch.
+  - dist/markus.mjs
+  - node_modules/ws/**
   - dist/splash.html
   - dist/icon.png
   - dist/templates/**

@@ -14,6 +14,7 @@ import { registerProtocol, handleSecondInstanceArgs, consumePendingLaunchUrl, se
 import { startNotificationBridge, stopNotificationBridge } from './notifications.js';
 import { ensureWindowsShortcuts } from './windows-shortcuts.js';
 import { setAppQuitting } from './app-lifecycle.js';
+import { installBundledCli, markusBinDir, withMarkusBinOnPath } from './cli-shim.js';
 import { decideBackendAction } from './version-compare.js';
 
 app.setName('Markus');
@@ -256,6 +257,25 @@ app.whenReady().then(async () => {
   // chain can reach installEgress before app-ready) and carries its own
   // isReady() guard — one setting, one meaning, no re-registration here.
   void ensureWindowsShortcuts();
+
+  // Bundled `markus` CLI (cli-shim.ts): write ~/.markus/bin/markus and put it
+  // FIRST on PATH so every agent shell (shell.ts spawns with process.env) and
+  // the embedded terminal get a CLI version-locked to THIS desktop build —
+  // no global npm install, no second source of truth for the agent-facing CLI.
+  // Non-fatal: a dev run without the bundle keeps whatever `markus` already
+  // resolves on PATH. The shim is rewritten on every launch, so app moves and
+  // auto-updates self-heal the absolute paths inside it.
+  try {
+    const cliStatus = installBundledCli();
+    process.env['PATH'] = withMarkusBinOnPath(process.env['PATH'], markusBinDir(), process.platform);
+    console.log(
+      `[main] bundled markus CLI: ${cliStatus.status}`
+      + (cliStatus.shimPath ? ` → ${cliStatus.shimPath}` : '')
+      + (cliStatus.detail ? ` (${cliStatus.detail})` : ''),
+    );
+  } catch (err) {
+    console.error('[main] bundled markus CLI shim failed (continuing):', err);
+  }
 
   // Downloads (chat images, Chrome extension zip from Settings, …) are left to
   // Electron's default handling: when no will-download listener calls
