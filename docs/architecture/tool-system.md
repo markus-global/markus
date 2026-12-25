@@ -1,5 +1,7 @@
 # Tool System
 
+> **2026-12-24 — CLI-only tool transport:** the model-visible business tool schema was removed; business tools go through `markus tool` (see §1.4). §1.0.1–§1.3 retain the selector mechanics that now feed the native control-plane candidate set, and any `discover_tools` references there describe the prior mechanism.
+
 > Last updated: 2026-12
 
 How Markus decides **which tools an agent can see**, how tool results are shaped and
@@ -139,6 +141,84 @@ is now a reachability assertion, not an eviction exemption.
 - **Status**: implemented (base/core + `discover_tools` + `notify_user`/`request_user_input`
   are added unconditionally; keyword matching is now explicitly an accelerator and a
   blank/undefined message is handled safely).
+
+
+### 1.4 Spec: CLI tool gateway
+
+The model-visible tool face is a small native control plane; the rest of the
+registered tools are exposed through `markus tool list / describe / call`
+(plus `markus tool skill ...`). This is the only business-tool transport (the
+earlier native mode was removed before 1.0). Historical sessions keep their
+messages and old `toolSchemas` as read-only history; they do not restore a
+native business-tool face.
+
+- **Transport**: `shell_execute` is the carrier. At execution time it mints a
+  process-local `mkt_*` token bound to the agent and `_shellContextId` and
+  injects `MARKUS_AGENT_ENDPOINT`/`MARKUS_AGENT_TOKEN` (persistent shells export
+  it before the command; one-shot spawns pass it in `env`). The endpoint is the
+  API server's URL (default `http://localhost:8056`). The token never enters argv.
+- **HTTP gateway**: `/api/agent-tools/list`, `describe`, `call`, `skill` require
+  `Authorization: Bearer <agent-tool-token>` and deliberately do not accept the
+  human session cookie. Source address is not an authorization boundary; the
+  server bind address controls reachability. APIServer resolves the token to
+  agent/session and calls the same Agent execution path (`executeTool`) so
+  profile allowlists, write locks, approval callbacks, activity logs and result
+  offloads still apply. The model-turn schema gates (pack / scenario /
+  work-context / loop) are not applied here: a gateway caller supplies explicit
+  tool args (for example `task_id`), and the tool schema validates them. Skills
+  are loaded through `markus tool skill use`, which injects instructions and
+  registers its MCP tools; the gateway does not need a sticky activation gate
+  because no business schema is emitted. A separate HTTP callback does not
+  inherit the turn's AsyncLocalStorage, so `executeToolInternal` captures the
+  worker workspace, `taskAsyncContext` (taskId / requirementId / workUnitRef /
+  task-scoped tools / submission), `mailboxTurnContext`, `chatSubagentContext`
+  and the caller's held-lock context; `runInGatewaySessionContext` re-enters all
+  of them. `effectiveArgs` still injects `_shellContextId`,
+  `_browserSessionId` and `_terminalSessionId` from the token's session id.
+  This capture is internal convenience for `shell_execute` callers; an external
+  CLI caller needs only a valid endpoint + token and explicit arguments.
+- **CLI client**: `markus tool` is a normal HTTP client. It reads the endpoint
+  from `MARKUS_AGENT_ENDPOINT`, `--server`, `MARKUS_API_URL`, then defaults to
+  `http://localhost:8056`; the token comes from `MARKUS_AGENT_TOKEN` or
+  `MARKUS_AGENT_TOKEN_FILE`. `shell_execute` provides them for Markus agents,
+  but any other agent runtime or script with the same token can invoke it.
+- **MCP**: MCP servers are not a separate transport. Global MCP
+  servers and the `mcpServers` declared by assigned skills register ordinary
+  gateway tools named `<server>__<toolName>` (for example
+  `chrome-devtools__navigate_page`, `feishu-lark__docx.builtin.search`). For a
+  skill that is not connected yet, `markus tool skill use <skill>` runs the
+  skill MCP activator, registers the server's tools and returns
+  `available_tools`; then `markus tool list --query <server>`,
+  `markus tool describe <name>` and `markus tool call <name> --args-file -`
+  are the only steps. Chrome connects lazily on first use; its browser session
+  identity (`_browserSessionId`) comes from the token's sessionId. Native Feishu
+  helpers (`feishu_send_message` / `feishu_send_image`) are registered when
+  Feishu is configured and also appear in `markus tool list`. MCP tools never
+  enter the native schema and, once registered, need no sticky activation gate.
+  Per-agent access is therefore "is this tool registered on this agent":
+  global MCP servers apply to all agents; an assigned skill's `<server>__*`
+  tools connect only for that agent. `assignmentOnly` skills (computer-use)
+  are hidden and denied by the skill catalog / activation paths for unassigned
+  agents, and removing the assignment deactivates their MCP tools. The
+  per-agent profile `toolWhitelist` / `toolBlacklist` now also filters the
+  gateway catalog and calls, and the per-turn `allowedTools` guard remains.
+- **Native set**: `AGENT_TOOL_GATEWAY_NATIVE_NAMES` in `capability-packs.ts`
+  (shell_execute, view_image, generate_image, notify_user, request_user_input,
+  end_turn, schedule/cancel wakeup, heartbeat interval, rest, right-panel
+  toggles) plus `terminal__*`. Non-native, non-retired tools are filtered from
+  the LLM schema, deferred native tools are added back where their scenario gate
+  allows, and `discover_tools` is removed from the face. The system prompt uses
+  the `markus tool` discovery wording unconditionally.
+- **Human CLI**: the top-level `markus` lifecycle surface is `start`, `init`,
+  `doctor`, `update`, and the agent-facing `tool`; process supervision lives
+  under a hidden `admin`. The human business CRUD commands are no longer
+  registered (their modules remain for tests/tooling). `markus tool` is the
+  canonical agent-facing entry, not a human API client.
+- **Limits**: per-turn `allowedTools` (for example comment_response) is
+  respected by the gateway; approval-gated calls still use the existing
+  blocking callback (no async approval-id resume protocol), and MCP/browser
+  descriptor paths are not specially validated in this cut. Historical chat
+  messages / old `toolSchemas` are preserved for display and display only.
 
 ---
 

@@ -136,11 +136,8 @@ function buildContextContent(ctx: TaskContextResponse, markusCli?: string, _serv
   if (markusCli) {
     lines.push('## Reporting Progress');
     lines.push('');
-    lines.push('Use the Markus CLI to report progress:');
-    lines.push('```bash');
-    lines.push(`${markusCli} task progress ${ctx.task.id} -t "your progress update"`);
-    lines.push(`${markusCli} task note ${ctx.task.id} -t "your note"`);
-    lines.push('```');
+    lines.push('The parent Markus agent owns the task board and reports progress through the `markus tool` gateway.');
+    lines.push('End your turn with a concise summary of what changed, test results, and any blockers — the parent agent will update the task.');
     lines.push('');
   }
 

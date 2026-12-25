@@ -222,7 +222,7 @@ If the user only gives a Chinese title, **you invent an English kebab slug**, se
 - **`skillFile`**: Always `"SKILL.md"` — the entry point instruction document
 - **`requiredPermissions`**: (optional) Array of permissions: `"shell"`, `"file"`, `"network"`, `"browser"`
 - **`mcpServers`**: (optional) Map of MCP server name → config. Each config has `command`, `args?`, `env?`. Use `${SKILL_DIR}` in args/env to reference the skill directory.
-- **`alwaysOn`**: (optional, boolean) If `true`, the skill is listed in every agent's discoverable catalog as a foundational skill (e.g., Learning Habits). Full instructions are **not** auto-injected — agents activate via `discover_tools({ name: [...] })` (Hermes progressive disclosure). Default is `false`.
+- **`alwaysOn`**: (optional, boolean) If `true`, the skill is listed in every agent's discoverable catalog as a foundational skill (e.g., Learning Habits). Full instructions are **not** auto-injected — agents activate via `markus tool skill use <name>` (Hermes progressive disclosure). Default is `false`.
 
 ## After Creation
 

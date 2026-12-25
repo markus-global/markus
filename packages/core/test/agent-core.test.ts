@@ -7,6 +7,10 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'nod
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { startSettled } from './helpers/agent-start.js';
+import {
+  setAgentToolGatewayEndpoint, clearAgentToolTokens,
+} from '../src/tools/agent-tool-gateway.js';
+import { getShellSessionManager } from '../src/tools/shell-session.js';
 
 let tempDir: string;
 
@@ -90,6 +94,9 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(tempDir, { recursive: true, force: true });
+  getShellSessionManager().destroyAll();
+  clearAgentToolTokens();
+  setAgentToolGatewayEndpoint(undefined);
 });
 
 describe('Agent constructor', () => {
@@ -301,6 +308,28 @@ describe('approval callbacks', () => {
     const shellTool = agent.getTools().get('shell_execute');
     expect(shellTool).toBeDefined();
     expect(shellTool!.description).toBeTruthy();
+  });
+
+  it('keeps the agent gateway identity on the shell_execute tool rebuilt by setApprovalCallback', async () => {
+    // Regression: setApprovalCallback() rebuilds shell_execute via
+    // createBuiltinTools(); the rebuild must carry the same agentMeta so the
+    // `markus tool` gateway credentials (MARKUS_AGENT_TOKEN/ENDPOINT) are
+    // still injected into every agent shell after the approval wiring.
+    if (process.platform === 'win32') return;
+    setAgentToolGatewayEndpoint('http://127.0.0.1:8056');
+    const agent = createTestAgent(makeMockRouter(), {
+      shellAgentMeta: { agentId: 'agt_gw_rebuild', agentName: 'Core Test Agent' },
+    });
+    agent.setApprovalCallback(async () => ({ approved: true }));
+
+    const shellTool = agent.getTools().get('shell_execute');
+    expect(shellTool).toBeDefined();
+    const result = JSON.parse(await shellTool!.execute({
+      command: 'printf "%s" "$MARKUS_AGENT_TOKEN"',
+      _shellContextId: 'sess-rebuild-gw',
+    }));
+    expect(result.status).toBe('success');
+    expect(String(result.stdout)).toMatch(/^mkt_/);
   });
 });
 

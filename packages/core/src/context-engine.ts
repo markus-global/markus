@@ -867,6 +867,9 @@ export class ContextEngine {
     teamDataDir?: string;
     isTeamManager?: boolean;
     availableSkills?: Array<{ name: string; description: string; category: string }>;
+    /** Gateway business-tool catalog for the prompt: grouped names + one-line
+     *  summaries, NO schemas (schemas stay behind `markus tool describe`). */
+    availableTools?: Array<{ group: string; name: string; summary: string }>;
     mailboxContext?: {
       currentFocus?: { type: string; label: string; elapsedMs: number; taskId?: string };
       queueDepth: number;
@@ -992,14 +995,36 @@ export class ContextEngine {
       stable.push('**Large file writing**: NEVER write a document >200 lines in a single `file_write` call. Write section by section: `file_write` the first section, then `file_edit` to append each subsequent section.');
       // Subagent delegation — concise, included in all profiles
       stable.push('**Subagent delegation**: Use `spawn_subagent`/`spawn_subagents` for heavy subtasks or parallel independent work to keep your context lean.');
-      stable.push('**Built-in tools over CLI**: ALWAYS use built-in tools (`task_create`, `task_assign`, `package_install`, `agent_send_group_message`, `memory_save`, etc.) — NEVER run `markus` CLI commands via `shell_execute`. The CLI is strictly for human operators (server start, emergency stop, initial setup). Agents must use their native tool interface for all operations.');
+      stable.push('**Agent tool gateway**: All business capabilities are invoked through `shell_execute` → `markus tool ...`. Start with `markus tool list` and `markus tool describe <name>`, then `markus tool call <name> --args-file -` (JSON on stdin). Names below such as `task_create`, `memory_save` are tool names to pass to `markus tool call`, not native schemas. Never run `markus start` / `init` / `auth` / `update`. `discover_tools` is retired — do not call it. `shell_execute` is both the gateway transport and the ordinary build/test shell.');
       stable.push('**No auto-install/deploy (agents/teams)**: NEVER automatically hire/deploy agents or teams via `package_install` or `hub_install` unless explicitly requested by a human (e.g., "install", "deploy", "hire", "start"). Creating builder-artifacts is separate from deploying. **Skills** follow Learning Habits impact rules below (low-impact may install directly).');
       stable.push('');
-      stable.push('**Multi-modal / generation pre-flight**: `discover_tools` the generation tool first; then use `llm_list_providers` to find a provider/model supporting image-generation and pass that exact provider+model. Do not guess; if unsure, ask the user.');
+      stable.push('**Multi-modal / generation pre-flight**: use `markus tool call llm_get_capability_routing --args-file -` to find a provider/model supporting image-generation and pass that exact provider+model to `generate_image` (a native control tool). Do not guess; if unsure, ask the user.');
       stable.push('');
-      stable.push('**Deferred tools — when to discover**: Long-tail packs (e.g. `generate_image`, `llm_list_providers`, `llm_switch_model`, `package_install`, `hub_install`, project/requirement/milestone governance, group-chat tools) are listed under `discover_tools` → "On-demand tools" but not in the chat header. Call `discover_tools({ name: ["tool-name"] })` before their FIRST use; once discovered in this session they stay callable — do not re-discover. `mode:"list_tools"` returns the full sorted catalog.');
+      stable.push('**Business tools**: use `markus tool list [--query ...]` to see what is available; use `markus tool describe <name>` for the exact JSON schema before calling. If you are unsure how a tool is used, `markus tool describe <name>` is the authority — check its usage via the CLI rather than guessing parameters. Every business tool is callable this way in the same turn — no per-tool activation is needed.');
       stable.push('');
-      stable.push('**Skills**: `discover_tools` lists available skills. Call `discover_tools({ name: ["skill-name"] })` to inject a skill\'s SOP/procedures before relying on it; `mode:"list_skills"` gives full details and load status. A skill\'s MCP tools still follow the deferred-discovery rule; a "(load error)" skill has no readable SOP.');
+      stable.push('**Skills**: use `markus tool skill list` to see available skills and `markus tool skill use <name>` to inject a skill\'s SOP/procedures before relying on it; this also activates its MCP tools for the session. A "(load error)" skill has no readable SOP. Use `markus tool skill search` / `install` for remote registries.');
+
+      // Gateway tool catalog: grouped names + one-line summaries, NO schemas.
+      // Schemas stay behind `markus tool describe <name>`; this list exists so a
+      // fresh agent never has to guess or discover a tool name it could already
+      // see. Owner 2026-12-25: "schema 不进提示词，只包含分组、名字、一句话介绍".
+      if (opts.availableTools && opts.availableTools.length > 0) {
+        stable.push('');
+        stable.push('\n## Business Tool Catalog');
+        stable.push('Names below are callable via `markus tool call <name> --args-file -`. Full schemas: `markus tool describe <name>` — do not guess parameters.');
+        const byGroup = new Map<string, Array<{ name: string; summary: string }>>();
+        for (const t of opts.availableTools) {
+          const bucket = byGroup.get(t.group) ?? [];
+          bucket.push({ name: t.name, summary: t.summary });
+          byGroup.set(t.group, bucket);
+        }
+        for (const [group, tools] of byGroup) {
+          stable.push(`**${group}**`);
+          for (const t of tools) {
+            stable.push(`- \`${t.name}\` — ${t.summary}`);
+          }
+        }
+      }
 
       stable.push('');
       stable.push('\n## Search & Exploration Strategy');
@@ -1009,7 +1034,7 @@ export class ContextEngine {
       stable.push('');
       stable.push('\n## Learning Habits');
       stable.push('Get smarter over time — prefer the lightest store that changes future behavior.');
-      stable.push('**Look back / Recall**: before non-trivial work skim `## Your Knowledge` + `memory_search`/`recall_activity`; `discover_tools` if a skill matches. If memory feels hazy, rebuild via `session` (page till hasMore=false) / `recall_activity` / `git log` — never guess; **stop once resolved**. Skip greetings / one-shots.');
+      stable.push('**Look back / Recall**: before non-trivial work skim `## Your Knowledge` + `memory_search`/`recall_activity`; `markus tool skill list` if a skill matches. If memory feels hazy, rebuild via `session` (page till hasMore=false) / `recall_activity` / `git log` — never guess; **stop once resolved**. Skip greetings / one-shots.');
       stable.push('**Me vs others**: only helps *you* → memory; helps *other agents* as executable playbook/MCP → Skill (steps/tools, not a diary).');
       stable.push('**Encode** (MUST same turn after user correction / failed→fixed / reusable multi-step):');
       stable.push('- One lesson → `memory_save` once `{ content, type:"insight", tags }` — never an array.');
@@ -1114,14 +1139,14 @@ export class ContextEngine {
       stable.push('');
       // Shortest always-on workflow (full checklist is scenario-triggered L3)
       stable.push('\n## Task Workflow (summary)');
-      stable.push('- When using tasks: `list_projects` → `requirement_list` → `task_list` (these governance tools are deferred in human chat — `discover_tools` them first, or use `requirement_list`/`task_list` when already live). Create via `requirement_propose` then `task_create` (fields above).');
+      stable.push('- When using tasks: use `markus tool call list_projects --args-file -` → `requirement_list` → `task_list` for governance (via the gateway). Create via `requirement_propose` then `task_create` (fields above).');
       stable.push('- **Lifecycle (state machine — who owns each step):** `requirement` (human approves) → task `pending` (waiting for UI Approve — **not** active work) → `in_progress` (assignee executes) → `review` (assignee calls `task_submit_review`) → `completed` (reviewer approves) **or** back to `in_progress` (reviewer rejects with feedback) **or** `blocked` (deps unmet) **or** `failed`/`cancelled`.');
       stable.push('- **Red lines:** workers never mark their own task `completed` (reviewer does); a task is real work only once `in_progress` and you are the assignee; `pending`/`blocked` do not progress on their own.');
       stable.push('- **Scheduled / recurring**: see `## Markus Collaboration Rules` → **Scheduled / recurring work** for the single authority on `task_type: "scheduled"` + `schedule` (every / cron / run_at) and the one-time vs recurring boundary.');
-      stable.push('- Skills: core platform tools are already LIVE; call `discover_tools({ name: ["skill-name"] })` only before skill procedures / MCP tools.');
+      stable.push('- Skills: `markus tool skill use <name>` injects its procedures and activates its MCP tools for the session; core/business tools are reachable through the gateway.');
       stable.push('');
       stable.push('\n## How Your Prompt Is Composed');
-      stable.push('ROLE.md is your persona; the L0 platform rules above are always-on hard rules for every agent; the AGENT HANDBOOK and skill procedures are on-demand via `file_read` / `discover_tools`. ROLE line count ≠ your full constraints.');
+      stable.push('ROLE.md is your persona; the L0 platform rules above are always-on hard rules for every agent; the AGENT HANDBOOK and skill procedures are on-demand via `file_read` / `markus tool skill use`. ROLE line count ≠ your full constraints.');
       stable.push('');
       stable.push('\n## Platform Handbook (on demand)');
       stable.push('Long-form detail lives in the **AGENT HANDBOOK** — shipped with the build, NOT injected or copied per-agent (upgrades with the build).');
@@ -2581,10 +2606,10 @@ export class ContextEngine {
         lines.push(`- Position: Team Member`);
       }
       if (self.skills.length > 0) {
-        lines.push(`- Assigned Skills: ${self.skills.join(', ')} — core platform tools are already LIVE; call \`discover_tools({ name: [...] })\` once before skill procedures / MCP tools from those skills`);
+        lines.push(`- Assigned Skills: ${self.skills.join(', ')} — use \`markus tool skill use <name>\` for skill procedures / MCP tools from those skills`);
       }
       if (opts.availableSkillCount && opts.availableSkillCount > 0) {
-        lines.push(`- Installed Skills: ${opts.availableSkillCount} available — \`discover_tools({ mode: "list_skills" })\` to browse; procedures load on activate (not needed for built-in shell/file/task tools)`);
+        lines.push(`- Installed Skills: ${opts.availableSkillCount} available — \`markus tool skill list\` to browse; \`markus tool skill use <name>\` loads a procedure`);
       }
       lines.push(`- Organization: ${opts.identity.organization.name}`);
       lines.push(`- Agent ID: ${opts.agentId}`);

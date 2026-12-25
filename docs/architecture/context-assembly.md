@@ -1,5 +1,7 @@
 # Context Assembly & Compression
 
+> **2026-12-24 — CLI-only tool transport:** business tools are now invoked through `markus tool list/describe/call` and skills through `markus tool skill ...`; `discover_tools` was retired. Sections below that mention `discover_tools` describe the prior native disclosure mechanism. Current rules: [tool-system.md §1.4](./tool-system.md).
+
 > **Scope (this file)**: how conversation history and anchors are packed into one request and compressed — token budget, the compression pipeline, task-prompt protection, tool-block compaction, LLM summarization, sanitization, the ContextOS fixed/variable split with SLOT anchors, and the compaction defects with their root-cause analysis.
 > **Split out of** [prompt-engineering.md](./prompt-engineering.md) §3 on **2026-11-15**. Section numbers (§3.x) are unchanged, so an existing `prompt-engineering.md §3.x` reference resolves to the same `§3.x` here.
 > **Siblings**: [prompt-engineering.md](./prompt-engineering.md) — call taxonomy, cache-scope layout, system-prompt architecture (§1–§2), output-token resolution (§6); [tool-loop-harness.md](./tool-loop-harness.md) — tool-loop harness and scenario-specific assembly, incl. the scenario × context matrix (§4–§5).

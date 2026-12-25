@@ -595,6 +595,8 @@ export class ShellSessionManager {
       cwd?: string;
       timeoutMs?: number;
       onOutput?: (chunk: string) => void;
+      /** Extra environment for this command only (agent tool-gateway credentials). */
+      env?: Record<string, string>;
     },
   ): Promise<{ stdout: string; exitCode: number }> {
     const timeoutMs = Math.min(
@@ -631,7 +633,21 @@ export class ShellSessionManager {
       }
     }
 
-    const result = await session.execute(command, timeoutMs, options?.onOutput);
+    // Per-command env (e.g. the short-lived agent-tool-gateway token). The
+    // persistent shell cannot be re-spawned with a new env block, so export the
+    // values at the top of this command. They persist in the session and are
+    // refreshed on the next call; no secret ever enters argv or a log line.
+    const commandWithEnv = (() => {
+      const env = options?.env;
+      if (!env) return command;
+      const entries = Object.entries(env);
+      if (entries.length === 0) return command;
+      if (process.platform === 'win32') {
+        return entries.map(([k, v]) => `set "${k}=${String(v).replace(/"/g, '""')}"`).join(' & ') + ' & ' + command;
+      }
+      return entries.map(([k, v]) => `export ${k}=${JSON.stringify(v)}`).join('; ') + '; ' + command;
+    })();
+    const result = await session.execute(commandWithEnv, timeoutMs, options?.onOutput);
 
     // A timed-out command terminates its session (see ManagedSession.execute):
     // the shell is gone, so drop it from the registry.  The next call lazily

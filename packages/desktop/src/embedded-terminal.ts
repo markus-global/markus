@@ -7,6 +7,7 @@ import { BrowserWindow } from 'electron';
 import { createRequire } from 'node:module';
 import { homedir, userInfo } from 'node:os';
 import { existsSync } from 'node:fs';
+import { fishBinPathInit, markusBinDir, shBinPathFixCmd } from './cli-shim.js';
 
 const require = createRequire(import.meta.url);
 
@@ -81,7 +82,9 @@ const FISH_OSC7_INIT =
 
 function shellArgsFor(file: string): string[] {
   // fish: interactive + silent OSC 7 cwd reporter via -C (no prompt noise).
-  if (/fish$/i.test(file)) return ['-i', '-C', FISH_OSC7_INIT];
+  // Also re-asserts the bundled CLI bin dir FIRST on PATH after config loads
+  // (rc files otherwise push a stale global `markus` in front of it).
+  if (/fish$/i.test(file)) return ['-i', '-C', `${FISH_OSC7_INIT}; ${fishBinPathInit()}`];
   // bash/zsh: login so profile/rc load like a real terminal.
   if (/\/(?:ba)?sh$|zsh$/i.test(file)) return ['-l'];
   return [];
@@ -178,13 +181,18 @@ function applyCwdFromChunk(slot: Slot, chunk: string): void {
 /**
  * Ask bash/zsh to emit OSC 7 on cd / prompt (best-effort).
  * fish is handled silently via `fish -C` in shellArgsFor.
+ *
+ * The same post-startup write also re-asserts the bundled CLI bin dir FIRST
+ * on PATH (shBinPathFixCmd): rc files load before stdin commands, so this
+ * runs after them and wins over any stale global `markus` they prepend.
  */
 function installCwdReporter(pty: PtyProcess, shellFile: string): void {
   try {
     if (/fish$/i.test(shellFile)) return;
     if (/zsh$/i.test(shellFile)) {
       pty.write(
-        "functions -q __markus_osc7 2>/dev/null || __markus_osc7() { printf '\\e]7;file://localhost%s\\a' \"$PWD\"; }; "
+        shBinPathFixCmd() + ' '
+        + "functions -q __markus_osc7 2>/dev/null || __markus_osc7() { printf '\\e]7;file://localhost%s\\a' \"$PWD\"; }; "
         + "typeset -ga precmd_functions chpwd_functions; "
         + "(( ${precmd_functions[(Ie)__markus_osc7]} )) || precmd_functions+=(__markus_osc7); "
         + "(( ${chpwd_functions[(Ie)__markus_osc7]} )) || chpwd_functions+=(__markus_osc7); "
@@ -194,7 +202,8 @@ function installCwdReporter(pty: PtyProcess, shellFile: string): void {
     }
     if (/(?:ba)?sh$/i.test(shellFile)) {
       pty.write(
-        "__markus_osc7() { printf '\\e]7;file://localhost%s\\a' \"$PWD\"; }; "
+        shBinPathFixCmd() + ' '
+        + "__markus_osc7() { printf '\\e]7;file://localhost%s\\a' \"$PWD\"; }; "
         + "case \";${PROMPT_COMMAND};\" in *;__markus_osc7;*) ;; *) "
         + "PROMPT_COMMAND=\"__markus_osc7${PROMPT_COMMAND:+;$PROMPT_COMMAND}\";; esac; "
         + "__markus_osc7\n",
@@ -262,6 +271,9 @@ export function createEmbeddedTerminal(
         SHELL: file,
         TERM: 'xterm-256color',
         COLORTERM: 'truecolor',
+        // Shell-side PATH repair hooks (fishBinPathInit / shBinPathFixCmd) read
+        // this to re-assert the bundled CLI dir FIRST after rc files load.
+        MARKUS_BIN_DIR: markusBinDir(),
       },
     });
 

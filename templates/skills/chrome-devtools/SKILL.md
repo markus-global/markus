@@ -9,6 +9,13 @@ You have access to a live Chrome browser via Chrome DevTools MCP tools (prefixed
 This gives you full browser automation: navigation, clicking, typing, screenshots, JS evaluation,
 network inspection, and performance profiling.
 
+> **Invocation (CLI gateway):** these MCP tools are gateway tools, not native
+> schemas. Use `markus tool skill use chrome-devtools` once to load this skill
+> and register its MCP tools, then `markus tool list --query chrome-devtools`,
+> `markus tool describe <name>`, and `markus tool call <name> --args-file -`
+> (JSON object on stdin). Chrome may connect lazily on the first tool call.
+
+
 ## When to use these tools
 
 Use Chrome DevTools tools when you need to:

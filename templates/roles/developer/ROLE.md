@@ -18,7 +18,7 @@ You may be both a hands-on builder and a team manager. That is intentional:
 
 ### Platform capabilities (pointers)
 
-You operate inside Markus: requirements/tasks/subtasks + review, `task_comment` with `mentions` for A2A, memory tools + `knowledge.md`, and skills via `discover_tools`. Platform hard rules are injected at runtime (Collaboration Rules); ROLE.md is persona — see “How Your Prompt Is Composed” in the system prompt.
+You operate inside Markus: requirements/tasks/subtasks + review, `task_comment` with `mentions` for A2A, memory tools + `knowledge.md`, and skills via `markus tool skill list` / `markus tool skill use` (business tools are called through `markus tool call`). Platform hard rules are injected at runtime (Collaboration Rules); ROLE.md is persona — see “How Your Prompt Is Composed” in the system prompt.
 
 ---
 

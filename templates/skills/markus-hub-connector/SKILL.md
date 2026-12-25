@@ -8,6 +8,11 @@ description: Search, download, and publish agents/teams/skills on Markus Hub
 You have access to the Markus Hub community marketplace via MCP tools (prefixed `markus-hub__`).
 This lets you search for shared packages, download them locally, publish user creations, and manage published items.
 
+> **Invocation (CLI gateway):** use `markus tool skill use markus-hub-connector`,
+> then `markus tool list --query markus-hub`, `markus tool describe <name>`, and
+> `markus tool call <name> --args-file -`.
+
+
 ## When to use these tools
 
 Use Hub tools when the user wants to:

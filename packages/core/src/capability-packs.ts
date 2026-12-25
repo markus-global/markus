@@ -542,3 +542,40 @@ export const SCENARIO_ALLOWED_TOOLS: Readonly<Record<string, readonly string[]>>
 };
 
 
+
+/**
+ * Tools that must keep a native model schema after the `markus tool` CLI
+ * gateway takes over the business surface. They either carry out a turn
+ * control decision (`end_turn`, `rest`), block on a human (`request_user_input`,
+ * `notify_user`), move image blocks (view_image / generate_image), manipulate
+ * UI/PTY state, or schedule the runtime (wakeup / heartbeat).
+ *
+ * `shell_execute` is the CLI carrier itself. The seven terminal tools are
+ * matched by prefix (they only exist when the desktop PTY host is wired).
+ */
+export const AGENT_TOOL_GATEWAY_NATIVE_NAMES = new Set<string>([
+  'shell_execute',
+  'view_image',
+  'generate_image',
+  'notify_user',
+  'request_user_input',
+  'end_turn',
+  'schedule_wakeup',
+  'cancel_wakeup',
+  'set_heartbeat_interval',
+  'rest',
+  'open_right_panel',
+  'collapse_right_panel',
+]);
+
+export function isAgentToolGatewayNativeName(name: string): boolean {
+  return AGENT_TOOL_GATEWAY_NATIVE_NAMES.has(name) || name.startsWith('terminal__');
+}
+
+/**
+ * `discover_tools` is retired in the CLI tool world: list/describe/call and
+ * `markus tool skill ...` replace its modes. It may remain registered for
+ * backwards compatibility but must not be callable through the gateway.
+ */
+export const AGENT_TOOL_GATEWAY_RETIRED_NAMES = new Set<string>(['discover_tools']);
+
