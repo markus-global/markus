@@ -45,12 +45,21 @@ describe('agent tool gateway token registry', () => {
   });
 
   it('only builds the gateway env when an endpoint is configured', () => {
-    expect(agentToolGatewayEnv('agt_1', 'sess_1')).toBeUndefined();
-    setAgentToolGatewayEndpoint('http://127.0.0.1:8056/');
-    expect(getAgentToolGatewayEndpoint()).toBe('http://127.0.0.1:8056');
-    const env = agentToolGatewayEnv('agt_1', 'sess_1');
-    expect(env?.['MARKUS_AGENT_ENDPOINT']).toBe('http://127.0.0.1:8056');
-    expect(resolveAgentToolToken(env?.['MARKUS_AGENT_TOKEN'])?.agentId).toBe('agt_1');
+    // The endpoint falls back to MARKUS_AGENT_ENDPOINT, which an agent shell
+    // injects into the vitest worker env — isolate the test from the process.
+    const savedEndpoint = process.env['MARKUS_AGENT_ENDPOINT'];
+    delete process.env['MARKUS_AGENT_ENDPOINT'];
+    try {
+      expect(agentToolGatewayEnv('agt_1', 'sess_1')).toBeUndefined();
+      setAgentToolGatewayEndpoint('http://127.0.0.1:8056/');
+      expect(getAgentToolGatewayEndpoint()).toBe('http://127.0.0.1:8056');
+      const env = agentToolGatewayEnv('agt_1', 'sess_1');
+      expect(env?.['MARKUS_AGENT_ENDPOINT']).toBe('http://127.0.0.1:8056');
+      expect(resolveAgentToolToken(env?.['MARKUS_AGENT_TOKEN'])?.agentId).toBe('agt_1');
+    } finally {
+      if (savedEndpoint === undefined) delete process.env['MARKUS_AGENT_ENDPOINT'];
+      else process.env['MARKUS_AGENT_ENDPOINT'] = savedEndpoint;
+    }
   });
 });
 
