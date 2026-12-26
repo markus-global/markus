@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import { registerToolCommands } from '../src/commands/tool.js';
 
 function makeProgram(): Command {
@@ -98,5 +98,112 @@ describe('markus tool commands', () => {
     await makeProgram().parseAsync(['node', 'markus', 'tool', 'describe', 'task_list']);
     expect(process.exitCode).toBe(4);
     expect(errSpy.mock.calls.flat().join(' ')).toContain('Invalid or expired');
+  });
+});
+
+describe('markus tool — endpoint resolution (no dead MARKUS_API_URL branch)', () => {
+  function makeProgramWithServerOption(): Command {
+    const program = new Command();
+    program.exitOverride();
+    // Mirrors index.ts: the root option carries a commander default, so
+    // optsWithGlobals().server is ALWAYS set — the CLI must only trust it when
+    // the user actually passed --server.
+    program.addOption(new Option('-s, --server <url>', 'API server URL').default('http://localhost:8056').hideHelp());
+    registerToolCommands(program);
+    return program;
+  }
+  const prevApiUrl = process.env['MARKUS_API_URL'];
+  beforeEach(() => { delete process.env['MARKUS_API_URL']; });
+  afterEach(() => {
+    if (prevApiUrl === undefined) delete process.env['MARKUS_API_URL']; else process.env['MARKUS_API_URL'] = prevApiUrl;
+  });
+
+  it('uses MARKUS_API_URL when --server was not passed (branch reachable despite the option default)', async () => {
+    process.env['MARKUS_AGENT_TOKEN'] = 'mkt_test';
+    process.env['MARKUS_API_URL'] = 'http://api.url:9000';
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ tools: [], count: 0 }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    await makeProgramWithServerOption().parseAsync(['node', 'markus', 'tool', 'list']);
+    expect((fetchSpy.mock.calls[0] as [string])[0]).toBe('http://api.url:9000/api/agent-tools/list');
+  });
+
+  it('prefers an explicit --server over MARKUS_API_URL', async () => {
+    process.env['MARKUS_AGENT_TOKEN'] = 'mkt_test';
+    process.env['MARKUS_API_URL'] = 'http://api.url:9000';
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ tools: [], count: 0 }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    await makeProgramWithServerOption().parseAsync(['node', 'markus', '--server', 'http://cli.flag:7000', 'tool', 'list']);
+    expect((fetchSpy.mock.calls[0] as [string])[0]).toBe('http://cli.flag:7000/api/agent-tools/list');
+  });
+
+  it('falls back to localhost:8056 when neither is set (option default is not an explicit --server)', async () => {
+    process.env['MARKUS_AGENT_TOKEN'] = 'mkt_test';
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ tools: [], count: 0 }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    await makeProgramWithServerOption().parseAsync(['node', 'markus', 'tool', 'list']);
+    expect((fetchSpy.mock.calls[0] as [string])[0]).toBe('http://localhost:8056/api/agent-tools/list');
+  });
+});
+
+describe('markus tool — fetch timeout', () => {
+  const prevTimeout = process.env['MARKUS_AGENT_TIMEOUT_MS'];
+  const hangingFetch = () => vi.fn((_url: string, init?: RequestInit) => new Promise<never>((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal!.reason ?? new Error('aborted')));
+  }));
+  beforeEach(() => {
+    process.env['MARKUS_AGENT_ENDPOINT'] = 'http://127.0.0.1:8056';
+    process.env['MARKUS_AGENT_TOKEN'] = 'mkt_test';
+  });
+  afterEach(() => {
+    if (prevTimeout === undefined) delete process.env['MARKUS_AGENT_TIMEOUT_MS']; else process.env['MARKUS_AGENT_TIMEOUT_MS'] = prevTimeout;
+  });
+
+  it('aborts a read command after MARKUS_AGENT_TIMEOUT_MS and says the server is not cancelled', async () => {
+    process.env['MARKUS_AGENT_TIMEOUT_MS'] = '20';
+    vi.stubGlobal('fetch', hangingFetch());
+    await makeProgram().parseAsync(['node', 'markus', 'tool', 'list']);
+    expect(process.exitCode).toBe(1);
+    const err = errSpy.mock.calls.flat().join(' ');
+    expect(err).toContain('timed out after 20ms');
+    expect(err).toContain('NOT cancelled');
+  });
+
+  it('exempts `tool call` from the default timeout (approval-gated tools block on a human)', async () => {
+    process.env['MARKUS_AGENT_TIMEOUT_MS'] = '15';
+    const fetchSpy = hangingFetch();
+    vi.stubGlobal('fetch', fetchSpy);
+    void makeProgram().parseAsync(['node', 'markus', 'tool', 'call', 'task_list']);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(process.exitCode).toBeUndefined();
+    expect(errSpy.mock.calls.flat().join(' ')).not.toContain('timed out');
+  });
+
+  it('honours an explicit --timeout on `tool call`', async () => {
+    vi.stubGlobal('fetch', hangingFetch());
+    await makeProgram().parseAsync(['node', 'markus', 'tool', 'call', 'task_list', '--timeout', '20']);
+    expect(process.exitCode).toBe(1);
+    expect(errSpy.mock.calls.flat().join(' ')).toContain('timed out after 20ms');
+  });
+});
+
+describe('markus tool — help text documents the contract', () => {
+  async function captureHelp(argv: string[]): Promise<string> {
+    // exitOverride makes commander throw a CommanderError after printing help.
+    try { await makeProgram().parseAsync(argv); } catch { /* help printed */ }
+    return outSpy.mock.calls.map((c) => String(c[0])).join('');
+  }
+
+  it('documents timeout, orphan execution and approval exemption in `tool --help`', async () => {
+    const help = await captureHelp(['node', 'markus', 'tool', '--help']);
+    expect(help).toContain('MARKUS_AGENT_TIMEOUT_MS');
+    expect(help).toContain('--timeout');
+    expect(help).toContain('orphan');
+  });
+
+  it('documents that skill import resolves <path> on the server cwd', async () => {
+    const help = await captureHelp(['node', 'markus', 'tool', 'skill', 'import', '--help']);
+    expect(help).toContain('SERVER process');
+    expect(help).toContain('absolute path');
   });
 });

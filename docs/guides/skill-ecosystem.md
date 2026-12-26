@@ -83,6 +83,10 @@ markus tool skill search <query>
 markus tool skill install <skill-name> --source skillhub
 ```
 
+`markus tool skill import <path>` sends the path to the server, which resolves it
+against the **server process cwd** (the process running `markus start`) — not
+your shell's cwd. Use an absolute path when in doubt.
+
 `use` loads the skill's instructions (and any MCP servers it ships) into the session;
 nothing is injected permanently into the native tool schema and no restart is needed.
 

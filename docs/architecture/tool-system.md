@@ -192,6 +192,22 @@ native business-tool face.
   `http://localhost:8056`; the token comes from `MARKUS_AGENT_TOKEN` or
   `MARKUS_AGENT_TOKEN_FILE`. `shell_execute` provides them for Markus agents,
   but any other agent runtime or script with the same token can invoke it.
+  An *explicit* `--server` wins over `MARKUS_API_URL`; the root option's
+  commander default (`MARKUS_API_URL || localhost`) is not treated as an
+  explicit flag (otherwise the `MARKUS_API_URL` branch would be unreachable).
+- **CLI timeouts**: read/control requests (`list`, `describe`, `skill ...`)
+  abort after 60 s (`MARKUS_AGENT_TIMEOUT_MS` overrides, `0` disables).
+  `markus tool call` has **no default timeout**: approval-gated tools are
+  executed inside the gateway handler and block until a human decides, so a
+  client-side deadline would abort a legitimate approval wait. Opt in per call
+  with `--timeout <ms>`. A client abort is **not** cancellation: the server
+  keeps running the tool (`invokeGatewayTool` is awaited to completion), so a
+  timed-out call may still have effects — callers must observe state rather
+  than assume nothing happened. This is also true when the shell kills the CLI
+  process (e.g. `shell_execute` timeout): the server-side execution is orphaned.
+- **`skill import` paths**: `<path>` is resolved on the **server process** cwd
+  (the process running `markus start`), not the caller's cwd — pass an absolute
+  path.
 - **MCP**: MCP servers are not a separate transport. Global MCP
   servers and the `mcpServers` declared by assigned skills register ordinary
   gateway tools named `<server>__<toolName>` (for example
