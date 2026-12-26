@@ -66,3 +66,66 @@ describe('modal layering (portal + top tier)', () => {
     expect(searchSrc).toMatch(/fixed inset-0[^"]*z-\[10050\]/);
   });
 });
+
+/**
+ * Owner 2026-12-26：离开 Work（导航去其他页面）必须关掉需求/任务详情弹窗。
+ * Work 页是 keep-mounted（PageSlot display:none），state 不主动清就会在
+ * 回来时弹出过期的详情。URL 是唯一事实源：离开 item 层 → 关闭。
+ * 例外：带 openTask / openRequirement 意图的「进入 Work」导航不关（随后会重开）。
+ *
+ * 本测试钉住源码形状：删掉 onHashChange / markus:navigate 里的关闭分支
+ * 会在这里红。
+ */
+describe('离开 Work 关闭详情弹窗（URL 是唯一事实源）', () => {
+  /** 取 onHashChange 的 !route.pageIsWork 分支文本。 */
+  function hashChangeAwayBranch(): string {
+    const m = workSrc.match(/const onHashChange = \(\) => \{[\s\S]*?\n    \};/);
+    if (!m) throw new Error('onHashChange not found');
+    const fn = m[0];
+    const b = fn.match(/if \(!route\.pageIsWork\) \{[\s\S]*?\n      \}/);
+    if (!b) throw new Error('!route.pageIsWork branch not found');
+    return b[0];
+  }
+
+  /** 取 markus:navigate handler 的关闭分支文本。 */
+  function navHandlerAwayBranch(): string {
+    const m = workSrc.match(/const handler = async \(e: Event\)[\s\S]*?\n    \};/);
+    if (!m) throw new Error('markus:navigate handler not found');
+    const fn = m[0];
+    const b = fn.match(/if \(targetPage !== PAGE\.WORK[\s\S]*?\n      \}/);
+    if (!b) throw new Error('navigate-away close branch not found');
+    return b[0];
+  }
+
+  const CLOSE_CALLS = [
+    'setSelectedTask(null)',
+    'setSelectedReq(null)',
+    "setRightDetailMode('closed')",
+    'setMobileShowDetail(false)',
+  ];
+
+  it('hashchange 离开 Work：关任务/需求详情 + 右栏详情 + 移动端详情', () => {
+    const branch = hashChangeAwayBranch();
+    // 只在「上一页是 Work」时关（进入 Work 的深链不该被误关）
+    expect(branch).toContain('prevHashPageRef.current === PAGE.WORK');
+    for (const call of CLOSE_CALLS) expect(branch).toContain(call);
+  });
+
+  it('markus:navigate 离开 Work：同样关闭，且带 open 意图的进入不误关', () => {
+    const branch = navHandlerAwayBranch();
+    expect(branch).toContain('prevHashPageRef.current === PAGE.WORK');
+    // 例外：openTask / openRequirement 的导航随后会重开详情
+    expect(branch).toContain('!detail.params?.openTask');
+    expect(branch).toContain('!detail.params?.openRequirement');
+    for (const call of CLOSE_CALLS) expect(branch).toContain(call);
+  });
+
+  it('页内 Work→Work 转移不关详情（keepItemDetail 语义保留）', () => {
+    // selectProject / selectAllProjects 的 keepItemDetail 分支仍在
+    expect(workSrc).toMatch(/keepItemDetail: true/);
+    // hashchange 的 pageIsWork 分支不再无条件清空详情
+    const fn = workSrc.match(/const onHashChange = \(\) => \{[\s\S]*?\n    \};/)![0];
+    const workBranch = fn.slice(fn.indexOf('prevHashPageRef.current = PAGE.WORK;'));
+    expect(workBranch).not.toContain('setSelectedTask(null)');
+  });
+});

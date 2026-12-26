@@ -5950,7 +5950,21 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     };
     const onHashChange = () => {
       const route = parseWorkHash(window.location.hash);
-      if (!route.pageIsWork) { prevHashPageRef.current = resolvePageId(window.location.hash.slice(1).split('/')[0]); return; }
+      if (!route.pageIsWork) {
+        // Owner 12-26: navigating AWAY from Work closes the item detail — the
+        // page is kept mounted (PageSlot display:none) so state would otherwise
+        // survive, and the stale detail modal would pop back on return. The URL
+        // is the single source: leaving the item layer drops it, so close here.
+        // In-page transitions (Work→Work) keep the detail (keepItemDetail).
+        if (prevHashPageRef.current === PAGE.WORK) {
+          setSelectedTask(null);
+          setSelectedReq(null);
+          setRightDetailMode('closed');
+          if (isMobile && mobileShowDetailRef.current) setMobileShowDetail(false);
+        }
+        prevHashPageRef.current = resolvePageId(window.location.hash.slice(1).split('/')[0]);
+        return;
+      }
       prevHashPageRef.current = PAGE.WORK;
       // Item deep link: `ensureProjectVisible` (called by openHashItem) already
       // writes the project scope into the URL; do NOT pre-select the project
@@ -5968,7 +5982,21 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
     const handler = async (e: Event) => {
       const detail = (e as CustomEvent<{ page: string; params?: Record<string, string> }>).detail;
-      if (resolvePageId(detail.page) === PAGE.WORK) {
+      const targetPage = resolvePageId(detail.page);
+      // Owner 12-26: navigating AWAY from Work closes the item detail — the page
+      // stays mounted (PageSlot display:none), so state would otherwise survive
+      // and the stale detail modal would pop back on return. The URL is the
+      // single source: leaving the item layer drops it, so close here.
+      // Exception: a nav INTO Work that carries an open intent (openTask /
+      // openRequirement) must not be closed by this — it re-opens right after.
+      if (targetPage !== PAGE.WORK && prevHashPageRef.current === PAGE.WORK
+          && !detail.params?.openTask && !detail.params?.openRequirement) {
+        setSelectedTask(null);
+        setSelectedReq(null);
+        setRightDetailMode('closed');
+        if (isMobile && mobileShowDetailRef.current) setMobileShowDetail(false);
+      }
+      if (targetPage === PAGE.WORK) {
         if (detail.params?.openTask) {
           const taskId = detail.params.openTask;
           const wantComments = detail.params.scrollToComments === 'true';
