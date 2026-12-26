@@ -325,6 +325,7 @@ export {
 export {
   SkillLoader,
   readSkillInstructions,
+  resolveMcpServerPaths,
   type SkillPackage,
   type SkillSearchResult,
   type SkillLoadResult,

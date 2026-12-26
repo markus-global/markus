@@ -12,6 +12,7 @@ import {
 } from '@markus/shared';
 import {
   discoverSkillsInDir,
+  resolveMcpServerPaths,
   WELL_KNOWN_SKILL_DIRS,
   type SkillCategory,
   type SkillRegistry,
@@ -553,7 +554,7 @@ export class BuilderService {
             tags: manifest.tags,
             instructions,
             requiredPermissions: manifest.skill?.requiredPermissions,
-            mcpServers: manifest.skill?.mcpServers,
+            mcpServers: resolveMcpServerPaths(manifest.skill?.mcpServers, skillDir),
             sourcePath: skillDir,
             source: 'builder',
             icon: skillIcon,
