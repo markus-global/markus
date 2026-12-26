@@ -186,7 +186,7 @@ export interface AgentTaskContext {
   getStatusHistory?: (entityType: 'task' | 'requirement', entityId: string) => Promise<Array<{ id: number; fromStatus: string; toStatus: string; changedById: string | null; changedByType: string; changedByName: string | null; reason: string | null; createdAt: string }>>;
   /** RequirementService for goal operations */
   requirementService?: {
-    create(data: { title: string; description: string; source: string; createdBy: string; priority: string; orgId: string; status?: string }): Promise<{ id: string }>;
+    create(data: { title: string; description: string; source: string; createdBy: string; priority: string; orgId: string; status?: string; projectId?: string }): Promise<{ id: string }>;
     enableGoalLoop(reqId: string, config: { completionCriteria: string; maxIterations?: number; autoResume?: boolean }): Promise<void>;
     disableGoalLoop(reqId: string): Promise<void>;
     getById(id: string): { id: string; title: string; status: string; taskIds: string[]; goalConfig?: GoalConfig } | undefined;
@@ -1827,8 +1827,13 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
                 },
                 max_iterations: { type: 'number', description: 'Safety limit on heartbeat iterations (default: 10)' },
                 priority: { type: 'string', enum: ['low', 'medium', 'high', 'critical'], description: 'Priority (default: medium)' },
+                project_id: {
+                  type: 'string',
+                  description:
+                    'Project ID the goal requirement belongs to (required — a goal requirement without a project is rejected by the requirement service).',
+                },
               },
-              required: ['title', 'description', 'completion_criteria'],
+              required: ['title', 'description', 'completion_criteria', 'project_id'],
             },
             async execute(args: Record<string, unknown>): Promise<string> {
               try {
@@ -1837,8 +1842,15 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
                 const completionCriteria = args['completion_criteria'] as string;
                 const maxIterations = (args['max_iterations'] as number) ?? 10;
                 const priority = (args['priority'] as string) ?? 'medium';
+                const projectId = args['project_id'] as string | undefined;
                 if (!title || !description || !completionCriteria) {
                   return JSON.stringify({ status: 'error', error: 'title, description, and completion_criteria are required' });
+                }
+                if (!projectId) {
+                  return JSON.stringify({
+                    status: 'error',
+                    error: 'project_id is required — a goal is a requirement with a loop, and requirements must belong to a project.',
+                  });
                 }
                 const req = await ctx.requirementService!.create({
                   title,
@@ -1848,6 +1860,7 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
                   priority,
                   orgId: ctx.orgId!,
                   status: 'in_progress',
+                  projectId,
                 });
                 await ctx.requirementService!.enableGoalLoop(req.id, {
                   completionCriteria,
