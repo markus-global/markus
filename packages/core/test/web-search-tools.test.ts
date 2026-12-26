@@ -16,7 +16,7 @@ describe('WebSearchTool', () => {
     for (const key of [
       'SERPER_API_KEY', 'TAVILY_API_KEY', 'BING_SEARCH_API_KEY',
       'GOOGLE_SEARCH_API_KEY', 'GOOGLE_SEARCH_CX', 'SERPAPI_API_KEY',
-      'BRAVE_SEARCH_API_KEY', 'EXA_API_KEY', 'BOCHA_API_KEY',
+      'BRAVE_SEARCH_API_KEY', 'EXA_API_KEY', 'BOCHA_API_KEY', 'SEARCHAPI_API_KEY',
       'HTTPS_PROXY', 'HTTP_PROXY',
       // 外部环境禁用配置会污染测试（Settings → Web Search）；测试必须干净。
       'SEARCH_DISABLED_PROVIDERS', 'MARKUS_SEARCH_ENABLED',
