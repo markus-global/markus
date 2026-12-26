@@ -13,9 +13,12 @@ import { formatCompactTokens } from './SessionCacheBadge.tsx';
 import { formatCacheHitPercent, formatExactTokens } from './SessionUsageFooter.tsx';
 
 const DIALOG_WIDTH = 380;
-const DETAIL_LIST_CLASS = 'grid grid-cols-[minmax(0,1fr)_auto] gap-x-5 gap-y-1.5 px-3.5 py-2.5 text-[11px] leading-5 text-fg-secondary';
+// 标签列固定宽、数值列吃掉剩余空间：`auto` 数值列在「提供方 / 模型」这类长文本
+// 出现时会撑到接近整行宽，把标签列挤成逐字竖排（2026-12-26 报障截图：双模型
+// routes 很长时浮窗比例失调）。固定标签列后，长内容只会让数值列变宽/换行。
+const DETAIL_LIST_CLASS = 'grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 px-3.5 py-2.5 text-[11px] leading-5 text-fg-secondary';
 const DETAIL_DT_CLASS = 'text-fg-tertiary';
-const DETAIL_DD_CLASS = 'text-right tabular-nums text-fg-primary';
+const DETAIL_DD_CLASS = 'text-right tabular-nums text-fg-primary break-words';
 
 function DatabaseIcon({ className = 'w-3 h-3 shrink-0' }: { className?: string }) {
   return (
@@ -144,7 +147,7 @@ export function TurnUsageBadge({ metrics }: { metrics: SessionCacheMetrics | nul
             {routes && (
               <>
                 <dt className={DETAIL_DT_CLASS}>{i18n.t('sessionUsage.modelRoute', { defaultValue: '提供方 / 模型' })}</dt>
-                <dd className={`${DETAIL_DD_CLASS} break-words`}>{routes}</dd>
+                <dd className={DETAIL_DD_CLASS}>{routes}</dd>
               </>
             )}
             {cachePct !== null && (

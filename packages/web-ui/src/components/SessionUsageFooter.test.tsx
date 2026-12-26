@@ -109,6 +109,31 @@ describe('session usage footer', () => {
     expect(node.textContent).toContain('19.3k');
   });
 
+  it('双模型长 routes 不挤垮浮窗比例：标签列固定宽、数值列可换行（2026-12-26 报障）', () => {
+    // 报障截图：一次回复用了两个模型时，routes 文本很长，`auto` 数值列把标签列
+    // 挤成逐字竖排。不变量：明细列表必须是「固定标签列 + 弹性数值列」，
+    // 数值列带 break-words（长内容换行而不是撑宽）。
+    const routes = ['omlx-local/qwen4-35b-a3b-uncensored', 'markus/deepseek/deepseek-v4.1-flash-1017'];
+    const { container } = render(<TurnUsageBadge metrics={metrics({ routes })} />);
+    const trigger = container.querySelector('[data-turn-usage]') as HTMLButtonElement;
+    fireEvent.click(trigger);
+    const dialog = document.querySelector('[data-turn-usage-dialog]') as HTMLElement;
+    expect(dialog).toBeTruthy();
+    const list = dialog.querySelector('[data-turn-usage-details]') as HTMLElement;
+    expect(list.className).toContain('grid-cols-[7.5rem_minmax(0,1fr)]');
+    // 数值列（dd）必须可换行 —— 长 routes 不得把浮窗撑出视口。
+    const dds = Array.from(list.querySelectorAll('dd'));
+    expect(dds.length).toBeGreaterThan(0);
+    for (const dd of dds) expect(dd.className).toContain('break-words');
+    // 标签列（dt）不再带可被挤扁的弹性类。
+    const dts = Array.from(list.querySelectorAll('dt'));
+    expect(dts.length).toBeGreaterThan(0);
+    for (const dt of dts) expect(dt.className).not.toContain('minmax');
+    // 内容本身仍在（长 routes 完整渲染，只是换行）。
+    expect(dialog.textContent).toContain('qwen4-35b-a3b-uncensored');
+    expect(dialog.textContent).toContain('deepseek-v4.1-flash-1017');
+  });
+
   it('opens and closes the session statistics dialog from the activity block', async () => {
     h.cacheMetrics.mockResolvedValue(metrics({ durationMs: 13_700, toolMs: 400, tokensPerSec: 149 }));
     const { container } = render(<SessionUsageFooter sessionId="cs_1" />);

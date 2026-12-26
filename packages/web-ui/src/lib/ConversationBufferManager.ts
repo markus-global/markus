@@ -385,8 +385,29 @@ export class ConversationBufferManager {
 
     if (this.loadingSession === sessionId) this.completeLoad(convKey);
 
+    // 显示判定必须与 updateMessages / getMessages 用**同一个**指针解析。
+    // 旧写法 `(view.get(convKey) ?? convKey) === sessionId` 在指针未钉时退化成
+    // 「拿会话 id 和 convKey 比」—— 永远为假，于是 displayChanged 恒假：DB 历史
+    // 写进了自己的 buffer，React 却永远不重画。
+    // 症状：切回该 agent 时先看到空转圈（resetDisplay 清空），加载完成后只有
+    // 输入框；手动刷新或切走再切回（restoreFromCache / setDisplayFromBuffer 走
+    // 另一条读路径）才出现历史。
+    // 指针未钉时加载者就是「这个视图即将显示谁」的权威（loadingSession 由
+    // loadAndDisplay 在每次加载前写入）→ 把指针钉到被加载的会话上，显示随之点亮。
+    // 钉在**别的**真会话上时不抢（隔离不回退）；channel/dm（非会话态）不受影响。
+    if (isSessionScopedConvKey(convKey) && this.currentConvKey === convKey) {
+      const cur = this.view.get(convKey);
+      if (cur === undefined && this.loadingSession === sessionId) {
+        // 只有「这个视图确实该显示这个会话」时才补钉：加载者就是权威
+        // （loadAndDisplay 每次加载前写 loadingSession）。流式中的加载
+        // （beginStream 已翻转 phase）显示归实时气泡管，补钉反而会把
+        // 占位/旧会话的投影抢过来 —— 排除（race 测试：send before load）。
+        const streaming = this.getPhase(convKey) === 'streaming';
+        if (!streaming) this.setActiveSession(convKey, sessionId);
+      }
+    }
     const displayChanged = this.currentConvKey === convKey
-      && (this.view.get(convKey) ?? convKey) === sessionId;
+      && this.viewBufferIdFor(convKey) === sessionId;
     return { displayChanged, newMessages: displayChanged ? merged : undefined };
   }
 
