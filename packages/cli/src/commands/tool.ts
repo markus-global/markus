@@ -220,6 +220,23 @@ export function registerToolCommands(program: Command): void {
     });
 
   skill
+    .command('import <path>')
+    .description('Import a local external skill package (directory or SKILL.md) and normalize it to Markus format')
+    .option('--name <name>', 'Override the skill name')
+    .option('--to <dir>', 'Target directory (default: ~/.markus/skills/<name>)')
+    .option('--force', 'Overwrite an existing target directory')
+    .action(async (path: string, opts: { name?: string; to?: string; force?: boolean }) => {
+      try {
+        printResult(await request('POST', '/api/agent-tools/skill', {
+          mode: 'import', path,
+          ...(opts.name ? { name: opts.name } : {}),
+          ...(opts.to ? { targetDir: opts.to } : {}),
+          ...(opts.force ? { force: true } : {}),
+        }), false);
+      } catch (err) { handleError(err); }
+    });
+
+  skill
     .command('install <name>')
     .description('Install a skill from a registry')
     .option('--source <source>', 'Registry source (skillhub | skillssh)')

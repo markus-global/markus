@@ -3987,7 +3987,7 @@ export class APIServer {
       if (path === '/api/agent-tools/skill' && method === 'POST') {
         const body = await this.readBody(req).catch(() => ({} as Record<string, unknown>));
         const mode = typeof body['mode'] === 'string' ? body['mode'] : '';
-        if (!['list_skills', 'search_registry', 'install', 'activate'].includes(mode)) {
+        if (!['list_skills', 'search_registry', 'install', 'import', 'activate'].includes(mode)) {
           this.json(res, 400, { error: 'unsupported skill mode' });
           return;
         }

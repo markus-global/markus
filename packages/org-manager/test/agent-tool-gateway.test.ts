@@ -106,4 +106,26 @@ describe('agent tool gateway', () => {
     expect(agent['invokeGatewaySkill']).toHaveBeenCalledWith({ mode: 'activate', name: ['foo'] }, 'sess-skill');
   });
 
+  it('skill import mode forwards path and resolves through the agent', async () => {
+    const { server, agentManager } = createTestServer();
+    const agent = agentManager.getAgent(AGENT_A) as unknown as Record<string, unknown>;
+    agent['invokeGatewaySkill'] = vi.fn(async () => JSON.stringify({ status: 'ok', imported: 'probe-mcp', method: 'markus' }));
+    const token = issueAgentToolToken(AGENT_A, 'sess-import');
+    const res = await request(server, 'POST', '/api/agent-tools/skill', { mode: 'import', path: '/tmp/skills/probe-mcp' }, bearer(token));
+    expect(res.status).toBe(200);
+    expect(res.json['ok']).toBe(true);
+    expect((res.json['result'] as Record<string, unknown>)['imported']).toBe('probe-mcp');
+    expect(agent['invokeGatewaySkill']).toHaveBeenCalledWith({ mode: 'import', path: '/tmp/skills/probe-mcp' }, 'sess-import');
+  });
+
+  it('an unsupported skill mode is a 400', async () => {
+    const { server, agentManager } = createTestServer();
+    const agent = agentManager.getAgent(AGENT_A) as unknown as Record<string, unknown>;
+    agent['invokeGatewaySkill'] = vi.fn(async () => '{}');
+    const token = issueAgentToolToken(AGENT_A);
+    const res = await request(server, 'POST', '/api/agent-tools/skill', { mode: 'frobnicate' }, bearer(token));
+    expect(res.status).toBe(400);
+    expect(agent['invokeGatewaySkill']).not.toHaveBeenCalled();
+  });
+
 });

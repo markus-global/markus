@@ -78,6 +78,19 @@ describe('markus tool commands', () => {
     expect(JSON.parse(String(outSpy.mock.calls.map(c => String(c[0])).join('')))).toEqual({ status: 'error', error: 'nope' });
   });
 
+  it('skill import posts mode=import with the path and optional flags', async () => {
+    process.env['MARKUS_AGENT_ENDPOINT'] = 'http://127.0.0.1:8056';
+    process.env['MARKUS_AGENT_TOKEN'] = 'mkt_test';
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ ok: true, result: { status: 'ok', imported: 'probe-mcp' } }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    await makeProgram().parseAsync(['node', 'markus', 'tool', 'skill', 'import', '/tmp/skills/probe-mcp', '--name', 'probe-mcp', '--force']);
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:8056/api/agent-tools/skill');
+    expect(JSON.parse(String(init.body))).toEqual({
+      mode: 'import', path: '/tmp/skills/probe-mcp', name: 'probe-mcp', force: true,
+    });
+  });
+
   it('maps a gateway 401 to exit code 4', async () => {
     process.env['MARKUS_AGENT_ENDPOINT'] = 'http://127.0.0.1:8056';
     process.env['MARKUS_AGENT_TOKEN'] = 'mkt_test';
