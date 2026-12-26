@@ -24,7 +24,6 @@ import {
   SYSTEM_CONTEXT_MD_CHARS,
   SYSTEM_TEAM_PROJECT_DESC_CHARS,
   CONTEXT_ABSURD_MESSAGE_CHARS,
-  SESSION_REQUEST_HISTORY_BLOCK,
   CONTEXT_TOOL_RESULT_KEEP_RECENT,
   CONTEXT_TOOL_RESULT_ELIDE_MIN_CHARS,
   CONTEXT_VOLATILE_REARM_CALLS,
@@ -66,6 +65,7 @@ import {
   type ContextTokenBreakdown,
 } from './context-meter.js';
 import { resolveCompactionPolicy } from './compaction-policy.js';
+import { resolveHistoryRewriteBlock } from './rewrite-block.js';
 import { findCurrentTurnStart, isSyntheticText } from './turn-boundary.js';
 import { isMergedNoopTurnDeltaText, isNoopTurnDeltaText } from './turn-delta.js';
 import { historyRewriteEpoch } from './history-window.js';
@@ -2842,12 +2842,13 @@ export class ContextEngine {
     // 107 of 122 real prefix breaks (74 tool-elide + 33 checkpoint-collapse)
     // out of 659 adjacent call pairs (18.5%).
     //
-    // The quantization is the SAME one `history-window` already uses for the
-    // window head (`SESSION_REQUEST_HISTORY_BLOCK` = 100 messages): a session
-    // may rewrite old messages at most once per block boundary, and when it
-    // does, the pass is a FULL cleanup (everything eligible — keep the newest
-    // window verbatim, elide the rest) so one rewrite buys a whole block of
-    // byte-stable prefix. `!==` rather than `>`: a transcript that SHRANK
+    // The quantization block is derived from this model's context budget
+    // (`resolveHistoryRewriteBlock`): the old fixed 100-message grid did not
+    // scale with the window or message size. A session may rewrite old messages
+    // at most once per block boundary, and when it does, the pass is a FULL
+    // cleanup (everything eligible — keep the newest window verbatim, elide the
+    // rest) so one rewrite buys a whole block of byte-stable prefix. `!==`
+    // rather than `>`: a transcript that SHRANK
     // (compaction) starts a fresh block window too.
     //
     // ONE gate, no second copy: the durable state-checkpoint append below reads
@@ -2863,7 +2864,8 @@ export class ContextEngine {
     // prefix breaks. A view that is NOT persisted must be applied identically on
     // every call — determinism is what keeps the prefix stable; only the durable
     // WRITE (checkpoint append) stays behind the block gate.
-    const rewriteEpoch = historyRewriteEpoch(messages.length);
+    const rewriteBlock = resolveHistoryRewriteBlock(contextWindow, outputReserve);
+    const rewriteEpoch = historyRewriteEpoch(messages.length, rewriteBlock);
     // The persisted snapshot is the restart-safe half of this state: after a
     // restart the in-memory maps are empty, and without it the first call
     // looked like "every section changed" and appended a checkpoint (prefix
@@ -2893,7 +2895,8 @@ export class ContextEngine {
 
     // ── Reasoning replay window (2026-12-19 incident) ─────────────────────
     //
-    // Only the current 100-message block keeps its `reasoningContent`; older
+    // Only the current context-derived rewrite block (100 messages at the
+    // 262k calibration window) keeps its `reasoningContent`; older
     // assistant thinking is blanked to the empty placeholder required by
     // DeepSeek's thinking+tools contract (the field stays present). Like the
     // tool-result pass below this is a deterministic, request-local view: the
@@ -2901,7 +2904,7 @@ export class ContextEngine {
     // within a block and rewrites at most once per block (never per call).
     // The stored history is untouched and the full text remains in the session
     // JSON for the UI / debugging.
-    let reasoningBoundary = reasoningElisionBoundary(messages.length);
+    let reasoningBoundary = reasoningElisionBoundary(messages.length, rewriteBlock);
     if (reasoningBoundary > 0) {
       // A boundary move invalidates the whole cached prefix once. Do not pay
       // that for a band whose reasoning is tiny (measured 2026-12-21: the
@@ -2915,7 +2918,7 @@ export class ContextEngine {
         counter: this.tokenCounter,
       }).total;
       while (reasoningBoundary > 0) {
-        const bandStart = Math.max(0, reasoningBoundary - SESSION_REQUEST_HISTORY_BLOCK);
+        const bandStart = Math.max(0, reasoningBoundary - rewriteBlock);
         let bandTokens = 0;
         for (let i = bandStart; i < reasoningBoundary; i++) {
           const m = messages[i];
@@ -2924,7 +2927,7 @@ export class ContextEngine {
           }
         }
         if (bandTokens >= promptBefore * REASONING_ELISION_MIN_BAND_SHARE) break;
-        reasoningBoundary -= SESSION_REQUEST_HISTORY_BLOCK;
+        reasoningBoundary -= rewriteBlock;
       }
     }
     const reasoningElision = elideStaleReasoning(messages, reasoningBoundary);
@@ -3031,7 +3034,7 @@ export class ContextEngine {
     // Below one block (`blockStart === 0`) there is no grid to quantise onto yet:
     // fall back to the turn boundary, which is what a short session always did
     // (and what the wiring / deep-budget tests lock).
-    const block = SESSION_REQUEST_HISTORY_BLOCK;
+    const block = rewriteBlock;
     const blockStart = rewriteEpoch * block;
     const elideBoundary = blockStart > 0 ? Math.min(turnStart, blockStart) : turnStart;
     // dsh pruner shape: trim only when the water level warrants it. Elision

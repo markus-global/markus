@@ -306,6 +306,12 @@ compresses/trims independently), and storage-level compaction
 (`SESSION_STORAGE_COMPACT_TRIGGER` 2000 / `KEEP` 1000) remains the deliberate, rare anchor shift
 every ~1000 messages.
 
+**2026-12-26 update — block is context-derived.** The whole-history replay uses
+`resolveHistoryRewriteBlock(contextWindow, outputReserve)` for the shared
+`historyRewriteEpoch` / reasoning-elision / tool-result-elision block: 100
+messages at the 262k/32k calibration point, 488 at 1M/32k, clamped to
+100–1000. It is a stable model-budget unit, not a per-request reading.
+
 **Invariant 4 — why it matters.** Only the non-stream chat path used to pass `slotsSegment` /
 `summarySegment` explicitly. The streaming path, every tool-loop continuation, and the
 task/review/session scenarios silently dropped `session_pin` anchors **and** the
