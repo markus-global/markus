@@ -76,6 +76,16 @@ describe('P1-1 详情弹窗 SWR 缓存', () => {
     expect(workSrc).toMatch(/wsClient\.on\('task:log'[\s\S]*?swrInvalidate\(`\/tasks\/\$\{taskId\}\/logs`\)/);
     expect(workSrc).toMatch(/wsClient\.on\('task:comment'[\s\S]*?swrInvalidate\(`\/tasks\/\$\{taskId\}\/comments`\)/);
   });
+
+  it('活动流 / work-units 读路径也走 SWR（重开弹窗 0 网络请求的实测缺口）', () => {
+    expect(workSrc).toMatch(/const actKey = `\/agents\/\$\{agentId\}\/activities\/\$\{taskId\}\?limit=20`;[\s\S]*?swrRead/);
+    expect(workSrc).toMatch(/const unitKey = `\/agents\/\$\{agentId\}\/work-units\/running`;[\s\S]*?swrRead/);
+    // 全 fresh 早退：两项都命中 fresh 时不再打网络
+    expect(workSrc).toMatch(/if \(hitA\?\.fresh && hitU\?\.fresh\) \{ setLoadingActivities\(false\); return; \}/);
+    // 单项 stale 只刷该项（不整段重拉）
+    expect(workSrc).toMatch(/if \(!hitA\?\.fresh\) \{[\s\S]*?swrWrite\(actKey, d\)/);
+    expect(workSrc).toMatch(/if \(!hitU\?\.fresh\) \{[\s\S]*?swrWrite\(unitKey, r\)/);
+  });
 });
 
 describe('P1-4 Workflows 跨 tab SWR 缓存', () => {
