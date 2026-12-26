@@ -636,7 +636,11 @@
     "downloadingShort": "Update wird heruntergeladen ({{percent}} %)",
     "restartApp": "Neu starten zum Aktualisieren",
     "upToDate": "Du bist auf dem neuesten Stand",
-    "checkFailed": "Prüfung fehlgeschlagen – zum erneuten Versuch klicken"
+    "checkFailed": "Prüfung fehlgeschlagen – zum erneuten Versuch klicken",
+    "unavailable": "Updates nicht verfügbar",
+    "whyNotInstalled": "Verschiebe Markus in den Ordner „Programme“, um Auto-Updates zu aktivieren.",
+    "whyUnpackaged": "Auto-Updates gibt es nur in gepackten Builds (dies ist ein Entwicklungsbuild).",
+    "whyGeneric": "Auto-Updates sind auf diesem Gerät oder Build nicht verfügbar."
   },
   "llmBanner": {
     "message": "Kein LLM-Anbieter konfiguriert – Agenten können keine Anfragen verarbeiten.",

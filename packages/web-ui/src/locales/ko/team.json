@@ -252,6 +252,10 @@
       "taskCreate": "에이전트 \"{{agentName}}\"이(가) 작업 \"{{title}}\" 생성을 요청했습니다 (우선순위: {{priority}}).",
       "taskReview": "작업 \"{{title}}\"이(가) 검토를 위해 제출되었습니다.{{tail}}"
     },
+    "notes": {
+      "approvalFreeform": "입력이 필요한 선택지는 여기서 완료할 수 없습니다 — Markus 앱에서 답변해 주세요.",
+      "approvalForm": "→ 이 질문은 전체 작성이 필요합니다(여러 항목/텍스트 입력) — Markus 앱에서 답변해 주세요."
+    },
     "optionLabels": {
       "approve": "승인",
       "requestChanges": "수정 요청",

@@ -636,7 +636,11 @@
     "downloadingShort": "업데이트 다운로드 중 {{percent}}%",
     "restartApp": "재시작하여 업그레이드",
     "upToDate": "최신 버전입니다",
-    "checkFailed": "확인 실패 — 클릭하여 다시 시도"
+    "checkFailed": "확인 실패 — 클릭하여 다시 시도",
+    "unavailable": "자동 업데이트를 사용할 수 없음",
+    "whyNotInstalled": "Markus를 「응용프로그램」 폴더로 이동하면 자동 업데이트를 사용할 수 있습니다.",
+    "whyUnpackaged": "자동 업데이트는 패키징된 빌드에서만 사용할 수 있습니다 (현재는 개발 빌드).",
+    "whyGeneric": "이 기기 또는 빌드에서는 자동 업데이트를 사용할 수 없습니다."
   },
   "llmBanner": {
     "message": "구성된 LLM 제공자가 없습니다 — 에이전트가 요청을 처리할 수 없습니다.",

@@ -636,7 +636,11 @@
     "downloadingShort": "Téléchargement de la mise à jour {{percent}} %",
     "restartApp": "Redémarrer pour mettre à niveau",
     "upToDate": "Vous êtes à jour",
-    "checkFailed": "Échec de la vérification — cliquez pour réessayer"
+    "checkFailed": "Échec de la vérification — cliquez pour réessayer",
+    "unavailable": "Mises à jour indisponibles",
+    "whyNotInstalled": "Déplace Markus vers le dossier « Applications » pour activer les mises à jour automatiques.",
+    "whyUnpackaged": "Les mises à jour automatiques ne sont disponibles que dans les builds empaquetés (celui-ci est un build de développement).",
+    "whyGeneric": "Les mises à jour automatiques ne sont pas disponibles sur cet appareil ou ce build."
   },
   "llmBanner": {
     "message": "Aucun fournisseur LLM configuré — les agents ne peuvent pas traiter de demandes.",

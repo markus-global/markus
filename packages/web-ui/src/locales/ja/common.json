@@ -636,7 +636,11 @@
     "downloadingShort": "アップデートをダウンロード中 {{percent}}%",
     "restartApp": "再起動してアップグレード",
     "upToDate": "最新の状態です",
-    "checkFailed": "確認に失敗しました — クリックで再試行"
+    "checkFailed": "確認に失敗しました — クリックで再試行",
+    "unavailable": "自動更新を利用できません",
+    "whyNotInstalled": "Markus を「アプリケーション」フォルダに移動すると、自動更新が利用できます。",
+    "whyUnpackaged": "自動更新はパッケージ版ビルドでのみ利用できます（現在は開発ビルド）。",
+    "whyGeneric": "このデバイスまたはビルドでは自動更新を利用できません。"
   },
   "llmBanner": {
     "message": "LLM プロバイダーが設定されていません — エージェントはリクエストを処理できません。",

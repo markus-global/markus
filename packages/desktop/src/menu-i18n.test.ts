@@ -11,13 +11,16 @@
  * would go blank at runtime.
  */
 import { describe, it, expect } from 'vitest';
+import { normalizeLanguage, SUPPORTED_UI_LOCALES } from '@markus/shared';
 import { i18n } from './menu.js';
 
 const locales = Object.keys(i18n);
+/** The menu table is keyed by BARE subtag ('zh-CN' → 'zh'); derive, never hardcode. */
+const expectedLocales = [...new Set(SUPPORTED_UI_LOCALES.map((l) => normalizeLanguage(l)))].sort();
 
 describe('menu label table', () => {
-  it('ships every locale the UI can resolve (en, zh, es)', () => {
-    expect(locales.sort()).toEqual(['en', 'es', 'zh']);
+  it('ships every locale the UI can resolve', () => {
+    expect(locales.sort()).toEqual(expectedLocales);
   });
 
   it('has an identical key set in every locale — no half-translated menu', () => {

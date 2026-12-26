@@ -252,6 +252,10 @@
       "taskCreate": "Agent \"{{agentName}}\" wants to create task \"{{title}}\" (priority: {{priority}}).",
       "taskReview": "Task \"{{title}}\" has been submitted for your review.{{tail}}"
     },
+    "notes": {
+      "approvalFreeform": "A choice that needs typed input cannot be completed here — answer inside the Markus app.",
+      "approvalForm": "→ This request needs a full answer (several questions / typed input) — answer inside the Markus app."
+    },
     "optionLabels": {
       "approve": "Approve",
       "requestChanges": "Request changes",

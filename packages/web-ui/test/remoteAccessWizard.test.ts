@@ -11,7 +11,7 @@
  * rather than aspirational.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -371,7 +371,8 @@ describe('i18n coverage for the remote-access wizard', () => {
     join(here, '..', 'src', 'components', 'RemoteAccessSection.tsx'),
   ].map((p) => readFileSync(p, 'utf8'));
   const localesDir = join(here, '..', 'src', 'locales');
-  const locales = ['en', 'zh-CN', 'es'] as const;
+  /** Every locale directory that exists — derived, so a new locale is covered on day one. */
+  const locales = readdirSync(localesDir);
 
   /** i18next v4 plural suffixes — a bare `foo` may only exist as `foo_one`/`foo_other`. */
   const PLURAL = /_(zero|one|two|few|many|other)$/;

@@ -628,7 +628,11 @@
     "downloadingShort": "Descargando actualización {{percent}}%",
     "restartApp": "Reiniciar para actualizar",
     "upToDate": "Ya tienes la última versión",
-    "checkFailed": "No se pudo comprobar — pulsa para reintentar"
+    "checkFailed": "No se pudo comprobar — pulsa para reintentar",
+    "unavailable": "Actualizaciones no disponibles",
+    "whyNotInstalled": "Mueve Markus a la carpeta «Aplicaciones» para activar las actualizaciones automáticas.",
+    "whyUnpackaged": "Las actualizaciones automáticas solo están disponibles en compilaciones empaquetadas (esta es una compilación de desarrollo).",
+    "whyGeneric": "Las actualizaciones automáticas no están disponibles en este dispositivo o compilación."
   },
   "llmBanner": {
     "message": "No se configura ningún proveedor de LLM — los agentes no pueden procesar solicitudes.",

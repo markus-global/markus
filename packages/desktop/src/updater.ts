@@ -259,7 +259,13 @@ async function runCheck(): Promise<void> {
 /** Manual "Check for Updates…" — resolves once the check settles. */
 export async function checkForUpdatesNow(): Promise<UpdateState> {
   if (!updater) {
-    return { ...state, error: state.error ?? 'updater-unavailable' };
+    // Never a silent no-op: publish so every reader (popover entry, menu)
+    // shows WHY nothing happened. The common case (unsupported device) is
+    // already carried by `unsupportedReason`; this covers the rarer path
+    // where support resolved but electron-updater failed to load.
+    const message = state.error ?? 'updater-unavailable';
+    publish({ type: 'error', message });
+    return { ...state, error: message };
   }
   manualCheck = true;
   try {
@@ -332,6 +338,10 @@ async function start(): Promise<void> {
   });
   if (!support.supported) {
     log(`skipped: ${support.reason}`);
+    // Record the fact in the state the renderer and the menu already read —
+    // otherwise both keep offering a "check now" control whose click can
+    // never do anything (the dead-button bug, 2026-12-24).
+    publish({ type: 'unsupported', reason: support.reason });
     return;
   }
 

@@ -260,6 +260,10 @@
       "taskCreate": "El agente \"{{agentName}}\" quiere crear la tarea \"{{title}}\" (prioridad: {{priority}}).",
       "taskReview": "La tarea \"{{title}}\" fue enviada para tu revisión.{{tail}}"
     },
+    "notes": {
+      "approvalFreeform": "Una opción que necesita texto no se puede completar aquí — responde dentro de la app Markus.",
+      "approvalForm": "→ Esta solicitud necesita una respuesta completa (varias preguntas / texto) — responde dentro de la app Markus."
+    },
     "optionLabels": {
       "approve": "Aprobar",
       "requestChanges": "Solicitar cambios",

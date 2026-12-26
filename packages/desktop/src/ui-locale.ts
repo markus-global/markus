@@ -53,7 +53,7 @@ export function getUiLocale(): UiLocale {
 export function setStoredUiLocale(locale: unknown): UiLocale {
   const next = typeof locale === 'string' && (SUPPORTED_UI_LOCALES as readonly string[]).includes(locale)
     ? (locale as UiLocale)
-    // A tag we do not ship (e.g. 'fr') must not be stored: it would silently
+    // A tag we do not ship (e.g. 'pt') must not be stored: it would silently
     // resolve to English on the next boot and look like the setting was lost.
     : getUiLocale();
   try {

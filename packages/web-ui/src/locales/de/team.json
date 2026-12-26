@@ -252,6 +252,10 @@
       "taskCreate": "Agent \"{{agentName}}\" möchte die Aufgabe \"{{title}}\" erstellen (Priorität: {{priority}}).",
       "taskReview": "Aufgabe \"{{title}}\" wurde dir zum Review vorgelegt.{{tail}}"
     },
+    "notes": {
+      "approvalFreeform": "Eine Option mit Texteingabe kann hier nicht ausgefüllt werden — antworte in der Markus-App.",
+      "approvalForm": "→ Diese Anfrage braucht eine vollständige Antwort (mehrere Fragen / Texteingabe) — antworte in der Markus-App."
+    },
     "optionLabels": {
       "approve": "Genehmigen",
       "requestChanges": "Änderungen anfordern",

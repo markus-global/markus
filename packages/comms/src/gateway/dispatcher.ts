@@ -494,19 +494,18 @@ export class OutboundDispatcher {
  */
 /**
  * The sentence that replaces a choice needing typed input on a destination that
- * cannot collect it. Dispatcher owns the locale; renderer owns the capability.
+ * cannot collect it. The vocabulary owns the sentence (one writer for every
+ * shipped language); the dispatcher only picks it.
  */
 function approvalFreeformNote(locale?: string): string {
-  return locale?.toLowerCase().startsWith('zh')
-    ? '其中需要填写内容的选项无法在这里完成——请到 Markus 应用内回答。'
-    : 'A choice that needs typed input cannot be completed here — answer inside the Markus app.';
+  return notificationLabel('notifications.notes.approvalFreeform', locale)
+    ?? 'A choice that needs typed input cannot be completed here — answer inside the Markus app.';
 }
 
 /** Said instead of an answer row when the request cannot be answered in one tap. */
 function approvalFormNote(locale?: string): string {
-  return locale?.toLowerCase().startsWith('zh')
-    ? '→ 这个问题需要完整填写（多项/需要文字），请在 Markus 应用内回答。'
-    : '→ This request needs a full answer (several questions / typed input) — answer inside the Markus app.';
+  return notificationLabel('notifications.notes.approvalForm', locale)
+    ?? '→ This request needs a full answer (several questions / typed input) — answer inside the Markus app.';
 }
 
 export function notificationToOutbound(n: NotificationLike, actionSecret?: string, locale?: string): OutboundMessage {

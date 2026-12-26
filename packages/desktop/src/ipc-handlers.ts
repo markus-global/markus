@@ -146,7 +146,7 @@ export function setupIpcHandlers(): void {
 
   ipcMain.handle('app:check-for-updates', async () => {
     if (process.env['MARKUS_MAS'] === 'true') {
-      return { phase: 'idle', version: null, percent: null, requiresMoveToApplications: false, error: 'updates-managed-by-app-store' };
+      return { phase: 'idle', version: null, percent: null, error: 'updates-managed-by-app-store', unsupportedReason: 'mas' };
     }
     return checkForUpdatesNow();
   });

@@ -636,7 +636,11 @@
     "downloadingShort": "Downloading update {{percent}}%",
     "restartApp": "Restart to upgrade",
     "upToDate": "You are up to date",
-    "checkFailed": "Check failed — click to retry"
+    "checkFailed": "Check failed — click to retry",
+    "unavailable": "Updates unavailable",
+    "whyNotInstalled": "Move Markus to your Applications folder to enable auto-updates.",
+    "whyUnpackaged": "Auto-update is only available in packaged builds (this is a dev build).",
+    "whyGeneric": "Auto-update is not available on this device or build."
   },
   "llmBanner": {
     "message": "No LLM provider configured — agents cannot process requests.",

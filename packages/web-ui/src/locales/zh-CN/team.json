@@ -252,6 +252,10 @@
       "taskCreate": "智能体「{{agentName}}」想创建任务「{{title}}」（优先级：{{priority}}）。",
       "taskReview": "任务「{{title}}」已提交审核。{{tail}}"
     },
+    "notes": {
+      "approvalFreeform": "其中需要填写内容的选项无法在这里完成——请到 Markus 应用内回答。",
+      "approvalForm": "→ 这个问题需要完整填写（多项/需要文字），请在 Markus 应用内回答。"
+    },
     "optionLabels": {
       "approve": "通过",
       "requestChanges": "打回（要求修改）",

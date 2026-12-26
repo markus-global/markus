@@ -27,12 +27,13 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { notificationVocabularyKeys, notificationResources, notificationLabel } from '@markus/shared';
+import { notificationVocabularyKeys, notificationResources, notificationLabel, SUPPORTED_UI_LOCALES } from '@markus/shared';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const localesDir = join(here, '..', '..', 'web-ui', 'src', 'locales');
 
-const LOCALES = ['en', 'zh-CN', 'es'] as const;
+/** Every shipped locale — derived, so adding a locale cannot leave this guard behind. */
+const LOCALES = SUPPORTED_UI_LOCALES;
 
 type Table = Record<string, Record<string, string>>;
 
