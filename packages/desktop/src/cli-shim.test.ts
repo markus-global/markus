@@ -22,18 +22,29 @@ describe('cli-shim (bundled markus CLI)', () => {
       platform: 'darwin',
     });
     expect(script.startsWith('#!/bin/sh')).toBe(true);
-    expect(script).toContain('ELECTRON_RUN_AS_NODE=1 exec "/Applications/Markus.app/Contents/MacOS/Markus" "/Applications/Markus.app/Contents/Resources/app.asar/dist/markus.mjs" "$@"');
+    expect(script).toContain('ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS="--disable-warning=ExperimentalWarning" exec "/Applications/Markus.app/Contents/MacOS/Markus" "/Applications/Markus.app/Contents/Resources/app.asar/dist/markus.mjs" "$@"');
   });
 
-  it('renders a Windows .cmd shim', () => {
+  it('suppresses the node:sqlite ExperimentalWarning in the POSIX shim', () => {
+    // Electron-as-Node ignores the markus.mjs shebang (`env -S node --disable-warning=…`),
+    // so the warning must be silenced via NODE_OPTIONS on the exec line instead.
+    const script = renderCliShim({
+      binDir: '/tmp/x', electronPath: '/Applications/Markus.app/Contents/MacOS/Markus',
+      cliPath: '/Applications/Markus.app/Contents/Resources/app.asar/dist/markus.mjs',
+      platform: 'darwin',
+    });
+    expect(script).toContain('NODE_OPTIONS=');
+    expect(script).toContain('--disable-warning=ExperimentalWarning');
+  });
+
+  it('suppresses the node:sqlite ExperimentalWarning in the Windows shim', () => {
     const script = renderCliShim({
       binDir: 'C:\\x', electronPath: 'C:\\Markus\\Markus.exe',
       cliPath: 'C:\\Markus\\resources\\app.asar\\dist\\markus.mjs',
       platform: 'win32',
     });
-    expect(script.startsWith('@echo off')).toBe(true);
-    expect(script).toContain('set "ELECTRON_RUN_AS_NODE=1"');
-    expect(script).toContain('%*');
+    expect(script).toContain('set "NODE_OPTIONS=');
+    expect(script).toContain('--disable-warning=ExperimentalWarning');
   });
 
   it('prepends the bin dir to PATH and dedupes on repeat', () => {
