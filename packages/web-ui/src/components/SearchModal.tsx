@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, type AgentInfo, type TaskInfo, type ProjectInfo, type DeliverableInfo, type RequirementInfo, type WorkflowInfo, type SearchResult } from '../api.ts';
 import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
@@ -306,10 +307,12 @@ export function SearchModal({ onClose, currentPage, messages, onMessageJump, onL
 
   let itemCounter = 0;
 
-  return (
+  // Portal 到 body + 顶层档位（z-[10050]）：Cmd+P 随时可唤起，与 portal 化的
+  // 详情/确认弹窗同 z 竞争时页内 overlay 恒败（Owner 2026-12-26 复现）。
+  return createPortal(
     <div
       ref={backdropRef}
-      className="fixed inset-0 bg-black/50 flex items-start justify-center z-50 pt-[8vh]"
+      className="fixed inset-0 bg-black/50 flex items-start justify-center z-[10050] pt-[8vh]"
       onClick={e => { if (e.target === backdropRef.current) onClose(); }}
     >
       <div className="bg-surface-primary border border-border-default rounded-2xl shadow-2xl w-full max-w-3xl max-h-[78vh] flex flex-col overflow-hidden animate-fadeIn">
@@ -575,7 +578,8 @@ export function SearchModal({ onClose, currentPage, messages, onMessageJump, onL
           <span><kbd className="px-1.5 py-0.5 rounded bg-surface-elevated border border-border-default text-[11px] font-medium">Esc</kbd> {t('common:close', { defaultValue: '关闭' })}</span>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -5184,6 +5184,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     try {
       const { requirement } = await api.requirements.create({
         title, description: title, priority: 'medium', projectId: selectedProjectId,
+        // D2 requires criteria at the single creation point; quick capture seeds it with the
+        // title — same quality bar as the seeded description above, refined later in the dialog.
+        completionCriteria: title,
         milestoneId: milestoneFilter !== MILESTONE_ALL && milestoneFilter !== MILESTONE_NONE ? milestoneFilter : undefined,
       });
       msg(t('work:task.quickAddReqDone', { title }));
@@ -5272,6 +5275,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   const [showCreateReq, setShowCreateReq] = useState(false);
   const [reqTitle, setReqTitle] = useState('');
   const [reqDesc, setReqDesc] = useState('');
+  const [reqCriteria, setReqCriteria] = useState('');
   const [reqPriority, setReqPriority] = useState('medium');
   const [reqProjectId, setReqProjectId] = useState('');
   /**
@@ -5295,7 +5299,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       else if (showInlineReq) { setShowInlineReq(false); setInlineReqTitle(''); }
       else if (rejectReqId) { setRejectReqId(null); setRejectReqError(''); }
       else if (showCreateTask) { setShowCreateTask(false); setTaskCreateError(''); }
-      else if (showCreateReq) { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCreateError(''); }
+      else if (showCreateReq) { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCreateError(''); }
       else if (showFilterSheet) setShowFilterSheet(false);
       else if (rightDetailMode !== 'closed') {
         setRightDetailMode('closed');
@@ -6082,6 +6086,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     try {
       const { requirement } = await api.requirements.create({
         title: inlineReqTitle.trim(), description: inlineReqTitle.trim(), priority: 'medium', projectId: taskProjectId,
+        // D2 requires criteria at the single creation point; inline quick-create seeds it with
+        // the title — same quality bar as the seeded description.
+        completionCriteria: inlineReqTitle.trim(),
         // Same rule as the dialog: work created while a milestone is in scope lands in it.
         milestoneId: milestoneFilter !== MILESTONE_ALL && milestoneFilter !== MILESTONE_NONE ? milestoneFilter : undefined,
       });
@@ -6127,13 +6134,14 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     if (reqCreating) return;
     if (!reqTitle.trim()) { setReqCreateError(t('work:task.pleaseReqTitle')); return; }
     if (!reqDesc.trim()) { setReqCreateError(t('work:task.pleaseReqDesc')); return; }
+    if (!reqCriteria.trim()) { setReqCreateError(t('work:task.pleaseReqCriteria')); return; }
     if (!reqProjectId) { setReqCreateError(t('work:task.pleaseReqProject')); return; }
     setReqCreateError('');
     setReqCreating(true);
     try {
-      const { requirement } = await api.requirements.create({ title: reqTitle.trim(), description: reqDesc.trim(), priority: reqPriority, projectId: reqProjectId, milestoneId: reqMilestoneId || undefined });
+      const { requirement } = await api.requirements.create({ title: reqTitle.trim(), description: reqDesc.trim(), completionCriteria: reqCriteria.trim(), priority: reqPriority, projectId: reqProjectId, milestoneId: reqMilestoneId || undefined });
       msg(t('work:task.requirementCreated'));
-      setReqTitle(''); setReqDesc(''); setShowCreateReq(false);
+      setReqTitle(''); setReqDesc(''); setReqCriteria(''); setShowCreateReq(false);
       refreshRequirements();
       if (requirement) forceOpenReq(requirement);
     } catch (e) { setReqCreateError(e instanceof Error ? e.message : String(e)); }
@@ -7272,6 +7280,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             onCreateTask={(reqId, projectId) => {
               setTaskRequirementId(reqId);
               if (projectId) setTaskProjectId(projectId);
+              // 实体转移，不是同实体动作：先关需求详情再显示新建弹窗，
+              // 不让两个 modal 叠着（Owner 2026-12-26：分情况）。
+              handleCloseDetail();
               setShowCreateTask(true);
             }}
             onProjectClick={toggleProjectFilter}
@@ -7352,8 +7363,11 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       )}
 
       {/* ── Create Task Modal ── */}
-      {showCreateTask && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onClick={() => { setShowCreateTask(false); setTaskCreateError(''); }}>
+      {/* Portal 到 body + 顶层档位（z-50）：详情内「+ Task」已改为先关详情
+          再开本弹窗（实体转移，见 onCreateTask）；portal 是防御——本弹窗也从
+          工具栏打开，任何未来路径都不该再与 portal 弹窗同 z 竞争。 */}
+      {showCreateTask && createPortal(
+        <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/60 p-3" onClick={() => { setShowCreateTask(false); setTaskCreateError(''); }}>
           <div className={`bg-surface-secondary border border-border-default rounded-xl p-6 space-y-4 max-h-[90dvh] overflow-y-auto ${isMobile ? 'w-full' : 'w-[28rem]'}`} onClick={e => e.stopPropagation()}>
             <h3 className="text-base font-semibold text-fg-primary">{t('work:task.newTask')}</h3>
             <div className={ROW_GRID_CLS}>
@@ -7471,12 +7485,15 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
               <button onClick={() => void createTask()} disabled={!taskTitle.trim() || !taskAssignTo || !taskReviewer || taskCreating} className="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand disabled:opacity-50">{taskCreating ? t('common:creating') : t('common:create')}</button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
-      {/* ── Create Requirement Modal ── */}
-      {showCreateReq && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onClick={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCreateError(''); }}>
+      {/* Portal 到 body + 顶层档位（z-[10050]，与 ConfirmModal 同档）：本弹窗也可
+          从空详情弹窗（portal, z-50）内打开（empty-detail 的「+ 需求」按钮），
+          页内手写 overlay 与 portal 同 z 竞争时恒败（DOM 序在 #root 内）。 */}
+      {showCreateReq && createPortal(
+        <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/60 p-3" onClick={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCreateError(''); }}>
           <div className={`bg-surface-secondary border border-border-default rounded-xl p-6 space-y-4 max-h-[90dvh] overflow-y-auto ${isMobile ? 'w-full' : 'w-[28rem]'}`} onClick={e => e.stopPropagation()}>
             <div>
               <h3 className="text-base font-semibold text-fg-primary">{t('work:task.newRequirementModalTitle')}</h3>
@@ -7501,21 +7518,30 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
               <label className={ROW_LABEL_CLS}>{t('work:task.descriptionField')}<span className="text-red-500"> *</span></label>
               <textarea value={reqDesc} onChange={e => setReqDesc(e.target.value)} placeholder={t('work:task.reqDescPlaceholder')}
                 rows={3} className={`${ROW_INPUT_CLS} resize-none`} />
+              {/* D2: the backend's single creation point requires completion criteria — "Done" is the
+                  acceptor's judgment over criteria, so the form must collect them, not default them. */}
+              <label className={ROW_LABEL_CLS}>{t('work:task.criteriaField')}<span className="text-red-500"> *</span></label>
+              <textarea value={reqCriteria} onChange={e => setReqCriteria(e.target.value)} placeholder={t('work:task.reqCriteriaExample')}
+                rows={2} className={`${ROW_INPUT_CLS} resize-none`} />
               <label className={ROW_LABEL_CLS}>{t('work:task.priorityField')}</label>
               <PriorityChips value={reqPriority} onChange={setReqPriority} />
             </div>
             {reqCreateError && <div className="px-3 py-2 bg-red-500/15 text-red-500 text-xs rounded-lg">{reqCreateError}</div>}
             <div className="flex justify-end gap-3 pt-1">
-              <button onClick={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCreateError(''); }} className="px-4 py-2 text-sm border border-border-default rounded-lg hover:bg-surface-elevated text-fg-secondary">{t('common:cancel')}</button>
-              <button onClick={() => void handleCreateReq()} disabled={!reqTitle.trim() || !reqDesc.trim() || !reqProjectId || reqCreating} className="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand disabled:opacity-40 disabled:cursor-not-allowed">{reqCreating ? t('common:creating') : t('common:create')}</button>
+              <button onClick={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCreateError(''); }} className="px-4 py-2 text-sm border border-border-default rounded-lg hover:bg-surface-elevated text-fg-secondary">{t('common:cancel')}</button>
+              <button onClick={() => void handleCreateReq()} disabled={!reqTitle.trim() || !reqDesc.trim() || !reqCriteria.trim() || !reqProjectId || reqCreating} className="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand disabled:opacity-40 disabled:cursor-not-allowed">{reqCreating ? t('common:creating') : t('common:create')}</button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {/* ── Reject Requirement Modal ── */}
-      {rejectReqId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3" onClick={() => { setRejectReqId(null); setRejectReqError(''); }}>
+      {/* Portal 到 body + 顶层档位（z-[10050]，与 ConfirmModal 同档）：本弹窗从
+          RequirementDetailPanel（portal, z-50）内打开，页内手写 overlay 与 portal
+          同 z 竞争时恒败（DOM 序在 #root 内）。Owner 2026-12-26 复现。 */}
+      {rejectReqId && createPortal(
+        <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/60 p-3" onClick={() => { setRejectReqId(null); setRejectReqError(''); }}>
           <div className={`bg-surface-secondary border border-border-default rounded-xl p-6 space-y-4 ${isMobile ? 'w-full' : 'w-96'}`} onClick={e => e.stopPropagation()}>
             <h3 className="text-base font-semibold text-fg-primary">{t('work:task.rejectRequirementTitle')}</h3>
             <div>
@@ -7529,7 +7555,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
               <button onClick={() => void handleRejectReq()} className="px-4 py-2 text-sm bg-red-600 hover:bg-red-500 rounded-lg text-white">{t('work:task.reject')}</button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {/* ── Mobile Filter Bottom Sheet ── */}

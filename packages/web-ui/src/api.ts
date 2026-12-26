@@ -1243,6 +1243,8 @@ export interface RequirementInfo {
   milestoneId?: string | null;
   title: string;
   description: string;
+  /** D2: completion criteria — the observable state the acceptor judges "done" against. */
+  completionCriteria?: string;
   status: string;
   priority: string;
   source: string;
@@ -2218,7 +2220,7 @@ export const api = {
     },
     get: (id: string) => request<{ requirement: RequirementInfo }>(`/requirements/${id}`)
       .then(r => ({ ...r, requirement: normalizeRequirement(r.requirement) })),
-    create: (data: { title: string; description: string; priority?: string; projectId?: string; milestoneId?: string; tags?: string[] }) =>
+    create: (data: { title: string; description: string; completionCriteria?: string; priority?: string; projectId?: string; milestoneId?: string; tags?: string[] }) =>
       request<{ requirement: RequirementInfo }>('/requirements', { method: 'POST', body: JSON.stringify(data) })
         .then(r => ({ ...r, requirement: normalizeRequirement(r.requirement) })),
     /** `milestoneId: null` detaches the requirement from its milestone. */
