@@ -63,7 +63,7 @@ When you pass `task_id` to `invoke_coding_tool`, Markus additionally writes task
 .agent_context/task_context.md
 ```
 
-This file contains the full Markus task context (title, description, dependencies, progress-reporting CLI commands). Codex can read it during execution alongside any existing `AGENTS.md`.
+This file contains the full Markus task context (title, description, dependencies, task-progress guidance for the parent Markus agent). Codex can read it during execution alongside any existing `AGENTS.md`.
 
 **Best practice:** Keep permanent project guidance in `AGENTS.md`. Task-specific instructions come from Markus injection — do not manually duplicate task details into `AGENTS.md`.
 

@@ -125,8 +125,23 @@ export function createA2ATools(ctx: A2AContext): AgentToolHandler[] {
         required: ['name'],
       },
       async execute(args: Record<string, unknown>): Promise<string> {
-        const name = args['name'] as string;
+        const name = typeof args['name'] === 'string' ? args['name'] : undefined;
         const memberIds = (args['member_ids'] as string[] | undefined) ?? [];
+        // Validate before touching the DB: a missing/misnamed "name" used to
+        // surface as a raw SQLite bind error ("cannot be bound to parameter 3"),
+        // which says nothing about the field that is actually wrong.
+        if (!name) {
+          const hint = typeof args['title'] === 'string'
+            ? 'You passed "title"; this tool expects the parameter named "name".'
+            : undefined;
+          return JSON.stringify({
+            status: 'error',
+            error: 'Missing or invalid required parameter(s): name. Required: name (non-empty string).',
+            missing: ['name'],
+            provided: Object.keys(args),
+            ...(hint ? { hint } : {}),
+          });
+        }
         try {
           const chat = await ctx.createGroupChat!(name, memberIds);
           return JSON.stringify({ status: 'created', chat });

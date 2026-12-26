@@ -3,14 +3,20 @@
   "name": "markus-admin-cli",
   "displayName": "Markus Admin CLI",
   "version": "1.0.0",
-  "description": "System administration via markus CLI — system controls, audit, users, settings, gateway.",
+  "description": "Minimal Markus operator CLI — lifecycle, diagnostics, emergency stop, and version/update.",
   "author": "markus",
   "category": "platform",
-  "tags": ["cli", "admin", "governance", "audit", "settings"],
+  "tags": [
+    "cli",
+    "admin",
+    "governance",
+    "audit",
+    "settings"
+  ],
   "i18n": {
     "zh-CN": {
       "displayName": "Markus 管理员命令行",
-      "description": "通过 markus CLI 进行系统管理 — 系统控制、审计、用户管理、设置、网关。"
+      "description": "Markus 最小运维 CLI — 生命周期、诊断、应急与版本更新。"
     }
   },
   "skill": {

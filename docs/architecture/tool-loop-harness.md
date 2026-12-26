@@ -1,5 +1,7 @@
 # Tool Loop Harness & Scenario Assembly
 
+> **2026-12-24 — CLI-only tool transport:** business tools are now invoked through `markus tool list/describe/call` and skills through `markus tool skill ...`; `discover_tools` was retired. Sections below that mention `discover_tools` describe the prior native disclosure mechanism. Current rules: [tool-system.md §1.4](./tool-system.md).
+
 > **Scope (this file)**: how one LLM call actually *runs* — the tool-loop harness and its variants, tool execution, loop detection, task-completion reminders, reflection nudges — and how each scenario assembles its prompt, tool face, and callback replay (scenario × context matrix, scenario × tool face, async callback scenario replay).
 > **Split out of** [prompt-engineering.md](./prompt-engineering.md) §4 + §5 on **2026-11-15**. Section numbers (§4.x, §5.x) are unchanged, so an existing `prompt-engineering.md §4.x/§5.x` reference resolves to the same number here.
 > **Siblings**: [prompt-engineering.md](./prompt-engineering.md) — call taxonomy, cache-scope layout, system-prompt architecture (§1–§2), output-token resolution (§6); [context-assembly.md](./context-assembly.md) — token budget, compression pipeline, ContextOS anchors (§3).

@@ -105,7 +105,10 @@ describe('start command integration', () => {
     delete process.env.ANTHROPIC_API_KEY;
     process.env.OPENAI_API_KEY = 'sk-openaikey123456789';
 
-    await runStart();
+    // quickInit writes a fresh config without server.apiPort, so the server
+    // falls back to the default 8056 — which a running Desktop may already
+    // hold (EADDRINUSE). Pin the port through the global --port option.
+    await runStart(['--port', String(apiPort)]);
 
     expect(existsSync(configPath)).toBe(true);
     const output = logSpy.mock.calls.map(c => String(c[0])).join('\n');

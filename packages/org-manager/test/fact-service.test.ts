@@ -193,6 +193,26 @@ describe('supersede — one call, history preserved', () => {
     expect(third.existingFactId).toBe(second.fact.id);
   });
 
+  // DEF-2（2026-12-26 真机事故）：supersede 一个**已墓碑化**的行时，旧行本就不在
+  // ux_facts_active 索引内，新行 INSERT 撞的是同 triple 的**另一条 active 行**，
+  // 报裸的 "UNIQUE constraint failed"。守卫必须在此拒绝并指认当前行。
+  it('rejects superseding a deleted (tombstoned) row, naming the current one', () => {
+    const first = svc.assert(input());
+    if (first.status !== 'asserted') throw new Error('setup failed');
+    const retracted = svc.retract({ factId: first.fact.id, reason: 'pipeline replaced it' });
+    expect(retracted.status).toBe('asserted');
+    // 取代行已就位 —— triple 重新被一条 active 行占用。
+    const second = svc.assert(input({ value: { summary: 'replacement', evidence_refs: ['dlv_8'] } }));
+    if (second.status !== 'asserted') throw new Error('setup failed');
+
+    const res = svc.supersede({ ...input(), supersededFactId: first.fact.id, reason: 'r' });
+    expect(res.status).toBe('rejected');
+    if (res.status !== 'rejected') return;
+    expect(res.code).toBe('not_found');
+    expect(res.existingFactId).toBe(second.fact.id);
+    expect(res.message).toContain('deleted');
+  });
+
   it('rejects a supersede that changes the subject or predicate (that is a new fact)', () => {
     const first = svc.assert(input());
     if (first.status !== 'asserted') throw new Error('setup failed');

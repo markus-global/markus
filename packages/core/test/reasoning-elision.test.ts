@@ -2,11 +2,12 @@
  * Regression for the 2026-12-19 spin session:
  * 786 LLM calls, 194.6M prompt tokens, 1.42M chars of replayed reasoning.
  *
- * The fix keeps `reasoningContent` only for the current 100-message block and
- * blanks older values to `''` (the field must stay present for DeepSeek's
- * thinking+tools contract). The boundary is quantised on the same block grid
- * as the other history-rewrite views, so it adds at most one prefix break per
- * 100 messages and never one per call.
+ * The fix keeps `reasoningContent` only for the current history-rewrite block
+ * and blanks older values to `''` (the field must stay present for DeepSeek's
+ * thinking+tools contract). At the 262k calibration window the block is 100
+ * messages; larger windows use a larger context-derived block. The boundary is
+ * quantised on the same block grid as the other history-rewrite views, so it
+ * adds at most one prefix break per block and never one per call.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -39,8 +40,8 @@ async function prep(messages: LLMMessage[], sessionId = 'sess_reasoning') {
     memory,
     sessionId,
     agentId: 'agt_reasoning',
-    modelContextWindow: 1_000_000,
-    modelMaxOutput: 8_000,
+    modelContextWindow: 262_144,
+    modelMaxOutput: 32_768,
   });
 }
 
@@ -118,8 +119,8 @@ describe('ContextEngine reasoning replay window', () => {
         memory,
         sessionId: 'sess_cache',
         agentId: 'agt_reasoning',
-        modelContextWindow: 1_000_000,
-        modelMaxOutput: 8_000,
+        modelContextWindow: 262_144,
+        modelMaxOutput: 32_768,
       });
       const cur = view(prepared.messages);
       if (prev !== undefined) {

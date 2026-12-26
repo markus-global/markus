@@ -1370,7 +1370,7 @@ export class OrganizationService {
     if (skillEntries.length > 0) {
       parts.push('## Available Skills (live from system)');
       parts.push('');
-      parts.push('These skills are available for **you** to use. Activate one by name via `discover_tools({ name: ["<skill-id>"] })` when you need its procedure — activation injects the skill\'s instructions into your context.');
+      parts.push('These skills are available for **you** to use. Activate one by name via `markus tool skill use <skill-id>` (through `shell_execute`) when you need its procedure — activation injects the skill\'s instructions into your context.');
       parts.push('');
       parts.push('| Skill ID | Description | Type |');
       parts.push('|----------|-------------|------|');

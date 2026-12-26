@@ -1,5 +1,7 @@
 # Concurrent Processing
 
+> **2026-12-24 — CLI-only tool transport:** business tools are now invoked through `markus tool list/describe/call` and skills through `markus tool skill ...`; `discover_tools` was retired. Sections below that mention `discover_tools` describe the prior native disclosure mechanism. Current rules: [tool-system.md §1.4](./tool-system.md).
+
 > Status: **implemented** · Last updated: 2026-11-22 (sticky entity→worker routing, §3.4)
 > Scope: how a single agent processes **multiple mailbox items / sessions at once**
 > through a pool of isolated workers, while preserving factual consistency.
@@ -474,7 +476,9 @@ argument so that *different* resources run in parallel:
 
 | Domain | Keyed by | Examples |
 |---|---|---|
-| `'*'` | — (global exclusive) | `package_install`, `hub_install`, `process` |
+| `'*'` | — (global exclusive) | `apply_patch` with unknown write-set (conservative fallback) |
+| `background-session` | — (single registry) | `process` |
+| `packages` | — (single install path) | `package_install`, `hub_install` |
 | `shell-session` | shell session key (per execution context, `shellSessionIdFor`) | `shell_execute` |
 | `fs` | normalized path | `file_write`, `file_edit`, `apply_patch` (per `patches[].file`), `shell_execute` / `background_exec` static write targets, `generate_image`, `office_generate` |
 | `task` / `requirement` / `workflow` / `project` / `deliverable` / `milestone` | entity id | `task_update`, `requirement_update_status`, `workflow_run`, `deliverable_update`, `milestone_assign` |
@@ -517,6 +521,16 @@ Two important subtleties:
   unknowable — the platform guarantees only *decidable* mutual exclusion, exactly as
   with lock-free readers; workspace isolation and branch discipline cover the rest.
   Regression: `test/agent-write-lock.test.ts` → “纯读/纯等待的 shell_execute 不再冻结其他 session 的写工具”.
+- **Gateway tools must not take `'*'` (2026-12-26).** `process` / `hub_install` /
+  `package_install` were registered `'*'` ("can touch any resource"), but a CLI-gateway
+  call is *always* nested inside `shell_execute`'s `shell-session` lock — and `'*'`
+  conflicts with every domain — so the nesting check rejected them 100% of the time
+  through the gateway (native direct calls were fine). They don't actually touch any
+  resource: `process` mutates the background-session registry, the two installers the
+  install artifacts. Both now take dedicated single-resource domains
+  (`background-session`, `packages`): same-kind calls stay serialised, but they no
+  longer collide with `shell-session` / `fs`. Regression:
+  `test/gateway-global-lock.test.ts`.
 - **Unknown tools get `tool:<name>`, not `'*'`.** MCP/skill/dynamically-registered tools
   are capability-unknown, but serialising *all* of them against *all* writes would break
   the platform's "multiple tool calls in one turn run in parallel" contract and stall the
@@ -655,7 +669,8 @@ These are deliberate trade-offs, documented rather than hidden:
      test asserts every one of them is classified.
    - **`background_exec` / `process` are protected at *dispatch*, not for the job's
      lifetime.** `background_exec` locks its command's static write targets (fs domain)
-     at dispatch; `process` keeps `'*'` for the consumption action. The spawned process
+     at dispatch; `process` keeps its `background-session` domain for the consumption
+     action. The spawned process
      then runs outside the lock and may write files concurrently with other workers.
      Treat long background jobs as a handoff-log *fact*, not as lock-covered.
      `process poll/log` shares the domain: the lock covers the *consumption* action

@@ -115,6 +115,12 @@ import {
   REQUIREMENT_ACTION_EVIDENCE_TOOLS,
   WORKFLOW_ACTION_ALLOWED_TOOLS,
   SCHEMA_INJECTED_TOOLS,
+  isAgentToolGatewayNativeName,
+  AGENT_TOOL_GATEWAY_RETIRED_NAMES,
+  isWorkContextBoundTool,
+  isLoopOnlyTool,
+  allowsWorkContextBoundTools,
+  allowsLoopOnlyTools,
   type CapabilityPack,
 } from './capability-packs.js';
 import { shouldEnterDeepSleep, nextDeepSleepIntervalMs, resetIdleOnWake } from './deep-sleep.js';
@@ -125,6 +131,8 @@ import { join, resolve as resolvePath } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ConcurrentHandoffLog } from './concurrent-handoff.js';
 import { createBuiltinTools } from './tools/builtin.js';
+import type { ShellAgentMeta } from './tools/shell.js';
+import { revokeAgentToolTokens } from './tools/agent-tool-gateway.js';
 import { resolveOutputReserve } from './context-budgets.js';
 import { DEFAULT_COMPACT_KEEP_LAST } from './context-budget.js';
 import { selectBalancedCutoff } from './compaction-policy.js';
@@ -134,7 +142,7 @@ import { isToolErrorResult } from './tools/result.js';
 import { pendingCallbackRegistry, type CallbackType, type CallbackDelivery } from './pending-callback.js';
 import { AgentMailbox, type EnqueueOptions, type DeliveryOrigin, type MailboxIdentityPort } from './mailbox.js';
 import { AttentionController, type AttentionDelegate } from './attention.js';
-import { ResourceLockRegistry, GLOBAL_LOCK_DOMAIN, type LockRequest } from './resource-locks.js';
+import { ResourceLockRegistry, GLOBAL_LOCK_DOMAIN, type LockRequest, captureHeldLocksContext, runWithHeldLocksContext } from './resource-locks.js';
 import { extractShellWriteTargets } from './write-guard.js';
 import { shellSessionIdFor } from './tools/shell-session.js';
 import { requestHistoryWindow } from './history-window.js';
@@ -234,6 +242,15 @@ interface ChatSubagentContext {
 }
 const chatSubagentContext = new AsyncLocalStorage<ChatSubagentContext>();
 
+/** All ALS contexts a CLI gateway callback needs from the originating tool turn. */
+interface GatewayExecutionContext {
+  workspace: SessionWorkspace;
+  taskContext?: TaskAsyncContext;
+  mailboxContext?: { workUnitRef: string | null };
+  chatSubagentContext?: ChatSubagentContext;
+  heldLocks?: unknown;
+}
+
 import { TaskExecutor, AgentStateManager } from './concurrent/index.js';
 import { TaskPriority, TaskStatus } from './concurrent/task-queue.js';
 import { ToolLoopDetector } from './tool-loop-detector.js';
@@ -261,7 +278,9 @@ const log = createLogger('agent');
  * aliases, schema wording). Sessions with an older frozen `toolSchemas` snapshot
  * rebuild once on their next turn instead of staying on a stale 76-tool header.
  */
-const TOOL_SURFACE_VERSION = 4;
+// v5: CLI-only tool face. Old sessions may still hold v4 native toolSchemas
+// (messages/history stay readable, but the cached face is rebuilt).
+const TOOL_SURFACE_VERSION = 5;
 
 /**
  * C8-C: which path may produce a dream.
@@ -284,6 +303,113 @@ const TOOL_SURFACE_VERSION = 4;
  */
 function dreamPathMode(): 'clock' | 'dual' {
   return process.env['MARKUS_DREAM_PATH'] === 'dual' ? 'dual' : 'clock';
+}
+
+/**
+ * Group assignment for the prompt-side gateway tool catalog (Owner 2026-12-25:
+ * grouped names + one-line summaries, no schemas).
+ *
+ * Two data-driven layers — new skill/MCP servers must NOT require editing code
+ * here (Owner 2026-12-25: 「尽量不要硬编码，以后可能会更多扩展，尤其是 skill 或者 mcp」):
+ *
+ *  1. **MCP / skill namespace first.** Every skill-activated tool is named
+ *     `<server>__<tool>` (see `agent-manager.ts` registration), so the server
+ *     name IS its group: a newly installed skill lands in the catalog grouped
+ *     by its own server with zero changes. `MCP_SERVER_GROUP_LABELS` only
+ *     curates display names; an unmapped server auto-formats
+ *     (`my-server` → "My Server").
+ *  2. **Built-in platform tools** via a prefix table (data, not an if-chain).
+ *     Unmatched → "Other".
+ */
+/** Curated display labels for known MCP servers; everything else auto-formats. */
+const MCP_SERVER_GROUP_LABELS: Readonly<Record<string, string>> = {
+  'feishu-lark': 'Feishu & Lark',
+  'chrome-devtools': 'Browser & Web',
+  'cua': 'Computer Use',
+  'terminal': 'Terminal & Panels',
+};
+
+/** Built-in (non-namespaced) tool families → catalog group. First match wins. */
+const BUILTIN_TOOL_GROUP_PREFIXES: ReadonlyArray<readonly [prefix: string, group: string]> = [
+  ['terminal__', 'Terminal & Panels'],
+  ['feishu', 'Feishu & Lark'], // native feishu_send_* tools (no MCP namespace)
+  ['chrome', 'Browser & Web'],
+  ['browser', 'Browser & Web'],
+  ['web_', 'Browser & Web'],
+  ['llm_', 'LLM & Models'],
+  ['memory_', 'Memory & Knowledge'],
+  ['knowledge', 'Memory & Knowledge'],
+  ['notebook', 'Memory & Knowledge'],
+  ['recall', 'Memory & Knowledge'],
+  ['session', 'Memory & Knowledge'],
+  ['fact_', 'Memory & Knowledge'],
+  ['file_', 'Files & Search'],
+  ['glob', 'Files & Search'],
+  ['grep', 'Files & Search'],
+  ['list_directory', 'Files & Search'],
+  ['deliverable', 'Files & Search'],
+  ['read_', 'Files & Search'],
+  ['apply_patch', 'Files & Search'],
+  ['task', 'Tasks & Governance'],
+  ['subtask', 'Tasks & Governance'],
+  ['requirement', 'Tasks & Governance'],
+  ['project', 'Tasks & Governance'],
+  ['workflow', 'Tasks & Governance'],
+  ['review', 'Tasks & Governance'],
+  ['comment', 'Tasks & Governance'],
+  ['milestone', 'Tasks & Governance'],
+  ['generate_', 'Media Generation'],
+  ['view_image', 'Media Generation'],
+  ['image', 'Media Generation'],
+  ['video', 'Media Generation'],
+  ['audio', 'Media Generation'],
+  ['tts', 'Media Generation'],
+  ['speech', 'Media Generation'],
+  ['spawn', 'Subagents & Platform'],
+  ['agent', 'Subagents & Platform'],
+  ['team', 'Subagents & Platform'],
+  ['package', 'Subagents & Platform'],
+  ['hub', 'Subagents & Platform'],
+  ['builder', 'Subagents & Platform'],
+  ['skill', 'Subagents & Platform'],
+  ['markus', 'Subagents & Platform'],
+  ['schedule', 'Scheduling & Interaction'],
+  ['cancel_wakeup', 'Scheduling & Interaction'],
+  ['heartbeat', 'Scheduling & Interaction'],
+  ['rest', 'Scheduling & Interaction'],
+  ['notify', 'Scheduling & Interaction'],
+  ['request_user', 'Scheduling & Interaction'],
+  ['end_turn', 'Scheduling & Interaction'],
+  ['open_right', 'Scheduling & Interaction'],
+  ['collapse_right', 'Scheduling & Interaction'],
+  ['background', 'Background & Processes'],
+  ['process', 'Background & Processes'],
+  ['cancel_wait', 'Background & Processes'],
+  ['list_waits', 'Background & Processes'],
+  ['wait', 'Background & Processes'],
+];
+
+/** `my-server` / `my_server` → "My Server"; curated labels override. */
+function formatMcpServerLabel(server: string): string {
+  const curated = MCP_SERVER_GROUP_LABELS[server];
+  if (curated) return curated;
+  return server
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+}
+
+function toolCatalogGroup(name: string): string {
+  // Layer 1: MCP/skill namespace — `<server>__<tool>`. The server name is the
+  // group, so future skills/MCP servers are grouped without code changes.
+  const sep = name.indexOf('__');
+  if (sep > 0) return formatMcpServerLabel(name.slice(0, sep));
+  // Layer 2: built-in platform tools via the prefix table.
+  for (const [prefix, group] of BUILTIN_TOOL_GROUP_PREFIXES) {
+    if (name.startsWith(prefix)) return group;
+  }
+  return 'Other';
 }
 
 /**
@@ -457,6 +583,13 @@ export interface AgentOptions {
   memory?: IMemoryStore;
   /** Multi-tier path access policy for this agent */
   pathPolicy?: PathAccessPolicy;
+  /**
+   * Agent identity handed to shell_execute so the `markus tool` gateway
+   * credentials (MARKUS_AGENT_TOKEN/ENDPOINT) are minted per agent/session.
+   * Must also be carried by every shell_execute rebuild (see
+   * rebuildShellToolWithApproval) or the gateway env silently disappears.
+   */
+  shellAgentMeta?: ShellAgentMeta;
   /** Restored state from DB (used during server restart recovery) */
   restoredState?: { tokensUsedToday?: number };
   /** Safety cap on tool iterations per agent turn (from system config) */
@@ -740,6 +873,33 @@ export class Agent {
    */
   private toolSurfaceBySession = new Map<string, { scope: string; schemas: LLMTool[] }>();
 
+  /**
+   * HTTP gateway calls arrive on a fresh async context, so every turn-scoped
+   * AsyncLocalStorage would fall back to defaults: Agent.workspace() would lose
+   * activeScenario/currentSessionId/currentTaskId, taskAsyncContext would lose
+   * taskId/requirementId/workUnitRef/tools/subagentProgress/submission, and the
+   * write-lock registry would forget which locks the calling shell_execute
+   * already owns. Capture all of them at tool-call time and re-enter for each
+   * gateway list/describe/call/skill request.
+   */
+  private gatewayContextsBySession = new Map<string, GatewayExecutionContext>();
+
+  /**
+   * D2 — frozen Business Tool Catalog snapshot for the SYSTEM PROMPT. The
+   * catalog sits in the STABLE (cache-breakpoint) prefix; recomputing it per
+   * turn from the live registry / per-turn gates rewrote the whole cached
+   * prefix (skill/MCP activation, task-scoped tools, per-turn allowedTools).
+   * Built ONCE from this agent's own registry with the static filters only
+   * (native/retired excluded + profile whitelist/blacklist), then immutable
+   * for this agent. `getGatewayToolCatalog()` (markus tool list) stays live.
+   */
+  private promptToolCatalogSnapshot?: Array<{ group: string; name: string; summary: string }>;
+
+  /** D3 — set by an in-turn gateway call that repeated identically to critical; consumed once by `checkToolLoopGuard`. */
+  private gatewayLoopCritical = false;
+  /** D3 — last gateway loop warning injected into the session (`pattern:severity`), so one streak warns once. */
+  private gatewayLoopWarningKey?: string;
+
   /** 当前分身工作区：ALS 上下文内是当前 worker 的，否则是根工作区。 */
   private workspace(): SessionWorkspace {
     return sessionWorkspaceStore.getStore() ?? this.rootWorkspace;
@@ -808,6 +968,9 @@ export class Agent {
    * eviction is what caused the drift.
    */
   private static readonly STICKY_RECENT_TOOLS_MAX = 24;
+
+  /** Capacity of the per-session CLI-gateway context cache (evicted LRU, D6). */
+  private static readonly GATEWAY_CONTEXT_MAX_SESSIONS = 128;
 
   private stickyTools(sessionId?: string | null): StickyToolState {
     const ws = this.workspace();
@@ -1083,6 +1246,7 @@ export class Agent {
     return this.memory.getSession(dbSessionId) ? dbSessionId : undefined;
   }
   private orgContext?: OrgContext;
+  private shellAgentMeta?: ShellAgentMeta;
   private contextMdPath?: string;
   private handbookPath?: string;
   private teamDataDir?: string;
@@ -1430,6 +1594,7 @@ export class Agent {
     this.role = options.role;
     this.llmRouter = options.llmRouter;
     this.orgContext = options.orgContext;
+    this.shellAgentMeta = options.shellAgentMeta;
     this.contextMdPath = options.contextMdPath;
     this.handbookPath = options.handbookPath;
 
@@ -2028,6 +2193,11 @@ export class Agent {
   }
 
   async stop(reason?: string): Promise<void> {
+    // D7：网关凭据随 agent 停机一并失效。`revokeAgentToolTokens` 此前生产零调用者；
+    // 停机后残留的 `mkt_*` token 不该还能调用这个 agent（gateway 仍能按 id 找到已停
+    // 的 agent）。`AgentManager.stopAgent` 与 `removeAgentRuntime` 都先走 `stop()`，
+    // 所以「人停 / 暂停全部 / 移除」三条路径都被这一处盖住（一个状态一个写者）。
+    revokeAgentToolTokens(this.id);
     // 顺序不能反：**先关取件口，再断流**。
     // 反过来的话，两者之间存在一个窗口：worker 刚好在 dequeueAsync 返回后就拿到了新 item，
     // 于是 stop() 之后整轮仍会跑完（生产事故：停止后 7–13 秒还在跑 heartbeat / a2a）。
@@ -5460,7 +5630,7 @@ export class Agent {
     const instructions = this.activatedSkills();
     if (instructions.size === 0) return undefined;
     const parts: string[] = ['\n## Activated Skills'];
-    parts.push('Loaded via `discover_tools`. Follow these instructions while the skill is active.');
+    parts.push('Loaded via skill activation. Follow these instructions while the skill is active.');
     for (const [name, body] of instructions) {
       parts.push(`<skill name="${name}">\n${body}\n</skill>`);
     }
@@ -5858,6 +6028,7 @@ export class Agent {
     const wp = this.pathPolicy?.primaryWorkspace;
     const newShell = createBuiltinTools({
       agentId: this.id,
+      agentMeta: this.shellAgentMeta,
       workspacePath: wp,
       pathPolicy: this.pathPolicy,
       onCommandApproval: this.getCommandApprovalCallback(),
@@ -6405,6 +6576,9 @@ export class Agent {
     // "继续" fired the detector after 13→15→17 file_edits without any new
     // signal, so the user saw four consecutive empty "quick endings".
     this.loopDetector.reset();
+    // D3: gateway-loop guard state is per-turn too (same single reset point).
+    this.gatewayLoopCritical = false;
+    this.gatewayLoopWarningKey = undefined;
     // `scenario` 在类型上是必填的（见 HandleMessageOptions）；只有“整个 options 都没传”
     // 才会走到这个分支。生产路径全部经 `buildHandleOpts(...)` 或显式 scenario 表态，
     // 能落到这里的只剩「直接调 handleMessage 且一个字都不说」的调用方。
@@ -6422,6 +6596,9 @@ export class Agent {
     const isLightweight = scenario !== 'chat' && scenario !== 'task_execution' && scenario !== 'review';
     const isPreemptable = scenario !== 'chat';
     this.activeScenario = scenario;
+    this.workspace().gatewayTurnAllowedTools = options?.allowedTools
+      ? [...options.allowedTools]
+      : undefined;
 
     // Track chat activity (only if not already in a heartbeat or other activity)
     let chatActivityId: string | undefined;
@@ -6514,7 +6691,8 @@ export class Agent {
       dynamicContext: this.getDynamicContext(),
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
-      availableSkills: this.availableSkillCatalog,
+      availableSkills: this.getAvailableSkillCatalog(),
+      availableTools: this.getGatewayToolCatalogForPrompt(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: isLightweight ? undefined : this.workflowContextFetcher?.(),
@@ -6748,18 +6926,7 @@ export class Agent {
               requirementActionToolUsed.add(tc.name);
             }
           }
-          const loopCheck = this.loopDetector.check();
-          if (loopCheck.detected) {
-            const warningMsg = `[SYSTEM] Loop detected: ${loopCheck.message}. You are repeating the same actions without progress. Try a different approach or stop.`;
-            this.memory.appendMessage(sessionId, { role: 'user', content: warningMsg });
-            if (loopCheck.severity === 'critical') {
-              log.warn('Loop detector: critical pattern — force-breaking tool loop', {
-                agentId: this.id,
-                pattern: loopCheck.pattern,
-              });
-              break;
-            }
-          }
+          if (this.checkToolLoopGuard(sessionId)) break;
 
           // Early preemption / user-cancel check after parallel tools complete.
           // Do NOT break out of the while-loop here: breaking exits without a
@@ -7152,6 +7319,7 @@ export class Agent {
       this.lastTurnScenario = scenario;
       this.lastTurnEndedViaEndTurn = this.endTurnCount > endTurnCountSnapshot;
       this.activeScenario = undefined;
+      this.workspace().gatewayTurnAllowedTools = undefined;
       await this.finalizeBrowserSession(sessionId);
     }
   }
@@ -7188,6 +7356,8 @@ export class Agent {
     this.endTurnRequested = false;
     // See handleMessage: loop-detector history must not leak across turns.
     this.loopDetector.reset();
+    this.gatewayLoopCritical = false;
+    this.gatewayLoopWarningKey = undefined;
     // 流式入口只接人类（Team Chat 直聊）。
     this.humanFacing = true;
 
@@ -7289,7 +7459,8 @@ export class Agent {
       dynamicContext: this.getDynamicContext(),
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
-      availableSkills: this.availableSkillCatalog,
+      availableSkills: this.getAvailableSkillCatalog(),
+      availableTools: this.getGatewayToolCatalogForPrompt(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: this.workflowContextFetcher?.(),
@@ -7553,17 +7724,7 @@ export class Agent {
             const tc = response.toolCalls![i]!;
             this.loopDetector.record(tc.name, tc.arguments ?? {}, toolResults[i]?.content ?? '');
           }
-          const loopCheck = this.loopDetector.check();
-          if (loopCheck.detected) {
-            const warningMsg = `[SYSTEM] Loop detected: ${loopCheck.message}. You are repeating the same actions without progress. Try a different approach or stop.`;
-            this.memory.appendMessage(this.currentSessionId, { role: 'user', content: warningMsg });
-            if (loopCheck.severity === 'critical') {
-              log.warn('Stream loop detector: critical pattern — force-breaking tool loop', {
-                agentId: this.id, pattern: loopCheck.pattern,
-              });
-              break;
-            }
-          }
+          if (this.checkToolLoopGuard(this.currentSessionId)) break;
         }
 
         // Attention yield point — streaming chat is non-preemptable (human is
@@ -8115,7 +8276,8 @@ export class Agent {
       dynamicContext: this.getDynamicContext(),
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
-      availableSkills: this.availableSkillCatalog,
+      availableSkills: this.getAvailableSkillCatalog(),
+      availableTools: this.getGatewayToolCatalogForPrompt(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: this.workflowContextFetcher?.(),
@@ -8749,7 +8911,8 @@ export class Agent {
       dynamicContext: this.getDynamicContext(),
       activatedSkills: this.getActivatedSkillContext(),
       agentDataDir: this.dataDir,
-      availableSkills: this.availableSkillCatalog,
+      availableSkills: this.getAvailableSkillCatalog(),
+      availableTools: this.getGatewayToolCatalogForPrompt(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       workflowContext: this.workflowContextFetcher?.(),
@@ -9408,6 +9571,256 @@ export class Agent {
   }
 
   /**
+   * Insert/replace a session's gateway context and evict the LEAST-RECENTLY-USED
+   * session when over capacity (D6). The map is kept in access order:
+   * `rememberGatewayContext` (write) and `touchGatewayContext` (read) both move
+   * the key to the most-recent end, so a hot session is never evicted by a cold
+   * insertion — insertion-order FIFO used to evict it.
+   */
+  private rememberGatewayContext(sessionId: string, ctx: GatewayExecutionContext): void {
+    this.gatewayContextsBySession.delete(sessionId);
+    this.gatewayContextsBySession.set(sessionId, ctx);
+    while (this.gatewayContextsBySession.size > Agent.GATEWAY_CONTEXT_MAX_SESSIONS) {
+      const lru = this.gatewayContextsBySession.keys().next().value;
+      if (lru === undefined) break;
+      this.gatewayContextsBySession.delete(lru);
+    }
+  }
+
+  /** Mark a session's gateway context as recently used (read-touch for LRU). */
+  private touchGatewayContext(sessionId: string): void {
+    const ctx = this.gatewayContextsBySession.get(sessionId);
+    if (!ctx) return;
+    this.gatewayContextsBySession.delete(sessionId);
+    this.gatewayContextsBySession.set(sessionId, ctx);
+  }
+
+  /** Run a gateway callback inside every turn-scoped async context of the shell call. */
+  private runInGatewaySessionContext<T>(sessionId: string | undefined, fn: () => T): T {
+    const captured = sessionId ? this.gatewayContextsBySession.get(sessionId) : undefined;
+    if (sessionId) this.touchGatewayContext(sessionId);
+    if (!captured) return fn();
+    let run = fn;
+    if (captured.heldLocks) {
+      const inner = run;
+      run = () => runWithHeldLocksContext(captured.heldLocks, inner);
+    }
+    if (captured.chatSubagentContext) {
+      const inner = run;
+      const ctx = captured.chatSubagentContext;
+      run = () => chatSubagentContext.run(ctx, inner);
+    }
+    if (captured.mailboxContext) {
+      const inner = run;
+      const ctx = captured.mailboxContext;
+      run = () => mailboxTurnContext.run(ctx, inner);
+    }
+    if (captured.taskContext) {
+      const inner = run;
+      const ctx = captured.taskContext;
+      run = () => taskAsyncContext.run(ctx, inner);
+    }
+    {
+      const inner = run;
+      run = () => sessionWorkspaceStore.run(captured.workspace, inner);
+    }
+    return run();
+  }
+
+  /**
+   * Static (configuration-only) gateway filter: native control-plane tools and
+   * retired names are never gateway tools; the profile's tool whitelist /
+   * blacklist is static config too. ONE predicate shared by the live check and
+   * the frozen prompt catalog (two callers, one filter).
+   */
+  private isGatewayToolStaticallyAvailable(name: string): boolean {
+    if (isAgentToolGatewayNativeName(name)) return false;
+    if (AGENT_TOOL_GATEWAY_RETIRED_NAMES.has(name)) return false;
+    const profile = this.config.profile;
+    if (profile?.toolWhitelist && !profile.toolWhitelist.includes(name)) return false;
+    if (profile?.toolBlacklist?.includes(name)) return false;
+    return true;
+  }
+
+  /**
+   * Whether a registered tool is available through the agent-facing CLI
+   * gateway. This is the live authorization check, not a token claim: the
+   * gateway re-runs it for every list/describe/call.
+   */
+  private isGatewayToolAvailable(name: string): boolean {
+    if (!this.isGatewayToolStaticallyAvailable(name)) return false;
+    if (!(taskAsyncContext.getStore()?.tools ?? this.tools).has(name)) return false;
+    // Work-context / loop gates only describe which schemas the model should
+    // see in this turn. A gateway caller is already authenticated as an agent
+    // and supplies ordinary tool arguments explicitly (task_id, etc.); its
+    // schema/argument checks own validity. Gating by the last model scenario
+    // would reject an external CLI caller outside a task turn.
+    const turnAllowed = this.workspace().gatewayTurnAllowedTools;
+    if (turnAllowed && !turnAllowed.includes(name)) return false;
+    return true;
+  }
+
+  /**
+   * Grouped, schema-free catalog for the SYSTEM PROMPT: group + name +
+   * one-line summary only (Owner 2026-12-25: "schema 不进提示词").
+   * Descriptions are condensed to their first line, capped at 120 chars.
+   *
+   * D2 (PR #600 review) — FROZEN per agent. The catalog lives in the STABLE
+   * (cache-breakpoint) prefix, so it is built ONCE (first prompt build) from
+   * this agent's own registry with the static filter only, then never
+   * recomputed: per-turn `allowedTools`, task-scoped tools and late registry
+   * changes (skill/MCP activation) must not rewrite the cached prefix.
+   *
+   * NOT the same set as `markus tool list`: that view is the live per-call
+   * authority (session/turn scoped) and stays live. Relation = documented fact
+   * in docs/architecture/tool-system.md §1.4 Limits: the prompt catalog is the
+   * frozen baseline — a listed tool can still be denied by a per-turn gate, and
+   * a tool registered after the freeze shows up in the CLI list only.
+   */
+  getGatewayToolCatalogForPrompt(): Array<{ group: string; name: string; summary: string }> {
+    if (!this.promptToolCatalogSnapshot) {
+      const rows: Array<{ group: string; name: string; summary: string }> = [];
+      for (const [name, handler] of this.tools) {
+        if (!this.isGatewayToolStaticallyAvailable(name)) continue;
+        const firstLine = String(handler.getDescription?.() ?? handler.description ?? '').split('\n')[0]!.trim();
+        const summary = firstLine.slice(0, 120);
+        rows.push({ group: toolCatalogGroup(name), name, summary });
+      }
+      rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      this.promptToolCatalogSnapshot = rows;
+    }
+    return this.promptToolCatalogSnapshot;
+  }
+
+  /** Catalog for `markus tool list` / `describe` (no native control-plane tools). */
+  getGatewayToolCatalog(sessionId?: string): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
+    return this.runInGatewaySessionContext(sessionId, () => {
+      const rows: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> = [];
+      const tools = taskAsyncContext.getStore()?.tools ?? this.tools;
+      for (const [name, handler] of tools) {
+        if (!this.isGatewayToolAvailable(name)) continue;
+        rows.push({
+          name,
+          description: handler.getDescription?.() ?? handler.description,
+          inputSchema: handler.getInputSchema?.() ?? handler.inputSchema,
+        });
+      }
+      return rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    });
+  }
+
+  /**
+   * Invoke a tool on behalf of an authenticated CLI gateway call. The caller
+   * (APIServer) has already resolved the per-agent token to `sessionId`; this
+   * method still enforces the exact same execution path, allowed checks,
+   * approval callback and write lock as a native model tool call.
+   */
+  async invokeGatewayTool(name: string, args: Record<string, unknown>, sessionId?: string): Promise<string> {
+    return this.runInGatewaySessionContext(sessionId, async () => {
+      if (!this.isGatewayToolAvailable(name)) {
+        return JSON.stringify({ status: 'denied', error: `Tool '${name}' is not available through the agent tool gateway in this context` });
+      }
+      const toolCall = { id: `gw_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`, name, arguments: args };
+      // D4 — without this the inner gateway call is invisible in the activity
+      // ledger (tool_start/tool_end only fire at the native layer). Emit one
+      // lightweight pair on the activity that owns this turn. Outside a turn
+      // there is no live activity (a free-standing external CLI caller is not
+      // attributed to anything) — and then no loop warning is injected either.
+      const activityId = this.workspaceActivity?.id;
+      if (activityId) this.emitActivityLog(activityId, 'tool_start', name, { arguments: args, via: 'gateway' });
+      const started = Date.now();
+      let text: string;
+      try {
+        text = await this.executeTool(toolCall, undefined, sessionId);
+      } catch (err) {
+        text = JSON.stringify({ status: 'error', error: String(err instanceof Error ? err.message : err) });
+      }
+      if (activityId) {
+        this.emitActivityLog(activityId, 'tool_end', name, {
+          arguments: args,
+          durationMs: Date.now() - started,
+          success: !isToolErrorResult(text),
+          via: 'gateway',
+        });
+      }
+      // D3 — the loop detector only saw native calls, so repeating the same
+      // `markus tool call` inside shell_execute (re-wrapped each time) spun
+      // undetected. Record every gateway call under `gateway:<name>` + check.
+      this.observeGatewayToolCallForLoop(name, args, text, activityId ? sessionId : undefined);
+      return text;
+    });
+  }
+
+  /**
+   * D3 — record + check one gateway call against the loop detector.
+   * `sessionId` is passed only for in-turn calls: a warning is appended to that
+   * session so the model sees it on its next LLM request (same mechanism the
+   * native loop check uses), and a critical finding is handed to
+   * `checkToolLoopGuard` so the native tool loop breaks on its next check.
+   */
+  private observeGatewayToolCallForLoop(
+    name: string,
+    args: Record<string, unknown>,
+    result: string,
+    sessionId?: string,
+  ): void {
+    this.loopDetector.record(`gateway:${name}`, args ?? {}, result);
+    const loopCheck = this.loopDetector.check();
+    if (!loopCheck.detected) {
+      this.gatewayLoopWarningKey = undefined;
+      return;
+    }
+    log.warn('Gateway tool call loop detected', {
+      agentId: this.id, tool: name, pattern: loopCheck.pattern, severity: loopCheck.severity,
+    });
+    if (!sessionId) return;
+    const key = `${loopCheck.pattern}:${loopCheck.severity}`;
+    if (this.gatewayLoopWarningKey !== key) {
+      this.gatewayLoopWarningKey = key;
+      const warningMsg = `[SYSTEM] Loop detected: ${loopCheck.message}. You are repeating the same actions without progress. Try a different approach or stop.`;
+      try {
+        if (this.memory.getSession(sessionId)) {
+          this.memory.appendMessage(sessionId, { role: 'user', content: warningMsg });
+        }
+      } catch (err) {
+        log.debug('Failed to append gateway loop warning', { error: String(err) });
+      }
+    }
+    if (loopCheck.severity === 'critical') this.gatewayLoopCritical = true;
+  }
+
+  /**
+   * D3 — ONE decision point for "did a tool loop trip?" at the two tool-loop
+   * check sites (sync + streaming). Native detections append their own
+   * `[SYSTEM] Loop detected` warning (as before); a gateway-critical finding
+   * was already warned when it happened and is consumed here exactly once.
+   * @returns true when the tool loop must break (critical).
+   */
+  private checkToolLoopGuard(sessionId?: string): boolean {
+    const loopCheck = this.loopDetector.check();
+    const gatewayCritical = this.gatewayLoopCritical;
+    this.gatewayLoopCritical = false;
+    if (!loopCheck.detected && !gatewayCritical) return false;
+    if (loopCheck.detected) {
+      const warningMsg = `[SYSTEM] Loop detected: ${loopCheck.message}. You are repeating the same actions without progress. Try a different approach or stop.`;
+      if (sessionId) this.memory.appendMessage(sessionId, { role: 'user', content: warningMsg });
+    }
+    if (gatewayCritical || loopCheck.severity === 'critical') {
+      log.warn('Loop detector: critical pattern — force-breaking tool loop', {
+        agentId: this.id,
+        pattern: gatewayCritical ? 'gatewayRepeat' : loopCheck.pattern,
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /** Skill/registry operations behind `markus tool skill ...` (same path as discover_tools). */
+  async invokeGatewaySkill(args: Record<string, unknown>, sessionId?: string): Promise<string> {
+    return this.runInGatewaySessionContext(sessionId, () => this.handleDiscoverTools(args));
+  }
+
+  /**
    * Mark tool names as activated for LIVE schemas (typically after discover_tools).
    * 审计 P0-3：已激活工具在 tool-selector 中一律豁免驱逐（promote to protected），
    * 因此激活必然可见，core 工具与激活工具都保持 LIVE。
@@ -10026,7 +10439,8 @@ export class Agent {
         builderArtifactsDir: this.pathPolicy.builderArtifactsDir,
       } : undefined,
       agentDataDir: this.dataDir,
-      availableSkills: this.availableSkillCatalog,
+      availableSkills: this.getAvailableSkillCatalog(),
+      availableTools: this.getGatewayToolCatalogForPrompt(),
       mailboxContext: this.getMailboxContext(),
       concurrentContext: this.getConcurrentContext(),
       ...this.getTeamContextParams(),
@@ -10195,6 +10609,34 @@ export class Agent {
       activatedToolNames: context?.ignoreSticky ? undefined : sticky.activated,
     });
 
+    // The agent uses `markus tool` for every business capability. The model
+    // schema is the small native control plane only: keep the control tools the
+    // selector chose and add registered native tools it normally defers
+    // (view_image, generate_image, terminal, ...). Scenario-only controls
+    // (end_turn in human chat, panels outside chat, rest outside loop) keep
+    // their original gates. Do not reintroduce a native fallback mode.
+    const nativeOnly = tools.filter((t) => isAgentToolGatewayNativeName(t.name));
+    const present = new Set(nativeOnly.map((t) => t.name));
+    const allowedNative = (name: string): boolean => {
+      if (name === 'end_turn' && context?.humanFacing) return false;
+      if ((name === 'open_right_panel' || name === 'collapse_right_panel') && !context?.isChat) return false;
+      if (name === 'rest' && context?.scenario !== 'loop') return false;
+      if (isWorkContextBoundTool(name) && !allowsWorkContextBoundTools(pack, context?.scenario)) return false;
+      if (isLoopOnlyTool(name) && !allowsLoopOnlyTools(context?.scenario)) return false;
+      return true;
+    };
+    for (const [name, handler] of effectiveTools) {
+      if (!isAgentToolGatewayNativeName(name) || present.has(name)) continue;
+      if (!allowedNative(name)) continue;
+      nativeOnly.push({
+        name,
+        description: handler.getDescription?.() ?? handler.description,
+        inputSchema: handler.getInputSchema?.() ?? handler.inputSchema,
+      });
+      present.add(name);
+    }
+    tools = nativeOnly;
+
     if (!context?.ignoreSticky && surface) {
       // A stable SET is not enough: the selector additionally appends
       // `pushUnique` tools (notebook, recall_activity, ...). Passing the whole
@@ -10293,6 +10735,8 @@ export class Agent {
    */
   private async handleDiscoverTools(args: Record<string, unknown>): Promise<string> {
     const mode = (args.mode as string) ?? 'activate';
+    const cliSkillUse = '`markus tool skill use <name>`';
+    const cliSkillList = '`markus tool skill list`';
 
     if (mode === 'list_tools') {
       // Visible catalog for progressive disclosure: names + one-line summaries,
@@ -10331,7 +10775,7 @@ export class Agent {
       return JSON.stringify({
         status: 'ok',
         skills: catalog,
-        message: `${catalog.length} skills available. Use discover_tools({ name: ["skill-name"] }) to activate a skill (loads its instructions and MCP tools into your context).`,
+        message: `${catalog.length} skills available. Use ${cliSkillUse} to activate a skill (loads its instructions and MCP tools into your context).`,
       });
     }
 
@@ -10350,7 +10794,7 @@ export class Agent {
           status: 'ok',
           results: available,
           message: available.length > 0
-            ? `Found ${available.length} skill(s) matching "${query}". Use discover_tools({ mode: "install", ... }) to install one, then activate it.`
+            ? `Found ${available.length} skill(s) matching "${query}". Use \`markus tool skill install\` to install one, then activate it.`
             : `No uninstalled skills found for "${query}".`,
         });
       } catch (err) {
@@ -10386,7 +10830,7 @@ export class Agent {
           status: 'ok',
           installed: result.name,
           method: result.method,
-          message: `Skill "${result.name}" installed successfully. Use discover_tools({ name: ["${result.name}"] }) to activate it.`,
+          message: `Skill "${result.name}" installed successfully. Use ${cliSkillUse} to activate it.`,
         });
       } catch (err) {
         return JSON.stringify({ status: 'error', message: `Install failed: ${String(err instanceof Error ? err.message : err)}` });
@@ -10416,7 +10860,7 @@ export class Agent {
           imported: result.name,
           method: result.method,
           path: result.path,
-          message: `Skill "${result.name}" imported and normalized to Markus format. Use discover_tools({ name: ["${result.name}"] }) to activate it.`,
+          message: `Skill "${result.name}" imported and normalized to Markus format. Use ${cliSkillUse} to activate it.`,
         });
       } catch (err) {
         return JSON.stringify({ status: 'error', message: `Import failed: ${String(err instanceof Error ? err.message : err)}` });
@@ -10518,7 +10962,7 @@ export class Agent {
     if (unknown.length > 0) {
       result.unknown = unknown;
       result.hint = 'These names were not found as tools or skills. '
-        + 'Use discover_tools({ mode: "list_skills" }) to see all available skills.';
+        + `Use ${cliSkillList} to see all available skills.`;
     }
     return JSON.stringify(result);
   }
@@ -10551,10 +10995,14 @@ export class Agent {
     milestone_update: { domain: 'milestone', arg: ['milestone_id'] },
     milestone_delete: { domain: 'milestone', arg: ['milestone_id'] },
     milestone_assign: { domain: 'milestone', arg: ['milestone_id'] },
-    // ── 可触及任意资源 → 全局独占
-    package_install:  { domain: GLOBAL_LOCK_DOMAIN },
-    hub_install:      { domain: GLOBAL_LOCK_DOMAIN },
-    process:          { domain: GLOBAL_LOCK_DOMAIN },
+    // ── DEF-3（2026-12-26 全量工具 checklist）：曾登记 '*'（全局独占），但 CLI 网关
+    // 调用永远嵌套在 shell_execute 的 shell-session 锁内 ⇒ '*' 与 shell-session 必撞
+    // ⇒ 经网关 100% 不可用（原生直调可用）。它们并不真的「触及任意资源」：process 只动
+    // 后台会话注册表（process-manager 的 sessions），hub/package_install 只动安装产物
+    // ⇒ 各降为专属域：同类调用仍串行，与 shell-session / fs 等不再互撞。
+    package_install:  { domain: 'packages' },
+    hub_install:      { domain: 'packages' },
+    process:          { domain: 'background-session' },
     // ── shell / patch：锁**实际触及的资源**，不是「能力未知 → 独占一切」。
     // 旧登记把三者全判 '*' 且持锁覆盖整个命令执行期 —— 一个 worker `sleep 210`
     // 等 CI 就冻结全 agent 所有写工具（2026-11-22 实测：session rename 等锁
@@ -10838,6 +11286,11 @@ export class Agent {
     const rawCwd = typeof args['cwd'] === 'string' && args['cwd'] ? args['cwd'] : undefined;
     const cwd = rawCwd ? resolvePath(opts?.workspacePath ?? process.cwd(), rawCwd) : opts?.workspacePath;
     for (const target of extractShellWriteTargets(command)) {
+      // /dev/null (and Windows NUL) is a discard sink, not a shared resource.
+      // Locking it turns ordinary `2>/dev/null` commands into a shared fs
+      // subkey; two concurrent shell_execute calls can then deadlock via the
+      // same-domain wait queue (see pump()).
+      if (target === '/dev/null' || target.toLowerCase() === 'nul') continue;
       locks.push(Agent.fsLockForPath(target, cwd, opts?.dataDir));
     }
     return locks;
@@ -10908,6 +11361,20 @@ export class Agent {
    * writes the complete output to a file and returns a capped preview plus that path.
    */
   private async executeToolInternal(toolCall: LLMToolCall, onOutput?: ToolOutputCallback, sessionId?: string): Promise<string> {
+    // The CLI gateway is an HTTP callback into this same process while the
+    // shell tool is awaiting its child process. HTTP handlers do not inherit
+    // this turn's AsyncLocalStorage workspace, so remember it for the
+    // session-scoped gateway call. (shell_execute uses this exact contextId.)
+    const gwSessionId = sessionId ?? this.currentSessionId;
+    if (gwSessionId) {
+      this.rememberGatewayContext(gwSessionId, {
+        workspace: this.workspace(),
+        taskContext: taskAsyncContext.getStore(),
+        mailboxContext: mailboxTurnContext.getStore(),
+        chatSubagentContext: chatSubagentContext.getStore(),
+        heldLocks: captureHeldLocksContext(),
+      });
+    }
     const raw = await this.runTool(toolCall, onOutput, sessionId);
     const requested = Agent.readMaxOutputChars(toolCall.arguments as Record<string, unknown> | undefined);
     if (requested === undefined) return raw;
@@ -11326,7 +11793,11 @@ export class Agent {
           toolArgs: toolCall.arguments,
           reason: `Agent wants to execute '${toolCall.name}'`,
           taskId: this.getCurrentTaskId(),
-          sessionId: this.currentSessionId,
+          // Prefer the explicit session of THIS call: a gateway callback carries
+          // the token's sessionId (which may be an external session with no
+          // captured turn workspace), so attributing the approval to
+          // `currentSessionId` alone would route it to a stale session.
+          sessionId: sessionId ?? this.currentSessionId,
           chatSessionId: this.getDbSessionId() ?? undefined,
         });
         if (!result.approved) {
@@ -11918,7 +12389,7 @@ export class Agent {
           : `**Today's activity log**: No activity recorded for ${todayDate}.`,
         '',
         '**Report delivery (reflex)**: Prefer `notify_user` with a concise daily summary body.',
-        'If you need `deliverable_create`, first `discover_tools({ name: ["deliverable_create"] })` then create:',
+        'If you need `deliverable_create`, call `markus tool call deliverable_create --args-file -` then create:',
         `- **title**: "Daily Report — ${todayDate}"`,
         '- Keep it under 500 words. Use `team_status` for your team only. No filler.',
         '- If no meaningful activity happened today, say so honestly.',

@@ -156,6 +156,12 @@ export interface SessionWorkspace {
   /** Scenario of the in-flight handleMessage / stream turn (for chat-only tools). */
   activeScenario?: AgentScenario;
   /**
+   * Narrow per-turn allowlist passed to handleMessage (e.g. comment_response).
+   * The CLI tool gateway must honour the same intersection as the native face;
+   * undefined means no extra restriction beyond the pack/scenario gates.
+   */
+  gatewayTurnAllowedTools?: string[];
+  /**
    * Correlation id of the exchange this turn belongs to (A2A chain).
    *
    * Set from the inbound item's `extra.chainId` when processing starts, cleared

@@ -166,4 +166,15 @@ describe('ResourceLockRegistry — 链内嵌套冲突（自死锁）', () => {
     await expect(inner!).resolves.toBe('ok'); // 旧实现：此处 reject LockNestingConflictError
     expect(reg.snapshotHeld()).toEqual([]);
   });
+
+  it('LockNestingConflictError message carries an actionable fix hint', () => {
+    // 报错原文已点名 held/requested 两个域，但读者仍需要知道「怎么办」：
+    // 典型场景是 process / package_install 等经 shell_execute 嵌套调用时触发。
+    const err = new LockNestingConflictError(
+      { domain: 'fs', sub: '/a.txt' },
+      { domain: GLOBAL_LOCK_DOMAIN },
+    );
+    expect(err.message).toContain('shell_execute');
+    expect(err.message).toContain('top level');
+  });
 });

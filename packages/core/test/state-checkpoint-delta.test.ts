@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ContextEngine } from '../src/context-engine.js';
 import { MemoryStore } from '../src/memory/store.js';
+import { resolveHistoryRewriteBlock } from '../src/rewrite-block.js';
 import type { LLMMessage } from '@markus/shared';
 
 let dir: string;
@@ -42,15 +43,17 @@ afterEach(() => {
 
 /**
  * P0-2 (2026-12-15): the durable checkpoint write is a HISTORY REWRITE and now
- * rides the `history-window` block gate (`SESSION_REQUEST_HISTORY_BLOCK` = 100
- * messages). One `pack()` models one boundary crossed: pad the transcript into
- * the next block so the write under test is enabled exactly as in production.
+ * rides the history-rewrite block gate (context-derived; 100 messages at the
+ * 262k calibration window). One `pack()` models one boundary crossed: pad the
+ * transcript into the next block so the write under test is enabled exactly as
+ * in production.
  */
 let packCall = 0;
+const REWRITE_BLOCK = resolveHistoryRewriteBlock(1_000_000, 32_000);
 
 async function pack(sessionId: string, volatileState: string): Promise<void> {
   packCall += 1;
-  const padTo = packCall * 100;
+  const padTo = packCall * REWRITE_BLOCK;
   const history: LLMMessage[] = Array.from(
     { length: padTo },
     (_, i) => ({ role: 'user' as const, content: `pad ${i}` }),

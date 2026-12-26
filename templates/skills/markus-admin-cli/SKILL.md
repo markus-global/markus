@@ -1,58 +1,59 @@
 ---
 name: markus-admin-cli
-description: System administration via markus CLI — system status, emergency stop, version, and updates.
+description: Minimal Markus operator CLI — lifecycle, diagnostics, emergency stop, and version/update.
 ---
 
-# System Administration via CLI
+# Markus operator CLI
 
-> **NOTE**: The CLI is intentionally minimal. Most operations should be done through built-in agent tools or the Web UI. The CLI is reserved for infrastructure bootstrap, human-agent communication, and emergency operations.
+> The human CLI is intentionally minimal. Business operations (tasks, projects,
+> requirements, memory, skills, …) use the `markus tool` gateway via
+> `shell_execute` or the Web UI. The old human business-CRUD commands were
+> removed; do not tell a user to run `markus task`, `markus agent`,
+> `markus model`, `markus auth`, etc.
 
-## How to invoke
-
-Use `markus` via `shell_execute`. The binary is automatically available in PATH.
+## Agent-facing gateway (default)
 
 ```bash
-markus admin system status --json
+markus tool list
+markus tool describe task_create
+markus tool call task_create --args-file -
+markus tool skill list
+markus tool skill use <name>
 ```
 
-**Always use `--json` when parsing results programmatically.** The CLI connects to `http://localhost:8056` by default. Override with `--server <url>` or `MARKUS_API_URL`. For authenticated access use `--api-key <key>` or `MARKUS_API_KEY`.
+Use these from `shell_execute`. They use the per-agent token that
+`shell_execute` injects (`MARKUS_AGENT_TOKEN`); there is no need to pass
+credentials on the command line.
 
-## Available Admin Commands
+## Human operator commands
+
+The top-level human surface is:
+
+```bash
+markus start          # Start the server (first run auto-initializes; --setup to rerun)
+markus init           # Setup wizard
+markus doctor         # Diagnose configuration / environment
+markus update         # Update the installed CLI
+```
+
+`admin` is intentionally hidden and is only for break-glass / self-host
+operations:
 
 ```bash
 markus admin system status --json
 markus admin system version --json
 markus admin system update
-markus admin system update --dry-run
 markus admin system emergency-stop
+markus admin supervise
 ```
 
-| Command | Description |
-|---------|-------------|
-| `admin system status` | System and health status |
-| `admin system version` | Current version, git info, and whether updates are available |
-| `admin system update` | Pull latest code, install deps, rebuild. `--dry-run` to preview |
-| `admin system emergency-stop` | Immediately stop all agents |
+Use a hidden admin command only when a human explicitly asks for that operation.
+Normal agent work goes through `markus tool`, not the human lifecycle CLI.
 
-## Update Workflow
+## Removed commands
 
-When updating the platform: (1) confirm with the user, (2) run `markus admin system update`, (3) restart the service with `markus start`.
-
-## Other CLI Commands (non-admin)
-
-```bash
-markus start                  # Start the server
-markus doctor                 # Diagnose configuration
-markus model                  # Configure LLM providers
-markus models [provider]      # List available models
-markus auth list|add|remove   # Manage API credentials
-markus install <platform>     # Install external agent platform
-markus agent list             # List agents
-markus agent get <id>         # Get agent details
-markus agent chat <id>        # Interactive chat
-markus agent message <id>     # Send one-shot message
-```
-
-## Prefer Built-in Tools
-
-For project, task, requirement, deliverable, team, and skill management, **always use built-in agent tools** (`task_create`, `list_projects`, `requirement_propose`, `team_list`, etc.) instead of CLI commands. The CLI does not provide these commands — they are agent-only operations.
+`markus model`, `markus models`, `markus auth`, `markus agent`, `markus task`,
+`markus requirement`, `markus project`, `markus skill` (the human skill file
+importer/exporter), and `markus install` are no longer registered. Model,
+credential and provider settings belong in the Web UI Settings or environment;
+platform work is done with `markus tool`.

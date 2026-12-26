@@ -1,5 +1,7 @@
 # Coding Tools Integration
 
+> **2026-12-24 — CLI-only tool transport:** business tools are now invoked through `markus tool list/describe/call` and skills through `markus tool skill ...`; `discover_tools` was retired. Sections below that mention `discover_tools` describe the prior native disclosure mechanism. Current rules: [tool-system.md §1.4](../architecture/tool-system.md).
+
 > Last updated: 2026-06
 >
 > **Status — agent tools disabled (2026-08):** `invoke_coding_tool` and `coding_tool_apply` are not currently registered on agents. `registerCodingTools()` in `packages/core/src/agent-manager.ts` returns early (temporary disable), so no `codingTools` setting will surface them. The adapters, handlers, config keys, REST endpoints, and Settings UI documented below remain implemented.
@@ -343,38 +345,27 @@ Always pass `task_id` when working on an assigned Markus task so context injecti
 | Repo with `.cursor/rules` | `cursor-agent` |
 | Need cost/token visibility | `claude-code` |
 
-### For External Tools
+### For Agent Tool Calls
 
-External CLIs running inside a Markus session can query task state and report progress using the Markus CLI. Context files injected before execution include these commands.
-
-#### Task Commands
+The removed human `markus task …` commands are not coming back. In the agent
+session, use the tool gateway through `shell_execute` (this is the same path
+the parent agent uses; external coding subprocesses report their summary back to
+that agent rather than owning task mutations):
 
 ```bash
 # View task details
-markus task show <id>
-
-# Full composite context (task + requirement + project + dependencies)
-markus task context <id>
+markus tool call task_get --args '{"task_id":"<id>"}'
 
 # List tasks (with filters)
-markus task list --status in_progress --project <projectId>
+markus tool call task_list --args '{"status":"in_progress","project_id":"<projectId>"}'
 
-# View dependency graph
-markus task deps <id>
-
-# Report progress (posted as a task comment)
-markus task progress <id> -t "50% done — auth middleware implemented" --percent 50
-
-# Add a note or comment
-markus task note <id> -t "Found edge case in token refresh"
-markus task comment <id> -t "Same as note — alias command"
+# Report progress as a task note / comment
+markus tool call task_update --args '{"task_id":"<id>","note":"50% done — auth middleware implemented"}'
+markus tool call task_comment --args '{"task_id":"<id>","content":"Found edge case in token refresh"}'
 ```
 
-Add `--json` for machine-readable output:
-
-```bash
-markus --json task context <id>
-```
+Composite task context is composed from `task_get` + `requirement_get` +
+`get_project`; those calls also go through the gateway.
 
 #### Requirement and Project Commands
 
@@ -535,7 +526,7 @@ Markus ships skill packages under `templates/skills/` that teach agents how to u
 | Skill | Purpose | Agents |
 |---|---|---|
 | `coding-tools` | General workflow — when to delegate, invoke/apply, error handling, progress reporting | architect, ai-engineer, data-engineer, sre |
-| `claude-code` | Claude Code specifics — stream-json, CLAUDE.md, cost tracking, retry strategies | loaded on demand via `discover_tools` |
+| `claude-code` | Claude Code specifics — stream-json, CLAUDE.md, cost tracking, retry strategies | loaded on demand via `markus tool skill use claude-code` |
 | `codex` | Codex specifics — full-auto mode, AGENTS.md, sandbox behavior | loaded on demand |
 | `cursor-agent` | Cursor specifics — `.cursor/rules`, working directory setup | loaded on demand |
 
@@ -554,7 +545,7 @@ Skills are installed like any Markus skill — via the Web UI skill manager or t
 Copy a skill directory to your organization's skills path and edit `SKILL.md`. Skills are injected into context files when `getSkills` is configured on the coding tool handler. Tool-specific skills can also be loaded dynamically:
 
 ```
-discover_tools({ name: ["claude-code"] })
+markus tool skill use claude-code
 ```
 
 ### Tool Group Activation
@@ -650,11 +641,11 @@ Detect installed CLIs:
 
 | Method | Path | Used by |
 |---|---|---|
-| `GET` | `/api/tasks/:id` | `markus task show` |
-| `GET` | `/api/tasks/:id/dependents` | `markus task deps` |
-| `POST` | `/api/tasks/:id/comments` | `markus task note/progress/comment` |
-| `GET` | `/api/requirements/:id` | `markus requirement show` |
-| `GET` | `/api/projects/:id` | `markus project show` |
+| `GET` | `/api/tasks/:id` | `markus tool call task_get` |
+| `GET` | `/api/tasks/:id/dependents` | `task_get` / `task_list` data via gateway |
+| `POST` | `/api/tasks/:id/comments` | `markus tool call task_comment` |
+| `GET` | `/api/requirements/:id` | `markus tool call requirement_get` |
+| `GET` | `/api/projects/:id` | `markus tool call get_project` |
 
 ### Core Types
 
@@ -708,7 +699,7 @@ All coding tool types live in `packages/shared/src/types/coding-tool.ts`:
 
 **Cause:** `task_id` was passed but full context wasn't fetched. The handler supports a `getTaskContext` callback; when unavailable, it falls back to a minimal stub.
 
-**Fix:** Ensure the task exists and use `markus task context <id>` to verify the API returns full data. External tools can always fetch context directly via CLI.
+**Fix:** Ensure the task exists and use `markus tool call task_get --args '{"task_id":"<id>"}'` (plus `requirement_get` / `get_project`) to verify the data. External tools report summaries back to the parent agent, which owns the gateway calls.
 
 ### Context File Overwrites
 
@@ -743,12 +734,12 @@ All coding tool types live in `packages/shared/src/types/coding-tool.ts`:
 
 ### External CLI Can't Reach Markus API
 
-**Symptom:** `markus task` commands fail with network errors from inside a tool session.
+**Symptom:** `markus tool call` fails with gateway/network errors from inside a tool session.
 
 **Checks:**
-1. `MARKUS_API_URL` env var is set (via context injection when server URL is configured).
+1. `MARKUS_AGENT_ENDPOINT` / `MARKUS_AGENT_TOKEN` are set (shell_execute injects them in an agent shell).
 2. API server is running and reachable from the tool's environment.
-3. Authenticate CLI with `-k, --api-key` or login if required.
+3. Do not use the human `-k, --api-key` option; the gateway uses the per-agent token only.
 
 ### Quality Verifier Not Running Automatically
 

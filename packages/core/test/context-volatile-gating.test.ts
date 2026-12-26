@@ -22,6 +22,7 @@ import { describe, it, expect } from 'vitest';
 import { ContextEngine } from '../src/context-engine.js';
 import type { LLMMessage } from '@markus/shared';
 import { CONTEXT_VOLATILE_REARM_CALLS } from '@markus/shared';
+import { resolveHistoryRewriteBlock } from '../src/rewrite-block.js';
 
 const engine = new ContextEngine();
 
@@ -31,6 +32,8 @@ const memory = {
 } as never;
 
 const WINDOW = 1_000_000;
+// modelMaxOutput is omitted below → output reserve = floor(WINDOW * 0.4).
+const REWRITE_BLOCK = resolveHistoryRewriteBlock(WINDOW, Math.floor(WINDOW * 0.4));
 
 function volatileBlob(teamStatus = 'Secretary: idle'): string {
   return [
@@ -48,7 +51,7 @@ function volatileBlob(teamStatus = 'Secretary: idle'): string {
 /**
  * P0-2 (2026-12-15): the durable `[State checkpoint]` append is a HISTORY
  * REWRITE and now rides the `history-window` block gate
- * (`SESSION_REQUEST_HISTORY_BLOCK` = 100 messages). One `prep()` models one
+ * (context-derived message block; 100 at the 262k calibration window). One `prep()` models one
  * boundary crossed: pad the SAME turn with tool iterations until the
  * transcript enters the next block. The single user message is untouched, so
  * the volatile change-gating semantics under test are unchanged.
@@ -56,7 +59,7 @@ function volatileBlob(teamStatus = 'Secretary: idle'): string {
 let prepCall = 0;
 
 /**
- * Pad the transcript into the next `history-window` block (100 messages) so the
+ * Pad the transcript into the next history-rewrite block so the
  * history-rewrite gate opens on this call.
  *
  * P0-2 (2026-12-15): the durable `[State checkpoint]` append is a HISTORY
@@ -66,7 +69,7 @@ let prepCall = 0;
  */
 function padHistory(sessionMessages: LLMMessage[]): LLMMessage[] {
   prepCall += 1;
-  const padTo = prepCall * 100;
+  const padTo = prepCall * REWRITE_BLOCK;
   const padding: LLMMessage[] = [];
   for (let i = 0; sessionMessages.length + padding.length < padTo; i++) {
     padding.push({

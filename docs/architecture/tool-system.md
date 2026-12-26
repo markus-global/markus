@@ -1,5 +1,7 @@
 # Tool System
 
+> **2026-12-24 — CLI-only tool transport:** the model-visible business tool schema was removed; business tools go through `markus tool` (see §1.4). §1.0.1–§1.3 retain the selector mechanics that now feed the native control-plane candidate set, and any `discover_tools` references there describe the prior mechanism.
+
 > Last updated: 2026-12
 
 How Markus decides **which tools an agent can see**, how tool results are shaped and
@@ -139,6 +141,157 @@ is now a reachability assertion, not an eviction exemption.
 - **Status**: implemented (base/core + `discover_tools` + `notify_user`/`request_user_input`
   are added unconditionally; keyword matching is now explicitly an accelerator and a
   blank/undefined message is handled safely).
+
+
+### 1.4 Spec: CLI tool gateway
+
+The model-visible tool face is a small native control plane; the rest of the
+registered tools are exposed through `markus tool list / describe / call`
+(plus `markus tool skill ...`). This is the only business-tool transport (the
+earlier native mode was removed before 1.0). Historical sessions keep their
+messages and old `toolSchemas` as read-only history; they do not restore a
+native business-tool face.
+
+- **Transport**: `shell_execute` is the carrier. At execution time it mints a
+  process-local `mkt_*` token bound to the agent and `_shellContextId` and
+  injects `MARKUS_AGENT_ENDPOINT`/`MARKUS_AGENT_TOKEN` (persistent shells export
+  it before the command; one-shot spawns pass it in `env`). `background_exec`
+  mints the same per-call credential into its child's spawn env (same
+  `_shellContextId`, TTL covering the session's `timeout_seconds` window), so
+  `markus tool` works inside a background command too. Tokens use a **sliding
+  window**: every successful resolve renews `expiresAt = now + TTL`, the token
+  lapses one TTL after its last use, and the default TTL is
+  `SHELL_TIMEOUT_MAX_MS` (30 min) + a 5 min margin (35 min) so a command that
+  runs to its full timeout can still call the CLI at the end (`background_exec`
+  stretches the same TTL to cover `timeout_seconds`, capped at 24 h).
+  `Agent.stop()` revokes the agent's outstanding tokens (single writer: the stop
+  path). The endpoint is the API server's URL (default
+  `http://localhost:8056`). The token never enters argv.
+- **HTTP gateway**: `/api/agent-tools/list`, `describe`, `call`, `skill` require
+  `Authorization: Bearer <agent-tool-token>` and deliberately do not accept the
+  human session cookie. Source address is not an authorization boundary; the
+  server bind address controls reachability. APIServer resolves the token to
+  agent/session and calls the same Agent execution path (`executeTool`) so
+  profile allowlists, write locks, approval callbacks, activity logs and result
+  offloads still apply. The model-turn schema gates (pack / scenario /
+  work-context / loop) are not applied here: a gateway caller supplies explicit
+  tool args (for example `task_id`), and the tool schema validates them. Skills
+  are loaded through `markus tool skill use`, which injects instructions and
+  registers its MCP tools; the gateway does not need a sticky activation gate
+  because no business schema is emitted. A separate HTTP callback does not
+  inherit the turn's AsyncLocalStorage, so `executeToolInternal` captures the
+  worker workspace, `taskAsyncContext` (taskId / requirementId / workUnitRef /
+  task-scoped tools / submission), `mailboxTurnContext`, `chatSubagentContext`
+  and the caller's held-lock context; `runInGatewaySessionContext` re-enters all
+  of them. `effectiveArgs` still injects `_shellContextId`,
+  `_browserSessionId` and `_terminalSessionId` from the token's session id.
+  This capture is internal convenience for `shell_execute` callers; an external
+  CLI caller needs only a valid endpoint + token and explicit arguments. The
+  capture cache is LRU-bounded (128 sessions, touched on both read and write),
+  so a hot session is not evicted by cold insertions.
+- **CLI client**: `markus tool` is a normal HTTP client. It reads the endpoint
+  from `MARKUS_AGENT_ENDPOINT`, `--server`, `MARKUS_API_URL`, then defaults to
+  `http://localhost:8056`; the token comes from `MARKUS_AGENT_TOKEN` or
+  `MARKUS_AGENT_TOKEN_FILE`. `shell_execute` provides them for Markus agents,
+  but any other agent runtime or script with the same token can invoke it.
+  An *explicit* `--server` wins over `MARKUS_API_URL`; the root option's
+  commander default (`MARKUS_API_URL || localhost`) is not treated as an
+  explicit flag (otherwise the `MARKUS_API_URL` branch would be unreachable).
+- **CLI timeouts**: read/control requests (`list`, `describe`, `skill ...`)
+  abort after 60 s (`MARKUS_AGENT_TIMEOUT_MS` overrides, `0` disables).
+  `markus tool call` has **no default timeout**: approval-gated tools are
+  executed inside the gateway handler and block until a human decides, so a
+  client-side deadline would abort a legitimate approval wait. Opt in per call
+  with `--timeout <ms>`. A client abort is **not** cancellation: the server
+  keeps running the tool (`invokeGatewayTool` is awaited to completion), so a
+  timed-out call may still have effects — callers must observe state rather
+  than assume nothing happened. This is also true when the shell kills the CLI
+  process (e.g. `shell_execute` timeout): the server-side execution is orphaned.
+- **`skill import` paths**: `<path>` is resolved on the **server process** cwd
+  (the process running `markus start`), not the caller's cwd — pass an absolute
+  path.
+- **Desktop distribution**: `packages/cli/dist/markus.mjs` is the single bundled
+  artifact (`bin.markus` and Desktop's `app.asar/dist/markus.mjs` both point at
+  it). The desktop `build.mjs` copies it to `dist/markus.mjs`; electron-builder
+  unpacks `dist/markus.mjs` plus `node_modules/ws/**` (the only bare package the
+  bundle still imports statically — everything else is bundled), and the
+  `~/.markus/bin/markus` shim runs it with `ELECTRON_RUN_AS_NODE=1`.
+  `scripts/smoke-cli-bundle.mjs` (`pnpm smoke:cli-bundle`, CI job
+  `cli-bundle-smoke`, run after `pnpm --filter @markus-global/cli build:bundle`)
+  executes the real bundle against a stub gateway (`tool list` / `tool call` /
+  `--timeout` / missing token) and cross-checks that packaging wiring, so the
+  "Desktop ships `markus tool`" claim stays verified rather than asserted.
+- **MCP**: MCP servers are not a separate transport. Global MCP
+  servers and the `mcpServers` declared by assigned skills register ordinary
+  gateway tools named `<server>__<toolName>` (for example
+  `chrome-devtools__navigate_page`, `feishu-lark__docx.builtin.search`). For a
+  skill that is not connected yet, `markus tool skill use <skill>` runs the
+  skill MCP activator, registers the server's tools and returns
+  `available_tools`; then `markus tool list --query <server>`,
+  `markus tool describe <name>` and `markus tool call <name> --args-file -`
+  are the only steps. Chrome connects lazily on first use; its browser session
+  identity (`_browserSessionId`) comes from the token's sessionId. Native Feishu
+  helpers (`feishu_send_message` / `feishu_send_image`) are registered when
+  Feishu is configured and also appear in `markus tool list`. MCP tools never
+  enter the native schema and, once registered, need no sticky activation gate.
+  Per-agent access is therefore "is this tool registered on this agent":
+  global MCP servers apply to all agents; an assigned skill's `<server>__*`
+  tools connect only for that agent. `assignmentOnly` skills (computer-use)
+  are hidden and denied by the skill catalog / activation paths for unassigned
+  agents, and removing the assignment deactivates their MCP tools. The
+  per-agent profile `toolWhitelist` / `toolBlacklist` now also filters the
+  gateway catalog and calls, and the per-turn `allowedTools` guard remains.
+- **Native set**: `AGENT_TOOL_GATEWAY_NATIVE_NAMES` in `capability-packs.ts`
+  (shell_execute, view_image, generate_image, notify_user, request_user_input,
+  end_turn, schedule/cancel wakeup, heartbeat interval, rest, right-panel
+  toggles) plus `terminal__*`. Non-native, non-retired tools are filtered from
+  the LLM schema, deferred native tools are added back where their scenario gate
+  allows, and `discover_tools` is removed from the face. The system prompt uses
+  the `markus tool` discovery wording unconditionally.
+- **Human CLI**: the top-level `markus` lifecycle surface is `start`, `init`,
+  `doctor`, `update`, and the agent-facing `tool`; process supervision lives
+  under a hidden `admin`. The human business CRUD commands are no longer
+  registered (their modules remain for tests/tooling). `markus tool` is the
+  canonical agent-facing entry, not a human API client.
+- **Prompt catalog (frozen baseline)**: the `## Business Tool Catalog` block in the
+  STABLE system-prompt tier is rendered from `Agent.getGatewayToolCatalogForPrompt()`
+  — a **per-agent snapshot frozen at the first prompt build** (group + name + one-line
+  summary, no schemas), built from the agent's own registry with the static filter
+  only (native/retired excluded + profile whitelist/blacklist). It is never
+  recomputed, so per-turn `allowedTools`, task-scoped tools and late registry
+  changes (skill/MCP activation) cannot rewrite the cached prefix. It is **not** the
+  same set as `markus tool list`: `getGatewayToolCatalog(sessionId)` stays the live
+  per-call authority (session/turn scoped). Documented relation (no parity claim):
+  at freeze time the prompt catalog covers the same static baseline as the CLI list,
+  but a prompt-listed tool can still be denied by a per-turn `allowedTools` gate or
+  a task-scoped tool map, and a tool registered after the freeze appears in the CLI
+  list only. Guard: `packages/core/test/gateway-catalog-stability.test.ts`.
+  Measured cost (2026-12-26 real session, 161 tools): 21,282 chars ≈ 5,323 heuristic
+  tokens in the STABLE prompt vs 4,050 tokens for the 17-tool native control plane, so
+  the catalog is now the largest fixed-prefix item. Before/after readings:
+  [docs/records/2026-12-26-agent-tool-cli-gateway-measurement.md](../records/2026-12-26-agent-tool-cli-gateway-measurement.md).
+- **Loop guard & activity for gateway calls**: every `markus tool call` is recorded
+  in the loop detector under `gateway:<tool>` and checked immediately (5 identical
+  calls → warning, 10 → critical). For an **in-turn** call (the turn's activity is
+  live) the warning is appended to the session as `[SYSTEM] Loop detected` and a
+  critical finding trips the same tool-loop break the native detector uses
+  (`checkToolLoopGuard` — the single decision point for both sync and streaming
+  loops); each in-turn call also emits a lightweight `tool_start` / `tool_end` pair
+  on the turn's activity (`metadata.via = 'gateway'`, `arguments`; `tool_end` also
+  carries `durationMs` and `success`). Outside a turn
+  (no live activity, e.g. a free-standing external CLI caller) neither the warning
+  nor the activity entry is emitted.
+- **Limits**: per-turn `allowedTools` (for example comment_response) is
+  respected by the gateway; approval-gated calls still use the existing
+  blocking callback (no async approval-id resume protocol), and MCP/browser
+  descriptor paths are not specially validated in this cut. Historical chat
+  messages / old `toolSchemas` are preserved for display and display only.
+  `maxToolIterations` still counts native loop rounds only — gateway calls run
+  inside `shell_execute` (one native round can contain many gateway calls); the
+  repetition guard for those is the `gateway:<tool>` loop record above, not the
+  iteration cap. The prompt catalog is a frozen snapshot: a tool registered later
+  (skill/MCP activation) is reachable through `markus tool list` / `describe`
+  immediately but does not appear in the prompt until the agent is recreated.
 
 ---
 
