@@ -335,6 +335,57 @@ describe('ConversationBufferManager.applyLoadResult cache merge', () => {
   });
 });
 
+describe('applyLoadResult 显示判定 — 指针未钉时不得静默丢历史（2026-12-26 报障）', () => {
+  it('会话态 key 指针未钉（resetDisplay 后的空转圈窗口）：加载完成必须点亮显示', () => {
+    // 报障：agent 主会话「消息没加载完就显示，聊天页只剩输入框；刷新或切走再切回才好」。
+    // 机制：视图切换 effect 走 resetDisplay 清空投影 → DB 加载完成时指针还没钉
+    // （changeActiveSession 尚未跑 / 导航分支提前 return），旧判定
+    // `(view.get(convKey) ?? convKey) === sessionId` 拿会话 id 与 convKey 比，
+    // 恒假 → displayChanged=false → React 永远不重画 buffer 里已有的历史。
+    const mgr = new ConversationBufferManager();
+    mgr.currentConvKey = 'agt_x';
+    // resetDisplay 等价：指针未钉（view.delete），显示投影为空。
+    // （resetConv 会把占位草稿钉回 NEW_CHAT，这里要的是「完全没钉」的窗口。）
+    mgr.resetConv('agt_x');
+    mgr.clearActiveSession('agt_x');
+    mgr.loadingSession = 'sess_main';
+
+    const r = mgr.applyLoadResult('agt_x', 'sess_main', [
+      msg('u1', 'user', 'hi', '2026-08-02T07:04:00.000Z'),
+      msg('a1', 'agent', 'hello!', '2026-08-02T07:05:00.000Z'),
+    ]);
+    expect(r.displayChanged).toBe(true);
+    expect(r.newMessages!.map(m => m.id)).toEqual(['u1', 'a1']);
+    // buffer 写入与显示判定必须同源于 viewBufferIdFor（未钉 = 占位缓冲）。
+    expect(mgr.buffers.get('sess_main')!.map(m => m.id)).toEqual(['u1', 'a1']);
+  });
+
+  it('指针钉在另一个会话时，本会话的加载仍不得抢显示（隔离不回退）', () => {
+    const mgr = new ConversationBufferManager();
+    mgr.currentConvKey = 'agt_x';
+    mgr.setActiveSession('agt_x', 'sess_a');
+    mgr.loadingSession = 'sess_b';
+
+    const r = mgr.applyLoadResult('agt_x', 'sess_b', [
+      msg('u_b', 'user', 'q', '2026-08-02T07:04:00.000Z'),
+    ]);
+    expect(r.displayChanged).toBe(false);
+    expect(mgr.buffers.get('sess_b')!.map(m => m.id)).toEqual(['u_b']);
+  });
+
+  it('channel/dm（非会话态 key）显示判定不变：buffer id 就是 convKey', () => {
+    const mgr = new ConversationBufferManager();
+    mgr.currentConvKey = 'ch:#general';
+    mgr.loadingSession = 'ch:#general';
+
+    const r = mgr.applyLoadResult('ch:#general', 'ch:#general', [
+      msg('u1', 'user', 'hi', '2026-08-02T07:04:00.000Z'),
+    ]);
+    expect(r.displayChanged).toBe(true);
+    expect(r.newMessages!.map(m => m.id)).toEqual(['u1']);
+  });
+});
+
 describe('ConversationBufferManager multi-session stream isolation', () => {
   it('routes a stream from a PREVIOUS session away from the new-chat buffer when activeSession is re-pinned to placeholder', () => {
     const mgr = new ConversationBufferManager();
