@@ -4,6 +4,7 @@ import { createStreamWatchdog } from './lib/streamResilience.ts';
 import { swrInvalidate } from './lib/detailCache.ts';
 import type { FactsResponse } from './lib/factsAudit.js';
 import { normalizeRequirement, normalizeDeliverable, normalizeTask } from './lib/entityShapes.ts';
+import type { TaskBoardRev } from './lib/boardDelta.ts';
 import type {
   PlatformListResponse,
   PlatformStatus,
@@ -2125,7 +2126,7 @@ export const api = {
       const params = new URLSearchParams();
       if (filters?.projectId) params.set('projectId', filters.projectId);
       const qs = params.toString();
-      return request<{ board: Record<string, TaskInfo[]>; counts: Record<string, number> }>(`/taskboard${qs ? `?${qs}` : ''}`)
+      return request<{ board: Record<string, TaskInfo[]>; counts: Record<string, number>; boardRev?: TaskBoardRev }>(`/taskboard${qs ? `?${qs}` : ''}`)
         .then(r => ({
           ...r,
           board: Object.fromEntries(
@@ -3252,6 +3253,18 @@ export const api = {
   workflows: {
     list: (teamId: string) =>
       request<{ workflows: WorkflowInfo[] }>(`/teams/${teamId}/workflows`),
+    /**
+     * 聚合读口（GET /api/workflow-templates）：Workflows tab 的 per-team list +
+     * per-workflow runs 扇出（实测 13+3 请求）收成 1 个。条目 = WorkflowInfo 原样
+     * + teamId + runs（同生产者，无第二种形状）。无 teamIds = 会话 org 全部团队。
+     */
+    templates: (teamIds?: string[], runsLimit?: number) => {
+      const params = new URLSearchParams();
+      if (teamIds && teamIds.length > 0) params.set('teamIds', teamIds.join(','));
+      if (runsLimit != null) params.set('runsLimit', String(runsLimit));
+      const qs = params.toString();
+      return request<{ workflows: Array<WorkflowInfo & { teamId: string; runs: WorkflowRunInfo[] }> }>(`/workflow-templates${qs ? `?${qs}` : ''}`);
+    },
     get: (teamId: string, name: string) =>
       request<{ template: WorkflowTemplateInfo; yaml?: string }>(`/teams/${teamId}/workflows/${encodeURIComponent(name)}`),
     create: (teamId: string, name: string, yaml: string) =>

@@ -118,9 +118,30 @@ describe('P2 轮询收口', () => {
     expect(workSrc).not.toMatch(/setInterval\(\(\) => \{ refreshBoard\(\); refreshAgents\(\); refreshRequirements\(\); \}, pollMs\)/);
   });
 
-  it('taskboard delta 契约的前端 patch 入口存在（patchBoardTask）', () => {
-    expect(workSrc).toMatch(/const patchBoardTask = useCallback\(\(taskId: string, patch: Partial<TaskInfo>\) => \{/);
-    // task:update 处理器先 patch 再防抖全量（delta 契约落地后全量降级为兜底）
-    expect(workSrc).toMatch(/wsClient\.on\('task:update'[\s\S]*?patchBoardTask\(p\.taskId as string, patch\);[\s\S]*?debouncedRefreshBoard\(\)/);
+  it('taskboard:delta 接线：决策表 + 行语义纯函数 + boardRev 起点（唯一写者 = refreshBoard）', () => {
+    expect(workSrc).toContain("wsClient.on('taskboard:delta'");
+    expect(workSrc).toMatch(/decideDeltaAction\(boardRevRef\.current, DEFAULT_BOARD_ORG_ID, p\)/);
+    expect(workSrc).toMatch(/applyTaskBoardDelta\(prev, rows, p\.removals \?\? \[\]\)/);
+    // boardRev 只在 refreshBoard 落 ref，且只对未过滤默认板有效（项目板 ⇒ null ⇒ delta 忽略）
+    expect(workSrc).toMatch(/boardRevRef\.current = filters\.projectId \? null : \(boardRev \?\? null\);/);
+  });
+
+  it('task:update / task:create：默认板由 delta 治理，项目板保留防抖全量重拉', () => {
+    expect(workSrc).toMatch(/wsClient\.on\('task:update'[\s\S]*?if \(boardScopeRef\.current === 'project'\) debouncedRefreshBoard\(\);/);
+    expect(workSrc).toMatch(/wsClient\.on\('task:create'[\s\S]*?if \(boardScopeRef\.current === 'project'\) debouncedRefreshBoard\(\);/);
+    // 旧形状（无条件防抖重拉 + patchBoardTask 部分 patch）不得回来
+    expect(workSrc).not.toMatch(/patchBoardTask/);
+  });
+
+  it('WS 重连 ⇒ 整板重拉（契约 §5：断线期间的 delta 已丢）', () => {
+    expect(workSrc).toMatch(/wsClient\.onStateChange\(\(connected\) => \{\s+if \(connected\) \{ invalidateApiCache\('\/taskboard'\); refreshBoard\(\); \}\s+\}\)/);
+  });
+});
+
+describe('P1-4 Workflows 聚合读口接线', () => {
+  it('网络路径 = GET /api/workflow-templates（13+3 请求 → 1），无 per-team 扇出', () => {
+    expect(workSrc).toMatch(/api\.workflows\.templates\(targetTeams, 5\)/);
+    expect(workSrc).not.toMatch(/api\.workflows\.list\(/);
+    expect(workSrc).not.toMatch(/api\.workflows\.listRuns\(/);
   });
 });

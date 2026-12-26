@@ -86,6 +86,17 @@ const fetchStub = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
   const path = url.replace(/^https?:\/\/[^/]+/, '');
   if (path === '/api/teams') return jsonResponse({ teams: [{ id: TEAM, orgId: 'default', name: 'Team' }] });
+  // 聚合读口（GET /api/workflow-templates）：per-team list + runs 扇出收成 1 个请求。
+  // 条目 = WorkflowInfo 原样 + teamId + runs（同生产者，无第二种形状）。
+  if (path.startsWith('/api/workflow-templates')) {
+    return jsonResponse({
+      workflows: WORKFLOWS.map((w, i) => ({
+        ...w,
+        teamId: TEAM,
+        runs: i === 0 ? RUNS : [],
+      })),
+    });
+  }
   if (new RegExp(`^/api/teams/${TEAM}/workflows/[^/?]+/runs`).test(path)) return jsonResponse({ runs: RUNS });
   if (new RegExp(`^/api/teams/${TEAM}/workflows/([^/?]+)$`).test(path)) {
     const name = decodeURIComponent(RegExp.$1);

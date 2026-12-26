@@ -39,6 +39,8 @@ import { ThreadStageBadge, EvidenceFold } from '../components/ThreadStage.tsx';
 import { commentsBeforeFirstRound as beforeFirstRound, commentsForRound } from '../lib/roundAttribution.ts';
 import { swrRead, swrWrite, swrInvalidate } from '../lib/detailCache.ts';
 import { mergeBoardPreservingIdentity, preserveListIdentity } from '../lib/boardMerge.ts';
+import { applyTaskBoardDelta, decideDeltaAction, DEFAULT_BOARD_ORG_ID, type TaskBoardRev, type TaskBoardDeltaPayload } from '../lib/boardDelta.ts';
+import { normalizeTask } from '../lib/entityShapes.ts';
 import { ProjectSidebar } from '../components/ProjectSidebar.tsx';
 import { ProjectKnowledgePanel } from '../components/ProjectKnowledgePanel.tsx';
 import { navBus } from '../navBus.ts';
@@ -4637,7 +4639,7 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
     if (targetTeams.length === 0) return;
     // 跨 tab SWR 快照（P1-4）：重进面板先出缓存；fresh（30s 内）= 0 请求；
     // stale = 先出缓存再后台刷新。force（活跃 run 轮询 / mutation 后）跳过读缓存。
-    // 聚合端点（13+3 → 1–2 请求）另开数据与治理卡；此缓存是前端侧收口。
+    // 网络路径 = 聚合读口 GET /api/workflow-templates（13+3 请求 → 1）。
     const snapshotKey = `/workflows/snapshot:${teamId ?? '__all__'}`;
     const hit = opts?.force ? undefined : swrRead<WfSnapshotData>(snapshotKey);
     if (hit) {
@@ -4649,22 +4651,19 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
       setLoading(true);
     }
     try {
+      // 聚合读口（GET /api/workflow-templates）：per-team list + per-workflow runs
+      // 扇出（实测 13+3 请求）收成 1 个。条目 = WorkflowInfo 原样 + teamId + runs
+      // （同生产者，无第二种形状）。runs 读失败端点整体 500（不谎报「没有运行」）。
+      const { workflows: agg } = await api.workflows.templates(targetTeams, 5);
       const allWf: WorkflowInfo[] = [];
       const runsMap: Record<string, WorkflowRunInfo[]> = {};
       const teamMap: Record<string, string> = {};
-      await Promise.all(targetTeams.map(async tid => {
-        try {
-          const { workflows: wf } = await api.workflows.list(tid);
-          for (const w of wf) teamMap[w.name] = tid;
-          allWf.push(...wf);
-          await Promise.all(wf.map(async w => {
-            try {
-              const { runs: r } = await api.workflows.listRuns(tid, w.name, 5);
-              runsMap[w.name] = r;
-            } catch { /* ignore */ }
-          }));
-        } catch { /* ignore */ }
-      }));
+      for (const w of agg) {
+        const { teamId: wTeamId, runs: wRuns, ...info } = w;
+        allWf.push(info);
+        runsMap[w.name] = wRuns;
+        teamMap[w.name] = wTeamId;
+      }
       setWorkflows(allWf);
       setRuns(runsMap);
       setWorkflowTeamMap(teamMap);
@@ -5434,6 +5433,16 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
    * 1 611 archived tasks, which reads exactly like data loss.
    */
   const [boardCounts, setBoardCounts] = useState<Record<string, number>>({});
+  /**
+   * taskboard:delta 契约（docs/architecture/taskboard-delta.md）的本地状态：
+   * - `boardRevRef`：最近一次**未过滤默认板** GET 返回的 epoch/seq（delta 的起点）。
+   *   项目作用域板不接收 delta（契约 §5 范围）⇒ 置 null ⇒ delta 全忽略。
+   * - `boardScopeRef`：板面当前持有数据的范围。task:update / task:create 处理器
+   *   据此决定是否需要防抖全量重拉（默认板由 delta 治理，项目板 v1 沿用重拉）。
+   * 唯一写者：refreshBoard（同一事实一个写者）。
+   */
+  const boardRevRef = useRef<TaskBoardRev | null>(null);
+  const boardScopeRef = useRef<'default' | 'project'>('default');
   const [agents, setAgents] = useState<AgentInfo[]>(previewData?.agents ?? []);
   const [teams, setTeams] = useState<Array<{ id: string; name: string }>>([]);
   const [users, setUsers] = useState<HumanUserInfo[]>(previewData?.users ?? []);
@@ -5643,11 +5652,16 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     // rows in the DOM. The archive stays capped; the label now reports the true
     // total from `counts`, and a run's own tasks are loaded per requirement
     // (api.tasks.list({ requirementId }), verified complete: 32/32).
+    // 板面范围（delta 决策用）：带 projectId 的板 v1 不发 delta（契约 §5 范围），
+    // 只有未过滤的默认 org 板接收 taskboard:delta。
+    boardScopeRef.current = filters.projectId ? 'project' : 'default';
     try {
-      const { board: b, counts: c } = await api.tasks.board(filters);
+      const { board: b, counts: c, boardRev } = await api.tasks.board(filters);
       // 身份保持合并（P1-3）：id+updatedAt 未变的行复用旧对象引用 ⇒ memo 卡片跳过重渲。
       setBoard(prev => mergeBoardPreservingIdentity(prev, b));
       setBoardCounts(c ?? {});
+      // boardRev 只对默认板有效（delta 的起点 seq）；项目板 ⇒ null ⇒ delta 全忽略。
+      boardRevRef.current = filters.projectId ? null : (boardRev ?? null);
     } catch { /* */ }
   }, [viewMode, selectedProjectId]);
 
@@ -5862,39 +5876,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   const boardRef = useRef(board);
   boardRef.current = board;
 
-  /**
-   * taskboard delta 契约 —— 前端 patch 入口（P2-1，契约先行）。
-   * 运行时工程师的卡定义「WS 事件携带变更行」后，task:update 处理器里的
-   * debouncedRefreshBoard() 全量重拉可降级为兜底（接线点就在那一个 handler）。
-   * 当前语义：把 patch 合并进 id 匹配的行（status 变更则换桶），其余行保持
-   * 对象身份 ⇒ memo 卡片不重渲。
-   */
-  const patchBoardTask = useCallback((taskId: string, patch: Partial<TaskInfo>) => {
-    setBoard(prev => {
-      let located: { status: string; idx: number } | null = null;
-      for (const [status, rows] of Object.entries(prev)) {
-        const idx = rows.findIndex(r => r.id === taskId);
-        if (idx !== -1) { located = { status, idx }; break; }
-      }
-      if (!located) return prev;
-      const at = located as { status: string; idx: number };
-      const row = prev[at.status][at.idx]!;
-      const merged = { ...row, ...patch };
-      const moved = !!patch.status && patch.status !== row.status;
-      const next: Record<string, TaskInfo[]> = {};
-      for (const [status, rows] of Object.entries(prev)) {
-        if (status === at.status) {
-          next[status] = moved ? rows.filter((_, i) => i !== at.idx) : rows.map((r, i) => (i === at.idx ? merged : r));
-        } else {
-          next[status] = rows;
-        }
-      }
-      if (moved) {
-        next[patch.status!] = [...(next[patch.status!] ?? []), merged];
-      }
-      return next;
-    });
-  }, []);
+
 
   useEffect(() => {
     if (previewMode) return;
@@ -5934,17 +5916,16 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       invalidateApiCache('/taskboard');
       const p = event?.payload as Record<string, unknown> | undefined;
       if (p?.taskId) {
-        const patch: Partial<TaskInfo> = {};
-        if (typeof p.status === 'string') patch.status = p.status;
-        if (Array.isArray(p.deliverables)) patch.deliverables = p.deliverables as TaskInfo['deliverables'];
-        if (Array.isArray(p.notes)) patch.notes = p.notes as string[];
-        if (p.result !== undefined) patch.result = p.result as TaskInfo['result'];
-        // delta 入口：先 patch 变更行（其余行保持引用 ⇒ memo 卡片跳过），
-        // 防抖全量重拉保留为兜底（delta 契约落地后降级）。
-        patchBoardTask(p.taskId as string, patch);
-        debouncedRefreshBoard();
+        // 板面状态由 taskboard:delta 权威治理（契约 §5）：默认板靠 delta 打补丁 ⇒
+        // 这里不再全量重拉；项目作用域板 v1 不发 delta ⇒ 保留防抖全量重拉。
+        if (boardScopeRef.current === 'project') debouncedRefreshBoard();
         setSelectedTask(prev => {
           if (!prev || prev.id !== p.taskId) return prev;
+          const patch: Partial<TaskInfo> = {};
+          if (typeof p.status === 'string') patch.status = p.status;
+          if (Array.isArray(p.deliverables)) patch.deliverables = p.deliverables as TaskInfo['deliverables'];
+          if (Array.isArray(p.notes)) patch.notes = p.notes as string[];
+          if (p.result !== undefined) patch.result = p.result as TaskInfo['result'];
           return { ...prev, ...patch };
         });
         if (selectedTaskRef.current?.id === p.taskId) {
@@ -5956,7 +5937,32 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       }
     });
     const unsubTaskCreate = wsClient.on('task:create', () => {
-      debouncedRefreshBoard();
+      // 新行经 delta upserts 到达（默认板）；项目作用域板保留防抖重拉。
+      if (boardScopeRef.current === 'project') debouncedRefreshBoard();
+    });
+    // taskboard:delta —— 板面状态的唯一权威来源（契约 docs/architecture/taskboard-delta.md）。
+    // 决策表 §5 = lib/boardDelta.decideDeltaAction；行语义 §4 = applyTaskBoardDelta。
+    const unsubDelta = wsClient.on('taskboard:delta', (event) => {
+      const p = event?.payload as unknown as TaskBoardDeltaPayload | undefined;
+      if (!p) return;
+      const action = decideDeltaAction(boardRevRef.current, DEFAULT_BOARD_ORG_ID, p);
+      if (action === 'ignore') return;
+      if (action === 'resync') {
+        // epoch 变化 / seq 缺口 / resync=true ⇒ 丢弃缓存整板重拉（refreshBoard 带回新 boardRev）。
+        invalidateApiCache('/taskboard');
+        refreshBoard();
+        return;
+      }
+      // apply：先 removals 后 upserts（契约 §4）；行与 GET 板面同 normalize；
+      // 未触及行保持对象引用 ⇒ memo 卡片跳过重渲；counts 整体替换（契约 §4）。
+      const rows = (p.upserts ?? []).map(normalizeTask) as unknown as TaskInfo[];
+      setBoard(prev => applyTaskBoardDelta(prev, rows, p.removals ?? []));
+      setBoardCounts(p.counts ?? {});
+      boardRevRef.current = { epoch: p.epoch, seq: p.seq };
+    });
+    // WS 重连 ⇒ 断线期间的 delta 已丢 ⇒ 整板重拉（契约 §5）。
+    const unsubState = wsClient.onStateChange((connected) => {
+      if (connected) { invalidateApiCache('/taskboard'); refreshBoard(); }
     });
     const reqEvents = [
       'requirement:created', 'requirement:approved', 'requirement:rejected',
@@ -6014,8 +6020,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       }
     };
     window.addEventListener('markus:data-changed', onDataChanged);
-    return () => { if (pollTimer) clearTimeout(pollTimer); unsub(); unsubTaskCreate(); reqUnsubs.forEach(u => u()); msUnsubs.forEach(u => u()); window.removeEventListener('markus:data-changed', onDataChanged); if (boardDebounce) clearTimeout(boardDebounce); if (reqDebounce) clearTimeout(reqDebounce); if (msDebounce) clearTimeout(msDebounce); };
-  }, [previewMode, isActive, refreshBoard, refreshAgents, refreshRequirements, refreshMilestones, selectedProjectId, milestoneFilter, patchBoardTask]);
+    return () => { if (pollTimer) clearTimeout(pollTimer); unsub(); unsubTaskCreate(); unsubDelta(); unsubState(); reqUnsubs.forEach(u => u()); msUnsubs.forEach(u => u()); window.removeEventListener('markus:data-changed', onDataChanged); if (boardDebounce) clearTimeout(boardDebounce); if (reqDebounce) clearTimeout(reqDebounce); if (msDebounce) clearTimeout(msDebounce); };
+  }, [previewMode, isActive, refreshBoard, refreshAgents, refreshRequirements, refreshMilestones, selectedProjectId, milestoneFilter]);
 
   // Refs for event handlers that need current state without re-registering
   const allRequirementsRef = useRef(allRequirements);
