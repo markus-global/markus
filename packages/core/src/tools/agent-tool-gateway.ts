@@ -12,16 +12,32 @@
  * live agent state by the gateway (never from claims embedded in the token).
  */
 import { randomBytes } from 'node:crypto';
+import { SHELL_TIMEOUT_MAX_MS } from '@markus/shared';
 
 export interface AgentToolTokenRecord {
   token: string;
   agentId: string;
   sessionId?: string;
   issuedAt: number;
+  /** Renewed to `now + ttlMs` by every successful resolve (sliding window). */
   expiresAt: number;
+  /** Sliding window length this token was minted with. */
+  ttlMs: number;
 }
 
-export const AGENT_TOOL_TOKEN_TTL_MS = 30 * 60_000;
+/**
+ * Default token TTL — a SLIDING window (Owner 2026-12-26: 只要在用就自动续期).
+ *
+ * `shell_execute` mints the token BEFORE the command starts and the command may
+ * call `markus tool` only at the very end, so the TTL must outlive the longest
+ * single shell command: `SHELL_TIMEOUT_MAX_MS` + a margin. With TTL == the max
+ * timeout (the D5 review finding) a command that ran to its full timeout got a
+ * 401 exactly at the boundary (`expiresAt <= now`). Every successful resolve
+ * renews `expiresAt = now + ttlMs`, so a token that is actually in use never
+ * expires mid-work; an idle token still dies one TTL after its last use.
+ */
+export const AGENT_TOOL_TOKEN_TTL_MARGIN_MS = 5 * 60_000;
+export const AGENT_TOOL_TOKEN_TTL_MS = SHELL_TIMEOUT_MAX_MS + AGENT_TOOL_TOKEN_TTL_MARGIN_MS;
 export const AGENT_TOOL_TOKEN_PREFIX = 'mkt_';
 
 const tokens = new Map<string, AgentToolTokenRecord>();
@@ -42,25 +58,36 @@ export function issueAgentToolToken(
   const now = Date.now();
   prune(now);
   const token = `${AGENT_TOOL_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
+  const effectiveTtlMs = Math.max(1_000, ttlMs);
   tokens.set(token, {
     token,
     agentId,
     ...(sessionId ? { sessionId } : {}),
     issuedAt: now,
-    expiresAt: now + Math.max(1_000, ttlMs),
+    expiresAt: now + effectiveTtlMs,
+    ttlMs: effectiveTtlMs,
   });
   return token;
 }
 
-/** Resolve a token, returning undefined when missing, revoked or expired. */
+/**
+ * Resolve a token, returning undefined when missing, revoked or expired.
+ *
+ * A successful resolve SLIDES the expiry window (`expiresAt = now + ttlMs`):
+ * the token stays valid for as long as it is being used, and lapses one TTL
+ * after its last use. Expiry is checked BEFORE the slide, so a token that was
+ * already past `expiresAt` is dead and cannot be renewed.
+ */
 export function resolveAgentToolToken(token: string | undefined | null): AgentToolTokenRecord | undefined {
   if (!token) return undefined;
   const record = tokens.get(token);
   if (!record) return undefined;
-  if (record.expiresAt <= Date.now()) {
+  const now = Date.now();
+  if (record.expiresAt <= now) {
     tokens.delete(token);
     return undefined;
   }
+  record.expiresAt = now + record.ttlMs;
   return record;
 }
 

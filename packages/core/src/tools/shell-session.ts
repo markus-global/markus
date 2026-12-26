@@ -125,6 +125,28 @@ export function shellSessionIdFor(agentId: string, explicitName?: string, contex
 }
 
 /** Raised when the per-agent session cap is hit; callers fall back to one-shot spawn. */
+/**
+ * Render the per-command environment prefix for a persistent shell.
+ *
+ * Pure and platform-parameterised so the Windows `set "K=V"` path is exercised
+ * on every CI platform (the persistent-shell e2e test skips win32 — V3).
+ * Values never enter argv on POSIX either: they are exported inside the
+ * command line fed to the session's stdin.
+ */
+export function renderShellEnvPrefix(
+  env: Record<string, string>,
+  command: string,
+  isWindows: boolean = process.platform === 'win32',
+): string {
+  const entries = Object.entries(env);
+  if (entries.length === 0) return command;
+  if (isWindows) {
+    // cmd.exe: `set "K=V"` quotes the assignment; an embedded `"` is escaped by doubling.
+    return entries.map(([k, v]) => `set "${k}=${String(v).replace(/"/g, '""')}"`).join(' & ') + ' & ' + command;
+  }
+  return entries.map(([k, v]) => `export ${k}=${JSON.stringify(v)}`).join('; ') + '; ' + command;
+}
+
 export class ShellSessionLimitError extends Error {
   constructor(readonly agentId: string) {
     super(`Shell session limit reached for agent ${agentId}`);
@@ -637,16 +659,9 @@ export class ShellSessionManager {
     // persistent shell cannot be re-spawned with a new env block, so export the
     // values at the top of this command. They persist in the session and are
     // refreshed on the next call; no secret ever enters argv or a log line.
-    const commandWithEnv = (() => {
-      const env = options?.env;
-      if (!env) return command;
-      const entries = Object.entries(env);
-      if (entries.length === 0) return command;
-      if (process.platform === 'win32') {
-        return entries.map(([k, v]) => `set "${k}=${String(v).replace(/"/g, '""')}"`).join(' & ') + ' & ' + command;
-      }
-      return entries.map(([k, v]) => `export ${k}=${JSON.stringify(v)}`).join('; ') + '; ' + command;
-    })();
+    const commandWithEnv = options?.env
+      ? renderShellEnvPrefix(options.env, command)
+      : command;
     const result = await session.execute(commandWithEnv, timeoutMs, options?.onOutput);
 
     // A timed-out command terminates its session (see ManagedSession.execute):

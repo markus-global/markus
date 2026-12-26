@@ -40,7 +40,10 @@ export function createBuiltinTools(opts?: BuiltinToolsOptions): AgentToolHandler
   ];
 
   if (opts?.enableBackgroundExec !== false) {
-    tools.push(createBackgroundExecTool(wp));
+    // Same agentMeta as shell_execute: background_exec mints its own per-call
+    // gateway credential from it (D1 — the child no longer inherits a token-less
+    // server env).
+    tools.push(createBackgroundExecTool(wp, opts?.agentMeta));
     tools.push(createProcessTool());
   }
 

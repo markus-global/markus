@@ -7,6 +7,11 @@ import { sessionWorkspaceStore } from '../src/session-workspace.js';
 import type { LLMRouter } from '../src/llm/router.js';
 import { createBuiltinTools } from '../src/tools/builtin.js';
 import { InMemorySkillRegistry } from '../src/skills/registry.js';
+import {
+  issueAgentToolToken,
+  resolveAgentToolToken,
+  clearAgentToolTokens,
+} from '../src/tools/agent-tool-gateway.js';
 
 let tempDir: string;
 
@@ -229,5 +234,90 @@ describe('agent CLI tool transport', () => {
     expect(names).not.toContain('discover_tools');
     const denied = JSON.parse(await agent.invokeGatewayTool('shell_execute', { command: 'echo nope' }));
     expect(denied.status).toBe('denied');
+  });
+});
+
+describe('approval-gated tool through the gateway (V5)', () => {
+  function approvalAgent() {
+    const agent = makeAgent();
+    (agent.config as unknown as { profile: { requireApprovalFor: string[] } }).profile = { requireApprovalFor: ['risky_tool'] };
+    let executed = 0;
+    agent.registerTool({
+      ...handler('risky_tool'),
+      execute: async (args) => {
+        executed++;
+        return JSON.stringify({ status: 'success', echo: args['x'] });
+      },
+    });
+    return { agent, executed: () => executed };
+  }
+
+  it('blocks on the approval callback and runs the tool only after approval', async () => {
+    const { agent, executed } = approvalAgent();
+    const seen: Array<Record<string, unknown>> = [];
+    let release!: (v: { approved: boolean; comment?: string }) => void;
+    agent.setApprovalCallback(async (req) => {
+      seen.push(req as unknown as Record<string, unknown>);
+      return await new Promise((resolve) => { release = resolve; });
+    });
+
+    const pending = agent.invokeGatewayTool('risky_tool', { x: 1 }, 'gw-approval-session');
+    await new Promise((r) => setTimeout(r, 20));
+    // Blocked on the human: nothing executed yet, and the approval request
+    // carries the gateway caller's session (routeable to the right chat).
+    expect(executed()).toBe(0);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ toolName: 'risky_tool', toolArgs: { x: 1 }, sessionId: 'gw-approval-session' });
+
+    release({ approved: true });
+    const result = JSON.parse(await pending);
+    expect(result).toMatchObject({ status: 'success', echo: 1 });
+    expect(executed()).toBe(1);
+  });
+
+  it('a denied approval blocks execution entirely', async () => {
+    const { agent, executed } = approvalAgent();
+    agent.setApprovalCallback(async () => ({ approved: false, comment: 'not now' }));
+    const result = JSON.parse(await agent.invokeGatewayTool('risky_tool', { x: 1 }, 'gw-approval-denied'));
+    expect(result.status).toBe('denied');
+    expect(String(result.error)).toContain('not now');
+    expect(executed()).toBe(0);
+  });
+
+  it('a client that gave up does NOT cancel the server-side execution (orphaned result)', async () => {
+    // Interaction with the CLI fetch timeout (T2, packages/cli): the timeout
+    // only abandons the HTTP request — the gateway handler keeps awaiting the
+    // approval callback, then executes the tool and discards the result (no
+    // async approval-id resume protocol, docs/architecture/tool-system.md §1.4
+    // Limits). Pin that the server side really does run to completion.
+    const { agent, executed } = approvalAgent();
+    let release!: (v: { approved: boolean; comment?: string }) => void;
+    agent.setApprovalCallback(async () => await new Promise((resolve) => { release = resolve; }));
+
+    const pending = agent.invokeGatewayTool('risky_tool', { x: 2 }, 'gw-timeout-session');
+    await new Promise((r) => setTimeout(r, 20)); // "client timed out here" — the promise is untouched
+    expect(executed()).toBe(0);
+    release({ approved: true });
+    const result = JSON.parse(await pending); // server still completes the call
+    expect(result).toMatchObject({ status: 'success', echo: 2 });
+    expect(executed()).toBe(1);
+  });
+});
+
+describe('agent lifecycle revokes gateway tokens (D7)', () => {
+  it('Agent.stop() revokes outstanding mkt_* tokens of that agent only', async () => {
+    clearAgentToolTokens();
+    try {
+      const t1 = issueAgentToolToken('cli-transport-agent', 'sess-a');
+      const t2 = issueAgentToolToken('cli-transport-agent');
+      const other = issueAgentToolToken('someone-else', 'sess-c');
+      const agent = makeAgent();
+      await agent.stop();
+      expect(resolveAgentToolToken(t1)).toBeUndefined();
+      expect(resolveAgentToolToken(t2)).toBeUndefined();
+      expect(resolveAgentToolToken(other)).toBeDefined();
+    } finally {
+      clearAgentToolTokens();
+    }
   });
 });

@@ -155,8 +155,16 @@ native business-tool face.
 - **Transport**: `shell_execute` is the carrier. At execution time it mints a
   process-local `mkt_*` token bound to the agent and `_shellContextId` and
   injects `MARKUS_AGENT_ENDPOINT`/`MARKUS_AGENT_TOKEN` (persistent shells export
-  it before the command; one-shot spawns pass it in `env`). The endpoint is the
-  API server's URL (default `http://localhost:8056`). The token never enters argv.
+  it before the command; one-shot spawns pass it in `env`). `background_exec`
+  mints the same per-call credential into its child's spawn env (same
+  `_shellContextId`, TTL covering the session's `timeout_seconds` window), so
+  `markus tool` works inside a background command too. Tokens use a **sliding
+  window**: every successful resolve renews `expiresAt = now + TTL`, the token
+  lapses one TTL after its last use, and the default TTL is
+  `SHELL_TIMEOUT_MAX_MS` + a margin so a command that runs to its full timeout
+  can still call the CLI at the end. `Agent.stop()` revokes the agent's
+  outstanding tokens. The endpoint is the API server's URL (default
+  `http://localhost:8056`). The token never enters argv.
 - **HTTP gateway**: `/api/agent-tools/list`, `describe`, `call`, `skill` require
   `Authorization: Bearer <agent-tool-token>` and deliberately do not accept the
   human session cookie. Source address is not an authorization boundary; the
@@ -176,7 +184,9 @@ native business-tool face.
   of them. `effectiveArgs` still injects `_shellContextId`,
   `_browserSessionId` and `_terminalSessionId` from the token's session id.
   This capture is internal convenience for `shell_execute` callers; an external
-  CLI caller needs only a valid endpoint + token and explicit arguments.
+  CLI caller needs only a valid endpoint + token and explicit arguments. The
+  capture cache is LRU-bounded (128 sessions, touched on both read and write),
+  so a hot session is not evicted by cold insertions.
 - **CLI client**: `markus tool` is a normal HTTP client. It reads the endpoint
   from `MARKUS_AGENT_ENDPOINT`, `--server`, `MARKUS_API_URL`, then defaults to
   `http://localhost:8056`; the token comes from `MARKUS_AGENT_TOKEN` or

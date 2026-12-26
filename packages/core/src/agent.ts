@@ -132,6 +132,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { ConcurrentHandoffLog } from './concurrent-handoff.js';
 import { createBuiltinTools } from './tools/builtin.js';
 import type { ShellAgentMeta } from './tools/shell.js';
+import { revokeAgentToolTokens } from './tools/agent-tool-gateway.js';
 import { resolveOutputReserve } from './context-budgets.js';
 import { DEFAULT_COMPACT_KEEP_LAST } from './context-budget.js';
 import { selectBalancedCutoff } from './compaction-policy.js';
@@ -951,6 +952,9 @@ export class Agent {
    * eviction is what caused the drift.
    */
   private static readonly STICKY_RECENT_TOOLS_MAX = 24;
+
+  /** Capacity of the per-session CLI-gateway context cache (evicted LRU, D6). */
+  private static readonly GATEWAY_CONTEXT_MAX_SESSIONS = 128;
 
   private stickyTools(sessionId?: string | null): StickyToolState {
     const ws = this.workspace();
@@ -2173,6 +2177,11 @@ export class Agent {
   }
 
   async stop(reason?: string): Promise<void> {
+    // D7：网关凭据随 agent 停机一并失效。`revokeAgentToolTokens` 此前生产零调用者；
+    // 停机后残留的 `mkt_*` token 不该还能调用这个 agent（gateway 仍能按 id 找到已停
+    // 的 agent）。`AgentManager.stopAgent` 与 `removeAgentRuntime` 都先走 `stop()`，
+    // 所以「人停 / 暂停全部 / 移除」三条路径都被这一处盖住（一个状态一个写者）。
+    revokeAgentToolTokens(this.id);
     // 顺序不能反：**先关取件口，再断流**。
     // 反过来的话，两者之间存在一个窗口：worker 刚好在 dequeueAsync 返回后就拿到了新 item，
     // 于是 stop() 之后整轮仍会跑完（生产事故：停止后 7–13 秒还在跑 heartbeat / a2a）。
@@ -9561,9 +9570,35 @@ export class Agent {
     return this.tools;
   }
 
+  /**
+   * Insert/replace a session's gateway context and evict the LEAST-RECENTLY-USED
+   * session when over capacity (D6). The map is kept in access order:
+   * `rememberGatewayContext` (write) and `touchGatewayContext` (read) both move
+   * the key to the most-recent end, so a hot session is never evicted by a cold
+   * insertion — insertion-order FIFO used to evict it.
+   */
+  private rememberGatewayContext(sessionId: string, ctx: GatewayExecutionContext): void {
+    this.gatewayContextsBySession.delete(sessionId);
+    this.gatewayContextsBySession.set(sessionId, ctx);
+    while (this.gatewayContextsBySession.size > Agent.GATEWAY_CONTEXT_MAX_SESSIONS) {
+      const lru = this.gatewayContextsBySession.keys().next().value;
+      if (lru === undefined) break;
+      this.gatewayContextsBySession.delete(lru);
+    }
+  }
+
+  /** Mark a session's gateway context as recently used (read-touch for LRU). */
+  private touchGatewayContext(sessionId: string): void {
+    const ctx = this.gatewayContextsBySession.get(sessionId);
+    if (!ctx) return;
+    this.gatewayContextsBySession.delete(sessionId);
+    this.gatewayContextsBySession.set(sessionId, ctx);
+  }
+
   /** Run a gateway callback inside every turn-scoped async context of the shell call. */
   private runInGatewaySessionContext<T>(sessionId: string | undefined, fn: () => T): T {
     const captured = sessionId ? this.gatewayContextsBySession.get(sessionId) : undefined;
+    if (sessionId) this.touchGatewayContext(sessionId);
     if (!captured) return fn();
     let run = fn;
     if (captured.heldLocks) {
@@ -11222,18 +11257,13 @@ export class Agent {
     // session-scoped gateway call. (shell_execute uses this exact contextId.)
     const gwSessionId = sessionId ?? this.currentSessionId;
     if (gwSessionId) {
-      this.gatewayContextsBySession.set(gwSessionId, {
+      this.rememberGatewayContext(gwSessionId, {
         workspace: this.workspace(),
         taskContext: taskAsyncContext.getStore(),
         mailboxContext: mailboxTurnContext.getStore(),
         chatSubagentContext: chatSubagentContext.getStore(),
         heldLocks: captureHeldLocksContext(),
       });
-      while (this.gatewayContextsBySession.size > 128) {
-        const first = this.gatewayContextsBySession.keys().next().value;
-        if (first === undefined) break;
-        this.gatewayContextsBySession.delete(first);
-      }
     }
     const raw = await this.runTool(toolCall, onOutput, sessionId);
     const requested = Agent.readMaxOutputChars(toolCall.arguments as Record<string, unknown> | undefined);
@@ -11653,7 +11683,11 @@ export class Agent {
           toolArgs: toolCall.arguments,
           reason: `Agent wants to execute '${toolCall.name}'`,
           taskId: this.getCurrentTaskId(),
-          sessionId: this.currentSessionId,
+          // Prefer the explicit session of THIS call: a gateway callback carries
+          // the token's sessionId (which may be an external session with no
+          // captured turn workspace), so attributing the approval to
+          // `currentSessionId` alone would route it to a stale session.
+          sessionId: sessionId ?? this.currentSessionId,
           chatSessionId: this.getDbSessionId() ?? undefined,
         });
         if (!result.approved) {

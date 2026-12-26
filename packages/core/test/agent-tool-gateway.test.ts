@@ -7,7 +7,10 @@ import {
   setAgentToolGatewayEndpoint,
   getAgentToolGatewayEndpoint,
   agentToolGatewayEnv,
+  AGENT_TOOL_TOKEN_TTL_MS,
+  AGENT_TOOL_TOKEN_TTL_MARGIN_MS,
 } from '../src/tools/agent-tool-gateway.js';
+import { SHELL_TIMEOUT_MAX_MS } from '@markus/shared';
 import {
   isAgentToolGatewayNativeName,
   AGENT_TOOL_GATEWAY_NATIVE_NAMES,
@@ -60,6 +63,52 @@ describe('agent tool gateway token registry', () => {
       if (savedEndpoint === undefined) delete process.env['MARKUS_AGENT_ENDPOINT'];
       else process.env['MARKUS_AGENT_ENDPOINT'] = savedEndpoint;
     }
+  });
+});
+
+describe('agent tool token sliding TTL (D5 — Owner 2026-12-26: token 只要在用就自动续期)', () => {
+  it('renews expiresAt on every successful resolve while the token is in use', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-26T00:00:00Z'));
+    const token = issueAgentToolToken('agt_1', 'sess_1', 1000);
+    const first = resolveAgentToolToken(token);
+    expect(first?.expiresAt).toBe(Date.now() + 1000);
+    vi.setSystemTime(Date.now() + 800);
+    const renewed = resolveAgentToolToken(token);
+    expect(renewed?.expiresAt).toBe(Date.now() + 1000); // slid forward by a full TTL
+    // 1600ms after issue (> TTL): a fixed-TTL token would be dead here.
+    vi.setSystemTime(Date.now() + 800);
+    expect(resolveAgentToolToken(token)?.agentId).toBe('agt_1');
+  });
+
+  it('expires exactly at the boundary after the LAST successful resolve', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-26T00:00:00Z'));
+    const token = issueAgentToolToken('agt_1', 'sess_1', 1000);
+    vi.setSystemTime(Date.now() + 600);
+    expect(resolveAgentToolToken(token)).toBeDefined(); // slides to +1600
+    vi.setSystemTime(Date.now() + 1000); // exactly the (slid) boundary
+    expect(resolveAgentToolToken(token)).toBeUndefined();
+  });
+
+  it('an unused token does not renew itself', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-26T00:00:00Z'));
+    const token = issueAgentToolToken('agt_1', 'sess_1', 1000);
+    vi.setSystemTime(Date.now() + 1001);
+    expect(resolveAgentToolToken(token)).toBeUndefined();
+  });
+
+  it('mint TTL outlives SHELL_TIMEOUT_MAX_MS so a full-length command\'s final call still resolves', () => {
+    // D5: TTL == SHELL_TIMEOUT_MAX_MS meant a command that ran to its full
+    // timeout and called `markus tool` at the very end got a 401 (expiry `<=`).
+    expect(AGENT_TOOL_TOKEN_TTL_MS).toBeGreaterThan(SHELL_TIMEOUT_MAX_MS);
+    expect(AGENT_TOOL_TOKEN_TTL_MS - SHELL_TIMEOUT_MAX_MS).toBeGreaterThanOrEqual(AGENT_TOOL_TOKEN_TTL_MARGIN_MS);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-26T00:00:00Z'));
+    const token = issueAgentToolToken('agt_1', 'sess_1');
+    vi.setSystemTime(Date.now() + SHELL_TIMEOUT_MAX_MS);
+    expect(resolveAgentToolToken(token)?.agentId).toBe('agt_1');
   });
 });
 
