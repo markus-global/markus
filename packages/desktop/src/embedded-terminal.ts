@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { homedir, userInfo } from 'node:os';
 import { existsSync } from 'node:fs';
 import { fishBinPathInit, markusBinDir, shBinPathFixCmd } from './cli-shim.js';
+import { terminalOutputSince } from './terminal-output.js';
 
 const require = createRequire(import.meta.url);
 
@@ -36,6 +37,8 @@ type Slot = {
   pty: PtyProcess;
   /** Ring buffer of raw PTY output for Agent read / recent-output chips. */
   buffer: string;
+  /** Monotonic count of output chars, unaffected by ring-buffer trimming. */
+  totalOutputChars: number;
   exited: boolean;
   exitCode?: number;
   cols: number;
@@ -213,6 +216,7 @@ function installCwdReporter(pty: PtyProcess, shellFile: string): void {
 }
 
 function appendBuffer(slot: Slot, data: string): void {
+  slot.totalOutputChars += data.length;
   slot.buffer += data;
   if (slot.buffer.length > MAX_BUFFER_CHARS) {
     slot.buffer = slot.buffer.slice(slot.buffer.length - MAX_BUFFER_CHARS);
@@ -283,6 +287,7 @@ export function createEmbeddedTerminal(
       cwd,
       pty: proc,
       buffer: '',
+      totalOutputChars: 0,
       exited: false,
       cols,
       rows,
@@ -440,7 +445,11 @@ export async function execEmbeddedTerminal(
 
   const timeoutMs = opts?.timeoutMs ?? 30_000;
   const quietMs = opts?.quietMs ?? 400;
-  const markerStart = slot.buffer.length;
+  // Do NOT use buffer.length as the output marker: the ring buffer is capped
+  // at MAX_BUFFER_CHARS, so once full its length stops changing even while
+  // output keeps arriving. A terminal with lots of history would then miss
+  // the quiet condition and wait the entire (e.g. 15 min) timeout.
+  const startSeq = slot.totalOutputChars;
   const payload = command.endsWith('\n') || command.endsWith('\r') ? command : `${command}\n`;
 
   try {
@@ -450,23 +459,25 @@ export async function execEmbeddedTerminal(
   }
 
   const started = Date.now();
-  let lastLen = slot.buffer.length;
+  let lastSeq = startSeq;
   let lastChange = Date.now();
 
   return new Promise((resolve) => {
     const timer = setInterval(() => {
-      const len = slot.buffer.length;
-      if (len !== lastLen) {
-        lastLen = len;
+      const seq = slot.totalOutputChars;
+      if (seq !== lastSeq) {
+        lastSeq = seq;
         lastChange = Date.now();
       }
       const quiet = Date.now() - lastChange >= quietMs;
       const timedOut = Date.now() - started >= timeoutMs;
-      if ((quiet && len > markerStart) || timedOut || slot.exited) {
+      const hasNewOutput = seq !== startSeq;
+      if ((quiet && hasNewOutput) || timedOut || slot.exited) {
         clearInterval(timer);
+        const output = terminalOutputSince(slot.buffer, seq, startSeq);
         resolve({
           ok: true,
-          output: slot.buffer.slice(markerStart),
+          output,
           ...(timedOut && !quiet ? { error: 'timeout' } : {}),
         });
       }
