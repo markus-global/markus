@@ -161,9 +161,11 @@ native business-tool face.
   `markus tool` works inside a background command too. Tokens use a **sliding
   window**: every successful resolve renews `expiresAt = now + TTL`, the token
   lapses one TTL after its last use, and the default TTL is
-  `SHELL_TIMEOUT_MAX_MS` + a margin so a command that runs to its full timeout
-  can still call the CLI at the end. `Agent.stop()` revokes the agent's
-  outstanding tokens. The endpoint is the API server's URL (default
+  `SHELL_TIMEOUT_MAX_MS` (30 min) + a 5 min margin (35 min) so a command that
+  runs to its full timeout can still call the CLI at the end (`background_exec`
+  stretches the same TTL to cover `timeout_seconds`, capped at 24 h).
+  `Agent.stop()` revokes the agent's outstanding tokens (single writer: the stop
+  path). The endpoint is the API server's URL (default
   `http://localhost:8056`). The token never enters argv.
 - **HTTP gateway**: `/api/agent-tools/list`, `describe`, `call`, `skill` require
   `Authorization: Bearer <agent-tool-token>` and deliberately do not accept the
@@ -264,6 +266,10 @@ native business-tool face.
   but a prompt-listed tool can still be denied by a per-turn `allowedTools` gate or
   a task-scoped tool map, and a tool registered after the freeze appears in the CLI
   list only. Guard: `packages/core/test/gateway-catalog-stability.test.ts`.
+  Measured cost (2026-12-26 real session, 161 tools): 21,282 chars ≈ 5,323 heuristic
+  tokens in the STABLE prompt vs 4,050 tokens for the 17-tool native control plane, so
+  the catalog is now the largest fixed-prefix item. Before/after readings:
+  [docs/records/2026-12-26-agent-tool-cli-gateway-measurement.md](../records/2026-12-26-agent-tool-cli-gateway-measurement.md).
 - **Loop guard & activity for gateway calls**: every `markus tool call` is recorded
   in the loop detector under `gateway:<tool>` and checked immediately (5 identical
   calls → warning, 10 → critical). For an **in-turn** call (the turn's activity is
@@ -271,7 +277,8 @@ native business-tool face.
   critical finding trips the same tool-loop break the native detector uses
   (`checkToolLoopGuard` — the single decision point for both sync and streaming
   loops); each in-turn call also emits a lightweight `tool_start` / `tool_end` pair
-  on the turn's activity (`metadata.via = 'gateway'`, `durationMs`). Outside a turn
+  on the turn's activity (`metadata.via = 'gateway'`, `arguments`; `tool_end` also
+  carries `durationMs` and `success`). Outside a turn
   (no live activity, e.g. a free-standing external CLI caller) neither the warning
   nor the activity entry is emitted.
 - **Limits**: per-turn `allowedTools` (for example comment_response) is
