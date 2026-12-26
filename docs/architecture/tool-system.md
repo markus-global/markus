@@ -224,11 +224,40 @@ native business-tool face.
   under a hidden `admin`. The human business CRUD commands are no longer
   registered (their modules remain for tests/tooling). `markus tool` is the
   canonical agent-facing entry, not a human API client.
+- **Prompt catalog (frozen baseline)**: the `## Business Tool Catalog` block in the
+  STABLE system-prompt tier is rendered from `Agent.getGatewayToolCatalogForPrompt()`
+  — a **per-agent snapshot frozen at the first prompt build** (group + name + one-line
+  summary, no schemas), built from the agent's own registry with the static filter
+  only (native/retired excluded + profile whitelist/blacklist). It is never
+  recomputed, so per-turn `allowedTools`, task-scoped tools and late registry
+  changes (skill/MCP activation) cannot rewrite the cached prefix. It is **not** the
+  same set as `markus tool list`: `getGatewayToolCatalog(sessionId)` stays the live
+  per-call authority (session/turn scoped). Documented relation (no parity claim):
+  at freeze time the prompt catalog covers the same static baseline as the CLI list,
+  but a prompt-listed tool can still be denied by a per-turn `allowedTools` gate or
+  a task-scoped tool map, and a tool registered after the freeze appears in the CLI
+  list only. Guard: `packages/core/test/gateway-catalog-stability.test.ts`.
+- **Loop guard & activity for gateway calls**: every `markus tool call` is recorded
+  in the loop detector under `gateway:<tool>` and checked immediately (5 identical
+  calls → warning, 10 → critical). For an **in-turn** call (the turn's activity is
+  live) the warning is appended to the session as `[SYSTEM] Loop detected` and a
+  critical finding trips the same tool-loop break the native detector uses
+  (`checkToolLoopGuard` — the single decision point for both sync and streaming
+  loops); each in-turn call also emits a lightweight `tool_start` / `tool_end` pair
+  on the turn's activity (`metadata.via = 'gateway'`, `durationMs`). Outside a turn
+  (no live activity, e.g. a free-standing external CLI caller) neither the warning
+  nor the activity entry is emitted.
 - **Limits**: per-turn `allowedTools` (for example comment_response) is
   respected by the gateway; approval-gated calls still use the existing
   blocking callback (no async approval-id resume protocol), and MCP/browser
   descriptor paths are not specially validated in this cut. Historical chat
   messages / old `toolSchemas` are preserved for display and display only.
+  `maxToolIterations` still counts native loop rounds only — gateway calls run
+  inside `shell_execute` (one native round can contain many gateway calls); the
+  repetition guard for those is the `gateway:<tool>` loop record above, not the
+  iteration cap. The prompt catalog is a frozen snapshot: a tool registered later
+  (skill/MCP activation) is reachable through `markus tool list` / `describe`
+  immediately but does not appear in the prompt until the agent is recreated.
 
 ---
 

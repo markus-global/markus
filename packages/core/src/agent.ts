@@ -884,6 +884,22 @@ export class Agent {
    */
   private gatewayContextsBySession = new Map<string, GatewayExecutionContext>();
 
+  /**
+   * D2 — frozen Business Tool Catalog snapshot for the SYSTEM PROMPT. The
+   * catalog sits in the STABLE (cache-breakpoint) prefix; recomputing it per
+   * turn from the live registry / per-turn gates rewrote the whole cached
+   * prefix (skill/MCP activation, task-scoped tools, per-turn allowedTools).
+   * Built ONCE from this agent's own registry with the static filters only
+   * (native/retired excluded + profile whitelist/blacklist), then immutable
+   * for this agent. `getGatewayToolCatalog()` (markus tool list) stays live.
+   */
+  private promptToolCatalogSnapshot?: Array<{ group: string; name: string; summary: string }>;
+
+  /** D3 — set by an in-turn gateway call that repeated identically to critical; consumed once by `checkToolLoopGuard`. */
+  private gatewayLoopCritical = false;
+  /** D3 — last gateway loop warning injected into the session (`pattern:severity`), so one streak warns once. */
+  private gatewayLoopWarningKey?: string;
+
   /** 当前分身工作区：ALS 上下文内是当前 worker 的，否则是根工作区。 */
   private workspace(): SessionWorkspace {
     return sessionWorkspaceStore.getStore() ?? this.rootWorkspace;
@@ -6560,6 +6576,9 @@ export class Agent {
     // "继续" fired the detector after 13→15→17 file_edits without any new
     // signal, so the user saw four consecutive empty "quick endings".
     this.loopDetector.reset();
+    // D3: gateway-loop guard state is per-turn too (same single reset point).
+    this.gatewayLoopCritical = false;
+    this.gatewayLoopWarningKey = undefined;
     // `scenario` 在类型上是必填的（见 HandleMessageOptions）；只有“整个 options 都没传”
     // 才会走到这个分支。生产路径全部经 `buildHandleOpts(...)` 或显式 scenario 表态，
     // 能落到这里的只剩「直接调 handleMessage 且一个字都不说」的调用方。
@@ -6907,18 +6926,7 @@ export class Agent {
               requirementActionToolUsed.add(tc.name);
             }
           }
-          const loopCheck = this.loopDetector.check();
-          if (loopCheck.detected) {
-            const warningMsg = `[SYSTEM] Loop detected: ${loopCheck.message}. You are repeating the same actions without progress. Try a different approach or stop.`;
-            this.memory.appendMessage(sessionId, { role: 'user', content: warningMsg });
-            if (loopCheck.severity === 'critical') {
-              log.warn('Loop detector: critical pattern — force-breaking tool loop', {
-                agentId: this.id,
-                pattern: loopCheck.pattern,
-              });
-              break;
-            }
-          }
+          if (this.checkToolLoopGuard(sessionId)) break;
 
           // Early preemption / user-cancel check after parallel tools complete.
           // Do NOT break out of the while-loop here: breaking exits without a
@@ -7348,6 +7356,8 @@ export class Agent {
     this.endTurnRequested = false;
     // See handleMessage: loop-detector history must not leak across turns.
     this.loopDetector.reset();
+    this.gatewayLoopCritical = false;
+    this.gatewayLoopWarningKey = undefined;
     // 流式入口只接人类（Team Chat 直聊）。
     this.humanFacing = true;
 
@@ -7714,17 +7724,7 @@ export class Agent {
             const tc = response.toolCalls![i]!;
             this.loopDetector.record(tc.name, tc.arguments ?? {}, toolResults[i]?.content ?? '');
           }
-          const loopCheck = this.loopDetector.check();
-          if (loopCheck.detected) {
-            const warningMsg = `[SYSTEM] Loop detected: ${loopCheck.message}. You are repeating the same actions without progress. Try a different approach or stop.`;
-            this.memory.appendMessage(this.currentSessionId, { role: 'user', content: warningMsg });
-            if (loopCheck.severity === 'critical') {
-              log.warn('Stream loop detector: critical pattern — force-breaking tool loop', {
-                agentId: this.id, pattern: loopCheck.pattern,
-              });
-              break;
-            }
-          }
+          if (this.checkToolLoopGuard(this.currentSessionId)) break;
         }
 
         // Attention yield point — streaming chat is non-preemptable (human is
@@ -9628,17 +9628,28 @@ export class Agent {
   }
 
   /**
+   * Static (configuration-only) gateway filter: native control-plane tools and
+   * retired names are never gateway tools; the profile's tool whitelist /
+   * blacklist is static config too. ONE predicate shared by the live check and
+   * the frozen prompt catalog (two callers, one filter).
+   */
+  private isGatewayToolStaticallyAvailable(name: string): boolean {
+    if (isAgentToolGatewayNativeName(name)) return false;
+    if (AGENT_TOOL_GATEWAY_RETIRED_NAMES.has(name)) return false;
+    const profile = this.config.profile;
+    if (profile?.toolWhitelist && !profile.toolWhitelist.includes(name)) return false;
+    if (profile?.toolBlacklist?.includes(name)) return false;
+    return true;
+  }
+
+  /**
    * Whether a registered tool is available through the agent-facing CLI
    * gateway. This is the live authorization check, not a token claim: the
    * gateway re-runs it for every list/describe/call.
    */
   private isGatewayToolAvailable(name: string): boolean {
-    if (isAgentToolGatewayNativeName(name)) return false;
-    if (AGENT_TOOL_GATEWAY_RETIRED_NAMES.has(name)) return false;
+    if (!this.isGatewayToolStaticallyAvailable(name)) return false;
     if (!(taskAsyncContext.getStore()?.tools ?? this.tools).has(name)) return false;
-    const profile = this.config.profile;
-    if (profile?.toolWhitelist && !profile.toolWhitelist.includes(name)) return false;
-    if (profile?.toolBlacklist?.includes(name)) return false;
     // Work-context / loop gates only describe which schemas the model should
     // see in this turn. A gateway caller is already authenticated as an agent
     // and supplies ordinary tool arguments explicitly (task_id, etc.); its
@@ -9651,21 +9662,34 @@ export class Agent {
 
   /**
    * Grouped, schema-free catalog for the SYSTEM PROMPT: group + name +
-   * one-line summary only (Owner 2026-12-25: "schema 不进提示词"). Same
-   * availability filter as `markus tool list` (profile allowlist, retired
-   * names, native control plane excluded), so what the prompt lists is
-   * exactly what the CLI will accept. Descriptions are condensed to their
-   * first line, capped at 120 chars.
+   * one-line summary only (Owner 2026-12-25: "schema 不进提示词").
+   * Descriptions are condensed to their first line, capped at 120 chars.
+   *
+   * D2 (PR #600 review) — FROZEN per agent. The catalog lives in the STABLE
+   * (cache-breakpoint) prefix, so it is built ONCE (first prompt build) from
+   * this agent's own registry with the static filter only, then never
+   * recomputed: per-turn `allowedTools`, task-scoped tools and late registry
+   * changes (skill/MCP activation) must not rewrite the cached prefix.
+   *
+   * NOT the same set as `markus tool list`: that view is the live per-call
+   * authority (session/turn scoped) and stays live. Relation = documented fact
+   * in docs/architecture/tool-system.md §1.4 Limits: the prompt catalog is the
+   * frozen baseline — a listed tool can still be denied by a per-turn gate, and
+   * a tool registered after the freeze shows up in the CLI list only.
    */
   getGatewayToolCatalogForPrompt(): Array<{ group: string; name: string; summary: string }> {
-    const rows = this.getGatewayToolCatalog();
-    const out: Array<{ group: string; name: string; summary: string }> = [];
-    for (const row of rows) {
-      const firstLine = String(row.description ?? '').split('\n')[0]!.trim();
-      const summary = firstLine.slice(0, 120);
-      out.push({ group: toolCatalogGroup(row.name), name: row.name, summary });
+    if (!this.promptToolCatalogSnapshot) {
+      const rows: Array<{ group: string; name: string; summary: string }> = [];
+      for (const [name, handler] of this.tools) {
+        if (!this.isGatewayToolStaticallyAvailable(name)) continue;
+        const firstLine = String(handler.getDescription?.() ?? handler.description ?? '').split('\n')[0]!.trim();
+        const summary = firstLine.slice(0, 120);
+        rows.push({ group: toolCatalogGroup(name), name, summary });
+      }
+      rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      this.promptToolCatalogSnapshot = rows;
     }
-    return out;
+    return this.promptToolCatalogSnapshot;
   }
 
   /** Catalog for `markus tool list` / `describe` (no native control-plane tools). */
@@ -9697,12 +9721,98 @@ export class Agent {
         return JSON.stringify({ status: 'denied', error: `Tool '${name}' is not available through the agent tool gateway in this context` });
       }
       const toolCall = { id: `gw_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`, name, arguments: args };
+      // D4 — without this the inner gateway call is invisible in the activity
+      // ledger (tool_start/tool_end only fire at the native layer). Emit one
+      // lightweight pair on the activity that owns this turn. Outside a turn
+      // there is no live activity (a free-standing external CLI caller is not
+      // attributed to anything) — and then no loop warning is injected either.
+      const activityId = this.workspaceActivity?.id;
+      if (activityId) this.emitActivityLog(activityId, 'tool_start', name, { arguments: args, via: 'gateway' });
+      const started = Date.now();
+      let text: string;
       try {
-        return await this.executeTool(toolCall, undefined, sessionId);
+        text = await this.executeTool(toolCall, undefined, sessionId);
       } catch (err) {
-        return JSON.stringify({ status: 'error', error: String(err instanceof Error ? err.message : err) });
+        text = JSON.stringify({ status: 'error', error: String(err instanceof Error ? err.message : err) });
       }
+      if (activityId) {
+        this.emitActivityLog(activityId, 'tool_end', name, {
+          arguments: args,
+          durationMs: Date.now() - started,
+          success: !isToolErrorResult(text),
+          via: 'gateway',
+        });
+      }
+      // D3 — the loop detector only saw native calls, so repeating the same
+      // `markus tool call` inside shell_execute (re-wrapped each time) spun
+      // undetected. Record every gateway call under `gateway:<name>` + check.
+      this.observeGatewayToolCallForLoop(name, args, text, activityId ? sessionId : undefined);
+      return text;
     });
+  }
+
+  /**
+   * D3 — record + check one gateway call against the loop detector.
+   * `sessionId` is passed only for in-turn calls: a warning is appended to that
+   * session so the model sees it on its next LLM request (same mechanism the
+   * native loop check uses), and a critical finding is handed to
+   * `checkToolLoopGuard` so the native tool loop breaks on its next check.
+   */
+  private observeGatewayToolCallForLoop(
+    name: string,
+    args: Record<string, unknown>,
+    result: string,
+    sessionId?: string,
+  ): void {
+    this.loopDetector.record(`gateway:${name}`, args ?? {}, result);
+    const loopCheck = this.loopDetector.check();
+    if (!loopCheck.detected) {
+      this.gatewayLoopWarningKey = undefined;
+      return;
+    }
+    log.warn('Gateway tool call loop detected', {
+      agentId: this.id, tool: name, pattern: loopCheck.pattern, severity: loopCheck.severity,
+    });
+    if (!sessionId) return;
+    const key = `${loopCheck.pattern}:${loopCheck.severity}`;
+    if (this.gatewayLoopWarningKey !== key) {
+      this.gatewayLoopWarningKey = key;
+      const warningMsg = `[SYSTEM] Loop detected: ${loopCheck.message}. You are repeating the same actions without progress. Try a different approach or stop.`;
+      try {
+        if (this.memory.getSession(sessionId)) {
+          this.memory.appendMessage(sessionId, { role: 'user', content: warningMsg });
+        }
+      } catch (err) {
+        log.debug('Failed to append gateway loop warning', { error: String(err) });
+      }
+    }
+    if (loopCheck.severity === 'critical') this.gatewayLoopCritical = true;
+  }
+
+  /**
+   * D3 — ONE decision point for "did a tool loop trip?" at the two tool-loop
+   * check sites (sync + streaming). Native detections append their own
+   * `[SYSTEM] Loop detected` warning (as before); a gateway-critical finding
+   * was already warned when it happened and is consumed here exactly once.
+   * @returns true when the tool loop must break (critical).
+   */
+  private checkToolLoopGuard(sessionId?: string): boolean {
+    const loopCheck = this.loopDetector.check();
+    const gatewayCritical = this.gatewayLoopCritical;
+    this.gatewayLoopCritical = false;
+    if (!loopCheck.detected && !gatewayCritical) return false;
+    if (loopCheck.detected) {
+      const warningMsg = `[SYSTEM] Loop detected: ${loopCheck.message}. You are repeating the same actions without progress. Try a different approach or stop.`;
+      if (sessionId) this.memory.appendMessage(sessionId, { role: 'user', content: warningMsg });
+    }
+    if (gatewayCritical || loopCheck.severity === 'critical') {
+      log.warn('Loop detector: critical pattern — force-breaking tool loop', {
+        agentId: this.id,
+        pattern: gatewayCritical ? 'gatewayRepeat' : loopCheck.pattern,
+      });
+      return true;
+    }
+    return false;
   }
 
   /** Skill/registry operations behind `markus tool skill ...` (same path as discover_tools). */

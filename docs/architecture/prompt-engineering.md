@@ -290,6 +290,11 @@ derived from the tool **registry** (minus `TOOL_DEF_CORE_KEEP`) and sorted, so i
 changes only when a tool or skill is genuinely installed or removed. This is also
 what `tool-system.md` §1.0.1 already required (`MUST NOT` append a catalog to
 `discover_tools.description`); the code had been violating its own spec.
+The `## Business Tool Catalog` block in the stable tier carries the same guard: it
+is a per-agent **frozen snapshot** built once (first prompt build), so per-turn
+`allowedTools`, task-scoped tools and late skill/MCP registration do not rewrite
+the prefix — see `tool-system.md` §1.4. (Byte-stability guard test:
+`packages/core/test/gateway-catalog-stability.test.ts`.)
 
 **Invariant 7 — why a checkpoint and not just "re-send less".** See §2.1.2: the
 tail is ephemeral and is not replayed, so gating alone *lost* information. The
