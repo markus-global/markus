@@ -30,7 +30,9 @@ const electronBuilderYml = join(repoRoot, 'packages/desktop/electron-builder.yml
 const desktopPkg = JSON.parse(readFileSync(join(repoRoot, 'packages/desktop/package.json'), 'utf8'));
 
 const TOKEN = 'smoke-token';
-const SLOW_CALL_DELAY_MS = 600;
+// Long enough that a slow CI box (node boot of the 23 MB bundle is ~0.5 s) still
+// sees the client abort well before the stub handler answers.
+const SLOW_CALL_DELAY_MS = 2000;
 
 let failed = 0;
 function check(name, ok, detail = '') {
@@ -113,7 +115,7 @@ function checkPackaging() {
 
 // ── 2. stub gateway ────────────────────────────────────────────────────────
 function startStub() {
-  const state = { requests: [], callHandlersCompleted: 0 };
+  const state = { requests: [], callHandlersCompleted: 0, lastCallCompletedWall: 0 };
   const server = createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
@@ -141,6 +143,7 @@ function startStub() {
         // Deliberately slow: models an approval-gated tool blocked on a human.
         setTimeout(() => {
           state.callHandlersCompleted += 1;
+          state.lastCallCompletedWall = Date.now();
           try {
             json(200, { ok: true, result: { echo: parsed.args ?? null }, durationMs: SLOW_CALL_DELAY_MS });
           } catch { /* client already gone (observed orphan) */ }
@@ -180,12 +183,16 @@ async function main() {
     });
     let stdout = '';
     let stderr = '';
+    let timeoutMsgWall = null;
     child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
-    child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => {
+      stderr += d;
+      if (timeoutMsgWall === null && stderr.includes('timed out after')) timeoutMsgWall = Date.now();
+    });
     const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
     child.on('close', (status, signal) => {
       clearTimeout(timer);
-      resolveRun({ status, signal, stdout, stderr });
+      resolveRun({ status, signal, stdout, stderr, timeoutMsgWall });
     });
   });
 
@@ -236,16 +243,19 @@ async function main() {
 
     // (f) --timeout aborts the CLIENT only; the server handler still runs to completion (orphan execution)
     const completedBefore = state.callHandlersCompleted;
-    const t0 = Date.now();
     const timedOut = await runCli(['tool', 'call', 'stub_tool', '--args', '{"a":2}', '--timeout', '150'], { MARKUS_AGENT_ENDPOINT: url, MARKUS_AGENT_TOKEN: TOKEN });
-    const elapsed = Date.now() - t0;
     check('--timeout exits 1 with the timeout message', timedOut.status === 1 && timedOut.stderr.includes('timed out after 150ms') && timedOut.stderr.includes('orphan execution'),
       `status=${timedOut.status} stderr=${timedOut.stderr.trim()}`);
-    check('--timeout aborts promptly (before the 600ms server delay)', elapsed < SLOW_CALL_DELAY_MS, `${elapsed}ms`);
     // Wait for the in-flight stub handler to finish and confirm it completed regardless of the abort.
-    for (let i = 0; i < 40 && state.callHandlersCompleted === completedBefore; i++) await sleep(50);
+    for (let i = 0; i < 100 && state.callHandlersCompleted === completedBefore; i++) await sleep(50);
     check('server-side handler completed after the client aborted (orphan execution)', state.callHandlersCompleted === completedBefore + 1,
       `completed=${state.callHandlersCompleted} expected=${completedBefore + 1}`);
+    // The abort message must land WHILE the server handler is still pending (client gave
+    // up early — measured on stderr arrival in wall-clock terms, not on process exit:
+    // Node keeps the aborted socket's teardown around for a moment after the abort).
+    check('--timeout fired while the server handler was still pending',
+      timedOut.timeoutMsgWall !== null && timedOut.timeoutMsgWall < state.lastCallCompletedWall - 200,
+      `msgWall=${timedOut.timeoutMsgWall} handlerCompletedWall=${state.lastCallCompletedWall}`);
   } finally {
     server.close();
     rmSync(home, { recursive: true, force: true });
