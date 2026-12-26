@@ -221,3 +221,33 @@ jobs:
         # 连卡在哪个文件都没有」的情况 —— 一次挂死等于零信息。有了这个上限，挂死
         # 会变成一个指名道姓的失败。
         run: pnpm vitest run packages/storage/test --testTimeout=30000 --hookTimeout=30000
+
+# ─────────────────────────────────────────────────────────────────────────────
+# bundled CLI 端到端 smoke（PR #600 review V4）
+#
+# packages/desktop/src/cli-shim.test.ts 跑的是**假目录树**里的 shim —— 没有人执行过
+# 真实产物 packages/cli/dist/markus.mjs（Desktop 的 app.asar/dist/markus.mjs 与 npm
+# bin 都指向它）。这个 job 先 `build:bundle` 再跑 `scripts/smoke-cli-bundle.mjs`：
+#   · 用本地 stub 网关真跑 `node dist/markus.mjs tool list / call / --help`；
+#   · 顺带核对打包接线（desktop build.mjs 的 copy、electron-builder files/asarUnpack、
+#     bundle 里静态 import 的裸包必须在 desktop dependencies 且被 unpack）。
+# 缺这一条，「Desktop 内分发 markus CLI」只是声明，不是被验证过的事实。
+# ─────────────────────────────────────────────────────────────────────────────
+  cli-bundle-smoke:
+    name: Bundled CLI smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build bundled CLI (packages/cli/dist/markus.mjs)
+        run: pnpm --filter @markus-global/cli build:bundle
+      - name: Smoke — bundled CLI against a stub gateway
+        run: node scripts/smoke-cli-bundle.mjs

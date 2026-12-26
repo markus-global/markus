@@ -208,6 +208,17 @@ native business-tool face.
 - **`skill import` paths**: `<path>` is resolved on the **server process** cwd
   (the process running `markus start`), not the caller's cwd — pass an absolute
   path.
+- **Desktop distribution**: `packages/cli/dist/markus.mjs` is the single bundled
+  artifact (`bin.markus` and Desktop's `app.asar/dist/markus.mjs` both point at
+  it). The desktop `build.mjs` copies it to `dist/markus.mjs`; electron-builder
+  unpacks `dist/markus.mjs` plus `node_modules/ws/**` (the only bare package the
+  bundle still imports statically — everything else is bundled), and the
+  `~/.markus/bin/markus` shim runs it with `ELECTRON_RUN_AS_NODE=1`.
+  `scripts/smoke-cli-bundle.mjs` (`pnpm smoke:cli-bundle`, CI job
+  `cli-bundle-smoke`, run after `pnpm --filter @markus-global/cli build:bundle`)
+  executes the real bundle against a stub gateway (`tool list` / `tool call` /
+  `--timeout` / missing token) and cross-checks that packaging wiring, so the
+  "Desktop ships `markus tool`" claim stays verified rather than asserted.
 - **MCP**: MCP servers are not a separate transport. Global MCP
   servers and the `mcpServers` declared by assigned skills register ordinary
   gateway tools named `<server>__<toolName>` (for example
