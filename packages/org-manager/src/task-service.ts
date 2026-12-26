@@ -61,6 +61,11 @@ import {
   type FactService,
 } from '@markus/core';
 import type { WSBroadcaster } from './ws-server.js';
+import {
+  TaskBoardDeltaTracker,
+  DEFAULT_BOARD_TERMINAL_LIMIT,
+  type TaskBoardRev,
+} from './taskboard-delta.js';
 import { assertValidProjectReference } from './project-reference.js';
 import type { TaskRepo, TaskLogRepo, TaskLogRow, TaskLogType, TaskCommentRepo, TaskCommentRow, RequirementCommentRepo } from '@markus/storage';
 import type { HITLService, ApprovalIntent } from './hitl-service.js';
@@ -295,6 +300,15 @@ export class TaskService implements ApprovalTargetPort {
   private agentManager?: AgentManager;
   private ws?: WSBroadcaster;
   private taskRepo?: TaskRepo;
+  /**
+   * taskboard 增量 delta 的**唯一**组装者（契约：docs/architecture/taskboard-delta.md）。
+   *
+   * 写点只调 `markBoardDirty(orgId)` 说一声「这行变了」；发什么由 `flushBoardDeltas()`
+   * 把当前默认板面与快照 diff 后一次算出 —— 不在各写点拼 payload（多一处就是 R1）。
+   */
+  private boardDelta = new TaskBoardDeltaTracker();
+  private boardDirtyOrgs = new Set<string>();
+  private boardDeltaScheduled = false;
   private taskLogRepo?: TaskLogRepo;
   /** The platform-wide single execution point for approval outcomes. */
   private approvalApplier?: ApprovalApplier;
@@ -479,6 +493,55 @@ export class TaskService implements ApprovalTargetPort {
 
   setWSBroadcaster(ws: WSBroadcaster): void {
     this.ws = ws;
+  }
+
+  // ─── taskboard:delta —— 契约 docs/architecture/taskboard-delta.md ───────────
+
+  /**
+   * 当前 org 的板面修订号。`GET /api/taskboard` 把它随响应一起下发，客户端拿它当
+   * 本地 seq 的起点（没有它，客户端无法判断收到的 delta 是否接得上）。
+   *
+   * 首次调用会播种快照（按客户端能拉到的默认板面），保证「先有快照、后有 delta」。
+   */
+  getBoardRev(orgId: string): TaskBoardRev {
+    this.ensureBoardSnapshot(orgId);
+    return this.boardDelta.getRev(orgId);
+  }
+
+  /** 播种默认板面快照（不发事件）。已有快照时不动 —— reload 由下一次 flush 的 diff 兜住。 */
+  private ensureBoardSnapshot(orgId: string): void {
+    if (this.boardDelta.hasSnapshot(orgId)) return;
+    const { board } = this.getTaskBoard(orgId, { terminalLimit: DEFAULT_BOARD_TERMINAL_LIMIT });
+    this.boardDelta.seed(orgId, Object.values(board).flat());
+  }
+
+  /**
+   * 某个 org 的板面行变了 → 本微任务末 flush 一次。
+   *
+   * 微任务合并：同一次调用树里的多次改动（如 updateTask 内又 addTaskNote 又状态迁移）
+   * 只发**一条** delta。写点只说「脏了」，不拼内容。
+   */
+  private markBoardDirty(orgId: string): void {
+    if (!orgId) return;
+    this.boardDirtyOrgs.add(orgId);
+    if (this.boardDeltaScheduled) return;
+    this.boardDeltaScheduled = true;
+    queueMicrotask(() => {
+      this.boardDeltaScheduled = false;
+      this.flushBoardDeltas();
+    });
+  }
+
+  /** 把当前脏 org 的默认板面与快照 diff，有变化就发一条 `taskboard:delta`。 */
+  flushBoardDeltas(): void {
+    const orgs = [...this.boardDirtyOrgs];
+    this.boardDirtyOrgs.clear();
+    for (const orgId of orgs) {
+      const { board, counts } = this.getTaskBoard(orgId, { terminalLimit: DEFAULT_BOARD_TERMINAL_LIMIT });
+      const payload = this.boardDelta.commit(orgId, board, counts);
+      if (!payload) continue;
+      this.ws?.broadcast({ type: 'taskboard:delta', payload, timestamp: new Date().toISOString() });
+    }
   }
 
   setTaskRepo(repo: TaskRepo): void {
@@ -2823,6 +2886,10 @@ export class TaskService implements ApprovalTargetPort {
       // dependents of cancelled tasks, matching live cascadeCancelDependents).
       this.reconcileBlockedTaskStatuses();
 
+      // 播种 delta 快照要在启动期修复（reconcile）之后：第一条 delta 必须相对「客户端
+      // 真能拉到的板面」有差异，而不是相对原始行。已有快照（reload）时不覆盖。
+      this.ensureBoardSnapshot(orgId);
+
       log.info(`Loaded ${rows.length} tasks from DB for org ${orgId}`);
     } catch (err) {
       log.warn('Failed to load tasks from DB', { error: String(err) });
@@ -2855,6 +2922,7 @@ export class TaskService implements ApprovalTargetPort {
       migrated++;
     }
     if (migrated > 0) {
+      for (const task of this.tasks.values()) this.markBoardDirty(task.orgId);
       log.info(`Migrated branch->completionSummary for ${migrated} tasks`);
     }
   }
@@ -3089,6 +3157,7 @@ export class TaskService implements ApprovalTargetPort {
     };
 
     this.tasks.set(task.id, task);
+    this.markBoardDirty(task.orgId);
 
     // ── 第七刀 C7-A：一个执行纪元 = 一个 WorkUnit ──────────────────────────
     // `ref` 复用既有身份 `task_<id>_r<round>`（执行会话 id、在飞登记表用的是
@@ -3549,6 +3618,7 @@ export class TaskService implements ApprovalTargetPort {
     }
 
     log.info(`Task status updated: ${result.task.title}`, { id, status, prevStatus: result.prevStatus });
+    this.markBoardDirty(result.task.orgId);
     return result.task;
   }
 
@@ -4249,6 +4319,7 @@ export class TaskService implements ApprovalTargetPort {
     }
 
     this.ws?.broadcastTaskUpdate(id, task.status, { title: task.title, assignedAgentId: agentId });
+    this.markBoardDirty(task.orgId);
     log.info(`Task assigned`, { taskId: id, agentId });
     return task;
   }
@@ -4269,6 +4340,7 @@ export class TaskService implements ApprovalTargetPort {
     }
 
     log.info(`Task note added`, { taskId: id, author, note: note.slice(0, 80) });
+    this.markBoardDirty(task.orgId);
   }
 
   listTasks(filters?: {
@@ -4621,6 +4693,7 @@ export class TaskService implements ApprovalTargetPort {
     }
 
     this.ws?.broadcastTaskUpdate(id, task.status, { title: task.title });
+    this.markBoardDirty(task.orgId);
 
     return task;
   }
@@ -4723,6 +4796,7 @@ export class TaskService implements ApprovalTargetPort {
     task.updatedAt = new Date().toISOString();
     this.persistSubtasks(task);
     this.ws?.broadcastTaskUpdate(taskId, task.status, { title: task.title });
+    this.markBoardDirty(task.orgId);
     return sub;
   }
 
@@ -4736,6 +4810,7 @@ export class TaskService implements ApprovalTargetPort {
     task.updatedAt = new Date().toISOString();
     this.persistSubtasks(task);
     this.ws?.broadcastTaskUpdate(taskId, task.status, { title: task.title });
+    this.markBoardDirty(task.orgId);
     return sub;
   }
 
@@ -4749,6 +4824,7 @@ export class TaskService implements ApprovalTargetPort {
     task.updatedAt = new Date().toISOString();
     this.persistSubtasks(task);
     this.ws?.broadcastTaskUpdate(taskId, task.status, { title: task.title });
+    this.markBoardDirty(task.orgId);
     return sub;
   }
 
@@ -4759,6 +4835,7 @@ export class TaskService implements ApprovalTargetPort {
     task.updatedAt = new Date().toISOString();
     this.persistSubtasks(task);
     this.ws?.broadcastTaskUpdate(taskId, task.status, { title: task.title });
+    this.markBoardDirty(task.orgId);
   }
 
   private persistSubtasks(task: Task): void {
@@ -5053,6 +5130,7 @@ export class TaskService implements ApprovalTargetPort {
       this.taskRepo.update(task.id, { notes: task.notes })
         .catch(err => log.warn('Failed to persist dependency note', { taskId: task.id, error: String(err) }));
     }
+    this.markBoardDirty(task.orgId);
   }
 
   /**
@@ -6303,6 +6381,7 @@ export class TaskService implements ApprovalTargetPort {
       await this.taskRepo.update(taskIdStr, { scheduleConfig: config as unknown as Record<string, unknown> });
     }
     this.ws?.broadcastTaskUpdate(taskIdStr, task.status, { title: task.title });
+    this.markBoardDirty(task.orgId);
   }
 
   /**
@@ -6407,6 +6486,9 @@ export class TaskService implements ApprovalTargetPort {
 
     // Transition via updateTaskStatus (skip auto-start; the fresh start is requested below)
     this.updateTaskStatus(taskIdStr, 'in_progress', undefined, true, true, 'system', 'Retry (fresh start)', undefined, true);
+    // `updateTaskStatus` 在 status 未变时是 no-op（例如 in_progress 上重试）——但 round/notes
+    // 已经改过，行确实变了。显式标脏，别把「不算迁移」误当「没有改动」。
+    this.markBoardDirty(task.orgId);
 
     // Start execution WITHOUT previous context —— terminate-then-start：旧执行实际 settle 后才起。
     if (this.agentManager) {
@@ -6904,6 +6986,8 @@ export class TaskService implements ApprovalTargetPort {
 
     // Transition to in_progress — auto-start is handled by updateTaskStatus
     this.updateTaskStatus(taskIdStr, 'in_progress', undefined, true, false, 'system', 'Scheduled rerun');
+    // Same as retryTaskFresh: round/result were reset even when the status did not move.
+    this.markBoardDirty(task.orgId);
     log.info('Scheduled task reset for rerun', { taskId: task.id, title: task.title, round: task.executionRound });
   }
 }
