@@ -15,7 +15,7 @@
  *
  * | 域 | 语义 | 例子 |
  * |---|---|---|
- * | `'*'` | 全局独占 —— 与**任何**请求冲突 | `package_install` / `hub_install` / `process` |
+ * | `'*'` | 全局独占 —— 与**任何**请求冲突 | `apply_patch` 写集未知时的保守兜底 |
  * | `'shell-session'` + `sub` | 同一持久 shell 进程互斥（物理串行），不同进程并行 | `shell_execute`（按执行上下文细分） |
  * | `'fs'` + `sub` | 同一文件互斥，不同文件并行 | `file_write {path}`、`apply_patch`、shell 静态写目标 |
  * | `'memory'` / `'notebook'` / … | 单体资源互斥 | `memory_save` |

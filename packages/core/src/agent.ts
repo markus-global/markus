@@ -10850,10 +10850,14 @@ export class Agent {
     milestone_update: { domain: 'milestone', arg: ['milestone_id'] },
     milestone_delete: { domain: 'milestone', arg: ['milestone_id'] },
     milestone_assign: { domain: 'milestone', arg: ['milestone_id'] },
-    // ── 可触及任意资源 → 全局独占
-    package_install:  { domain: GLOBAL_LOCK_DOMAIN },
-    hub_install:      { domain: GLOBAL_LOCK_DOMAIN },
-    process:          { domain: GLOBAL_LOCK_DOMAIN },
+    // ── DEF-3（2026-12-26 全量工具 checklist）：曾登记 '*'（全局独占），但 CLI 网关
+    // 调用永远嵌套在 shell_execute 的 shell-session 锁内 ⇒ '*' 与 shell-session 必撞
+    // ⇒ 经网关 100% 不可用（原生直调可用）。它们并不真的「触及任意资源」：process 只动
+    // 后台会话注册表（process-manager 的 sessions），hub/package_install 只动安装产物
+    // ⇒ 各降为专属域：同类调用仍串行，与 shell-session / fs 等不再互撞。
+    package_install:  { domain: 'packages' },
+    hub_install:      { domain: 'packages' },
+    process:          { domain: 'background-session' },
     // ── shell / patch：锁**实际触及的资源**，不是「能力未知 → 独占一切」。
     // 旧登记把三者全判 '*' 且持锁覆盖整个命令执行期 —— 一个 worker `sleep 210`
     // 等 CI 就冻结全 agent 所有写工具（2026-11-22 实测：session rename 等锁
