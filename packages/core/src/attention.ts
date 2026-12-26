@@ -20,6 +20,7 @@ import {
   WATCHDOG_INTERVAL_MS,
   WATCHDOG_DRIFT_THRESHOLD_MS,
   isStrictStateItem,
+  isTaskExecutionItem,
 } from '@markus/shared';
 import type { EventBus } from './events.js';
 import {
@@ -56,6 +57,20 @@ export function detectAbnormalCompletion(
   item: MailboxItem,
 ): string | undefined {
   if (!routeMailboxItem(item).invokesLLM) return undefined;
+
+  // 任务执行项（intent='trigger_execution'）**没有「回复文本」这个产物**：handler 按
+  // 契约 resolve('') / 返回 undefined，产物是执行本身。「这一轮算不算失败 / 要不要
+  // 重试 / 等多久」由 TaskService 的 no-submit 守卫（strike 预算 + TASK_RETRY_DELAYS_MS
+  // 退避）唯一判定 —— 不是 attention 的「空 reply = 异常」。
+  //
+  // 旧行为（treated as 第二调度器）：trigger_execution 把 invokesLLM 上调为 true ⇒
+  // 每一次正常的任务执行都被判「empty reply from LLM-invoking item」⇒ mailbox.requeue
+  // ⇒ 同一条 item 带着原闭包立即重跑（retryCount 0→1→2）。和 TaskService 的退避定时器
+  // 抢同一事实，退避从未生效 —— 2026-12-26 tsk_02cc4bef 实测：19:47:09.091 说
+  // 「auto-retrying in 30.61s」，19:47:09.139（48ms 后）就已经开跑；8 strikes 2.5 分钟
+  // 耗尽 → failed。重试调度归属表见 packages/org-manager/src/task-service.ts
+  // 「重试调度归属表」段。
+  if (isTaskExecutionItem(item)) return undefined;
 
   if (reply === '[preempted]' || reply === '[cancelled]') return undefined;
   if (reply === END_TURN_REPLY_SENTINEL) return undefined;
