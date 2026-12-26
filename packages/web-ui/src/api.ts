@@ -1,6 +1,7 @@
 const BASE = '/api';
 
 import { createStreamWatchdog } from './lib/streamResilience.ts';
+import { swrInvalidate } from './lib/detailCache.ts';
 import type { FactsResponse } from './lib/factsAudit.js';
 import { normalizeRequirement, normalizeDeliverable, normalizeTask } from './lib/entityShapes.ts';
 import type {
@@ -603,11 +604,17 @@ export function resolveApprovalDirection(raw?: string): ApprovalOptionDirection 
 const _dedupCache = new Map<string, { promise: Promise<unknown>; ts: number }>();
 const DEDUP_TTL_MS = 3000;
 
+/**
+ * 统一失效入口：dedup 缓存与详情 SWR 缓存（lib/detailCache）由**同一函数**驱动。
+ * WS `task:update` / `markus:data-changed` / 各 mutation 已经全部走这里，
+ * 所以详情缓存的失效不需要第二个事件通道（同一事实一个写者）。
+ */
 export function invalidateApiCache(pathPrefix?: string) {
-  if (!pathPrefix) { _dedupCache.clear(); return; }
+  if (!pathPrefix) { _dedupCache.clear(); swrInvalidate(); return; }
   for (const key of _dedupCache.keys()) {
     if (key.startsWith(pathPrefix)) _dedupCache.delete(key);
   }
+  swrInvalidate(pathPrefix);
 }
 
 // ── Model Routing Types ──────────────────────────────────────────────────

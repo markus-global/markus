@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef, type DragEvent, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, memo, type DragEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient, ApiError, invalidateApiCache, type ProjectInfo, type TaskInfo, type AgentInfo, type TaskLogEntry, type TaskComment, type RequirementComment, type RequirementInfo, type HumanUserInfo, type RoundSummary, type AuthUser, type ActivityRecord, type StatusTransitionInfo, type WorkflowInfo, type WorkflowRunInfo, type WorkflowTemplateInfo, type MilestoneInfo } from '../api.ts';
@@ -37,6 +37,8 @@ import { NewProjectModal } from '../components/NewProjectModal.tsx';
 import { CommentInput, type PendingImage } from '../components/CommentInput.tsx';
 import { ThreadStageBadge, EvidenceFold } from '../components/ThreadStage.tsx';
 import { commentsBeforeFirstRound as beforeFirstRound, commentsForRound } from '../lib/roundAttribution.ts';
+import { swrRead, swrWrite, swrInvalidate } from '../lib/detailCache.ts';
+import { mergeBoardPreservingIdentity, preserveListIdentity } from '../lib/boardMerge.ts';
 import { ProjectSidebar } from '../components/ProjectSidebar.tsx';
 import { ProjectKnowledgePanel } from '../components/ProjectKnowledgePanel.tsx';
 import { navBus } from '../navBus.ts';
@@ -1017,7 +1019,12 @@ function TaskActivitySection({ task, agents, users, authUser }: {
     setThinkingAgents([]);
     setAgentActivities(new Map());
     if (thinkingTimeoutRef.current) { clearTimeout(thinkingTimeoutRef.current); thinkingTimeoutRef.current = null; }
-    api.tasks.getComments(task.id).then(r => setComments(r.comments)).catch(() => {});
+    const key = `/tasks/${task.id}/comments`;
+    const hit = swrRead<{ comments: TaskComment[] }>(key);
+    if (hit) setComments(hit.data.comments);
+    if (!hit?.fresh) {
+      api.tasks.getComments(task.id).then(r => { swrWrite(key, r); setComments(r.comments); }).catch(() => {});
+    }
   }, [task.id]);
 
   useEffect(() => {
@@ -1174,7 +1181,7 @@ function TaskActivitySection({ task, agents, users, authUser }: {
 // while body text renders inline as markdown. Comments stay interleaved
 // chronologically (they need avatar/agents context, so they are not part of the
 // shared component).
-function TaskLogTimeline({
+function TaskLogTimelineBase({
   entries, comments, agents, isExecuting,
 }: {
   entries: ExecutionStreamEntryUI[];
@@ -1231,6 +1238,36 @@ function TaskLogTimeline({
     </>
   );
 }
+
+/**
+ * React.memo（P1-2）：entries/comments/agents 全部引用比较。配合
+ * boardMerge.preserveListIdentity 与按轮 useMemo 转换（RoundLogTimeline），
+ * 未变轮在 WS 追加 / 轮次切换后整体跳过重渲。
+ */
+const TaskLogTimeline = memo(TaskLogTimelineBase);
+
+/**
+ * 单轮日志时间线（P1-2）：taskLogToStreamEntry 每条日志新建对象（211 条 =
+ * 211 个对象，每次渲染都重转换 + 全量重渲）。按 logs/allComments/roundsSummary
+ * 引用 memo 化——未变轮不重转换，TaskLogTimeline（同为 memo）随之跳过。
+ */
+const RoundLogTimeline = memo(function RoundLogTimeline({
+  logs, allComments, roundsSummary, round, agents, isExecuting,
+}: {
+  logs: TaskLogEntry[];
+  allComments: TaskComment[];
+  roundsSummary: RoundSummary[];
+  round: number;
+  agents: AgentInfo[];
+  isExecuting: boolean;
+}) {
+  const entries = useMemo(() => logs.map(l => taskLogToStreamEntry(l)), [logs]);
+  const roundComments = useMemo(
+    () => commentsForRound(allComments, roundsSummary, round),
+    [allComments, roundsSummary, round],
+  );
+  return <TaskLogTimeline entries={entries} comments={roundComments} agents={agents} isExecuting={isExecuting} />;
+});
 
 // ─── Execution Log Panel ────────────────────────────────────────────────────────
 
@@ -1352,13 +1389,39 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
     if (thinkingTimeoutRef.current) { clearTimeout(thinkingTimeoutRef.current); thinkingTimeoutRef.current = null; }
   }, [taskId]);
 
-  // On mount: fetch rounds summary + latest round logs + comments (lightweight)
+  // On mount: rounds summary + latest round logs + comments — SWR（detailCache）：
+  // 重开同一详情弹窗先出缓存；三项全 fresh = 0 网络请求；stale = 先出缓存再后台刷新。
+  // 失效不自建通道：invalidateApiCache（WS task:update / data-changed 共用入口）自动清。
   useEffect(() => {
-    setLoading(true);
-    Promise.all([
-      api.tasks.getLogsSummary(taskId).catch(() => ({ rounds: [] as RoundSummary[] })),
-      api.tasks.getComments(taskId).catch(() => ({ comments: [] as TaskComment[] })),
-    ]).then(([summaryData, commentData]) => {
+    const roundsKey = `/tasks/${taskId}/rounds`;
+    const commentsKey = `/tasks/${taskId}/comments`;
+    const hitR = swrRead<{ rounds: RoundSummary[] }>(roundsKey);
+    const hitC = swrRead<{ comments: TaskComment[] }>(commentsKey);
+
+    // ① 先出缓存（SWR read-through）
+    if (hitR) setRoundsSummary(hitR.data.rounds);
+    if (hitC) setComments(hitC.data.comments);
+    const cachedLatest = hitR && hitR.data.rounds.length > 0
+      ? hitR.data.rounds[hitR.data.rounds.length - 1]!.round
+      : null;
+    const hitL = cachedLatest != null ? swrRead<{ logs: TaskLogEntry[] }>(`/tasks/${taskId}/logs/${cachedLatest}`) : undefined;
+    if (cachedLatest != null && hitL) {
+      setExpandedRounds(new Set([cachedLatest]));
+      setRoundLogs(new Map([[cachedLatest, hitL.data.logs]]));
+    }
+
+    const allFresh = !!hitR?.fresh && !!hitC?.fresh && (cachedLatest == null || !!hitL?.fresh);
+    if (allFresh) { setLoading(false); return; }
+    if (!hitR || !hitC) setLoading(true);
+
+    // ② 后台刷新（fresh 的项不再请求）
+    void (async () => {
+      const [summaryData, commentData] = await Promise.all([
+        hitR?.fresh ? hitR.data
+          : api.tasks.getLogsSummary(taskId).then(d => { swrWrite(roundsKey, d); return d; }).catch(() => ({ rounds: [] as RoundSummary[] })),
+        hitC?.fresh ? hitC.data
+          : api.tasks.getComments(taskId).then(d => { swrWrite(commentsKey, d); return d; }).catch(() => ({ comments: [] as TaskComment[] })),
+      ]);
       const summaries = summaryData.rounds;
       setRoundsSummary(summaries);
       setComments(commentData.comments);
@@ -1368,40 +1431,62 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
       }
       const latestRound = summaries[summaries.length - 1]!.round;
       setExpandedRounds(new Set([latestRound]));
-      api.tasks.getLogs(taskId, latestRound)
-        .catch(() => ({ logs: [] as TaskLogEntry[] }))
-        .then(logData => {
-          setRoundLogs(new Map([[latestRound, logData.logs]]));
-          setLoading(false);
-        });
-    });
+      const logsKey = `/tasks/${taskId}/logs/${latestRound}`;
+      const hitL2 = swrRead<{ logs: TaskLogEntry[] }>(logsKey);
+      const logData = hitL2?.fresh
+        ? hitL2.data
+        : await api.tasks.getLogs(taskId, latestRound)
+            .catch(() => ({ logs: [] as TaskLogEntry[] }))
+            .then(d => { swrWrite(logsKey, d); return d; });
+      setRoundLogs(new Map([[latestRound, logData.logs]]));
+      setLoading(false);
+    })();
   }, [taskId]);
 
   // Fetch related activities from the assigned agent (shown when no direct execution logs)
+  // —— SWR（detailCache）：重开同一弹窗先出缓存；fresh = 0 网络请求；stale = 先出再后台刷新。
+  // 失效不自建通道：invalidateApiCache（WS / data-changed / mutation 共用入口）自动清。
   useEffect(() => {
     const agentId = task.assignedAgentId;
     if (!agentId) return;
-    setLoadingActivities(true);
-    api.agents.getActivities(agentId, { taskId, limit: 20 })
-      .then(d => setRelatedActivities(d.activities))
-      .catch(() => setRelatedActivities([]))
-      .finally(() => setLoadingActivities(false));
+    const actKey = `/agents/${agentId}/activities/${taskId}?limit=20`;
+    const unitKey = `/agents/${agentId}/work-units/running`;
+    const hitA = swrRead<{ activities: ActivityRecord[] }>(actKey);
+    const hitU = swrRead<{ units: WorkUnitLivenessRow[] }>(unitKey);
+    if (hitA) setRelatedActivities(hitA.data.activities);
+    if (hitU) setRunningUnits(hitU.data.units);
+    if (hitA?.fresh && hitU?.fresh) { setLoadingActivities(false); return; }
+    if (!hitA) setLoadingActivities(true);
+    if (!hitA?.fresh) {
+      api.agents.getActivities(agentId, { taskId, limit: 20 })
+        .then(d => { swrWrite(actKey, d); setRelatedActivities(d.activities); })
+        .catch(() => setRelatedActivities([]))
+        .finally(() => setLoadingActivities(false));
+    }
     // 同一回合的另一面：这一轮到底还在不在跑 —— 只问 work_units。
-    api.agents.workUnits(agentId, 'running')
-      .then(r => setRunningUnits(r.units))
-      .catch(() => setRunningUnits([]));
+    if (!hitU?.fresh) {
+      api.agents.workUnits(agentId, 'running')
+        .then(r => { swrWrite(unitKey, r); setRunningUnits(r.units); })
+        .catch(() => setRunningUnits([]));
+    }
   }, [taskId, task.assignedAgentId]);
 
   /** 这张卡自己那一轮是否在跑（别的任务/聊天在跑不算）。 */
   const taskLive = taskIsLive(runningUnits, taskId);
 
-  // Load a specific round's logs on demand
+  // Load a specific round's logs on demand — SWR：缓存命中先出；fresh 则 0 请求；
+  // stale 先出旧数据再后台刷新（重开弹窗后展开旧轮不再打网络）。
   const loadRound = useCallback((round: number) => {
+    const logsKey = `/tasks/${taskId}/logs/${round}`;
+    const hit = swrRead<{ logs: TaskLogEntry[] }>(logsKey);
+    if (hit && !roundLogs.has(round)) setRoundLogs(prev => new Map(prev).set(round, hit.data.logs));
     if (roundLogs.has(round) || loadingRounds.has(round)) return;
+    if (hit?.fresh) return;
     setLoadingRounds(prev => new Set(prev).add(round));
     api.tasks.getLogs(taskId, round)
       .catch(() => ({ logs: [] as TaskLogEntry[] }))
       .then(data => {
+        swrWrite(logsKey, data);
         setRoundLogs(prev => new Map(prev).set(round, data.logs));
         setLoadingRounds(prev => { const n = new Set(prev); n.delete(round); return n; });
       });
@@ -1442,6 +1527,7 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
       });
 
       // Auto-expand and append to the round
+      swrInvalidate(`/tasks/${taskId}/logs`);
       setExpandedRounds(prev => { if (prev.has(round)) return prev; return new Set(prev).add(round); });
       setRoundLogs(prev => {
         const existing = prev.get(round) ?? [];
@@ -1468,6 +1554,7 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
       const p = event.payload;
       if (p.taskId !== taskId) return;
       const c = p.comment as TaskComment;
+      swrInvalidate(`/tasks/${taskId}/comments`);
       setComments(prev => prev.some(x => x.id === c.id) ? prev : [...prev, c]);
       if (c.authorType === 'agent' || c.authorId?.startsWith('agt_')) {
         setThinkingAgents(prev => {
@@ -1810,9 +1897,11 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
                 <div className="px-3 py-1.5 space-y-0.5">
                   {isLoading && <div className="text-xs text-fg-tertiary py-2 text-center">{t('work:task.loadingRound', { n: rs.round })}</div>}
                   {logs && (
-                    <TaskLogTimeline
-                      entries={logs.map(l => taskLogToStreamEntry(l))}
-                      comments={roundComments}
+                    <RoundLogTimeline
+                      logs={logs}
+                      allComments={comments}
+                      roundsSummary={roundsSummary}
+                      round={rs.round}
                       agents={agents}
                       isExecuting={isLatest && isExecuting}
                     />
@@ -2121,16 +2210,21 @@ function TaskDetailPanel({
   const [scrollState, setScrollState] = useState<'top' | 'bottom' | 'middle' | 'none'>('none');
   const [deliverablesPage, setDeliverablesPage] = useState(1);
   const [unifiedDeliverables, setUnifiedDeliverables] = useState<Array<{ id: string; type: string; title: string; summary: string; reference: string; status: string }>>([]);
-  const loadUnifiedDeliverables = useCallback(async () => {
+  const loadUnifiedDeliverables = useCallback(async (force = false) => {
+    const key = `/tasks/${task.id}/deliverables`;
+    const hit = swrRead<Awaited<ReturnType<typeof api.deliverables.search>>>(key);
+    if (hit) setUnifiedDeliverables(hit.data.results.filter(d => d.status !== 'outdated'));
+    if (!force && hit?.fresh) return;
     try {
       const { results } = await api.deliverables.search({ taskId: task.id, limit: 200 });
-      setUnifiedDeliverables(results.filter((d: any) => d.status !== 'outdated'));
+      swrWrite(key, { results });
+      setUnifiedDeliverables(results.filter(d => d.status !== 'outdated'));
     } catch { /* ok */ }
   }, [task.id]);
   const switchTab = useCallback((tab: 'details' | 'activity' | 'deliverables' | 'history') => {
     setActiveTab(tab);
     // 用户主动切到交付物页时拉取最新（覆盖任何未通过事件到达的更新）
-    if (tab === 'deliverables') void loadUnifiedDeliverables();
+    if (tab === 'deliverables') void loadUnifiedDeliverables(true);
     requestAnimationFrame(() => {
       scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'instant' });
     });
@@ -2157,8 +2251,17 @@ function TaskDetailPanel({
   })();
   useEffect(() => {
     let live = true;
+    // SWR：此 effect 依赖 agents/users（轮询会换引用）——缓存 fresh 时跳过网络，
+    // reviewerDisplayName 仍用当前 agents 解析（展示层不缓存）。
+    const key = `/tasks/${task.id}/history`;
+    const hit = swrRead<{ history: StatusTransitionInfo[] }>(key);
+    const apply = (history: StatusTransitionInfo[]) => {
+      if (live) setReviewSessions(deriveReviewSessions(history, { reviewerId: task.reviewerId, reviewerName: reviewerDisplayName, reviewerType: task.reviewerType }));
+    };
+    if (hit) apply(hit.data.history);
+    if (hit?.fresh) return () => { live = false; };
     api.tasks.getHistory(task.id)
-      .then(r => { if (live) setReviewSessions(deriveReviewSessions(r.history, { reviewerId: task.reviewerId, reviewerName: reviewerDisplayName, reviewerType: task.reviewerType })); })
+      .then(r => { swrWrite(key, r); apply(r.history); })
       .catch(() => { if (live) setReviewSessions([]); });
     return () => { live = false; };
   }, [task.id, task.status, task.reviewerId, task.reviewerType, reviewerDisplayName, agents, users]);
@@ -2225,15 +2328,19 @@ function TaskDetailPanel({
   const [descExpanded, setDescExpanded] = useState(false);
   const isMobile = useIsMobile();
   const PAGE_SIZE = 20;
-  const loadSubtasks = useCallback(async () => {
-    try { const d = await api.tasks.listSubtasks(task.id); setSubtasks(d.subtasks); } catch { /* ok */ }
+  const loadSubtasks = useCallback(async (force = false) => {
+    const key = `/tasks/${task.id}/subtasks`;
+    const hit = swrRead<{ subtasks: Array<{ id: string; title: string; status: string }> }>(key);
+    if (hit) setSubtasks(hit.data.subtasks);
+    if (!force && hit?.fresh) return;
+    try { const d = await api.tasks.listSubtasks(task.id); swrWrite(key, d); setSubtasks(d.subtasks); } catch { /* ok */ }
   }, [task.id]);
 
   useEffect(() => { void loadSubtasks(); }, [loadSubtasks, task.updatedAt]);
 
   const doUpdate = async (fn: () => Promise<unknown>) => {
     if (actionInFlight) return; setActionInFlight(true);
-    try { await fn(); onRefresh(); await loadSubtasks(); } catch (err) {
+    try { await fn(); onRefresh(); await loadSubtasks(true); } catch (err) {
       setRunError(String(err).replace('Error: ', ''));
     } finally { setActionInFlight(false); }
   };
@@ -4434,6 +4541,13 @@ function WorkflowHowItWorks({ teamId, agents, compact }: { teamId: string | null
  * harness must mount THIS component, not a copy of its markup — a copy can only
  * prove that the copy is well behaved.
  */
+/** Workflows 跨 tab SWR 快照的数据形状（存 detailCache，key=/workflows/snapshot:<team>）。 */
+interface WfSnapshotData {
+  workflows: WorkflowInfo[];
+  runs: Record<string, WorkflowRunInfo[]>;
+  teamMap: Record<string, string>;
+}
+
 export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: propProjectId, agents, users, projects, onViewRunTasks }: { teamId: string | null; defaultTeamId?: string | null; projectId: string | null; agents: AgentInfo[]; users: HumanUserInfo[]; projects: ProjectInfo[]; onViewRunTasks?: (requirementId: string) => void }) {
   const { t } = useTranslation(['work']);
   const [workflows, setWorkflows] = useState<WorkflowInfo[]>([]);
@@ -4500,8 +4614,15 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
 
   useEffect(() => {
     if (propTeamId) return;
+    // SWR：teams 列表跨 tab 切换复用（重进 Workflows tab 不再打 /teams）。
+    const key = '/teams';
+    const hit = swrRead<{ teams: Array<{ id: string; name: string }> }>(key);
+    if (hit) setTeams(hit.data.teams);
+    if (hit?.fresh) return;
     api.teams.list().then(({ teams: t }) => {
-      setTeams(t.map(tm => ({ id: tm.id, name: tm.name })));
+      const mapped = t.map(tm => ({ id: tm.id, name: tm.name }));
+      swrWrite(key, { teams: mapped });
+      setTeams(mapped);
     }).catch(() => {});
   }, [propTeamId]);
 
@@ -4511,10 +4632,22 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
     return m;
   }, [agents]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (opts?: { force?: boolean }) => {
     const targetTeams = teamId ? [teamId] : teams.map(t => t.id);
     if (targetTeams.length === 0) return;
-    setLoading(true);
+    // 跨 tab SWR 快照（P1-4）：重进面板先出缓存；fresh（30s 内）= 0 请求；
+    // stale = 先出缓存再后台刷新。force（活跃 run 轮询 / mutation 后）跳过读缓存。
+    // 聚合端点（13+3 → 1–2 请求）另开数据与治理卡；此缓存是前端侧收口。
+    const snapshotKey = `/workflows/snapshot:${teamId ?? '__all__'}`;
+    const hit = opts?.force ? undefined : swrRead<WfSnapshotData>(snapshotKey);
+    if (hit) {
+      setWorkflows(hit.data.workflows);
+      setRuns(hit.data.runs);
+      setWorkflowTeamMap(hit.data.teamMap);
+      if (hit.fresh) { setLoading(false); return; }
+    } else {
+      setLoading(true);
+    }
     try {
       const allWf: WorkflowInfo[] = [];
       const runsMap: Record<string, WorkflowRunInfo[]> = {};
@@ -4535,6 +4668,7 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
       setWorkflows(allWf);
       setRuns(runsMap);
       setWorkflowTeamMap(teamMap);
+      swrWrite(snapshotKey, { workflows: allWf, runs: runsMap, teamMap });
     } catch { /* ignore */ }
     setLoading(false);
   }, [teamId, teams]);
@@ -4572,11 +4706,29 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
       if (templateDetails[name] || detailState[name] === 'loading' || detailState[name] === 'error') continue;
       const tid = resolveTeam(name);
       if (!tid) continue;
+      // SWR：模板详情按 (team, workflow) 缓存——重开卡片先出缓存；stale 静默后台刷新。
+      const key = `/workflows/${tid}/${name}/template`;
+      const hit = swrRead<WorkflowTemplateInfo & { yaml?: string }>(key);
+      if (hit) {
+        setTemplateDetails((prev) => ({ ...prev, [name]: hit.data }));
+        setDetailState((prev) => ({ ...prev, [name]: 'ready' }));
+        if (hit.fresh) continue;
+        api.workflows.get(tid, name)
+          .then(({ template, yaml }) => {
+            const data = { ...template, yaml };
+            swrWrite(key, data);
+            setTemplateDetails((prev) => ({ ...prev, [name]: data }));
+          })
+          .catch(() => { /* stale 刷新失败保留旧内容 */ });
+        continue;
+      }
       setDetailState((prev) => ({ ...prev, [name]: 'loading' }));
       api.workflows
         .get(tid, name)
         .then(({ template, yaml }) => {
-          setTemplateDetails((prev) => ({ ...prev, [name]: { ...template, yaml } }));
+          const data = { ...template, yaml };
+          swrWrite(key, data);
+          setTemplateDetails((prev) => ({ ...prev, [name]: data }));
           setDetailState((prev) => ({ ...prev, [name]: 'ready' }));
         })
         .catch(() => setDetailState((prev) => ({ ...prev, [name]: 'error' })));
@@ -4589,22 +4741,26 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
   /** Load a run's tasks so the card can show 3/9 instead of "9 tasks". */
   const loadRunTasks = useCallback(async (run: WorkflowRunInfo) => {
     if (!run.requirementId || tasksInflight.current.has(run.id)) return;
+    // SWR：run 任务按 run.id 缓存——重进 tab 先出缓存；fresh = 0 请求。
+    const key = `/workflows/runs/${run.id}/tasks`;
+    const hit = swrRead<{ tasks: WorkflowTaskLike[] }>(key);
+    if (hit) setRunTasks((prev) => ({ ...prev, [run.id]: hit.data.tasks }));
+    if (hit?.fresh) return;
     tasksInflight.current.add(run.id);
     setRunTasksLoading((prev) => ({ ...prev, [run.id]: true }));
     try {
       const { tasks } = await api.tasks.list({ requirementId: run.requirementId, pageSize: 200 });
       const wanted = new Set(run.taskIds);
       const mine = wanted.size > 0 ? tasks.filter((task) => wanted.has(task.id)) : tasks;
-      setRunTasks((prev) => ({
-        ...prev,
-        [run.id]: mine.map((task) => ({
-          id: task.id,
-          title: task.title,
-          status: task.status,
-          workflowStepId: task.workflowStepId,
-          workflowRunId: task.workflowRunId,
-        })),
+      const mapped = mine.map((task) => ({
+        id: task.id,
+        title: task.title,
+        status: task.status,
+        workflowStepId: task.workflowStepId,
+        workflowRunId: task.workflowRunId,
       }));
+      swrWrite(key, { tasks: mapped });
+      setRunTasks((prev) => ({ ...prev, [run.id]: mapped }));
     } catch {
       setRunTasks((prev) => ({ ...prev, [run.id]: [] }));
     } finally {
@@ -4637,7 +4793,7 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
     if (!activeRunsKey) return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
-      void refresh();
+      void refresh({ force: true });
     }, 4000);
     return () => window.clearInterval(timer);
   }, [activeRunsKey, refresh]);
@@ -4689,7 +4845,7 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
       });
       setDetailState((prev) => ({ ...prev, [name0]: 'idle' }));
       invalidateApiCache();
-      await refresh();
+      await refresh({ force: true });
     } catch (err) {
       setManage((prev) => (prev ? { ...prev, busy: false, error: err instanceof Error ? err.message : String(err) } : prev));
     }
@@ -4740,7 +4896,7 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
       localStorage.setItem(`markus_wf_project_${runModal.name}`, effectiveProjectId);
       localStorage.setItem('markus_wf_project_last', effectiveProjectId);
       setRunModal(null);
-      refresh();
+      refresh({ force: true });
     } catch (err) {
       setError(String(err));
     }
@@ -4764,7 +4920,7 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
     setConfirmCancelRunId(null);
     try {
       await api.workflows.cancelRun(runId);
-      refresh();
+      refresh({ force: true });
     } catch { /* ignore */ }
     setCancellingRunId(null);
   };
@@ -4777,7 +4933,7 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
       } else if ((run.status as string) === 'paused') {
         await api.workflows.resumeRun(run.id);
       }
-      refresh();
+      refresh({ force: true });
     } catch { /* ignore */ }
     setPausingRunId(null);
   };
@@ -5092,6 +5248,147 @@ export function WorkflowsPanel({ teamId: propTeamId, defaultTeamId, projectId: p
   );
 }
 
+// ─── Kanban 卡片（P1-3）：memo 组件，props = 单行数据 + 已解析原始值 ────────────
+//
+// 原来 map 内联 JSX 每行每渲染都新建对象；setBoard 后 200+ 行全量重渲
+// （tab 切换 182ms 长任务的渲染侧根因）。提成组件后：行对象身份由
+// mergeBoardPreservingIdentity 保持，badge/chip 以字符串或 memo 词表传入，
+// handler 全部 useCallback ⇒ 未变行跳过重渲。
+
+const PRIORITY_DOT: Record<string, string> = { urgent: 'bg-red-500', high: 'bg-amber-500', medium: 'bg-blue-500', low: 'bg-gray-400' };
+
+type TranslateFn = (key: string, opts?: Record<string, unknown>) => string;
+
+const KanbanReqCard = memo(function KanbanReqCard({
+  req, badge, reqProjectName, creatorName, isSelected, t,
+  onDragStart, onDragEnd, onSelect, onApprove, onReject,
+}: {
+  req: RequirementInfo;
+  badge: { label: string; cls: string };
+  reqProjectName?: string | null;
+  creatorName: string;
+  isSelected: boolean;
+  t: TranslateFn;
+  onDragStart: (e: DragEvent<HTMLDivElement>, req: RequirementInfo) => void;
+  onDragEnd: (e: DragEvent<HTMLDivElement>) => void;
+  onSelect: (req: RequirementInfo) => void;
+  onApprove: (id: string) => void;
+  onReject: (id: string) => void;
+}) {
+
+  const isAgent = req.source === 'agent';
+  const needsReview = isAgent && req.status === 'pending';
+  return (
+    <div data-work-item-id={req.id} role="button" tabIndex={0} draggable
+      onDragStart={e => onDragStart(e, req)} onDragEnd={onDragEnd}
+      onClick={() => onSelect(req)} onKeyDown={e => e.key === 'Enter' && onSelect(req)}
+      className={`group rounded-lg p-2.5 border border-transparent transition-all cursor-grab active:cursor-grabbing
+        ${needsReview ? 'bg-amber-500/[0.06] border-amber-500/30 ring-1 ring-amber-500/15' : 'bg-surface-elevated/80 hover:bg-surface-elevated border-border-default/50 hover:border-brand-400/40'}
+        ${isSelected ? '!bg-brand-500/25 !border-brand-500/50 ring-1 ring-brand-500/40' : ''}`}>
+      <div className="flex items-center gap-1.5 mb-1">
+        <span className="w-1 h-1 rounded-full bg-purple-500 shrink-0" />
+        <span className="text-[10px] font-semibold text-purple-500 uppercase tracking-wide shrink-0">{t('work:task.requirementShort')}</span>
+        <span className={`text-[10px] px-1.5 py-0.5 rounded-md shrink-0 ml-auto ${badge.cls}`}>{badge.label}</span>
+      </div>
+      <div className="text-[13px] font-medium leading-snug text-fg-primary line-clamp-2 mb-1" title={req.title}>{req.title}</div>
+      {req.description && <div className="text-[11px] text-fg-tertiary line-clamp-1 mb-1.5">{req.description}</div>}
+      <div className="flex items-center justify-between mt-auto pt-1.5 border-t border-border-default/20">
+        <div className="flex items-center gap-1.5">
+          {reqProjectName && <span className="text-[10px] px-1.5 py-0.5 bg-surface-overlay/60 text-fg-secondary rounded truncate max-w-[90px]" title={reqProjectName}>{reqProjectName}</span>}
+          <span className="text-[10px] text-fg-tertiary">{req.priority}</span>
+          <span className="text-[10px] text-fg-muted">{t('work:task.byCreator', { name: creatorName })}</span>
+        </div>
+        <div className="flex items-center gap-1">
+          {req.goalConfig?.loopEnabled && <span className="text-[10px] text-brand-500/70 bg-brand-500/8 px-1.5 py-0.5 rounded-md" title={req.goalConfig.completionCriteria}><Icon name="target" size={10} className="inline-block align-[-0.125em]" /> {req.goalConfig.currentIteration}/{req.goalConfig.maxIterations}</span>}
+          {req.taskIds.length > 0 && <span className="text-[10px] text-brand-500/70 bg-brand-500/8 px-1.5 py-0.5 rounded-md"><Icon name="clipboard" size={10} className="inline-block align-[-0.125em]" /> {req.taskIds.length}</span>}
+        </div>
+      </div>
+      {needsReview && (
+        <div className="flex items-center gap-2 mt-2 pt-2 border-t border-amber-500/15">
+          <button onClick={e => { e.stopPropagation(); onApprove(req.id); }}
+            className="flex-1 py-1 bg-green-600 hover:bg-green-500 text-white text-[10px] rounded-md font-medium transition-colors">{t('work:task.approve')}</button>
+          <button onClick={e => { e.stopPropagation(); onReject(req.id); }}
+            className="flex-1 py-1 border border-red-500/30 hover:bg-red-500/10 text-red-500 text-[10px] rounded-md font-medium transition-colors">{t('work:task.reject')}</button>
+        </div>
+      )}
+    </div>
+  );
+});
+
+const KanbanTaskCard = memo(function KanbanTaskCard({
+  task, chipLabel, chipCls, schedLabel, taskProjName, taskReqTitle,
+  taskCreatorName, assigneeName, assigneeDotClass, blockedReason, isSelected, t,
+  onDragStart, onDragEnd, onSelect,
+}: {
+  task: TaskInfo;
+  chipLabel?: string;
+  chipCls?: string;
+  schedLabel: string | null;
+  taskProjName: string | null;
+  taskReqTitle: string | null;
+  taskCreatorName: string | null;
+  assigneeName?: string;
+  assigneeDotClass: string;
+  blockedReason?: string;
+  isSelected: boolean;
+  t: TranslateFn;
+  onDragStart: (e: DragEvent<HTMLDivElement>, task: TaskInfo) => void;
+  onDragEnd: (e: DragEvent<HTMLDivElement>) => void;
+  onSelect: (task: TaskInfo) => void;
+}) {
+
+  const subCount = task.subtasks?.length ?? 0;
+  const isApprovalTask = task.status === 'pending';
+  const isSchedTask = task.taskType === 'scheduled' && !!task.scheduleConfig;
+  const cardNeedsHuman = blockedReason === 'hold';
+  return (
+    <div data-work-item-id={task.id} role="button" tabIndex={0} aria-label={task.title} draggable={!isApprovalTask}
+      onDragStart={e => !isApprovalTask && onDragStart(e, task)} onDragEnd={onDragEnd}
+      onClick={() => onSelect(task)} onKeyDown={e => e.key === 'Enter' && onSelect(task)}
+      className={`group rounded-lg p-2.5 border border-transparent transition-all ${
+        cardNeedsHuman
+          ? `${BLOCKED_TONE.hold.card} cursor-pointer`
+          : isApprovalTask
+          ? 'bg-amber-500/[0.06] border-amber-500/30 ring-1 ring-amber-500/15 cursor-pointer'
+          : isSchedTask
+            ? 'bg-blue-500/[0.04] border-blue-500/20 hover:border-blue-400/40 cursor-pointer'
+            : 'bg-surface-elevated/80 hover:bg-surface-elevated border-border-default/50 hover:border-brand-400/40 cursor-grab active:cursor-grabbing'
+      } ${isSelected ? '!bg-brand-500/25 !border-brand-500/50 ring-1 ring-brand-500/40' : ''}`}>
+      <div className="flex items-center gap-1.5 mb-1">
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${PRIORITY_DOT[task.priority] ?? 'bg-gray-400'}`} title={task.priority} />
+        {isSchedTask && <span className="text-blue-500 shrink-0" title={schedLabel ?? 'Scheduled'}><svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/></svg></span>}
+        {isSchedTask && schedLabel && <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-500 whitespace-nowrap">{schedLabel}</span>}
+        {chipLabel && <span className={`text-[10px] px-1.5 py-0.5 rounded-md ml-auto shrink-0 ${chipCls}`}>{chipLabel}</span>}
+        {cardNeedsHuman && <span className={`text-[10px] px-1.5 py-0.5 rounded-md shrink-0 font-medium ${BLOCKED_TONE.hold.chip}`}><Icon name="alert-triangle" size={11} className="inline-block align-[-0.125em]" /></span>}
+      </div>
+      <div className="text-[13px] font-medium leading-snug text-fg-primary line-clamp-2 mb-1" title={task.title}>{task.title}</div>
+      {task.description && <div className="text-[11px] text-fg-tertiary line-clamp-1 mb-1.5">{task.description}</div>}
+      {(taskProjName || taskReqTitle || (task.blockedBy && task.blockedBy.length > 0)) && (
+        <div className="flex flex-wrap gap-1 mb-1.5">
+          {taskProjName && <span className="text-[10px] px-1.5 py-0.5 bg-surface-overlay/60 text-fg-secondary rounded-md truncate max-w-[100px]" title={taskProjName}>{taskProjName}</span>}
+          {taskReqTitle && <span className="text-[10px] px-1.5 py-0.5 bg-brand-500/8 text-brand-500 rounded-md truncate max-w-[110px]" title={taskReqTitle}># {taskReqTitle}</span>}
+          {task.blockedBy && task.blockedBy.length > 0 && <span className="text-[10px] px-1.5 py-0.5 bg-amber-500/10 text-amber-600 rounded-md"><Icon name="hourglass" size={10} className="inline-block align-[-0.125em]" /> {t('work:dag.depCount', { count: task.blockedBy.length })}</span>}
+        </div>
+      )}
+      <div className="flex items-center justify-between mt-auto pt-1.5 border-t border-border-default/20">
+        <div className="flex items-center gap-1.5">
+          {taskCreatorName && <span className="text-[10px] text-fg-muted" title={t('work:task.byCreator', { name: taskCreatorName })}>{t('work:task.byCreator', { name: taskCreatorName })}</span>}
+        </div>
+        <div className="flex items-center gap-1.5">
+          {subCount > 0 && <span className="text-[10px] text-fg-tertiary">⋮ {subCount}</span>}
+          {task.notes && task.notes.length > 0 && <span className="text-[10px] text-fg-tertiary"><Icon name="pencil-line" size={10} className="inline-block align-[-0.125em]" /> {task.notes.length}</span>}
+          {task.assignedAgentId && (
+            <span className="text-[10px] text-brand-500 bg-brand-500/8 px-1.5 py-0.5 rounded-md flex items-center gap-1">
+              <span className={`w-1.5 h-1.5 rounded-full ${assigneeDotClass}`} />
+              {assigneeName}
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+});
+
 export function WorkPage({ authUser, previewMode, previewData }: { authUser?: AuthUser; previewMode?: boolean; previewData?: WorkPreviewData } = {}) {
   const { t } = useTranslation(['work', 'common']);
   const isActive = usePageActive(PAGE.WORK);
@@ -5348,7 +5645,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     // (api.tasks.list({ requirementId }), verified complete: 32/32).
     try {
       const { board: b, counts: c } = await api.tasks.board(filters);
-      setBoard(b);
+      // 身份保持合并（P1-3）：id+updatedAt 未变的行复用旧对象引用 ⇒ memo 卡片跳过重渲。
+      setBoard(prev => mergeBoardPreservingIdentity(prev, b));
       setBoardCounts(c ?? {});
     } catch { /* */ }
   }, [viewMode, selectedProjectId]);
@@ -5413,7 +5711,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   }, [loadingMoreTasks, truncatedStatuses, board, viewMode, selectedProjectId]);
 
   const refreshAgents = useCallback(async () => {
-    try { const { agents: a } = await api.agents.list(); setAgents(a); } catch { /* */ }
+    // 身份保持：轮询重拉但内容未变 ⇒ 保留旧数组引用 ⇒ 下游 useMemo/memo 全部跳过。
+    try { const { agents: a } = await api.agents.list(); setAgents(prev => preserveListIdentity(prev, a, ag => `${ag.id}|${ag.status}|${ag.name}|${ag.avatarUrl ?? ''}`)); } catch { /* */ }
   }, []);
 
   const refreshTeams = useCallback(async () => {
@@ -5432,7 +5731,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
    * milestone CRUD left the badges stale until a project switch (found in review 2026-11-28).
    */
   const refreshRequirements = useCallback(async () => {
-    try { const { requirements: r } = await api.requirements.list({}); setAllRequirements(r); } catch { /* */ }
+    try { const { requirements: r } = await api.requirements.list({}); setAllRequirements(prev => preserveListIdentity(prev, r, rq => `${rq.id}|${rq.status}|${rq.updatedAt}`)); } catch { /* */ }
     void refreshMilestones(selectedProjectId ?? undefined);
   }, [refreshMilestones, selectedProjectId]);
 
@@ -5559,12 +5858,48 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     return () => window.removeEventListener('popstate', handler);
   }, [isMobile]);
 
+  // Refs for event handlers that need current state without re-registering
+  const boardRef = useRef(board);
+  boardRef.current = board;
+
+  /**
+   * taskboard delta 契约 —— 前端 patch 入口（P2-1，契约先行）。
+   * 运行时工程师的卡定义「WS 事件携带变更行」后，task:update 处理器里的
+   * debouncedRefreshBoard() 全量重拉可降级为兜底（接线点就在那一个 handler）。
+   * 当前语义：把 patch 合并进 id 匹配的行（status 变更则换桶），其余行保持
+   * 对象身份 ⇒ memo 卡片不重渲。
+   */
+  const patchBoardTask = useCallback((taskId: string, patch: Partial<TaskInfo>) => {
+    setBoard(prev => {
+      let located: { status: string; idx: number } | null = null;
+      for (const [status, rows] of Object.entries(prev)) {
+        const idx = rows.findIndex(r => r.id === taskId);
+        if (idx !== -1) { located = { status, idx }; break; }
+      }
+      if (!located) return prev;
+      const at = located as { status: string; idx: number };
+      const row = prev[at.status][at.idx]!;
+      const merged = { ...row, ...patch };
+      const moved = !!patch.status && patch.status !== row.status;
+      const next: Record<string, TaskInfo[]> = {};
+      for (const [status, rows] of Object.entries(prev)) {
+        if (status === at.status) {
+          next[status] = moved ? rows.filter((_, i) => i !== at.idx) : rows.map((r, i) => (i === at.idx ? merged : r));
+        } else {
+          next[status] = rows;
+        }
+      }
+      if (moved) {
+        next[patch.status!] = [...(next[patch.status!] ?? []), merged];
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     if (previewMode) return;
     if (!isActive) return;
     refreshBoard(); refreshAgents(); refreshRequirements();
-    const pollMs = selectedTaskRef.current ? 120000 : 45000;
-    const i = setInterval(() => { refreshBoard(); refreshAgents(); refreshRequirements(); }, pollMs);
     let boardDebounce: ReturnType<typeof setTimeout> | null = null;
     const debouncedRefreshBoard = () => {
       if (boardDebounce) return;
@@ -5575,18 +5910,41 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       if (reqDebounce) return;
       reqDebounce = setTimeout(() => { reqDebounce = null; refreshRequirements(); }, 800);
     };
+    // 单一刷新入口（P2-2）：轮询与 data-changed/WS 都走同一个防抖 requirements
+    // 刷新——800ms 内两个写点合并为一次请求（原来「requirements ×2」）。
+    // 动态间隔（P2-3）：board 无活跃 run（无 in_progress/review）→ 120s；有活跃 → 45s；
+    // 详情弹窗打开 → 120s（既有口径）。递归 setTimeout 每轮重新取间隔。
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    const nextPollMs = () => {
+      if (selectedTaskRef.current) return 120000;
+      const hasActive = Object.values(boardRef.current).some(
+        rows => (rows ?? []).some(tk => tk.status === 'in_progress' || tk.status === 'review'),
+      );
+      return hasActive ? 45000 : 120000;
+    };
+    const schedulePoll = () => {
+      pollTimer = setTimeout(() => {
+        refreshBoard(); refreshAgents();
+        debouncedRefreshReqs();
+        schedulePoll();
+      }, nextPollMs());
+    };
+    schedulePoll();
     const unsub = wsClient.on('task:update', (event) => {
       invalidateApiCache('/taskboard');
-      debouncedRefreshBoard();
       const p = event?.payload as Record<string, unknown> | undefined;
       if (p?.taskId) {
+        const patch: Partial<TaskInfo> = {};
+        if (typeof p.status === 'string') patch.status = p.status;
+        if (Array.isArray(p.deliverables)) patch.deliverables = p.deliverables as TaskInfo['deliverables'];
+        if (Array.isArray(p.notes)) patch.notes = p.notes as string[];
+        if (p.result !== undefined) patch.result = p.result as TaskInfo['result'];
+        // delta 入口：先 patch 变更行（其余行保持引用 ⇒ memo 卡片跳过），
+        // 防抖全量重拉保留为兜底（delta 契约落地后降级）。
+        patchBoardTask(p.taskId as string, patch);
+        debouncedRefreshBoard();
         setSelectedTask(prev => {
           if (!prev || prev.id !== p.taskId) return prev;
-          const patch: Partial<TaskInfo> = {};
-          if (typeof p.status === 'string') patch.status = p.status;
-          if (Array.isArray(p.deliverables)) patch.deliverables = p.deliverables as TaskInfo['deliverables'];
-          if (Array.isArray(p.notes)) patch.notes = p.notes as string[];
-          if (p.result !== undefined) patch.result = p.result as TaskInfo['result'];
           return { ...prev, ...patch };
         });
         if (selectedTaskRef.current?.id === p.taskId) {
@@ -5643,7 +6001,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       invalidateApiCache('/tasks');
       invalidateApiCache('/requirements');
       refreshBoard();
-      refreshRequirements();
+      debouncedRefreshReqs();
       if (selectedTaskRef.current) {
         api.tasks.get(selectedTaskRef.current.id).then(r => {
           if (r.task) setSelectedTask(prev => prev?.id === r.task.id ? r.task : prev);
@@ -5656,12 +6014,10 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       }
     };
     window.addEventListener('markus:data-changed', onDataChanged);
-    return () => { clearInterval(i); unsub(); unsubTaskCreate(); reqUnsubs.forEach(u => u()); msUnsubs.forEach(u => u()); window.removeEventListener('markus:data-changed', onDataChanged); if (boardDebounce) clearTimeout(boardDebounce); if (reqDebounce) clearTimeout(reqDebounce); if (msDebounce) clearTimeout(msDebounce); };
-  }, [previewMode, isActive, refreshBoard, refreshAgents, refreshRequirements, refreshMilestones, selectedProjectId, milestoneFilter]);
+    return () => { if (pollTimer) clearTimeout(pollTimer); unsub(); unsubTaskCreate(); reqUnsubs.forEach(u => u()); msUnsubs.forEach(u => u()); window.removeEventListener('markus:data-changed', onDataChanged); if (boardDebounce) clearTimeout(boardDebounce); if (reqDebounce) clearTimeout(reqDebounce); if (msDebounce) clearTimeout(msDebounce); };
+  }, [previewMode, isActive, refreshBoard, refreshAgents, refreshRequirements, refreshMilestones, selectedProjectId, milestoneFilter, patchBoardTask]);
 
   // Refs for event handlers that need current state without re-registering
-  const boardRef = useRef(board);
-  boardRef.current = board;
   const allRequirementsRef = useRef(allRequirements);
   allRequirementsRef.current = allRequirements;
 
@@ -6131,9 +6487,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     }
   };
 
-  const markNotifRead = (ref: { taskId?: string; requirementId?: string }) => {
+  const markNotifRead = useCallback((ref: { taskId?: string; requirementId?: string }) => {
     window.dispatchEvent(new CustomEvent('markus:mark-read-by-ref', { detail: ref }));
-  };
+  }, []);
 
   const handleTaskRefresh = () => {
     invalidateApiCache('/taskboard');
@@ -6147,16 +6503,17 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     }
   };
 
-  const handleReqRefresh = () => {
+  const handleReqRefresh = useCallback(() => {
     invalidateApiCache('/requirements');
     refreshRequirements();
-    if (selectedReq) {
-      invalidateApiCache('/requirements/' + selectedReq.id);
-      api.requirements.get(selectedReq.id).then(r => {
+    const sel = selectedReqRef.current;
+    if (sel) {
+      invalidateApiCache('/requirements/' + sel.id);
+      api.requirements.get(sel.id).then(r => {
         if (r.requirement) setSelectedReq(prev => prev?.id === r.requirement.id ? r.requirement : prev);
       }).catch(() => {});
     }
-  };
+  }, [refreshRequirements]);
 
   // ── Requirement actions ──
 
@@ -6178,9 +6535,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     finally { setReqCreating(false); }
   };
 
-  const handleApproveReq = async (id: string) => {
+  const handleApproveReq = useCallback(async (id: string) => {
     try { await api.requirements.approve(id); msg(t('work:task.requirementApproved')); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(t('work:task.errorGeneric', { message: String(e) })); }
-  };
+  }, [msg, t, markNotifRead, handleReqRefresh, refreshBoard]);
 
   const handleRejectReq = async () => {
     if (!rejectReqId) return;
@@ -6194,22 +6551,23 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
   // ── Drag handlers (tasks + requirements) ──
 
-  const onDragStartTask = (e: DragEvent<HTMLDivElement>, task: TaskInfo) => {
+  // useCallback：卡片 memo 的 props 稳定性要求（P1-3）。
+  const onDragStartTask = useCallback((e: DragEvent<HTMLDivElement>, task: TaskInfo) => {
     dragTaskRef.current = task; dragReqRef.current = null;
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', `task:${task.id}`);
     (e.currentTarget as HTMLElement).style.opacity = '0.4';
-  };
-  const onDragStartReq = (e: DragEvent<HTMLDivElement>, req: RequirementInfo) => {
+  }, []);
+  const onDragStartReq = useCallback((e: DragEvent<HTMLDivElement>, req: RequirementInfo) => {
     dragReqRef.current = req; dragTaskRef.current = null;
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', `req:${req.id}`);
     (e.currentTarget as HTMLElement).style.opacity = '0.4';
-  };
-  const onDragEnd = (e: DragEvent<HTMLDivElement>) => {
+  }, []);
+  const onDragEnd = useCallback((e: DragEvent<HTMLDivElement>) => {
     (e.currentTarget as HTMLElement).style.opacity = '1';
     dragTaskRef.current = null; dragReqRef.current = null; setDragOverCol(null);
-  };
+  }, []);
   const onDragOver = (e: DragEvent<HTMLDivElement>, col: string) => {
     e.preventDefault(); e.dataTransfer.dropEffect = 'move';
     if (dragOverCol !== col) setDragOverCol(col);
@@ -7139,111 +7497,35 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                           if (item.kind === 'req') {
                             const req = item.data;
                             const badge = reqStatusBadges[req.status] ?? { label: req.status, cls: 'bg-gray-500/15 text-fg-secondary' };
-                            const isAgent = req.source === 'agent';
-                            const needsReview = isAgent && req.status === 'pending';
-                            const reqProject = viewMode === 'all' && req.projectId ? projects.find(p => p.id === req.projectId) : null;
+                            const reqProject = viewMode === 'all' && req.projectId ? projects.find(p => p.id === req.projectId) ?? null : null;
                             const creatorName = resolveActorName(req.createdBy, agents, users) ?? req.createdBy.slice(0, 10);
-                            const isSelected = selectedReq?.id === req.id;
                             return (
-                              <div key={`req-${req.id}`} data-work-item-id={req.id} role="button" tabIndex={0} draggable
-                                onDragStart={e => onDragStartReq(e, req)} onDragEnd={onDragEnd}
-                                onClick={() => handleSelectReq(req)} onKeyDown={e => e.key === 'Enter' && handleSelectReq(req)}
-                                className={`group rounded-lg p-2.5 border border-transparent transition-all cursor-grab active:cursor-grabbing
-                                  ${needsReview ? 'bg-amber-500/[0.06] border-amber-500/30 ring-1 ring-amber-500/15' : 'bg-surface-elevated/80 hover:bg-surface-elevated border-border-default/50 hover:border-brand-400/40'}
-                                  ${isSelected ? '!bg-brand-500/25 !border-brand-500/50 ring-1 ring-brand-500/40' : ''}`}>
-                                <div className="flex items-center gap-1.5 mb-1">
-                                  <span className="w-1 h-1 rounded-full bg-purple-500 shrink-0" />
-                                  <span className="text-[10px] font-semibold text-purple-500 uppercase tracking-wide shrink-0">{t('work:task.requirementShort')}</span>
-                                  <span className={`text-[10px] px-1.5 py-0.5 rounded-md shrink-0 ml-auto ${badge.cls}`}>{badge.label}</span>
-                                </div>
-                                <div className="text-[13px] font-medium leading-snug text-fg-primary line-clamp-2 mb-1" title={req.title}>{req.title}</div>
-                                {req.description && <div className="text-[11px] text-fg-tertiary line-clamp-1 mb-1.5">{req.description}</div>}
-                                <div className="flex items-center justify-between mt-auto pt-1.5 border-t border-border-default/20">
-                                  <div className="flex items-center gap-1.5">
-                                    {reqProject && <span className="text-[10px] px-1.5 py-0.5 bg-surface-overlay/60 text-fg-secondary rounded truncate max-w-[90px]" title={reqProject.name}>{reqProject.name}</span>}
-                                    <span className="text-[10px] text-fg-tertiary">{req.priority}</span>
-                                    <span className="text-[10px] text-fg-muted">{t('work:task.byCreator', { name: creatorName })}</span>
-                                  </div>
-                                  <div className="flex items-center gap-1">
-                                    {req.goalConfig?.loopEnabled && <span className="text-[10px] text-brand-500/70 bg-brand-500/8 px-1.5 py-0.5 rounded-md" title={req.goalConfig.completionCriteria}><Icon name="target" size={10} className="inline-block align-[-0.125em]" /> {req.goalConfig.currentIteration}/{req.goalConfig.maxIterations}</span>}
-                                    {req.taskIds.length > 0 && <span className="text-[10px] text-brand-500/70 bg-brand-500/8 px-1.5 py-0.5 rounded-md"><Icon name="clipboard" size={10} className="inline-block align-[-0.125em]" /> {req.taskIds.length}</span>}
-                                  </div>
-                                </div>
-                                {needsReview && (
-                                  <div className="flex items-center gap-2 mt-2 pt-2 border-t border-amber-500/15">
-                                    <button onClick={e => { e.stopPropagation(); handleApproveReq(req.id); }}
-                                      className="flex-1 py-1 bg-green-600 hover:bg-green-500 text-white text-[10px] rounded-md font-medium transition-colors">{t('work:task.approve')}</button>
-                                    <button onClick={e => { e.stopPropagation(); setRejectReqId(req.id); }}
-                                      className="flex-1 py-1 border border-red-500/30 hover:bg-red-500/10 text-red-500 text-[10px] rounded-md font-medium transition-colors">{t('work:task.reject')}</button>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          } else {
-                            const task = item.data;
-                            const subCount = task.subtasks?.length ?? 0;
-                            const badge = subStatusBadges[task.status];
-                            const isApprovalTask = task.status === 'pending';
-                            const isSchedTask = task.taskType === 'scheduled' && !!task.scheduleConfig;
-                            const schedLabel = isSchedTask ? (task.scheduleConfig!.every ? t('work:task.everyInterval', { interval: task.scheduleConfig!.every }) : task.scheduleConfig!.cron ? t('work:task.cronLabel') : t('work:task.scheduledShort')) : null;
-                            const taskProjName = viewMode === 'all' && task.projectId ? (() => { const n = projects.find(p => p.id === task.projectId)?.name; return n && n !== 'default' ? n : null; })() : null;
-                            const taskReqTitle = task.requirementId ? allRequirements.find(r => r.id === task.requirementId)?.title : null;
-                            const taskCreatorName = task.createdBy ? (resolveActorName(task.createdBy, agents, users) ?? task.createdBy) : null;
-                            const isSelected = selectedTask?.id === task.id;
-                            const priorityDot: Record<string, string> = { urgent: 'bg-red-500', high: 'bg-amber-500', medium: 'bg-blue-500', low: 'bg-gray-400' };
-                            const cardBlockedReason = task.status === 'blocked' ? blockedReasonOf(task, id => boardTaskMap.get(id)) : undefined;
-                            const cardNeedsHuman = cardBlockedReason === 'hold';
-                            return (
-                              <div key={task.id} data-work-item-id={task.id} role="button" tabIndex={0} aria-label={task.title} draggable={!isApprovalTask}
-                                onDragStart={e => !isApprovalTask && onDragStartTask(e, task)} onDragEnd={onDragEnd}
-                                onClick={() => handleSelectTask(task)} onKeyDown={e => e.key === 'Enter' && handleSelectTask(task)}
-                                className={`group rounded-lg p-2.5 border border-transparent transition-all ${
-                                  cardNeedsHuman
-                                    ? `${BLOCKED_TONE.hold.card} cursor-pointer`
-                                    : isApprovalTask
-                                    ? 'bg-amber-500/[0.06] border-amber-500/30 ring-1 ring-amber-500/15 cursor-pointer'
-                                    : isSchedTask
-                                      ? 'bg-blue-500/[0.04] border-blue-500/20 hover:border-blue-400/40 cursor-pointer'
-                                      : 'bg-surface-elevated/80 hover:bg-surface-elevated border-border-default/50 hover:border-brand-400/40 cursor-grab active:cursor-grabbing'
-                                } ${isSelected ? '!bg-brand-500/25 !border-brand-500/50 ring-1 ring-brand-500/40' : ''}`}>
-                                <div className="flex items-center gap-1.5 mb-1">
-                                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${priorityDot[task.priority] ?? 'bg-gray-400'}`} title={task.priority} />
-                                  {isSchedTask && <span className="text-blue-500 shrink-0" title={schedLabel ?? 'Scheduled'}><svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/></svg></span>}
-                                  {isSchedTask && schedLabel && <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-500 whitespace-nowrap">{schedLabel}</span>}
-                                  {(() => {
-                                    // blocked 闭态 chip 走词表（带缘由）；静态 subStatusBadges 是菜单词。
-                                    const chip = taskStatusChip(task.status, t, cardBlockedReason) ?? badge;
-                                    return chip ? <span className={`text-[10px] px-1.5 py-0.5 rounded-md ml-auto shrink-0 ${chip.cls}`}>{chip.label}</span> : null;
-                                  })()}
-                                  {cardNeedsHuman && <span className={`text-[10px] px-1.5 py-0.5 rounded-md shrink-0 font-medium ${BLOCKED_TONE.hold.chip}`}><Icon name="alert-triangle" size={11} className="inline-block align-[-0.125em]" /></span>}
-                                </div>
-                                <div className="text-[13px] font-medium leading-snug text-fg-primary line-clamp-2 mb-1" title={task.title}>{task.title}</div>
-                                {task.description && <div className="text-[11px] text-fg-tertiary line-clamp-1 mb-1.5">{task.description}</div>}
-                                {(taskProjName || taskReqTitle || (task.blockedBy && task.blockedBy.length > 0)) && (
-                                  <div className="flex flex-wrap gap-1 mb-1.5">
-                                    {taskProjName && <span className="text-[10px] px-1.5 py-0.5 bg-surface-overlay/60 text-fg-secondary rounded-md truncate max-w-[100px]" title={taskProjName}>{taskProjName}</span>}
-                                    {taskReqTitle && <span className="text-[10px] px-1.5 py-0.5 bg-brand-500/8 text-brand-500 rounded-md truncate max-w-[110px]" title={taskReqTitle}># {taskReqTitle}</span>}
-                                    {task.blockedBy && task.blockedBy.length > 0 && <span className="text-[10px] px-1.5 py-0.5 bg-amber-500/10 text-amber-600 rounded-md"><Icon name="hourglass" size={10} className="inline-block align-[-0.125em]" /> {t('work:dag.depCount', { count: task.blockedBy.length })}</span>}
-                                  </div>
-                                )}
-                                <div className="flex items-center justify-between mt-auto pt-1.5 border-t border-border-default/20">
-                                  <div className="flex items-center gap-1.5">
-                                    {taskCreatorName && <span className="text-[10px] text-fg-muted" title={t('work:task.byCreator', { name: taskCreatorName })}>{t('work:task.byCreator', { name: taskCreatorName })}</span>}
-                                  </div>
-                                  <div className="flex items-center gap-1.5">
-                                    {subCount > 0 && <span className="text-[10px] text-fg-tertiary">⋮ {subCount}</span>}
-                                    {task.notes && task.notes.length > 0 && <span className="text-[10px] text-fg-tertiary"><Icon name="pencil-line" size={10} className="inline-block align-[-0.125em]" /> {task.notes.length}</span>}
-                                    {task.assignedAgentId && (
-                                      <span className="text-[10px] text-brand-500 bg-brand-500/8 px-1.5 py-0.5 rounded-md flex items-center gap-1">
-                                        <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[agents.find(a => a.id === task.assignedAgentId)?.status ?? ''] ?? 'bg-gray-500'}`} />
-                                        {agents.find(a => a.id === task.assignedAgentId)?.name ?? task.assignedAgentId.slice(0, 8)}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
+                              <KanbanReqCard key={`req-${req.id}`} req={req} badge={badge}
+                                reqProjectName={reqProject?.name} creatorName={creatorName}
+                                isSelected={selectedReq?.id === req.id} t={t}
+                                onDragStart={onDragStartReq} onDragEnd={onDragEnd} onSelect={handleSelectReq}
+                                onApprove={handleApproveReq} onReject={setRejectReqId} />
                             );
                           }
+                          const task = item.data;
+                          // blocked 闭态 chip 走词表（带缘由）；静态 subStatusBadges 是菜单词兜底。
+                          const chip = taskStatusChip(task.status, t, task.status === 'blocked' ? blockedReasonOf(task, id => boardTaskMap.get(id)) : undefined) ?? subStatusBadges[task.status];
+                          const isSchedTask = task.taskType === 'scheduled' && !!task.scheduleConfig;
+                          const schedLabel = isSchedTask ? (task.scheduleConfig!.every ? t('work:task.everyInterval', { interval: task.scheduleConfig!.every }) : task.scheduleConfig!.cron ? t('work:task.cronLabel') : t('work:task.scheduledShort')) : null;
+                          const taskProjName = viewMode === 'all' && task.projectId ? (() => { const n = projects.find(p => p.id === task.projectId)?.name; return n && n !== 'default' ? n : null; })() : null;
+                          const taskReqTitle = task.requirementId ? allRequirements.find(r => r.id === task.requirementId)?.title ?? null : null;
+                          const taskCreatorName = task.createdBy ? (resolveActorName(task.createdBy, agents, users) ?? task.createdBy) : null;
+                          const assignee = task.assignedAgentId ? agents.find(a => a.id === task.assignedAgentId) : undefined;
+                          return (
+                            <KanbanTaskCard key={task.id} task={task}
+                              chipLabel={chip?.label} chipCls={chip?.cls}
+                              schedLabel={schedLabel} taskProjName={taskProjName} taskReqTitle={taskReqTitle}
+                              taskCreatorName={taskCreatorName}
+                              assigneeName={assignee?.name ?? (task.assignedAgentId ? task.assignedAgentId.slice(0, 8) : undefined)}
+                              assigneeDotClass={STATUS_DOT[assignee?.status ?? ''] ?? 'bg-gray-500'}
+                              isSelected={selectedTask?.id === task.id} t={t}
+                              onDragStart={onDragStartTask} onDragEnd={onDragEnd} onSelect={handleSelectTask} />
+                          );
                         });
                       })()}
                     </div>
@@ -7726,7 +8008,12 @@ function RequirementCommentThread({ requirementId, createdBy, agents, users, aut
     setThinkingAgents([]);
     setAgentActivities(new Map());
     if (thinkingTimeoutRef.current) { clearTimeout(thinkingTimeoutRef.current); thinkingTimeoutRef.current = null; }
-    api.requirements.getComments(requirementId).then(r => setComments(r.comments)).catch(() => {});
+    const key = `/requirements/${requirementId}/comments`;
+    const hit = swrRead<{ comments: RequirementComment[] }>(key);
+    if (hit) setComments(hit.data.comments);
+    if (!hit?.fresh) {
+      api.requirements.getComments(requirementId).then(r => { swrWrite(key, r); setComments(r.comments); }).catch(() => {});
+    }
   }, [requirementId]);
 
   useEffect(() => {
@@ -7903,9 +8190,14 @@ export function RequirementDetailPanel({
     const projectId = req.projectId;
     if (!projectId) { setReqMilestones([]); return; }
     let cancelled = false;
-    void api.milestones.list({ projectId })
-      .then(r => { if (!cancelled) setReqMilestones(r.milestones ?? []); })
-      .catch(() => { if (!cancelled) setReqMilestones([]); });
+    const key = `/milestones?projectId=${projectId}`;
+    const hit = swrRead<{ milestones: MilestoneInfo[] }>(key);
+    if (hit) setReqMilestones(hit.data.milestones ?? []);
+    if (!hit?.fresh) {
+      void api.milestones.list({ projectId })
+        .then(r => { swrWrite(key, r); if (!cancelled) setReqMilestones(r.milestones ?? []); })
+        .catch(() => { if (!cancelled) setReqMilestones([]); });
+    }
     return () => { cancelled = true; };
   }, [req.projectId]);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -8654,9 +8946,12 @@ function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityTy
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
+    const key = entityType === 'task' ? `/tasks/${entityId}/history` : `/requirements/${entityId}/history`;
+    const hit = swrRead<{ history: StatusTransitionInfo[] }>(key);
+    if (hit) { setHistory(hit.data.history); setLoading(false); if (hit.fresh) return; }
+    else setLoading(true);
     const fetcher = entityType === 'task' ? api.tasks.getHistory : api.requirements.getHistory;
-    fetcher(entityId).then(r => setHistory(r.history)).catch(() => setHistory([])).finally(() => setLoading(false));
+    fetcher(entityId).then(r => { swrWrite(key, r); setHistory(r.history); }).catch(() => setHistory([])).finally(() => setLoading(false));
   }, [entityType, entityId]);
 
   if (loading) return <div className="px-6 py-4 text-xs text-fg-tertiary">{t('work:task.loadingHistory', 'Loading history...')}</div>;
