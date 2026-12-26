@@ -1444,18 +1444,31 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
   }, [taskId]);
 
   // Fetch related activities from the assigned agent (shown when no direct execution logs)
+  // —— SWR（detailCache）：重开同一弹窗先出缓存；fresh = 0 网络请求；stale = 先出再后台刷新。
+  // 失效不自建通道：invalidateApiCache（WS / data-changed / mutation 共用入口）自动清。
   useEffect(() => {
     const agentId = task.assignedAgentId;
     if (!agentId) return;
-    setLoadingActivities(true);
-    api.agents.getActivities(agentId, { taskId, limit: 20 })
-      .then(d => setRelatedActivities(d.activities))
-      .catch(() => setRelatedActivities([]))
-      .finally(() => setLoadingActivities(false));
+    const actKey = `/agents/${agentId}/activities/${taskId}?limit=20`;
+    const unitKey = `/agents/${agentId}/work-units/running`;
+    const hitA = swrRead<{ activities: ActivityRecord[] }>(actKey);
+    const hitU = swrRead<{ units: WorkUnitLivenessRow[] }>(unitKey);
+    if (hitA) setRelatedActivities(hitA.data.activities);
+    if (hitU) setRunningUnits(hitU.data.units);
+    if (hitA?.fresh && hitU?.fresh) { setLoadingActivities(false); return; }
+    if (!hitA) setLoadingActivities(true);
+    if (!hitA?.fresh) {
+      api.agents.getActivities(agentId, { taskId, limit: 20 })
+        .then(d => { swrWrite(actKey, d); setRelatedActivities(d.activities); })
+        .catch(() => setRelatedActivities([]))
+        .finally(() => setLoadingActivities(false));
+    }
     // 同一回合的另一面：这一轮到底还在不在跑 —— 只问 work_units。
-    api.agents.workUnits(agentId, 'running')
-      .then(r => setRunningUnits(r.units))
-      .catch(() => setRunningUnits([]));
+    if (!hitU?.fresh) {
+      api.agents.workUnits(agentId, 'running')
+        .then(r => { swrWrite(unitKey, r); setRunningUnits(r.units); })
+        .catch(() => setRunningUnits([]));
+    }
   }, [taskId, task.assignedAgentId]);
 
   /** 这张卡自己那一轮是否在跑（别的任务/聊天在跑不算）。 */
