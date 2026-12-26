@@ -363,6 +363,23 @@ export class SqliteFactService implements FactService {
         existingFactId: old.supersededBy,
       };
     }
+    // DEF-2（2026-12-26 真机事故）：墓碑行（deleted_at 非空）不在 ux_facts_active
+    // 索引内 —— supersede 它时旧行「脱不脱索引」根本不影响判定，新行 INSERT 撞的是
+    // 同 triple 的**另一条 active 行**（唯一索引每 triple 只容一行），报裸的
+    // "UNIQUE constraint failed"。守卫在此拒绝并指认当前行；历史已闭合，不再改写。
+    if (old.deletedAt) {
+      const current = this.findActive(old.subjectKind, old.subjectId, old.predicate);
+      return {
+        status: 'rejected',
+        code: 'not_found',
+        message:
+          `Fact ${old.id} is deleted (deleted_at ${old.deletedAt}); its history is closed. ` +
+          (current
+            ? `Supersede the current fact for this subject+predicate instead — ${current.id}.`
+            : 'Nothing current remains to supersede — assert a new fact instead.'),
+        ...(current ? { existingFactId: current.id } : {}),
+      };
+    }
     if (
       old.subjectKind !== input.subjectKind ||
       old.subjectId !== input.subjectId ||
