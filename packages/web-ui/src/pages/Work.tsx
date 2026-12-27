@@ -11,6 +11,7 @@ import { TONE, taskTone, requirementTone } from '../lib/tone.ts';
 import { ConfirmModal } from '../components/ConfirmModal.tsx';
 import { buildActivityTimeline } from '../lib/activityTimeline.ts';
 import { matchReviewActivities, isWithinReviewWindow } from '../lib/reviewActivities.ts';
+import { roundIconKind } from '../lib/roundIcon.ts';
 import { taskIsLive, type WorkUnitLivenessRow } from '../lib/workUnitLiveness.ts';
 import { SendToChatButton, SendToChatModal as SharedSendToChatModal, resolveDefaultChatTarget, shortForChip } from '../components/SendToChat.tsx';
 import { PageLoading } from '../components/AsyncState.tsx';
@@ -1390,7 +1391,22 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
   const loadReviewEntries = useCallback(async (s: ReviewSession, silent = false) => {
     if (!silent) setLoadingReviewIds(prev => new Set(prev).add(s.id));
     try {
-      const { activities } = await api.agents.getActivities(s.reviewerId, { limit: 200 });
+      // Owner 12-27：旧实现只拉评审人最近 200 条活动 —— 老卡的评审轮早已跌出窗口
+      // ⇒「未找到这一轮的评审记录」。改为从本轮结束时刻向前翻页（started_at < before），
+      // 直到覆盖本轮开始时刻；上限 10 页（2000 条）防死循环。服务端 ORDER BY
+      // started_at DESC ⇒ 每页末条即最旧；匹配仍由 matchReviewActivities 收口。
+      const activities: ActivityRecord[] = [];
+      let before: string | undefined = s.completedAt ?? undefined;
+      const floor = new Date(s.queuedAt).getTime() - 120_000;
+      for (let page = 0; page < 10; page++) {
+        const { activities: pageRows } = await api.agents.getActivities(s.reviewerId, { limit: 200, before });
+        if (pageRows.length === 0) break;
+        activities.push(...pageRows);
+        const oldest = pageRows[pageRows.length - 1]!;
+        const oldestT = new Date(oldest.startedAt).getTime();
+        if (Number.isNaN(oldestT) || oldestT <= floor) break;
+        before = oldest.startedAt;
+      }
       const matched = matchReviewActivities(activities, {
         taskId,
         queuedAt: s.queuedAt,
@@ -2026,10 +2042,9 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
           const logs = roundLogs.get(rs.round);
           const isLoading = loadingRounds.has(rs.round);
           const roundComments = getCommentsForRound(rs);
-          const statusIcon: IconName = rs.status === 'completed' || rs.status === 'execution_finished' ? 'check-circle'
-            : rs.status === 'failed' ? 'x-circle'
-            : rs.status === 'cancelled' ? 'ban'
-            : 'refresh';
+          // Owner 12-27：移交评审的轮次记 `cancelled` ⇒ 图标判据收进纯函数
+          // lib/roundIcon.ts（roundIconKind），带回归测试。
+          const statusIcon = roundIconKind(rs.status, rs.lastAt, reviewSessions.map(s => s.queuedAt));
           const elapsed = rs.lastAt && rs.firstAt
             ? Math.max(0, new Date(rs.lastAt).getTime() - new Date(rs.firstAt).getTime())
             : 0;
@@ -6846,8 +6861,28 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
   const agentIds = useMemo(() => new Set(agents.map(a => a.id)), [agents]);
 
-  const getColumnTasks = (col: typeof BOARD_COLUMNS_BASE[number] & { label: string }) =>
-    col.statuses.flatMap((s: string) => filterTasks(board[s] ?? []));
+  // Owner 12-27：板面可见性过滤**每个 (板面, 过滤条件) 组合只算一次**。
+  // 旧实现里 getColumnTasks / BacklogTable / 空态判断各自在每次渲染对每列重跑
+  // filterTasks（200+ 行 × 9 列 × 每次渲染），切项目/键盘导航的卡顿来自这里，
+  // 不来自那次项目板请求（请求本身不阻塞渲染）。
+  const boardVisibility = useMemo(() => ({
+    showClosed,
+    statusFilter,
+    viewMode,
+    selectedProjectId,
+    projectFilter,
+    agentFilter,
+    myTasksOnly,
+    currentUserId: authUser?.id,
+  }), [showClosed, statusFilter, viewMode, selectedProjectId, projectFilter, agentFilter, myTasksOnly, authUser?.id]);
+
+  const filteredTasksFlat = useMemo(() => {
+    const base = filterBoardTasks(Object.values(board).flat(), boardVisibility);
+    return milestoneScope ? base.filter(t => taskInScope(t, milestoneScope)) : base;
+  }, [board, boardVisibility, milestoneScope]);
+
+  const getColumnTasks = useCallback((col: typeof BOARD_COLUMNS_BASE[number] & { label: string }) =>
+    filteredTasksFlat.filter(t => (col.statuses as readonly string[]).includes(t.status)), [filteredTasksFlat]);
 
   const filteredReqs = useMemo(() => {
     let list = allRequirements;
@@ -6974,7 +7009,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
   // Flat navigable items for j/k — matches visual order (mixed req+task by status/time).
   const navigableItems = useMemo(() => {
-    const tasks = filterTasks(Object.values(board).flat());
+    const tasks = filteredTasksFlat;
     type NavItem = { kind: 'req'; data: RequirementInfo } | { kind: 'task'; data: TaskInfo };
     const items: NavItem[] = [];
 
@@ -7027,7 +7062,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     return rows.map((r): NavItem =>
       r.kind === 'req' ? { kind: 'req', data: r.data } : { kind: 'task', data: r.data },
     );
-  }, [board, filteredReqs, boardType, showClosed, statusFilter, selectedProjectId, projectFilter, agentFilter, myTasksOnly, authUser?.id, viewMode]);
+  }, [filteredTasksFlat, filteredReqs, boardType]);
 
   const navigableItemsRef = useRef(navigableItems);
   navigableItemsRef.current = navigableItems;
@@ -7515,7 +7550,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
               </button>
             </div>
           </div>
-        ) : filterTasks(Object.values(board).flat()).length === 0 && filteredReqs.length === 0 ? (
+        ) : filteredTasksFlat.length === 0 && filteredReqs.length === 0 ? (
           <div className="flex-1 flex items-center justify-center p-8">
             <div className="max-w-sm w-full text-center space-y-3">
               <div className="w-12 h-12 mx-auto rounded-xl bg-brand-500/10 flex items-center justify-center">
@@ -7559,7 +7594,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         ) : boardType === 'backlog' ? (
           <div className="flex-1 min-h-0 flex flex-col">
           <BacklogTable
-            tasks={filterTasks(Object.values(board).flat())}
+            tasks={filteredTasksFlat}
             requirements={filteredReqs}
             agents={agents}
             projects={projects}
