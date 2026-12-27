@@ -1992,9 +1992,8 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
                       const st = reviewStats.get(s.id);
                       const reviewElapsed = st && st.elapsedMs > 0 ? st.elapsedMs
                         : s.completedAt ? Math.max(0, new Date(s.completedAt).getTime() - new Date(s.queuedAt).getTime()) : 0;
-                      return <RoundStatsBadge tokens={st?.tokens ?? null} tokensPerSec={st?.tokensPerSec ?? null} elapsedMs={reviewElapsed} toolCount={st?.tools ?? 0} logCount={st?.logCount ?? 0} startedAt={st?.startedAt ?? null} />;
+                      return <RoundStatsBadge tokens={st?.tokens ?? null} tokensPerSec={st?.tokensPerSec ?? null} elapsedMs={reviewElapsed} toolCount={st?.tools ?? 0} logCount={st?.logCount ?? 0} startedAt={st?.startedAt ?? s.queuedAt} />;
                     })()}
-                    <span className="text-[10px] text-fg-tertiary tabular-nums">{new Date(s.queuedAt).toLocaleString()}</span>
                     <svg className={`w-3 h-3 text-fg-tertiary transition-transform ${isOpen ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor">
                       <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
                     </svg>
