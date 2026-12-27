@@ -566,7 +566,8 @@
     "toWorkflows": "ワークフロー",
     "workflowYamlParseFailed": "テンプレートの YAML を解析できませんでした",
     "workflowDuplicateName": "{{name}}（コピー）",
-    "stepNotFound": "ステップ {{stepId}} が見つかりません"
+    "stepNotFound": "ステップ {{stepId}} が見つかりません",
+    "statusEntered": "迁入"
   },
   "requirement": {
     "requirements": "要件",

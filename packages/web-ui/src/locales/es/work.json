@@ -564,7 +564,8 @@
     "toWorkflows": "Flujos",
     "workflowYamlParseFailed": "No se pudo analizar el YAML de la plantilla",
     "workflowDuplicateName": "{{name}} (copia)",
-    "stepNotFound": "No se encontró el paso {{stepId}}"
+    "stepNotFound": "No se encontró el paso {{stepId}}",
+    "statusEntered": "entró a"
   },
   "requirement": {
     "requirements": "Requisitos",

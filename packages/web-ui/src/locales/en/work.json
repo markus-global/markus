@@ -566,7 +566,8 @@
     "toWorkflows": "Workflows",
     "workflowYamlParseFailed": "Could not parse the template YAML",
     "workflowDuplicateName": "{{name}} (copy)",
-    "stepNotFound": "Step {{stepId}} not found"
+    "stepNotFound": "Step {{stepId}} not found",
+    "statusEntered": "entered"
   },
   "requirement": {
     "requirements": "Requirements",

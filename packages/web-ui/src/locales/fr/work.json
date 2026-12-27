@@ -566,7 +566,8 @@
     "toWorkflows": "Workflows",
     "workflowYamlParseFailed": "Impossible d'analyser le YAML du modèle",
     "workflowDuplicateName": "{{name}} (copie)",
-    "stepNotFound": "Étape {{stepId}} introuvable"
+    "stepNotFound": "Étape {{stepId}} introuvable",
+    "statusEntered": "entré en"
   },
   "requirement": {
     "requirements": "Exigences",

@@ -206,7 +206,8 @@
   "actor": {
     "user": "用户",
     "agent": "智能体",
-    "system": "系统"
+    "system": "系统",
+    "statusChangedBy": "{{actor}} 将状态改为"
   },
   "units": {
     "members": "{{count}} 名成员",

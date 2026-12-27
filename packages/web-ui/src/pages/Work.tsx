@@ -9228,11 +9228,8 @@ function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityTy
   const visible = expanded ? history : history.slice(-5);
   const hasMore = history.length > 5 && !expanded;
 
-  const actorBadge = (h: StatusTransitionInfo) => {
-    const label = h.changedByName || h.changedById || (h.changedByType === 'human' ? t('common:actor.user') : h.changedByType === 'agent' ? t('common:actor.agent') : t('common:actor.system'));
-    const cls = h.changedByType === 'human' ? 'bg-blue-500/20 text-blue-500' : h.changedByType === 'agent' ? 'bg-brand-500/20 text-brand-500' : 'bg-gray-500/20 text-fg-tertiary';
-    return <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium shrink-0 ${cls}`}>{label}</span>;
-  };
+  const actorLabel = (h: StatusTransitionInfo) =>
+    h.changedByName || h.changedById || (h.changedByType === 'human' ? t('common:actor.user') : h.changedByType === 'agent' ? t('common:actor.agent') : t('common:actor.system'));
 
   return (
     <div className="px-6 py-4">
@@ -9244,32 +9241,36 @@ function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityTy
       )}
       <div className="relative ml-2">
         <div className="absolute left-[2.5px] top-1 bottom-1 w-px bg-border-default" />
-        <div className="space-y-3">
-          {visible.map((h) => {
+        <div className="space-y-2.5">
+          {visible.map((h, i) => {
             const reasonOpen = openReasons.has(h.id);
             const reasonLong = (h.reason?.length ?? 0) > REASON_CLAMP_LEN;
+            // Owner 12-27：首个状态是「进入」，其后是「改为」——
+            // 状态是一行，谁改的状态是状态之间单独的一行。
+            const changedVerb = i === 0 ? t('work:task.statusEntered') : t('common:actor.statusChangedBy', { actor: actorLabel(h) });
             return (
-              <div key={h.id} className="flex items-start gap-3 relative">
-                <div className="w-1.5 h-1.5 rounded-full mt-[6px] shrink-0 relative z-10" style={{ background: HISTORY_DOT[h.toStatus] ?? '#6b7280' }} />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {actorBadge(h)}
-                    {/* Owner 12-27：不画 from→to —— 每个节点就是一个状态，
-                        节点徽章即该时刻进入的状态（toStatus）。from 是冗余信息。 */}
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${STATUS_TONE[h.toStatus] ?? 'bg-surface-overlay text-fg-secondary'}`}>{statusLabel(h.toStatus)}</span>
-                    <span className="ml-auto text-[10px] text-fg-tertiary tabular-nums shrink-0">{new Date(h.createdAt).toLocaleString()}</span>
-                  </div>
-                  {h.reason && (
-                    <div className="mt-0.5">
-                      <p className={`text-[10px] text-fg-secondary leading-snug ${reasonOpen || !reasonLong ? '' : 'line-clamp-2'}`}>{h.reason}</p>
-                      {reasonLong && (
-                        <button onClick={() => toggleReason(h.id)} className="text-[10px] text-brand-500 hover:underline mt-0.5">
-                          {reasonOpen ? t('work:task.collapseReason') : t('work:task.expandReason')}
-                        </button>
-                      )}
-                    </div>
-                  )}
+              <div key={h.id}>
+                <div className="flex items-center gap-2 relative">
+                  <div className="w-2 h-2 rounded-full shrink-0 relative z-10" style={{ background: HISTORY_DOT[h.toStatus] ?? '#6b7280' }} />
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${STATUS_TONE[h.toStatus] ?? 'bg-surface-overlay text-fg-secondary'}`}>{statusLabel(h.toStatus)}</span>
+                  <span className="ml-auto text-[10px] text-fg-tertiary tabular-nums shrink-0">{new Date(h.createdAt).toLocaleString()}</span>
                 </div>
+                {h.reason && (
+                  <div className="ml-[18px] mt-0.5">
+                    <p className={`text-[10px] text-fg-secondary leading-snug ${reasonOpen || !reasonLong ? '' : 'line-clamp-2'}`}>{h.reason}</p>
+                    {reasonLong && (
+                      <button onClick={() => toggleReason(h.id)} className="text-[10px] text-brand-500 hover:underline mt-0.5">
+                        {reasonOpen ? t('work:task.collapseReason') : t('work:task.expandReason')}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {i < visible.length - 1 && (
+                  <div className="flex items-center gap-2 relative mt-2.5">
+                    <div className="w-2 h-2 rounded-full shrink-0 relative z-10 bg-border-default" />
+                    <span className="text-[10px] text-fg-tertiary">{changedVerb}</span>
+                  </div>
+                )}
               </div>
             );
           })}

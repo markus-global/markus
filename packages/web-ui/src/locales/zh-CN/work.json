@@ -564,7 +564,8 @@
     "toWorkflows": "工作流",
     "workflowYamlParseFailed": "模板 YAML 无法解析",
     "workflowDuplicateName": "{{name}}（副本）",
-    "stepNotFound": "找不到步骤 {{stepId}}"
+    "stepNotFound": "找不到步骤 {{stepId}}",
+    "statusEntered": "进入"
   },
   "requirement": {
     "requirements": "需求",
