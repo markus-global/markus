@@ -1078,7 +1078,7 @@ async function startServerCore(
     } else {
       progress?.skip(2, 'LLM not configured — server will start with disabled provider');
       startupLog('WARN', '仍未配置有效的 LLM key', '服务将使用 disabled provider 启动');
-      startupLog('INFO', '稍后可运行 markus init 或 markus model 重新配置');
+      startupLog('INFO', '稍后可运行 markus init 或在 Web 设置中重新配置');
       startupBlank();
     }
   }

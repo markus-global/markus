@@ -88,7 +88,7 @@ export const BLOCKED_REASON_KEY: Readonly<Record<BlockedReason, string>> = {
  * 拆到两个模块里就会出现「灰色已挂起」这种自相矛盾的组合。
  */
 export const BLOCKED_TONE: Readonly<
-  Record<BlockedReason, { chip: string; dot: string; bar: string; card: string }>
+  Record<BlockedReason, { chip: string; dot: string; bar: string; card: string; hex: string }>
 > = {
   // 等依赖：引擎自己会恢复，**没有任何人需要动手** → 中性灰。
   deps: {
@@ -96,6 +96,7 @@ export const BLOCKED_TONE: Readonly<
     dot: TONE.neutral.dot,
     bar: TONE.neutral.dot,
     card: `${TONE.neutral.surface} border-border-default/60`,
+    hex: TONE.neutral.hex,
   },
   // 被人工挂起：卡住了、需要人推 → blocked 橙（与「等你」的紫、「出错」的红分开）。
   hold: {
@@ -103,6 +104,7 @@ export const BLOCKED_TONE: Readonly<
     dot: TONE.blocked.dot,
     bar: TONE.blocked.dot,
     card: `${TONE.blocked.surface} border-orange-500/30 ring-1 ring-orange-500/15`,
+    hex: TONE.blocked.hex,
   },
   // 工作流自动暂停：引擎会自己恢复（无人需动手）→ 与 deps 同中性灰，绝不冒充「等你」。
   workflow: {
@@ -110,6 +112,7 @@ export const BLOCKED_TONE: Readonly<
     dot: TONE.neutral.dot,
     bar: TONE.neutral.dot,
     card: `${TONE.neutral.surface} border-border-default/60`,
+    hex: TONE.neutral.hex,
   },
 };
 

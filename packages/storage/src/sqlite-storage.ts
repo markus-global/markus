@@ -685,6 +685,7 @@ CREATE TABLE IF NOT EXISTS status_transitions (
   changed_by_type TEXT NOT NULL DEFAULT 'system',
   changed_by_name TEXT,
   reason TEXT,
+  blocked_reason TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_st_entity ON status_transitions(entity_type, entity_id, created_at);
@@ -1352,6 +1353,10 @@ export function openSqlite(dbPath: string): DatabaseSync {
     { table: 'tasks', column: 'blocked_reason', sql: 'ALTER TABLE tasks ADD COLUMN blocked_reason TEXT' },
     // Requirements may now be blocked like tasks (with the same reason discriminant).
     { table: 'requirements', column: 'blocked_reason', sql: 'ALTER TABLE requirements ADD COLUMN blocked_reason TEXT' },
+    // 迁移缘由也记在迁移行上：历史时间线要回答「**那一次**为什么 blocked」，
+    // 而实体列只保存当前值（离开 blocked 即清空）。旧行为 NULL —— 读取方按
+    // 退出原因推断（org-manager/status-history-reason.ts），不回填。
+    { table: 'status_transitions', column: 'blocked_reason', sql: 'ALTER TABLE status_transitions ADD COLUMN blocked_reason TEXT' },
     { table: 'tasks', column: 'deliverables', sql: "ALTER TABLE tasks ADD COLUMN deliverables TEXT" },
     { table: 'tasks', column: 'project_id', sql: "ALTER TABLE tasks ADD COLUMN project_id TEXT" },
     { table: 'tasks', column: 'created_by', sql: "ALTER TABLE tasks ADD COLUMN created_by TEXT" },
@@ -5101,6 +5106,15 @@ export interface ActivityRecord {
   workUnitRef?: string | null;
   totalTokens: number;
   totalTools: number;
+  /**
+   * 该回合逐次 LLM 调用的用量汇总（owner 12-27「统计信息不全」）：
+   * `llmOutputTokens` = Σ output（与聊天页脚同源）；`llmTokensPerSec` = 生成速度
+   * （generation 优先，回退 request 墙钟）；`llmTokensPerSecBasis` 说明计时来源。
+   * **与 totalTokens（prompt 侧重放账）不是同一个数** —— 两个口径各自诚实。
+   */
+  llmOutputTokens?: number;
+  llmTokensPerSec?: number | null;
+  llmTokensPerSecBasis?: 'generation' | 'request' | null;
   success: boolean;
   summary: string;
   keywords: string;
@@ -5516,7 +5530,71 @@ export class SqliteActivityRepo {
 
     const sql = `SELECT * FROM (${ACTIVITY_CURRENT_SELECT}) WHERE ${conditions.join(' AND ')} ORDER BY started_at DESC LIMIT ?`;
     const rows = this.db.prepare(sql).all(...params) as Record<string, unknown>[];
-    return rows.map(r => this.mapActivity(r));
+    const mapped = rows.map(r => this.mapActivity(r));
+    return this.attachLlmUsage(mapped);
+  }
+
+  /**
+   * 逐活动补上 LLM 用量三列（output / tok-s / basis）。一条 SQL 拿完全部活动，
+   * 不在循环里发查询。口径与 `session-cache-metrics.ts` 的 `aggregateSessionCache`
+   * 同源：output = Σ `llm_request.outputTokens`；速度优先 generation 计时、回退
+   * request 墙钟，且只统计 provider 真的报了 usage 的行（没报 = 没测量，不是 0）。
+   */
+  private attachLlmUsage(activities: ActivityRecord[]): ActivityRecord[] {
+    if (activities.length === 0) return activities;
+    const placeholders = activities.map(() => '?').join(',');
+    const rows = this.db.prepare(`
+      SELECT l.activity_id                                    AS activity_id,
+             json_extract(l.metadata, '$.outputTokens')       AS output,
+             json_extract(l.metadata, '$.durationMs')         AS duration_ms,
+             json_extract(l.metadata, '$.generationDurationMs') AS generation_ms,
+             json_extract(l.metadata, '$.promptTokens')       AS prompt,
+             json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
+             json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write
+        FROM agent_activity_logs l
+       WHERE l.type = 'llm_request'
+         AND l.activity_id IN (${placeholders})
+       ORDER BY l.id
+    `).all(...activities.map(a => a.id)) as Array<Record<string, unknown>>;
+    const byActivity = new Map<string, Array<Record<string, unknown>>>();
+    for (const r of rows) {
+      const id = String(r['activity_id']);
+      const list = byActivity.get(id);
+      if (list) list.push(r); else byActivity.set(id, [r]);
+    }
+    for (const a of activities) {
+      const list = byActivity.get(a.id);
+      if (!list || list.length === 0) continue;
+      let output = 0;
+      let turnOutput = 0, turnRequestMs = 0, turnGenerationMs = 0, turnGenerationOutput = 0;
+      for (const r of list) {
+        const out = Number(r['output'] ?? 0);
+        const dur = Number(r['duration_ms'] ?? 0);
+        const gen = Number(r['generation_ms'] ?? 0);
+        const prompt = Number(r['prompt'] ?? 0);
+        const read = Number(r['cache_read'] ?? 0);
+        const write = Number(r['cache_write'] ?? 0);
+        output += Number.isFinite(out) ? out : 0;
+        // reported gate：provider 真报了 usage 才进速度分母（与页脚同口径）。
+        const reported = (prompt > 0 || read > 0 || write > 0 || (Number.isFinite(out) && out > 0));
+        if (!reported) continue;
+        turnOutput += Number.isFinite(out) ? out : 0;
+        turnRequestMs += Number.isFinite(dur) ? dur : 0;
+        if (gen > 0 && out > 0) { turnGenerationMs += gen; turnGenerationOutput += out; }
+      }
+      a.llmOutputTokens = output;
+      if (turnGenerationMs > 0 && turnGenerationOutput > 0) {
+        a.llmTokensPerSec = Math.round((turnGenerationOutput / (turnGenerationMs / 1000)) * 10) / 10;
+        a.llmTokensPerSecBasis = 'generation';
+      } else if (turnRequestMs > 0 && turnOutput > 0) {
+        a.llmTokensPerSec = Math.round((turnOutput / (turnRequestMs / 1000)) * 10) / 10;
+        a.llmTokensPerSecBasis = 'request';
+      } else {
+        a.llmTokensPerSec = null;
+        a.llmTokensPerSecBasis = null;
+      }
+    }
+    return activities;
   }
 
   getActivityLogs(activityId: string): ActivityLogRecord[] {
@@ -7476,6 +7554,7 @@ export interface StatusTransitionRow {
   changedByType: string;
   changedByName: string | null;
   reason: string | null;
+  blockedReason: string | null;
   createdAt: string;
 }
 
@@ -7492,10 +7571,11 @@ export class SqliteStatusTransitionRepo {
     changedByType: 'human' | 'agent' | 'system';
     changedByName?: string | null;
     reason?: string | null;
+    blockedReason?: string | null;
   }): void {
     this.db.prepare(
-      `INSERT INTO status_transitions (entity_type, entity_id, from_status, to_status, changed_by_id, changed_by_type, changed_by_name, reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO status_transitions (entity_type, entity_id, from_status, to_status, changed_by_id, changed_by_type, changed_by_name, reason, blocked_reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       data.entityType,
       data.entityId,
@@ -7505,6 +7585,7 @@ export class SqliteStatusTransitionRepo {
       data.changedByType,
       data.changedByName ?? null,
       data.reason ?? null,
+      data.blockedReason ?? null,
       now(),
     );
   }
@@ -7524,6 +7605,7 @@ export class SqliteStatusTransitionRepo {
               changed_by_type AS changedByType,
               changed_by_name AS changedByName,
               reason,
+              blocked_reason AS blockedReason,
               created_at   AS createdAt
        FROM status_transitions
        WHERE entity_type = ? AND entity_id = ?

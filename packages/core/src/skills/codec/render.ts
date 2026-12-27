@@ -16,7 +16,7 @@ function bodyOr(skill: NormalizedSkill, fallback: string): string {
 
 const DEFAULT_BODY = (name: string) => `# ${name}
 
-Activate with \`discover_tools({ name: ["${name}"] })\` and follow the instructions below to use this skill.
+Activate with \`markus tool skill use ${name}\` (through shell_execute) and follow the instructions below to use this skill.
 `;
 
 /** Common SKILL.md for claude/skillhub/openclaw — frontmatter + instruction body. */

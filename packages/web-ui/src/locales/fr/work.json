@@ -146,6 +146,8 @@
     "noHistory": "Aucun historique de changement de statut.",
     "statusHistory": "Historique des statuts",
     "showAllHistory": "Afficher les {{count}} transitions",
+    "expandReason": "Voir plus",
+    "collapseReason": "Voir moins",
     "failedToStart": "Impossible de démarrer :",
     "errorBlocked": "Impossible de démarrer : cette tâche est encore bloquée par des dépendances non terminées. Terminez-les d'abord.",
     "errorBlockedDeps": "Impossible de démarrer : les dépendances suivantes ne sont pas terminées : {{deps}}. Terminez-les d'abord.",
@@ -315,6 +317,13 @@
     "loadingRound": "Chargement du tour n° {{n}}…",
     "toolCount_one": "{{count}} outil",
     "toolCount_other": "{{count}} outils",
+    "statDuration": "Durée",
+    "statTokens": "Tokens",
+    "statSpeed": "Vitesse",
+    "statTools": "Appels d'outils",
+    "statLogEntries": "Entrées de journal",
+    "statStarted": "Début",
+    "noStats": "Aucune statistique",
     "dropHere": "Déposer ici",
     "backToKanban": "Retour au Kanban",
     "projectsCount": "{{count}} projets",
@@ -557,7 +566,8 @@
     "toWorkflows": "Workflows",
     "workflowYamlParseFailed": "Impossible d'analyser le YAML du modèle",
     "workflowDuplicateName": "{{name}} (copie)",
-    "stepNotFound": "Étape {{stepId}} introuvable"
+    "stepNotFound": "Étape {{stepId}} introuvable",
+    "statusChangedTo": "a changé le statut en"
   },
   "requirement": {
     "requirements": "Exigences",

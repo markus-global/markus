@@ -10,7 +10,9 @@ describe('cli startup performance', () => {
     // Should use dynamic import() for commands, not static import
     expect(indexSrc).toContain("await import('./commands/start.js')");
     expect(indexSrc).toContain("await import('./commands/doctor.js')");
-    expect(indexSrc).toContain("await import('./commands/agent.js')");
+    expect(indexSrc).toContain("await import('./commands/tool.js')");
+    // Business CRUD commands are intentionally not registered by the CLI entry.
+    expect(indexSrc).not.toContain('registerAgentCommands');
     // Should NOT have static imports of command modules at top level
     const staticImports = indexSrc.match(/^import .* from '\.\/commands\//gm);
     expect(staticImports).toBeNull();

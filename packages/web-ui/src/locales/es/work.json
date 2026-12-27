@@ -146,6 +146,8 @@
     "noHistory": "No hay historia de cambio de estado.",
     "statusHistory": "Situación",
     "showAllHistory": "Mostrar todo {{count}} transiciones",
+    "expandReason": "Mostrar más",
+    "collapseReason": "Mostrar menos",
     "failedToStart": "Failed to start:",
     "errorBlocked": "No puede comenzar: esta tarea sigue bloqueada por dependencias inacabadas. Complete primero.",
     "errorBlockedDeps": "No puede comenzar: las siguientes dependencias no están completas: {{deps}}. Complete primero.",
@@ -317,6 +319,13 @@
     "loadingRound": "Cargando ronda #{{n}}…",
     "toolCount_one": "{{count}} herramienta",
     "toolCount_other": "{{count}} herramientas",
+    "statDuration": "Duración",
+    "statTokens": "Tokens",
+    "statSpeed": "Velocidad",
+    "statTools": "Llamadas a herramientas",
+    "statLogEntries": "Entradas de registro",
+    "statStarted": "Inicio",
+    "noStats": "Sin estadísticas",
     "dropHere": "Suelta aquí.",
     "backToKanban": "Volver a Kanban",
     "projectsCount": "{{count}} Proyectos",
@@ -555,7 +564,8 @@
     "toWorkflows": "Flujos",
     "workflowYamlParseFailed": "No se pudo analizar el YAML de la plantilla",
     "workflowDuplicateName": "{{name}} (copia)",
-    "stepNotFound": "No se encontró el paso {{stepId}}"
+    "stepNotFound": "No se encontró el paso {{stepId}}",
+    "statusChangedTo": "cambió el estado a"
   },
   "requirement": {
     "requirements": "Requisitos",

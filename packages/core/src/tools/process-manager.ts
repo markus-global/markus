@@ -2,6 +2,12 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { platform } from 'node:os';
 import type { AgentToolHandler } from '../agent.js';
+import type { ShellAgentMeta } from './shell.js';
+import {
+  agentToolGatewayEnv,
+  AGENT_TOOL_TOKEN_TTL_MS,
+  AGENT_TOOL_TOKEN_TTL_MARGIN_MS,
+} from './agent-tool-gateway.js';
 import { pendingCallbackRegistry } from '../pending-callback.js';
 import {
   KILL_GRACE_MS,
@@ -168,7 +174,21 @@ function notifyCompletion(session: BackgroundSession): void {
   }
 }
 
-export function createBackgroundExecTool(workspacePath?: string): AgentToolHandler {
+/**
+ * TTL for a background session's gateway credential.
+ *
+ * The default sliding TTL already outlives any single shell command; a
+ * background session can outlive it ad hoc via `timeout_seconds`, so cover the
+ * session's own auto-kill window plus a margin (capped at 24h — the token is
+ * still revoked on agent stop and slides on every resolve).
+ */
+function backgroundGatewayTtlMs(timeoutSec: number): number {
+  const DAY_MS = 24 * 60 * 60_000;
+  if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) return AGENT_TOOL_TOKEN_TTL_MS;
+  return Math.min(DAY_MS, Math.max(AGENT_TOOL_TOKEN_TTL_MS, timeoutSec * 1000 + AGENT_TOOL_TOKEN_TTL_MARGIN_MS));
+}
+
+export function createBackgroundExecTool(workspacePath?: string, agentMeta?: ShellAgentMeta): AgentToolHandler {
   return {
     name: 'background_exec',
     description: 'Run a shell command in the background. Returns immediately with a session ID. When the command finishes, its full result is delivered back into THIS conversation: if your turn is still running it is injected before your next step; otherwise a continuation turn brings it to you. Use the "process" tool to poll, view logs, or kill. Ideal for long-running commands like dev servers, test suites, or builds.',
@@ -196,6 +216,17 @@ export function createBackgroundExecTool(workspacePath?: string): AgentToolHandl
 
       const id = `bg_${++sessionCounter}_${Date.now()}`;
 
+      // D1: the background child used to inherit the SERVER's process.env,
+      // which never carries MARKUS_AGENT_TOKEN (it is minted per shell call) —
+      // so `markus tool ...` inside a background command always died exit 4.
+      // Mint the same per-call credential `shell_execute` injects, bound to the
+      // same context id (`_shellContextId`, injected at the tool boundary), so
+      // the gateway callback re-enters this session's captured context.
+      const contextId = typeof args['_shellContextId'] === 'string' ? args['_shellContextId'] as string : undefined;
+      const gatewayEnv = agentMeta?.agentId
+        ? agentToolGatewayEnv(agentMeta.agentId, contextId, backgroundGatewayTtlMs(timeoutSec))
+        : undefined;
+
       const isWin = platform() === 'win32';
       const child = spawn(
         isWin ? process.env['COMSPEC'] || 'cmd.exe' : 'sh',
@@ -208,6 +239,9 @@ export function createBackgroundExecTool(workspacePath?: string): AgentToolHandl
           // timeout/kill can reach the grandchildren too. Without this the
           // wrapper shares Markus' group and `kill(-pid)` would be unsafe.
           detached: !isWin,
+          // Same shape as shell_execute's one-shot fallback: inherit the
+          // server env, overlay the gateway credential when one was minted.
+          env: { ...process.env, ...(gatewayEnv ?? {}) },
         },
       );
 

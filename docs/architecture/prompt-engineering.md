@@ -1,5 +1,7 @@
 # Prompt Engineering & Cache Layout
 
+> **2026-12-24 — CLI-only tool transport:** business tools are now invoked through `markus tool list/describe/call` and skills through `markus tool skill ...`; `discover_tools` was retired. Sections below that mention `discover_tools` describe the prior native disclosure mechanism. Current rules: [tool-system.md §1.4](./tool-system.md).
+
 > **Scope (this file)**: how a request is *built and cached* — LLM call taxonomy, the cache-scope layout principle, system-prompt architecture, prefix-cache invariants, ContextOS v2 volatile delivery, prompt profiles, fail-closed packing, and output-token resolution.
 > **Split**: §3 (message assembly & compression) and §4–§5 (tool loop harness, scenario assembly) were split out of this document on **2026-11-15**. Section numbers were kept, so the gap at §3–§5 marks exactly the material that moved.
 > **Siblings**: [context-assembly.md](./context-assembly.md) — how history is packed into the request and compressed; [tool-loop-harness.md](./tool-loop-harness.md) — how one call runs (tool loop) and how each scenario is assembled.
@@ -288,6 +290,11 @@ derived from the tool **registry** (minus `TOOL_DEF_CORE_KEEP`) and sorted, so i
 changes only when a tool or skill is genuinely installed or removed. This is also
 what `tool-system.md` §1.0.1 already required (`MUST NOT` append a catalog to
 `discover_tools.description`); the code had been violating its own spec.
+The `## Business Tool Catalog` block in the stable tier carries the same guard: it
+is a per-agent **frozen snapshot** built once (first prompt build), so per-turn
+`allowedTools`, task-scoped tools and late skill/MCP registration do not rewrite
+the prefix — see `tool-system.md` §1.4. (Byte-stability guard test:
+`packages/core/test/gateway-catalog-stability.test.ts`.)
 
 **Invariant 7 — why a checkpoint and not just "re-send less".** See §2.1.2: the
 tail is ephemeral and is not replayed, so gating alone *lost* information. The
@@ -303,6 +310,12 @@ stays byte-identical for ~50 turns. Per-call token packing still bounds the prom
 compresses/trims independently), and storage-level compaction
 (`SESSION_STORAGE_COMPACT_TRIGGER` 2000 / `KEEP` 1000) remains the deliberate, rare anchor shift
 every ~1000 messages.
+
+**2026-12-26 update — block is context-derived.** The whole-history replay uses
+`resolveHistoryRewriteBlock(contextWindow, outputReserve)` for the shared
+`historyRewriteEpoch` / reasoning-elision / tool-result-elision block: 100
+messages at the 262k/32k calibration point, 488 at 1M/32k, clamped to
+100–1000. It is a stable model-budget unit, not a per-request reading.
 
 **Invariant 4 — why it matters.** Only the non-stream chat path used to pass `slotsSegment` /
 `summarySegment` explicitly. The streaming path, every tool-loop continuation, and the

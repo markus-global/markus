@@ -146,6 +146,8 @@
     "noHistory": "Keine Statusänderungen im Verlauf.",
     "statusHistory": "Statusverlauf",
     "showAllHistory": "Alle {{count}} Übergänge anzeigen",
+    "expandReason": "Mehr anzeigen",
+    "collapseReason": "Weniger anzeigen",
     "failedToStart": "Starten fehlgeschlagen:",
     "errorBlocked": "Starten nicht möglich: Diese Aufgabe wird noch durch unerledigte Abhängigkeiten blockiert. Erledige diese zuerst.",
     "errorBlockedDeps": "Starten nicht möglich: Die folgenden Abhängigkeiten sind nicht abgeschlossen: {{deps}}. Erledige sie zuerst.",
@@ -315,6 +317,13 @@
     "loadingRound": "Runde #{{n}} wird geladen…",
     "toolCount_one": "{{count}} Tool",
     "toolCount_other": "{{count}} Tools",
+    "statDuration": "Dauer",
+    "statTokens": "Tokens",
+    "statSpeed": "Geschwindigkeit",
+    "statTools": "Tool-Aufrufe",
+    "statLogEntries": "Log-Einträge",
+    "statStarted": "Start",
+    "noStats": "Keine Statistiken",
     "dropHere": "Hier ablegen",
     "backToKanban": "Zurück zu Kanban",
     "projectsCount": "{{count}} Projekte",
@@ -557,7 +566,8 @@
     "toWorkflows": "Workflows",
     "workflowYamlParseFailed": "Die Vorlagen-YAML konnte nicht geparst werden",
     "workflowDuplicateName": "{{name}} (Kopie)",
-    "stepNotFound": "Schritt {{stepId}} nicht gefunden"
+    "stepNotFound": "Schritt {{stepId}} nicht gefunden",
+    "statusChangedTo": "änderte Status zu"
   },
   "requirement": {
     "requirements": "Anforderungen",

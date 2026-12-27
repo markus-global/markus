@@ -7,6 +7,10 @@ description: Convert documents (PDF, Word, Excel, PowerPoint, images) to Markdow
 
 You have access to the MarkItDown MCP tool (`markitdown__convert_to_markdown`) for converting files to Markdown.
 
+> **Invocation (CLI gateway):** use `markus tool skill use markitdown`, then
+> `markus tool call markitdown__convert_to_markdown --args-file -` (JSON object on stdin).
+
+
 ## When to use
 
 Use this tool when:

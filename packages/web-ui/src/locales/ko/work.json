@@ -146,6 +146,8 @@
     "noHistory": "상태 변경 이력이 없습니다.",
     "statusHistory": "상태 이력",
     "showAllHistory": "전체 {{count}}건 변경 보기",
+    "expandReason": "더 보기",
+    "collapseReason": "접기",
     "failedToStart": "시작하지 못했습니다:",
     "errorBlocked": "시작할 수 없습니다: 이 작업이 아직 완료되지 않은 의존성 때문에 차단되어 있습니다. 먼저 의존 작업을 완료하세요.",
     "errorBlockedDeps": "시작할 수 없습니다: 다음 의존성이 완료되지 않았습니다: {{deps}}. 먼저 완료하세요.",
@@ -315,6 +317,13 @@
     "loadingRound": "라운드 #{{n}} 불러오는 중…",
     "toolCount_one": "도구 {{count}}개",
     "toolCount_other": "도구 {{count}}개",
+    "statDuration": "소요 시간",
+    "statTokens": "토큰 사용량",
+    "statSpeed": "속도",
+    "statTools": "도구 호출",
+    "statLogEntries": "로그 항목",
+    "statStarted": "시작",
+    "noStats": "통계 없음",
     "dropHere": "여기에 놓기",
     "backToKanban": "칸반으로 돌아가기",
     "projectsCount": "프로젝트 {{count}}개",
@@ -557,7 +566,8 @@
     "toWorkflows": "워크플로",
     "workflowYamlParseFailed": "템플릿 YAML을 파싱하지 못했습니다",
     "workflowDuplicateName": "{{name}} (사본)",
-    "stepNotFound": "단계 {{stepId}}을(를) 찾을 수 없습니다"
+    "stepNotFound": "단계 {{stepId}}을(를) 찾을 수 없습니다",
+    "statusChangedTo": "상태 변경"
   },
   "requirement": {
     "requirements": "요구사항",

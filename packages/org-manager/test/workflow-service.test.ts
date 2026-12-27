@@ -184,4 +184,58 @@ describe('WorkflowService', () => {
       expect(scheduled.some(s => s.workflowName === 'scheduled-wf')).toBe(true);
     });
   });
+
+  /**
+   * Aggregate read（Workflows tab 的 13+3 → 1 收口）。
+   * 锁三件事：① 每个 workflow 带 teamId + 自己的 runs，跨团队同名不互吞；
+   * ② runs 仍是 runner 的读口，按 (teamId, name, limit) 原样调用 —— 不重写语义；
+   * ③ runs 读失败必须抛（200 + runs:[] 会把「读挂了」说成「没有运行」）。
+   */
+  describe('listWorkflowsForTeams (aggregate read)', () => {
+    let teamId2: string;
+
+    beforeEach(() => {
+      teamId2 = `team2-${Date.now()}`;
+      mkdirSync(join(tmpHome, '.markus', 'teams', teamId2, 'workflows'), { recursive: true });
+      service.addWorkflow(teamId, 'test-workflow', VALID_WORKFLOW_YAML);
+      // 第二个团队里故意放同名 workflow：聚合行必须靠 teamId 区分，不能只按 name。
+      service.addWorkflow(teamId2, 'test-workflow', VALID_WORKFLOW_YAML);
+    });
+
+    it('flattens every team template with its teamId and runs, in team order', async () => {
+      const runByKey: Record<string, unknown[]> = {
+        [`${teamId}/test-workflow`]: [{ id: 'run-a1' }],
+        [`${teamId2}/test-workflow`]: [{ id: 'run-a2' }, { id: 'run-a3' }],
+      };
+      const listRuns = vi.fn(async (tid: string, name: string) => (runByKey[`${tid}/${name}`] ?? []) as never);
+
+      const out = await service.listWorkflowsForTeams([teamId, teamId2], 5, listRuns);
+
+      expect(out).toHaveLength(2);
+      expect(out[0]?.teamId).toBe(teamId);
+      expect(out[1]?.teamId).toBe(teamId2);
+      expect(out[0]?.runs).toEqual([{ id: 'run-a1' }]);
+      expect(out[1]?.runs).toEqual([{ id: 'run-a2' }, { id: 'run-a3' }]);
+      // producer 字段一字不改：除 teamId/runs 外与 listWorkflows 逐字段相等。
+      const { teamId: _t, runs: _r, ...item } = out[0]!;
+      expect(item).toEqual(service.listWorkflows(teamId)[0]);
+      // runner 读口按 (teamId, name, limit) 原样调用，一处语义不复制。
+      expect(listRuns.mock.calls).toEqual([
+        [teamId, 'test-workflow', 5],
+        [teamId2, 'test-workflow', 5],
+      ]);
+    });
+
+    it('propagates a runs-read failure instead of answering with an empty runs list', async () => {
+      const listRuns = vi.fn(async () => { throw new Error('db unavailable'); });
+      await expect(service.listWorkflowsForTeams([teamId], 5, listRuns)).rejects.toThrow('db unavailable');
+    });
+
+    it('returns an empty array for teams without a workflows directory', async () => {
+      const listRuns = vi.fn(async () => []);
+      const out = await service.listWorkflowsForTeams(['team-missing'], 5, listRuns);
+      expect(out).toEqual([]);
+      expect(listRuns).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -12,6 +12,7 @@ import {
 import type { AgentManager } from '@markus/core';
 import type { WSBroadcaster } from './ws-server.js';
 import { assertValidProjectReference, type ProjectLookupBridge } from './project-reference.js';
+import { backfillLegacyBlockedReason, type StatusHistoryRowLike } from './status-history-reason.js';
 import type { HITLService, ApprovalIntent } from './hitl-service.js';
 import type {
   ApprovalApplier,
@@ -73,7 +74,7 @@ export class RequirementService implements ApprovalTargetPort {
    * dependency is one-way (MilestoneService depends on requirements, not the reverse).
    */
   private milestoneLookup?: (milestoneId: string) => { id: string; projectId: string; name: string } | null | undefined;
-  private statusTransitionRepo?: { record(data: { entityType: 'task' | 'requirement'; entityId: string; fromStatus: string; toStatus: string; changedById?: string | null; changedByType: 'human' | 'agent' | 'system'; changedByName?: string | null; reason?: string | null }): void; getByEntity(entityType: 'task' | 'requirement', entityId: string, limit?: number): unknown[] };
+  private statusTransitionRepo?: { record(data: { entityType: 'task' | 'requirement'; entityId: string; fromStatus: string; toStatus: string; changedById?: string | null; changedByType: 'human' | 'agent' | 'system'; changedByName?: string | null; reason?: string | null; blockedReason?: string | null }): void; getByEntity(entityType: 'task' | 'requirement', entityId: string, limit?: number): unknown[] };
   private userNameLookup?: (userId: string) => string | null;
   private ws?: WSBroadcaster;
   private agentManager?: AgentManager;
@@ -189,6 +190,7 @@ export class RequirementService implements ApprovalTargetPort {
     reqId: string, from: string, to: string,
     changedById?: string | null, changedByType: 'human' | 'agent' | 'system' = 'system',
     reason?: string | null,
+    blockedReason?: string | null,
   ): void {
     if (!this.statusTransitionRepo) return;
     try {
@@ -201,6 +203,7 @@ export class RequirementService implements ApprovalTargetPort {
         changedByType,
         changedByName: this.resolveActorName(changedById, changedByType),
         reason: reason ?? null,
+        blockedReason: blockedReason ?? null,
       });
     } catch (e) {
       log.warn('Failed to record requirement status transition', { reqId, from, to, error: String(e) });
@@ -217,6 +220,9 @@ export class RequirementService implements ApprovalTargetPort {
         if (resolved && resolved !== r.changedById) r.changedByName = resolved;
       }
     }
+    // 旧行回退推断，与 task-service.getTaskStatusHistory 同一口径。
+    const req = this.requirements.get(reqId);
+    backfillLegacyBlockedReason(rows as StatusHistoryRowLike[], req?.status, req?.blockedReason);
     return rows;
   }
 
@@ -759,8 +765,10 @@ export class RequirementService implements ApprovalTargetPort {
     const now = new Date().toISOString();
     const oldStatus = req.status;
     req.status = newStatus;
-    // `blocked` carries a reason; every other state clears it.
-    req.blockedReason = newStatus === 'blocked' ? (blockedReason ?? 'hold') : undefined;
+    // `blocked` carries a reason; every other state clears it. 缘由同时记进迁移行
+    // （历史时间线要回答「那一次为什么 blocked」，实体列只保存当前值）。
+    const resolvedBlockedReason = newStatus === 'blocked' ? (blockedReason ?? 'hold') : null;
+    req.blockedReason = resolvedBlockedReason ?? undefined;
     req.updatedAt = now;
 
     if (newStatus === 'in_progress' && oldStatus === 'pending') {
@@ -824,7 +832,7 @@ export class RequirementService implements ApprovalTargetPort {
     }
 
     const resolvedActorType = actorType ?? (userId ? 'human' : 'system');
-    this.recordTransition(id, oldStatus, newStatus, userId, resolvedActorType);
+    this.recordTransition(id, oldStatus, newStatus, userId, resolvedActorType, null, resolvedBlockedReason);
     this.broadcast('requirement:updated', req);
     log.info('Requirement status updated', { id, from: oldStatus, to: newStatus });
 

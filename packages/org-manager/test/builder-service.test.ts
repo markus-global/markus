@@ -143,6 +143,34 @@ describe('BuilderService', () => {
       expect(skillRegistry.register).toHaveBeenCalled();
     });
 
+    it('resolves ${SKILL_DIR} in mcpServers args when registering an installed skill', async () => {
+      const dir = join(artifactsRoot, 'skills', 'mcp-skill');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'skill.json'), JSON.stringify({
+        type: 'skill',
+        name: 'mcp-skill',
+        version: '1.0.0',
+        description: 'mcp skill',
+        skill: {
+          skillFile: 'SKILL.md',
+          mcpServers: {
+            'mcp-skill': { command: 'node', args: ['${SKILL_DIR}/server.mjs'] },
+          },
+        },
+      }));
+      writeFileSync(join(dir, 'SKILL.md'), '---\ntitle: Mcp Skill\n---\nDo mcp things.');
+      const skillRegistry = { register: vi.fn() };
+      service = new BuilderService(orgService as never, skillRegistry as never);
+      await service.installArtifact('skill', 'mcp-skill');
+      const registered = skillRegistry.register.mock.calls[0]![0] as {
+        manifest: { mcpServers?: Record<string, { args?: string[] }> };
+      };
+      const args = registered.manifest.mcpServers?.['mcp-skill']?.args ?? [];
+      expect(args).toHaveLength(1);
+      expect(args[0]).toBe(join(tmpHome, '.markus', 'skills', 'mcp-skill', 'server.mjs'));
+      expect(args[0]).not.toContain('${SKILL_DIR}');
+    });
+
     it('throws when artifact not found', async () => {
       await expect(service.installArtifact('agent', 'missing')).rejects.toThrow(/Artifact not found/);
     });

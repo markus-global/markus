@@ -76,6 +76,29 @@ describe('createA2ATools', () => {
     expect(listed.count).toBe(1);
   });
 
+  it('agent_create_group_chat validates "name" before touching the DB (title trap)', async () => {
+    const ctx = makeA2AContext();
+    // The classic trap: passing "title" instead of "name" used to surface as a
+    // raw SQLite bind error. It must now fail fast with the correct field name.
+    const err = JSON.parse(await findA2ATool(ctx, 'agent_create_group_chat').execute({
+      title: 'Sprint Chat',
+      member_ids: ['agt_peer'],
+    }));
+    expect(err.status).toBe('error');
+    expect(err.error).toContain('name');
+    expect(err.hint).toContain('title');
+    expect(err.missing).toEqual(['name']);
+    expect(ctx.createGroupChat).not.toHaveBeenCalled();
+
+    // Missing entirely: same one-line diagnosis, no hint.
+    const missing = JSON.parse(await findA2ATool(ctx, 'agent_create_group_chat').execute({
+      member_ids: ['agt_peer'],
+    }));
+    expect(missing.status).toBe('error');
+    expect(missing.missing).toEqual(['name']);
+    expect(ctx.createGroupChat).not.toHaveBeenCalled();
+  });
+
   it('recall_context fetches channel messages and infers scope', async () => {
     const ctx = makeA2AContext();
     const result = JSON.parse(await findA2ATool(ctx, 'recall_context').execute({

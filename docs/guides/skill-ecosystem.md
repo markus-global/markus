@@ -1,9 +1,11 @@
 # Skill Ecosystem Adapter
 
+> **2026-12-24 — CLI-only tool transport:** business tools are now invoked through `markus tool list/describe/call` and skills through `markus tool skill ...`; `discover_tools` was retired. Sections below that mention `discover_tools` describe the prior native disclosure mechanism. Current rules: [tool-system.md §1.4](../architecture/tool-system.md).
+
 > **In one sentence**: Markus skills are "bidirectionally compatible" with mainstream external skill ecosystems — `markus skill import` normalizes
 > external skills such as skills.sh / SkillHub / OpenClaw / SOUL.md / AgentScope / MCP-server into
 > the Markus format (skill.json + SKILL.md), while `markus skill export` renders
-> Markus skills back into external formats for publishing to the community. Together with the existing `discover_tools` modes (`activate` / `list_skills` / `search_registry` / `install`),
+> Markus skills back into external formats for publishing to the community. Together with the agent gateway (`markus tool skill list` / `use` / `search` / `install`),
 > the Markus ecosystem can directly consume **80,000+ community skills**, and your own skills can be published outward in return.
 
 ---
@@ -68,19 +70,25 @@ All commands support `--json` machine-readable output.
 
 ---
 
-## 4. Using Inside an Agent (discover_tools)
+## 4. Using Inside an Agent (`markus tool skill`)
 
-An agent activates an already-installed skill directly in a conversation — the skill's instructions (and any MCP
-servers it ships) are injected on demand, no restart needed:
+An agent finds and activates an already-installed skill through the tool gateway, via
+`shell_execute`:
 
-```json
-{ "name": ["<skill-name>"] }
+```bash
+markus tool skill list
+markus tool skill describe <skill-name>
+markus tool skill use <skill-name>
+markus tool skill search <query>
+markus tool skill install <skill-name> --source skillhub
 ```
 
-`"activate"` is the default `mode`, so the object above is enough. The other modes are
-`{ "mode": "list_skills" }` (browse installed skills), `{ "mode": "search_registry", "query": "..." }`
-(search remote registries such as SkillHub / skills.sh for uninstalled skills), and
-`{ "mode": "install", "name": ["<skill-name>"], "source": "skillhub" }` (install one from a registry).
+`markus tool skill import <path>` sends the path to the server, which resolves it
+against the **server process cwd** (the process running `markus start`) — not
+your shell's cwd. Use an absolute path when in doubt.
+
+`use` loads the skill's instructions (and any MCP servers it ships) into the session;
+nothing is injected permanently into the native tool schema and no restart is needed.
 
 ---
 
@@ -99,7 +107,7 @@ packages/core/src/skills/codec/
 
 - The entry point is `packages/core/src/skills/codec/index.ts`, exported via `@markus/core`.
 - Service-layer wrapping: `@markus/org-manager`'s `importSkillFromDirectory / exportSkillToFormat`
-  (including runtime registry refresh); the CLI and the in-agent `discover_tools` flow share the same implementation.
+  (including runtime registry refresh); the REST skill service and the agent `markus tool skill` gateway share the same implementation.
 - Adding a format only requires: add a signal in `detect.ts` → add a parse function in `parse.ts` → add a renderer in `render.ts`.
 
 ---
@@ -116,8 +124,8 @@ Markus ships with a skill ecosystem adapter that **connects both ways** with mai
   MCP-server, and other formats into Markus skills — no code changes, ready to use once installed.
 - **Export**: `markus skill export <name> --format claude` renders a Markus skill into external
   standard formats, ready to publish to skills.sh / SkillHub / OpenClaw and other communities.
-- **In-agent loop**: in a conversation, `discover_tools({ name: ["<skill-name>"] })` activates an installed
-  skill's instructions immediately (and `mode: "install"` pulls one in from a registry), no restart needed.
+- **In-agent loop**: in a conversation, `markus tool skill use <skill-name>` activates an installed
+  skill's instructions immediately (and `markus tool skill install` pulls one in from a registry), no restart needed.
 ```
 
 ---
