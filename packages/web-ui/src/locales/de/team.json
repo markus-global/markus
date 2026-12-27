@@ -194,6 +194,11 @@
       "message": "\"{{name}}\" und alle zugehörigen Nachrichten löschen?",
       "confirm": "Löschen",
       "menuLabel": "Gruppe löschen"
+    },
+    "deleteSession": {
+      "title": "Chat löschen?",
+      "message": "\"{{title}}\" und alle Nachrichten löschen? Der Verlauf wird entfernt.",
+      "confirm": "Löschen"
     }
   },
   "notifications": {
@@ -408,6 +413,9 @@
     "sessionConversation": "Unterhaltung",
     "noConversationsYet": "Noch keine Unterhaltungen",
     "renameSession": "Umbenennen",
+    "deleteSession": "Löschen",
+    "sessionDeleted": "\"{{title}}\" gelöscht",
+    "sessionDeleteFailed": "Löschen fehlgeschlagen: {{error}}",
     "loadMoreSessions": "Weitere Sitzungen laden",
     "chatGreetings": [
       "Wie kann ich dir helfen?",

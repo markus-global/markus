@@ -194,6 +194,11 @@
       "message": "Delete \"{{name}}\" and all its messages?",
       "confirm": "Delete",
       "menuLabel": "Delete Group"
+    },
+    "deleteSession": {
+      "title": "Delete chat?",
+      "message": "Delete \"{{title}}\" and all its messages? The conversation history will be removed.",
+      "confirm": "Delete"
     }
   },
   "notifications": {
@@ -408,6 +413,9 @@
     "sessionConversation": "Conversation",
     "noConversationsYet": "No conversations yet",
     "renameSession": "Rename",
+    "deleteSession": "Delete",
+    "sessionDeleted": "Deleted \"{{title}}\"",
+    "sessionDeleteFailed": "Delete failed: {{error}}",
     "loadMoreSessions": "Load more sessions",
     "chatGreetings": [
       "How can I help you?",

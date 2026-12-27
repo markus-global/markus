@@ -194,6 +194,11 @@
       "message": "Suprimir \"{{name}}\" y todos sus mensajes?",
       "confirm": "Eliminar",
       "menuLabel": "Grupo"
+    },
+    "deleteSession": {
+      "title": "¿Eliminar chat?",
+      "message": "¿Eliminar «{{title}}» y todos sus mensajes? El historial de la conversación se eliminará.",
+      "confirm": "Eliminar"
     }
   },
   "notifications": {
@@ -498,6 +503,9 @@
     "loadingTeamBody": "Obteniendo los detalles del equipo. Si tarda demasiado, puedes reintentar.",
     "newChatKbdHint": "Nueva conversación ({{kbd}})",
     "renameSession": "Renombrar",
+    "deleteSession": "Eliminar",
+    "sessionDeleted": "«{{title}}» eliminado",
+    "sessionDeleteFailed": "Error al eliminar: {{error}}",
     "loadMoreSessions": "Cargar más sesiones",
     "findInConversation": "Buscar en la conversación",
     "findInConversationHint": "Buscar en todo el historial de este agente",
