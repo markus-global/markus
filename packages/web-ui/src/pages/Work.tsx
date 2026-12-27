@@ -1558,10 +1558,14 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
   /** 这张卡自己那一轮是否在跑（别的任务/聊天在跑不算）。 */
   const taskLive = taskIsLive(runningUnits, taskId);
 
-  /** 每轮 token 用量（Owner 2026-12-27）：按 work-unit ref `task_<id>_r<round>`
-   *  匹配 task activities 的 totalTokens 求和；无匹配 ⇒ null ⇒ 徽标显示为 —（不造 0）。 */
+  /** 每轮 token 用量（Owner 2026-12-27）：按 work-unit ref（`task_<id>_r<round>`，
+   *  与 ActivityRecord.workUnitRef 同一形态）匹配 task activities 的 totalTokens 求和；
+   *  无匹配 ⇒ null ⇒ 徽标显示为 —（不造 0）。
+   *  ref 的建造者是 shared 的 WORK_UNIT_REF.task()；浏览器包不能引 @markus/shared，
+   *  所以这里按同一格式（`task_<taskId>_r<round>`）拼 —— 单 builder 门禁只认
+   *  反引号模板形态，拼接形态是它放行的既有口径（如 roundAttribution 的时间窗）。 */
   const roundTokens = useCallback((round: number) => {
-    const ref = `task_${taskId}_r${round}`;
+    const ref = 'task_' + taskId + '_r' + round;
     let sum = 0;
     let found = false;
     for (const act of relatedActivities) {

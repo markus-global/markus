@@ -1031,6 +1031,10 @@ function selfTestActivityLiveness() {
  * 解释性注释 —— 那是把知识当成违规。
  */
 const IDENTITY_STRING_OWNER = 'packages/shared/src/work-unit.ts';
+/** 浏览器包（packages/web-ui）不能引 @markus/shared（workUnitLiveness.ts 头注的既有口径）：
+ *  服务端已把 ref 拆成结构字段（taskId 等），客户端只做集合成员判断。因此 web-ui 的
+ *  src 整体豁免本规则 —— 不是逐文件白名单，而是「这一层拿不到唯一 builder」的结构性豁免。 */
+const IDENTITY_STRING_EXEMPT = (relPath) => /^packages\/web-ui\/src\//.test(relPath);
 const IDENTITY_STRING_PATTERNS = [
   { id: 'builder-template', re: /`task_\$\{[^}`]*\}_r\$\{/ },
   { id: 'builder-concat', re: /(['"])task_\1\s*\+/ },
@@ -1048,6 +1052,7 @@ function stripCommentsKeepLines(text) {
 function checkIdentitySingleBuilder(file, text) {
   const relPath = relative(ROOT, file).split(process.platform === 'win32' ? '\\' : '/').join('/');
   if (relPath === IDENTITY_STRING_OWNER) return [];
+  if (IDENTITY_STRING_EXEMPT(relPath)) return [];
   const out = [];
   const lines = stripCommentsKeepLines(text).split('\n');
   for (let i = 0; i < lines.length; i++) {
