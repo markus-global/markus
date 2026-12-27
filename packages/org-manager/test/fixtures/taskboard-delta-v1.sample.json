@@ -1,0 +1,39 @@
+{
+  "type": "taskboard:delta",
+  "payload": {
+    "epoch": "b0e1c2d3-0000-4000-8000-000000000001",
+    "seq": 42,
+    "orgId": "default",
+    "upserts": [
+      {
+        "id": "tsk_example000000000000000001",
+        "orgId": "default",
+        "title": "示例任务",
+        "description": "",
+        "status": "in_progress",
+        "priority": "medium",
+        "assignedAgentId": "agt_example000000000000000001",
+        "reviewerId": "agt_example000000000000000002",
+        "subtasks": [],
+        "executionRound": 1,
+        "createdAt": "2026-12-26T15:00:00.000Z",
+        "updatedAt": "2026-12-26T15:01:00.000Z"
+      }
+    ],
+    "removals": [
+      "tsk_example000000000000000099"
+    ],
+    "counts": {
+      "pending": 3,
+      "in_progress": 2,
+      "blocked": 0,
+      "review": 1,
+      "completed": 10,
+      "failed": 0,
+      "rejected": 0,
+      "cancelled": 1,
+      "archived": 4
+    }
+  },
+  "timestamp": "2026-12-26T15:01:00.000Z"
+}

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { APIServer } from '../api-server.js';
 import { TaskServiceError } from '../task-service.js';
+import { DEFAULT_BOARD_TERMINAL_LIMIT } from '../taskboard-delta.js';
 import { deriveTaskThreadStage, toEvidenceView, type Approval } from '../thread-stage.js';
 
 /**
@@ -32,9 +33,6 @@ function pendingHumanNeedsForTask(server: APIServer, taskId: string): Approval[]
       status: 'pending' as const,
     }));
 }
-
-/** Default cap applied to each terminal board bucket (completed/failed/rejected/cancelled/archived). */
-const DEFAULT_BOARD_TERMINAL_LIMIT = 100;
 
 export async function handleTasksRoutes(
   server: APIServer,
@@ -577,8 +575,12 @@ export async function handleTasksRoutes(
       const limitParam = url.searchParams.get('terminalLimit');
       const parsedLimit = limitParam ? Math.max(parseInt(limitParam, 10) || 0, 0) : DEFAULT_BOARD_TERMINAL_LIMIT;
       const terminalLimit = full ? 0 : parsedLimit;
+      // boardRev: 客户端拿它当 `taskboard:delta` 的起点 seq（契约见
+      // docs/architecture/taskboard-delta.md）。先取 rev（顺带播种快照）再取板面，
+      // 同一同步块内两者是同一时刻的状态。
+      const boardRev = server.taskService.getBoardRev(orgId);
       const { board, counts } = server.taskService.getTaskBoard(orgId, { projectId, terminalLimit });
-      server.json(res, 200, { board, counts });
+      server.json(res, 200, { board, counts, boardRev });
       return true;
     }
 

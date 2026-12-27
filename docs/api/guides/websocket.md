@@ -30,6 +30,7 @@ Every event is `{ type, payload, timestamp }`. Types in `COALESCE_EVENT_TYPES`
 | `agent:paused` / `agent:resumed` / `agent:started` / `agent:stopped` | `start.ts:2742` / `:2746` / `:2750` / `:2754` | Agent lifecycle transitions |
 | `task:update` | `ws-server.ts:180` (`broadcastTaskUpdate`) | Task status update |
 | `task:create` | `ws-server.ts:188` (`broadcastTaskCreate`) | New task created |
+| `taskboard:delta` | `task-service.ts` (`flushBoardDeltas` → `ws.broadcast`) | Incremental board patch — `{epoch, seq, orgId, upserts, removals, counts, resync?}`; contract frozen in `docs/architecture/taskboard-delta.md` |
 | `task:execution:settled` | `task-service.ts:1894` | Task execution settled (CAS) |
 | `task:dispatch:deferred` / `task:dispatch:rearmed` / `task:dispatch:deferred-coalesced` / `task:dispatch:duplicate-rejected` | `task-service.ts:1963` / `:1986` / `:1935` / `:2014` | Dispatch-gate transitions |
 | `task:comment` | `task-service.ts:746`, `:6853` | New task comment (includes `replyTo`, `replyToAuthor`, `replyToContent`) |
@@ -141,6 +142,21 @@ Field notes:
   `approverUserIds`, `targetUserId`) are present **only when set** — JSON drops
   `undefined`. Clients must type them optional.
 - `timestamp` = event emit time (ISO-8601), same envelope as every other event.
+
+## Contract: `taskboard:delta` v1
+
+增量板面补丁（取代「`task:update` 后整板重拉 2.15 MB」）。完整契约（字段语义、行删除语义、
+重连 / seq 缺口 / epoch 变化 / `resync` 兜底决策表）在
+[`docs/architecture/taskboard-delta.md`](../architecture/taskboard-delta.md)，样本 fixture 在
+`packages/org-manager/test/fixtures/taskboard-delta-v1.sample.json`。
+
+要点（客户端接线必读）：
+
+- `GET /api/taskboard` 响应**追加** `boardRev: { epoch, seq }` —— 客户端拿它当本地 seq 的起点。
+- 收到 `taskboard:delta`：`orgId` 不符 → 忽略；`epoch` 不符 → 整板重拉；`seq <= 本地` → 忽略；
+  `seq === 本地 + 1` → 应用 patch（先 `removals` 后 `upserts`，`counts` 整体替换）；
+  `seq > 本地 + 1` 或 `resync === true` → 整板重拉；WS 重连 → 整板重拉。
+- v1 只对**未过滤的默认 org 板**成立（GET 无 `projectId` / `terminalLimit` / `full=1`）。
 
 ## Client → Server
 

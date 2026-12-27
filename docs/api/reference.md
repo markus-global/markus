@@ -7,7 +7,7 @@
 > Flow, trade-offs and "which of these do I want" live in `docs/api/guides/`,
 > which is hand-written on purpose — the code cannot answer those questions.
 
-Routes: **414** · with a description: **34** · groups: **41**
+Routes: **415** · with a description: **34** · groups: **41**
 
 Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or `Authorization: Bearer <token>`.
 `min role` is the lowest org role that may call the route (`member` < `admin` < `owner`).
@@ -50,7 +50,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 - [Hub](#hub) — 5
 - [Templates](#templates) — 4
 - [Team Templates](#team-templates) — 4
-- [Governance / Workflows](#governance-workflows) — 12
+- [Governance / Workflows](#governance-workflows) — 13
 - [System](#system) — 20
 - [Files](#files) — 7
 - [External Agents](#external-agents) — 3
@@ -598,6 +598,7 @@ Base URL: `http://localhost:8056`. Authentication: JWT cookie `markus_token`, or
 |---|---|---|---|
 | GET | `/api/governance/policy` | member | View governance policy _(declaration covers GET, PUT)_ |
 | PUT | `/api/governance/policy` | admin | see GET /api/governance/policy |
+| GET | `/api/workflow-templates` | member |  |
 | GET | `/api/teams/:id/workflows` | member |  |
 | POST | `/api/teams/:id/workflows` | admin | see GET /api/teams/:id/workflows |
 | GET | `/api/teams/:id/workflows/:id` | member |  |

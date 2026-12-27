@@ -1,8 +1,10 @@
 const BASE = '/api';
 
 import { createStreamWatchdog } from './lib/streamResilience.ts';
+import { swrInvalidate } from './lib/detailCache.ts';
 import type { FactsResponse } from './lib/factsAudit.js';
 import { normalizeRequirement, normalizeDeliverable, normalizeTask } from './lib/entityShapes.ts';
+import type { TaskBoardRev } from './lib/boardDelta.ts';
 import type {
   PlatformListResponse,
   PlatformStatus,
@@ -603,11 +605,17 @@ export function resolveApprovalDirection(raw?: string): ApprovalOptionDirection 
 const _dedupCache = new Map<string, { promise: Promise<unknown>; ts: number }>();
 const DEDUP_TTL_MS = 3000;
 
+/**
+ * 统一失效入口：dedup 缓存与详情 SWR 缓存（lib/detailCache）由**同一函数**驱动。
+ * WS `task:update` / `markus:data-changed` / 各 mutation 已经全部走这里，
+ * 所以详情缓存的失效不需要第二个事件通道（同一事实一个写者）。
+ */
 export function invalidateApiCache(pathPrefix?: string) {
-  if (!pathPrefix) { _dedupCache.clear(); return; }
+  if (!pathPrefix) { _dedupCache.clear(); swrInvalidate(); return; }
   for (const key of _dedupCache.keys()) {
     if (key.startsWith(pathPrefix)) _dedupCache.delete(key);
   }
+  swrInvalidate(pathPrefix);
 }
 
 // ── Model Routing Types ──────────────────────────────────────────────────
@@ -946,6 +954,11 @@ export interface ActivityRecord {
   workUnitRef?: string | null;
   totalTokens: number;
   totalTools: number;
+  /** 该回合 Σ provider 回报的 output tokens（页脚「输出」同源；totalTokens 是 prompt 侧重放账）。 */
+  llmOutputTokens?: number;
+  /** 该回合生成速度（generation 优先，回退 request 墙钟）；null = 没测量。 */
+  llmTokensPerSec?: number | null;
+  llmTokensPerSecBasis?: 'generation' | 'request' | null;
   success: boolean;
   createdAt: string;
 }
@@ -1252,6 +1265,8 @@ export interface RequirementInfo {
   approvedBy?: string;
   approvedAt?: string;
   rejectedReason?: string;
+  /** 与 TaskInfo.blockedReason 同一判别位；服务端在 blocked 时才有值。 */
+  blockedReason?: 'deps' | 'hold' | 'workflow' | null;
   taskIds: string[];
   tags?: string[];
   projectId?: string;
@@ -1322,6 +1337,11 @@ export interface StatusTransitionInfo {
   changedByType: 'human' | 'agent' | 'system';
   changedByName: string | null;
   reason: string | null;
+  /**
+   * 进入 toStatus 时记下的 blocked 缘由（仅 toStatus === 'blocked' 的行有值）。
+   * 旧行为 null / 缺省 —— 服务端读取期按退出原因推断后给出，消费方不需要再猜。
+   */
+  blockedReason?: 'deps' | 'hold' | 'workflow' | null;
   createdAt: string;
 }
 
@@ -2118,7 +2138,7 @@ export const api = {
       const params = new URLSearchParams();
       if (filters?.projectId) params.set('projectId', filters.projectId);
       const qs = params.toString();
-      return request<{ board: Record<string, TaskInfo[]>; counts: Record<string, number> }>(`/taskboard${qs ? `?${qs}` : ''}`)
+      return request<{ board: Record<string, TaskInfo[]>; counts: Record<string, number>; boardRev?: TaskBoardRev }>(`/taskboard${qs ? `?${qs}` : ''}`)
         .then(r => ({
           ...r,
           board: Object.fromEntries(
@@ -3245,6 +3265,18 @@ export const api = {
   workflows: {
     list: (teamId: string) =>
       request<{ workflows: WorkflowInfo[] }>(`/teams/${teamId}/workflows`),
+    /**
+     * 聚合读口（GET /api/workflow-templates）：Workflows tab 的 per-team list +
+     * per-workflow runs 扇出（实测 13+3 请求）收成 1 个。条目 = WorkflowInfo 原样
+     * + teamId + runs（同生产者，无第二种形状）。无 teamIds = 会话 org 全部团队。
+     */
+    templates: (teamIds?: string[], runsLimit?: number) => {
+      const params = new URLSearchParams();
+      if (teamIds && teamIds.length > 0) params.set('teamIds', teamIds.join(','));
+      if (runsLimit != null) params.set('runsLimit', String(runsLimit));
+      const qs = params.toString();
+      return request<{ workflows: Array<WorkflowInfo & { teamId: string; runs: WorkflowRunInfo[] }> }>(`/workflow-templates${qs ? `?${qs}` : ''}`);
+    },
     get: (teamId: string, name: string) =>
       request<{ template: WorkflowTemplateInfo; yaml?: string }>(`/teams/${teamId}/workflows/${encodeURIComponent(name)}`),
     create: (teamId: string, name: string, yaml: string) =>
