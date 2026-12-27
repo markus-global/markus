@@ -9253,12 +9253,12 @@ function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityTy
           {(() => {
             const first = visible[0]!;
             const rows: Array<
-              | { kind: 'state'; status: string; time: string | null; key: string }
+              | { kind: 'state'; status: string; key: string }
               | { kind: 'transition'; h: StatusTransitionInfo; key: string }
-            > = [{ kind: 'state', status: first.fromStatus, time: null, key: `init-${first.id}` }];
+            > = [{ kind: 'state', status: first.fromStatus, key: `init-${first.id}` }];
             for (const h of visible) {
               rows.push({ kind: 'transition', h, key: `t-${h.id}` });
-              rows.push({ kind: 'state', status: h.toStatus, time: h.createdAt, key: `s-${h.id}` });
+              rows.push({ kind: 'state', status: h.toStatus, key: `s-${h.id}` });
             }
             return rows.map(row => {
               if (row.kind === 'state') {
@@ -9266,7 +9266,6 @@ function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityTy
                   <div key={row.key} className="flex items-center gap-2 relative">
                     <div className="w-2 h-2 rounded-full shrink-0 relative z-10" style={{ background: HISTORY_DOT[row.status] ?? '#6b7280' }} />
                     <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${STATUS_TONE[row.status] ?? 'bg-surface-overlay text-fg-secondary'}`}>{statusLabel(row.status)}</span>
-                    {row.time && <span className="ml-auto text-[10px] text-fg-tertiary tabular-nums shrink-0">{new Date(row.time).toLocaleString()}</span>}
                   </div>
                 );
               }
@@ -9284,6 +9283,8 @@ function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityTy
                       <span className="font-medium text-fg-secondary">{actorLabel(h)}</span>
                       <span className="mx-1 text-fg-tertiary">·</span>
                       <span className={reasonOpen || !reasonLong ? '' : 'line-clamp-2'}>{action}</span>
+                      <span className="mx-1 text-fg-tertiary">·</span>
+                      <span className="tabular-nums">{new Date(h.createdAt).toLocaleString()}</span>
                     </p>
                     {reasonLong && (
                       <button onClick={() => toggleReason(h.id)} className="text-[10px] text-brand-500 hover:underline mt-0.5">
