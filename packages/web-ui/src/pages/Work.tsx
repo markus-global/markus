@@ -5937,6 +5937,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     setLoading(false);
   }, [refreshProjects, refreshBoard, refreshAgents, refreshUsers, refreshRequirements, refreshTeams]);
 
+  // Owner 12-27 Q3「重启后点任务页还要等」：页面在后台也预取一次（不 gate isActive）。
+  // WorkPage 常驻挂载（App.tsx 全页映射），hash 切页不卸载组件 ⇒ 挂载即拉全量数据，
+  // 之后点进任务页时数据已在手里，isActive effect 只做一次新鲜度刷新。
   useEffect(() => { if (previewMode) return; refresh(); }, [previewMode, refresh]);
 
   useEffect(() => {
