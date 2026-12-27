@@ -9252,20 +9252,33 @@ function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityTy
         <div className="space-y-2">
           {(() => {
             const first = visible[0]!;
+            // 初始状态节点的缘由：它由「visible[0] 之前那一行」迁移产生 —— 在全量
+            // history 里取 producer 行（窗口切片不改变全量数组）。没有 producer
+            // （first 即 history[0]，首状态是创建时的初始状态）才真的不知道 → null。
+            const firstIdx = history.indexOf(first);
+            const producer = firstIdx > 0 ? history[firstIdx - 1] : undefined;
+            const initBlockedReason =
+              producer && producer.toStatus === first.fromStatus ? (producer.blockedReason ?? null) : null;
             const rows: Array<
-              | { kind: 'state'; status: string; key: string }
+              | { kind: 'state'; status: string; key: string; blockedReason: 'deps' | 'hold' | 'workflow' | null }
               | { kind: 'transition'; h: StatusTransitionInfo; key: string }
-            > = [{ kind: 'state', status: first.fromStatus, key: `init-${first.id}` }];
+            > = [{ kind: 'state', status: first.fromStatus, key: `init-${first.id}`, blockedReason: initBlockedReason }];
             for (const h of visible) {
               rows.push({ kind: 'transition', h, key: `t-${h.id}` });
-              rows.push({ kind: 'state', status: h.toStatus, key: `s-${h.id}` });
+              rows.push({ kind: 'state', status: h.toStatus, key: `s-${h.id}`, blockedReason: h.blockedReason ?? null });
             }
             return rows.map(row => {
               if (row.kind === 'state') {
+                // blocked 节点：字与色走 chip 的唯一写者（taskStatusChip + BLOCKED_TONE），
+                // 按**那一次**的缘由显示「等待依赖 / 已挂起 / 流程暂停」，不再一律「已阻塞」。
+                // 初始状态节点没有迁移行可查缘由 → 保持静态徽章。
+                const reason = row.status === 'blocked' ? row.blockedReason : null;
+                const chip = reason ? taskStatusChip('blocked', t, reason) : null;
+                const tone = reason ? BLOCKED_TONE[reason] : null;
                 return (
                   <div key={row.key} className="flex items-center gap-2 relative">
-                    <div className="w-2 h-2 rounded-full shrink-0 relative z-10" style={{ background: HISTORY_DOT[row.status] ?? '#6b7280' }} />
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${STATUS_TONE[row.status] ?? 'bg-surface-overlay text-fg-secondary'}`}>{statusLabel(row.status)}</span>
+                    <div className="w-2 h-2 rounded-full shrink-0 relative z-10" style={{ background: tone?.hex ?? HISTORY_DOT[row.status] ?? '#6b7280' }} />
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${chip?.cls ?? STATUS_TONE[row.status] ?? 'bg-surface-overlay text-fg-secondary'}`}>{chip?.label ?? statusLabel(row.status)}</span>
                   </div>
                 );
               }

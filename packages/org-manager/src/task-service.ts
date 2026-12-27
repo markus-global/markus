@@ -67,6 +67,7 @@ import {
   type TaskBoardRev,
 } from './taskboard-delta.js';
 import { assertValidProjectReference } from './project-reference.js';
+import { backfillLegacyBlockedReason, type StatusHistoryRowLike } from './status-history-reason.js';
 import type { TaskRepo, TaskLogRepo, TaskLogRow, TaskLogType, TaskCommentRepo, TaskCommentRow, RequirementCommentRepo } from '@markus/storage';
 import type { HITLService, ApprovalIntent } from './hitl-service.js';
 import type {
@@ -433,7 +434,7 @@ export class TaskService implements ApprovalTargetPort {
   private deliverableService?: DeliverableService;
   private sharedDataDir?: string;
   private orgService?: OrganizationService;
-  private statusTransitionRepo?: { record(data: { entityType: 'task' | 'requirement'; entityId: string; fromStatus: string; toStatus: string; changedById?: string | null; changedByType: 'human' | 'agent' | 'system'; changedByName?: string | null; reason?: string | null }): void; getByEntity(entityType: 'task' | 'requirement', entityId: string, limit?: number): unknown[] };
+  private statusTransitionRepo?: { record(data: { entityType: 'task' | 'requirement'; entityId: string; fromStatus: string; toStatus: string; changedById?: string | null; changedByType: 'human' | 'agent' | 'system'; changedByName?: string | null; reason?: string | null; blockedReason?: string | null }): void; getByEntity(entityType: 'task' | 'requirement', entityId: string, limit?: number): unknown[] };
   private userNameLookup?: (userId: string) => string | null;
 
   setUserNameLookup(fn: (userId: string) => string | null): void {
@@ -3596,8 +3597,9 @@ export class TaskService implements ApprovalTargetPort {
       status === 'blocked' ? (blockedReason ?? 'hold') : null;
     result.task.blockedReason = resolvedBlockedReason;
 
-    // Record transition history
-    this.recordTaskTransition(id, result.prevStatus, status, updatedBy, byType, reason);
+    // Record transition history（blockedReason 随行记录：历史时间线要回答
+    // 「那一次为什么 blocked」，实体列只保存当前值）。
+    this.recordTaskTransition(id, result.prevStatus, status, updatedBy, byType, reason, resolvedBlockedReason);
 
     // Phase 2: Side effects
     this.handleTransitionSideEffects(
@@ -3680,6 +3682,7 @@ export class TaskService implements ApprovalTargetPort {
     taskId: string, from: string, to: string,
     changedById?: string, changedByType: 'human' | 'agent' | 'system' = 'system',
     reason?: string,
+    blockedReason?: string | null,
   ): void {
     if (!this.statusTransitionRepo) return;
     try {
@@ -3692,6 +3695,7 @@ export class TaskService implements ApprovalTargetPort {
         changedByType,
         changedByName: this.resolveActorName(changedById, changedByType),
         reason: reason ?? null,
+        blockedReason: blockedReason ?? null,
       });
     } catch (e) {
       log.warn('Failed to record task status transition', { taskId, from, to, error: String(e) });
@@ -3708,6 +3712,10 @@ export class TaskService implements ApprovalTargetPort {
         if (resolved && resolved !== r.changedById) r.changedByName = resolved;
       }
     }
+    // 旧行（新列之前写入）没有 blockedReason：读取期按退出原因推断，
+    // 历史时间线才能对每个 blocked 节点给出「等待依赖 / 已挂起 / 流程暂停」。
+    const task = this.tasks.get(taskId);
+    backfillLegacyBlockedReason(rows as StatusHistoryRowLike[], task?.status, task?.blockedReason);
     return rows;
   }
 

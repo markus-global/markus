@@ -1265,6 +1265,8 @@ export interface RequirementInfo {
   approvedBy?: string;
   approvedAt?: string;
   rejectedReason?: string;
+  /** 与 TaskInfo.blockedReason 同一判别位；服务端在 blocked 时才有值。 */
+  blockedReason?: 'deps' | 'hold' | 'workflow' | null;
   taskIds: string[];
   tags?: string[];
   projectId?: string;
@@ -1335,6 +1337,11 @@ export interface StatusTransitionInfo {
   changedByType: 'human' | 'agent' | 'system';
   changedByName: string | null;
   reason: string | null;
+  /**
+   * 进入 toStatus 时记下的 blocked 缘由（仅 toStatus === 'blocked' 的行有值）。
+   * 旧行为 null / 缺省 —— 服务端读取期按退出原因推断后给出，消费方不需要再猜。
+   */
+  blockedReason?: 'deps' | 'hold' | 'workflow' | null;
   createdAt: string;
 }
 

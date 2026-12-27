@@ -685,6 +685,7 @@ CREATE TABLE IF NOT EXISTS status_transitions (
   changed_by_type TEXT NOT NULL DEFAULT 'system',
   changed_by_name TEXT,
   reason TEXT,
+  blocked_reason TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_st_entity ON status_transitions(entity_type, entity_id, created_at);
@@ -1352,6 +1353,10 @@ export function openSqlite(dbPath: string): DatabaseSync {
     { table: 'tasks', column: 'blocked_reason', sql: 'ALTER TABLE tasks ADD COLUMN blocked_reason TEXT' },
     // Requirements may now be blocked like tasks (with the same reason discriminant).
     { table: 'requirements', column: 'blocked_reason', sql: 'ALTER TABLE requirements ADD COLUMN blocked_reason TEXT' },
+    // 迁移缘由也记在迁移行上：历史时间线要回答「**那一次**为什么 blocked」，
+    // 而实体列只保存当前值（离开 blocked 即清空）。旧行为 NULL —— 读取方按
+    // 退出原因推断（org-manager/status-history-reason.ts），不回填。
+    { table: 'status_transitions', column: 'blocked_reason', sql: 'ALTER TABLE status_transitions ADD COLUMN blocked_reason TEXT' },
     { table: 'tasks', column: 'deliverables', sql: "ALTER TABLE tasks ADD COLUMN deliverables TEXT" },
     { table: 'tasks', column: 'project_id', sql: "ALTER TABLE tasks ADD COLUMN project_id TEXT" },
     { table: 'tasks', column: 'created_by', sql: "ALTER TABLE tasks ADD COLUMN created_by TEXT" },
@@ -7549,6 +7554,7 @@ export interface StatusTransitionRow {
   changedByType: string;
   changedByName: string | null;
   reason: string | null;
+  blockedReason: string | null;
   createdAt: string;
 }
 
@@ -7565,10 +7571,11 @@ export class SqliteStatusTransitionRepo {
     changedByType: 'human' | 'agent' | 'system';
     changedByName?: string | null;
     reason?: string | null;
+    blockedReason?: string | null;
   }): void {
     this.db.prepare(
-      `INSERT INTO status_transitions (entity_type, entity_id, from_status, to_status, changed_by_id, changed_by_type, changed_by_name, reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO status_transitions (entity_type, entity_id, from_status, to_status, changed_by_id, changed_by_type, changed_by_name, reason, blocked_reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       data.entityType,
       data.entityId,
@@ -7578,6 +7585,7 @@ export class SqliteStatusTransitionRepo {
       data.changedByType,
       data.changedByName ?? null,
       data.reason ?? null,
+      data.blockedReason ?? null,
       now(),
     );
   }
@@ -7597,6 +7605,7 @@ export class SqliteStatusTransitionRepo {
               changed_by_type AS changedByType,
               changed_by_name AS changedByName,
               reason,
+              blocked_reason AS blockedReason,
               created_at   AS createdAt
        FROM status_transitions
        WHERE entity_type = ? AND entity_id = ?
