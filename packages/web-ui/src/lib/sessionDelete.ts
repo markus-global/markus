@@ -24,6 +24,8 @@ export interface SessionDeletionInput {
   deletedSessionId: string;
   /** NEW_CHAT_PLACEHOLDER_ID —— 由调用方传入，避免 lib 反向依赖 hooks。 */
   placeholderId: string;
+  /** 当前已加载到第几页（load-more 游标，1 = 只有第一页）。 */
+  sessionsPage: number;
 }
 
 export type SessionDeletionNext =
@@ -38,13 +40,21 @@ export interface SessionDeletionPlan {
   sessions: ChatSessionInfo[];
   sessionsTotal: number;
   openSessionTabs: ChatSessionInfo[];
+  /**
+   * load-more 游标应回到的页码。服务端列表缩了一行之后，后续行的页号整体
+   * 前移一位：若游标不动，下一次 load more 会按旧页号请求，刚被顶上来、
+   * 还没加载的那一行会被 loadMoreSessions 的按 id 去重静默吞掉。
+   * 只在被删行确实在已加载窗口内（wasListed）时回退一页；钳到 0
+   * （0 = 下一页重取第 1 页，去重合并兜底）。
+   */
+  nextSessionsPage: number;
   next: SessionDeletionNext;
 }
 
 export function planSessionDeletion(input: SessionDeletionInput): SessionDeletionPlan {
   const {
     sessions, sessionsTotal, openSessionTabs,
-    activeSessionId, deletedSessionId, placeholderId,
+    activeSessionId, deletedSessionId, placeholderId, sessionsPage,
   } = input;
 
   const wasListed = sessions.some(s => s.id === deletedSessionId);
@@ -65,5 +75,10 @@ export function planSessionDeletion(input: SessionDeletionInput): SessionDeletio
   // （它不是服务端会话），但保留入参让调用点显式表达「这是 tab 体系的保留 id」。
   void placeholderId;
 
-  return { sessions: nextSessions, sessionsTotal: nextTotal, openSessionTabs: nextTabs, next };
+  // 游标回退：被删行在已加载窗口内 ⇒ 服务端后续行页号整体前移一位，
+  // 游标必须同步退一页，否则下次 load more 按旧页号请求、顶上来的那一行
+  // 被 loadMoreSessions 的按 id 去重静默吞掉。钳到 0（重取第 1 页兜底）。
+  const nextSessionsPage = wasListed ? Math.max(0, sessionsPage - 1) : sessionsPage;
+
+  return { sessions: nextSessions, sessionsTotal: nextTotal, openSessionTabs: nextTabs, nextSessionsPage, next };
 }

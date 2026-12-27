@@ -167,5 +167,7 @@ describe('接线守卫 — Team.tsx 的删除路径', () => {
 
   it('删除成功后无整页刷新：走本地 plan + 状态更新（不 reload 页面）', () => {
     expect(teamSrc).toContain('planSessionDeletion(');
+    // 游标必须随 plan 落 state：列表缩水后不回退游标，下次 load more 会吞行
+    expect(teamSrc).toContain('setSessionsPage(plan.nextSessionsPage)');
   });
 });

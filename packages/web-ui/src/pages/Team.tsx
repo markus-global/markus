@@ -4425,10 +4425,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       activeSessionId,
       deletedSessionId: s.id,
       placeholderId: NEW_CHAT_PLACEHOLDER_ID,
+      sessionsPage,
     });
     setSessions(plan.sessions);
     setSessionsTotal(plan.sessionsTotal);
     setOpenSessionTabs(plan.openSessionTabs);
+    // 游标随列表缩水回退一页（决策在 planSessionDeletion，这里只落 state）——
+    // 不退的话下次 load more 按旧页号请求，顶上来未加载的那行会被去重吞掉。
+    setSessionsPage(plan.nextSessionsPage);
     if (agentId) {
       // Closed-tab bookkeeping: a deleted session must not linger in the
       // closed-tabs set (it would shadow nothing, but keeps the set growing).
@@ -4443,7 +4447,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     showToast(t('page.sessionDeleted', { title: sessionTabTitle(s, t) }));
   }, [
     selectedAgent, sessions, sessionsTotal, openSessionTabs, activeSessionId,
-    bufMgr, t, switchSession, newConversation,
+    sessionsPage, bufMgr, t, switchSession, newConversation,
   ]);
 
 

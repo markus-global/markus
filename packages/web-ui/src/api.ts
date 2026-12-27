@@ -717,6 +717,11 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {  const
       if (res.status === 401 && !path.startsWith('/auth')) notifyAuthExpired();
       throw new ApiError(detail || `API error: ${res.status}`, code, res.status);
     }
+    // 204/304 are bodyless by spec (org-manager sends both). `res.json()` on an
+    // empty body throws "Unexpected end of JSON input" — that made DELETE /api/
+    // sessions/:id (#597) look like a FAILURE in the UI while the server had
+    // already deleted the row. Contract: bodyless => resolve undefined.
+    if (res.status === 204 || res.status === 304) return undefined as T;
     return res.json() as Promise<T>;
   })();
 
