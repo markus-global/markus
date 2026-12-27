@@ -1291,6 +1291,20 @@ function RoundStatsBadge({ tokens, elapsedMs, toolCount, logCount }: { tokens: n
   const { t } = useTranslation(['work', 'common']);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  /** 浮窗位置：portal 到 body + fixed 坐标（Owner 2026-12-27）。轮次卡片在
+   *  overflow-hidden / 层叠上下文里，absolute 浮窗会被裁掉 —— 必须脱离父级。 */
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  useEffect(() => {
+    if (!open) { setPos(null); return; }
+    const place = () => {
+      const r = ref.current?.getBoundingClientRect();
+      if (r) setPos({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right) });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -1314,8 +1328,12 @@ function RoundStatsBadge({ tokens, elapsedMs, toolCount, logCount }: { tokens: n
       >
         {primary ?? t('work:task.noStats')}
       </span>
-      {open && (
-        <span className="absolute right-0 top-full mt-1 z-50 w-56 rounded-lg border border-border-default bg-surface-elevated shadow-lg block" onClick={(e) => e.stopPropagation()}>
+      {open && pos && createPortal(
+        <span
+          className="fixed z-[10060] w-56 rounded-lg border border-border-default bg-surface-elevated shadow-lg block"
+          style={{ top: pos.top, right: pos.right }}
+          onClick={(e) => e.stopPropagation()}
+        >
           <span className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-1.5 px-3.5 py-2.5 text-[11px] leading-5 text-fg-secondary">
             <span className="text-fg-tertiary">{t('work:task.statDuration')}</span><span className="text-right tabular-nums text-fg-primary">{elapsed ?? '—'}</span>
             <span className="text-fg-tertiary">{t('work:task.statTokens')}</span><span className="text-right tabular-nums text-fg-primary">{tokensText ?? '—'}</span>
@@ -1323,7 +1341,8 @@ function RoundStatsBadge({ tokens, elapsedMs, toolCount, logCount }: { tokens: n
             <span className="text-fg-tertiary">{t('work:task.statTools')}</span><span className="text-right tabular-nums text-fg-primary">{formatExactTokens(toolCount)}</span>
             <span className="text-fg-tertiary">{t('work:task.statLogEntries')}</span><span className="text-right tabular-nums text-fg-primary">{formatExactTokens(logCount)}</span>
           </span>
-        </span>
+        </span>,
+        document.body,
       )}
     </span>
   );
@@ -1355,6 +1374,9 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
 
   // ── 评审轮次（与执行轮次共用容器与 TaskLogTimeline）───────────────────
   const [reviewEntries, setReviewEntries] = useState<Map<string, ExecutionStreamEntryUI[]>>(new Map());
+  /** 评审轮的统计（Owner 2026-12-27）：来自 matched activities 的 totalTokens/totalTools
+   *  求和 + 日志条数；用时 = 窗口内首末日志时间差。与执行轮 RoundStatsBadge 同口径。 */
+  const [reviewStats, setReviewStats] = useState<Map<string, { tokens: number; tools: number; logCount: number; elapsedMs: number }>>(new Map());
   const [loadingReviewIds, setLoadingReviewIds] = useState<Set<string>>(new Set());
   const [expandedReviews, setExpandedReviews] = useState<Set<string>>(new Set());
 
@@ -1368,14 +1390,25 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
         completedAt: s.completedAt,
       });
       const collected: ExecutionStreamEntryUI[] = [];
+      let tokens = 0, tools = 0, logCount = 0;
+      let firstAt: number | null = null, lastAt: number | null = null;
       for (const act of matched) {
+        tokens += act.totalTokens ?? 0;
+        tools += act.totalTools ?? 0;
         const { logs } = await api.agents.getActivityLogs(s.reviewerId, act.id);
+        logCount += logs.length;
         for (const log of logs) {
+          const t = new Date(log.createdAt).getTime();
+          if (!Number.isNaN(t)) { if (firstAt == null || t < firstAt) firstAt = t; if (lastAt == null || t > lastAt) lastAt = t; }
           const e = activityLogToStreamEntry(log, act.id, s.reviewerId);
           if (e) collected.push(e as unknown as ExecutionStreamEntryUI);
         }
       }
       setReviewEntries(prev => new Map(prev).set(s.id, collected));
+      setReviewStats(prev => new Map(prev).set(s.id, {
+        tokens, tools, logCount,
+        elapsedMs: firstAt != null && lastAt != null ? Math.max(0, lastAt - firstAt) : 0,
+      }));
     } catch {
       if (!silent) setReviewEntries(prev => new Map(prev).set(s.id, []));
     } finally {
@@ -1925,6 +1958,12 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
                     {live && <span className="text-[10px] text-purple-400">{s.reviewerType === 'human' ? t('work:task.reviewWaiting') : t('work:task.reviewLive')}</span>}
                   </div>
                   <div className="flex items-center gap-3">
+                    {(() => {
+                      const st = reviewStats.get(s.id);
+                      const reviewElapsed = st && st.elapsedMs > 0 ? st.elapsedMs
+                        : s.completedAt ? Math.max(0, new Date(s.completedAt).getTime() - new Date(s.queuedAt).getTime()) : 0;
+                      return <RoundStatsBadge tokens={st?.tokens ?? null} elapsedMs={reviewElapsed} toolCount={st?.tools ?? 0} logCount={st?.logCount ?? 0} />;
+                    })()}
                     <span className="text-[10px] text-fg-tertiary tabular-nums">{new Date(s.queuedAt).toLocaleString()}</span>
                     <svg className={`w-3 h-3 text-fg-tertiary transition-transform ${isOpen ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor">
                       <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
