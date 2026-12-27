@@ -2519,6 +2519,26 @@ export class TaskService implements ApprovalTargetPort {
               }
               // If execution finished but agent didn't submit, auto-retry so the agent
               // gets another chance to call task_submit_review.
+              //
+              // ── 重试调度归属表（「要不要立刻重试」只有一个写者 = TaskService）──────
+              // 一个 run 结束到下一个 run 开始，只有下面 3 条路径可能参与重派：
+              //
+              //  ① no-submit 续派 / 退避定时器（本函数下方的 setTimeout）
+              //       · 有产出 run → RETRY_DELAYS_MS[0]；零产出 run → strike 预算档位
+              //       · **唯一的「决定重试」写者**：delay 到点前不会起下一个 run
+              //  ② attention「Abnormal completion → requeue mailbox item」
+              //       · 已收口（tsk_133c17e14181541c0898fc98）：任务执行项
+              //         （intent=trigger_execution）的空 reply 是契约、不是异常 ——
+              //         detectAbnormalCompletion 对它返回 undefined（core attention.ts），
+              //         item 直接 completed，不再被重排
+              //       · 旧实现 = 第二调度器：~50ms 同一条 item 立刻重跑，退避形同虚设
+              //  ③ settle CAS → armDeferredDispatch（deferred queue 重放）
+              //       · 只重放「已经到点、但撞上在飞执行被单飞闸拦下」的那一次派发；
+              //         它不新造重试决定，重放时刻晚于该次派发被请求的时刻
+              //       · 单飞闸（runTask 开头 getLiveExecution）保证在飞期间不并发第二个会话
+              //
+              // 判据：8 个 no-submit strikes 必须被 RETRY_DELAYS_MS 的退避拉开
+              // （事故：旧实现 8 strikes 全落在 2.5 分钟内）。
               // Skip retry if submitForReview was actually called (task may be back in
               // in_progress due to a fast reviewer calling requestRevision) or if the
               // task is in a terminal/blocked state.

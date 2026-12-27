@@ -7953,6 +7953,23 @@ export class Agent {
       onLog({ seq: seq++, type, content, metadata, persist: true });
     };
     /**
+     * 工具事件的唯一出口（主循环与提审提醒阶段**同口径**）：
+     *   · `emit` → onLog 流（task_logs / execution_stream；零产出守卫只数这里）
+     *   · `emitActivityLog` → 活动日志（活动详情的 totalTools / 摘要）
+     *
+     * 旧实现只在主循环发这两条；`runSubmitPhaseToolCalls` 执行的工具一条都不发
+     * —— 「提醒阶段干了一整轮活」在流里 = 0 条动作条目，零产出守卫把每个 run
+     * 判成空转（tsk_133c17e14181541c0898fc98 事故）。
+     */
+    const emitToolStart = (name: string, args: unknown) => {
+      emit('tool_start', name, { arguments: args });
+      this.emitActivityLog(taskActId, 'tool_start', name, { arguments: args });
+    };
+    const emitToolEnd = (name: string, meta: Record<string, unknown>) => {
+      emit('tool_end', name, meta);
+      this.emitActivityLog(taskActId, 'tool_end', name, meta);
+    };
+    /**
      * 任务执行被停的唯一出口。
      *
      * 原因**只能**从 token 读（由取消发起方写入，见 `cancelExecutionToken`），
@@ -8248,7 +8265,7 @@ export class Agent {
               interruptedDuringTools = true;
               continue;
             }
-            emit('tool_start', tc.name, { arguments: tc.arguments });
+            emitToolStart(tc.name, tc.arguments);
             const toolStart = Date.now();
             try {
               const preemptionRace = this.attentionController.waitForPreemptionSignal();
@@ -8275,7 +8292,7 @@ export class Agent {
 
               const isErr = isErrorResult(result);
               const durationMs = Date.now() - toolStart;
-              emit('tool_end', tc.name, {
+              emitToolEnd(tc.name, {
                 success: !isErr,
                 durationMs,
                 arguments: tc.arguments,
@@ -8292,7 +8309,7 @@ export class Agent {
             } catch (toolErr) {
               this.attentionController.clearPreemptionSignal();
               const durationMs = Date.now() - toolStart;
-              emit('tool_end', tc.name, { success: false, durationMs, arguments: tc.arguments, error: String(toolErr) });
+              emitToolEnd(tc.name, { success: false, durationMs, arguments: tc.arguments, error: String(toolErr) });
               this.emitAudit({ type: 'tool_call', action: tc.name, durationMs, success: false });
               this.memory.appendMessage(sessionId, {
                 role: 'tool',
@@ -8548,7 +8565,10 @@ export class Agent {
           toolCalls: response.toolCalls,
           reasoningContent: response.reasoningContent,
         });
-        await this.runSubmitPhaseToolCalls(sessionId, response.toolCalls, taskId, cancelToken);
+        await this.runSubmitPhaseToolCalls(sessionId, response.toolCalls, taskId, cancelToken, {
+          start: emitToolStart,
+          end: emitToolEnd,
+        });
         flushText();
         }
       } else {
@@ -8651,12 +8671,21 @@ export class Agent {
    *
    * 与主循环的区别：这里不做抢占竞速 —— 提醒阶段已经过检查点，目的是尽快收束；
    * 但仍保留取消与待处理中断的跳过语义，避免在收尾阶段吞掉高优先级动作。
+   *
+   * 工具事件**与主循环同口径**：`emitTool` 由 `_executeTaskInternal` 传入
+   * （它同时发 onLog 流条目与活动日志）。旧实现在这里一句都不发，于是
+   * 「提醒阶段干了一整轮活」在 task_logs / execution_stream 里 = 0 条动作条目，
+   * 零产出守卫把每个 run 判成空转 —— tsk_133c17e14181541c0898fc98 事故根因。
    */
   private async runSubmitPhaseToolCalls(
     sessionId: string,
     toolCalls: LLMToolCall[],
     taskId: string,
-    cancelToken?: { cancelled: boolean },
+    cancelToken: { cancelled: boolean } | undefined,
+    emitTool: {
+      start: (name: string, args: unknown) => void;
+      end: (name: string, meta: Record<string, unknown>) => void;
+    },
   ): Promise<void> {
     for (const tc of toolCalls) {
       if (cancelToken?.cancelled) break;
@@ -8668,16 +8697,20 @@ export class Agent {
         });
         continue;
       }
+      emitTool.start(tc.name, tc.arguments);
       const toolStart = Date.now();
       try {
         let result = await this.executeTool(tc, undefined, sessionId);
         result = this.offloadLargeResult(tc.name, result);
-        this.recordSubmissionOutcome(tc.name, result);
+        const isErr = isErrorResult(result);
         const durationMs = Date.now() - toolStart;
-        this.emitAudit({ type: 'tool_call', action: tc.name, durationMs, success: !isErrorResult(result) });
+        emitTool.end(tc.name, { success: !isErr, durationMs, arguments: tc.arguments, result });
+        this.emitAudit({ type: 'tool_call', action: tc.name, durationMs, success: !isErr });
+        this.recordSubmissionOutcome(tc.name, result);
         this.memory.appendMessage(sessionId, { role: 'tool', content: result, toolCallId: tc.id });
       } catch (toolErr) {
         const durationMs = Date.now() - toolStart;
+        emitTool.end(tc.name, { success: false, durationMs, arguments: tc.arguments, error: String(toolErr) });
         this.emitAudit({ type: 'tool_call', action: tc.name, durationMs, success: false });
         this.memory.appendMessage(sessionId, { role: 'tool', content: `Error: ${String(toolErr)}`, toolCallId: tc.id });
       }
