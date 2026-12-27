@@ -25,6 +25,8 @@ import {
   draftFromScheduleConfig,
 } from '../lib/taskSchedule.ts';
 import { ThinkingDots, StreamingText, filterCompletedStarts, streamEntryToExecEntry, FullExecutionLog, CompactExecutionCard, type ExecEntry, type ExecutionStreamEntryUI } from '../components/ExecutionTimeline.tsx';
+import { formatCompactTokens } from '../components/SessionCacheBadge.tsx';
+import { formatSessionDuration, formatTokensPerSecond, formatExactTokens } from '../components/SessionUsageFooter.tsx';
 import { ProcessTimeline } from './ChatComponents.tsx';
 import { taskLogToStreamEntry, activityLogToStreamEntry, type AgentActivityLogEntry } from '../api.ts';
 import { MarkdownMessage } from '../components/MarkdownMessage.tsx';
@@ -1279,6 +1281,54 @@ const RoundLogTimeline = memo(function RoundLogTimeline({
  * `TaskLogTimeline`（正文 + 就地折叠的思考/工具行 + 评论穿插），
  * 这样执行和评审看起来完全一致，而不是另造一种排版。
  */
+/**
+ * RoundStatsBadge — 轮次标题行右侧的统计按钮（Owner 2026-12-27）：
+ * 显示 token 用量 + 总用时；点击弹出触发锚定浮窗，读数口径与聊天输入框
+ * 底部 SessionUsageFooter 的浮窗同款（用时 / token / 速度 / 工具调用 / 日志条数）。
+ * 缺失读数保持缺失（不造 0）：无 activity 匹配 ⇒ token 显示为 —。
+ */
+function RoundStatsBadge({ tokens, elapsedMs, toolCount, logCount }: { tokens: number | null; elapsedMs: number; toolCount: number; logCount: number }) {
+  const { t } = useTranslation(['work', 'common']);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+  const elapsed = elapsedMs > 0 ? formatSessionDuration(elapsedMs) : null;
+  const tokensText = tokens != null ? `${formatCompactTokens(tokens)} tok` : null;
+  const primary = [tokensText, elapsed].filter(Boolean).join(' · ');
+  const speed = tokens != null && elapsedMs > 0 ? formatTokensPerSecond(tokens / (elapsedMs / 1000)) : null;
+  return (
+    <span ref={ref} className="relative inline-flex">
+      <span
+        role="button"
+        tabIndex={0}
+        onClick={(e) => { e.stopPropagation(); setOpen(v => !v); }}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); setOpen(v => !v); } }}
+        className="text-[10px] text-fg-tertiary hover:text-fg-secondary tabular-nums cursor-pointer"
+      >
+        {primary ?? t('work:task.noStats')}
+      </span>
+      {open && (
+        <span className="absolute right-0 top-full mt-1 z-50 w-56 rounded-lg border border-border-default bg-surface-elevated shadow-lg block" onClick={(e) => e.stopPropagation()}>
+          <span className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-1.5 px-3.5 py-2.5 text-[11px] leading-5 text-fg-secondary">
+            <span className="text-fg-tertiary">{t('work:task.statDuration')}</span><span className="text-right tabular-nums text-fg-primary">{elapsed ?? '—'}</span>
+            <span className="text-fg-tertiary">{t('work:task.statTokens')}</span><span className="text-right tabular-nums text-fg-primary">{tokensText ?? '—'}</span>
+            <span className="text-fg-tertiary">{t('work:task.statSpeed')}</span><span className="text-right tabular-nums text-fg-primary">{speed ? `${speed} tok/s` : '—'}</span>
+            <span className="text-fg-tertiary">{t('work:task.statTools')}</span><span className="text-right tabular-nums text-fg-primary">{formatExactTokens(toolCount)}</span>
+            <span className="text-fg-tertiary">{t('work:task.statLogEntries')}</span><span className="text-right tabular-nums text-fg-primary">{formatExactTokens(logCount)}</span>
+          </span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions = [] }: { task: TaskInfo; isRunning: boolean; authUser?: { id: string; name: string }; agents: AgentInfo[]; reviewSessions?: ReviewSession[] }) {
   const taskId = task.id;
   const { t } = useTranslation(['work', 'common']);
@@ -1308,8 +1358,8 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
   const [loadingReviewIds, setLoadingReviewIds] = useState<Set<string>>(new Set());
   const [expandedReviews, setExpandedReviews] = useState<Set<string>>(new Set());
 
-  const loadReviewEntries = useCallback(async (s: ReviewSession) => {
-    setLoadingReviewIds(prev => new Set(prev).add(s.id));
+  const loadReviewEntries = useCallback(async (s: ReviewSession, silent = false) => {
+    if (!silent) setLoadingReviewIds(prev => new Set(prev).add(s.id));
     try {
       const { activities } = await api.agents.getActivities(s.reviewerId, { limit: 200 });
       const matched = matchReviewActivities(activities, {
@@ -1327,9 +1377,9 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
       }
       setReviewEntries(prev => new Map(prev).set(s.id, collected));
     } catch {
-      setReviewEntries(prev => new Map(prev).set(s.id, []));
+      if (!silent) setReviewEntries(prev => new Map(prev).set(s.id, []));
     } finally {
-      setLoadingReviewIds(prev => { const n = new Set(prev); n.delete(s.id); return n; });
+      if (!silent) setLoadingReviewIds(prev => { const n = new Set(prev); n.delete(s.id); return n; });
     }
   }, [taskId]);
 
@@ -1342,6 +1392,33 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
     });
     if (!reviewEntries.has(s.id) && !loadingReviewIds.has(s.id)) void loadReviewEntries(s);
   };
+
+  // 默认展开（Owner 2026-12-27）：**已完成**的任务打开时默认展开评审历史
+  // （最新一条评审会话），而不是最后一轮工作历史。独立 effect：reviewSessions
+  // 可能在 rounds summary 之后才到；每个任务只应用一次。
+  const reviewDefaultAppliedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (reviewDefaultAppliedRef.current === taskId) return;
+    const taskFinished = task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled';
+    if (!taskFinished || reviewSessions.length === 0) return;
+    const last = reviewSessions[reviewSessions.length - 1]!;
+    reviewDefaultAppliedRef.current = taskId;
+    setExpandedReviews(prev => prev.has(last.id) ? prev : new Set([...prev, last.id]));
+    if (!reviewEntries.has(last.id) && !loadingReviewIds.has(last.id)) void loadReviewEntries(last);
+    // 同时收起最后一轮工作历史（「评审历史，而不是最后一轮」= 二选一）。
+    if (roundsSummary.length > 0) {
+      const latest = roundsSummary[roundsSummary.length - 1]!.round;
+      setExpandedRounds(prev => { if (!prev.has(latest)) return prev; const n = new Set(prev); n.delete(latest); return n; });
+    }
+  }, [reviewSessions, task.status, taskId, reviewEntries, loadingReviewIds, loadReviewEntries, roundsSummary]);
+
+  // 评审中的会话 ⇒ 每 5s 静默刷新条目，给出流式效果（Owner 2026-12-27）。
+  useEffect(() => {
+    const liveSession = reviewSessions.find(s => s.status === 'reviewing');
+    if (!liveSession || !expandedReviews.has(liveSession.id)) return;
+    const iv = setInterval(() => { void loadReviewEntries(liveSession, true); }, 5000);
+    return () => clearInterval(iv);
+  }, [reviewSessions, expandedReviews, loadReviewEntries]);
 
   // 执行轮次 + 评审轮次按时间合并（各用各自编号）。排序逻辑只在 lib/activityTimeline.ts 一处。
   const segments = useMemo(() => {
@@ -1408,7 +1485,10 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
       : null;
     const hitL = cachedLatest != null ? swrRead<{ logs: TaskLogEntry[] }>(`/tasks/${taskId}/logs/${cachedLatest}`) : undefined;
     if (cachedLatest != null && hitL) {
-      setExpandedRounds(new Set([cachedLatest]));
+      // 已完成且有评审历史 ⇒ 默认展开评审（见 reviewDefaultApplied effect），不展开末轮。
+      if (!(task.status === 'completed' && reviewSessions.length > 0)) {
+        setExpandedRounds(new Set([cachedLatest]));
+      }
       setRoundLogs(new Map([[cachedLatest, hitL.data.logs]]));
     }
 
@@ -1432,7 +1512,9 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
         return;
       }
       const latestRound = summaries[summaries.length - 1]!.round;
-      setExpandedRounds(new Set([latestRound]));
+      if (!(task.status === 'completed' && reviewSessions.length > 0)) {
+        setExpandedRounds(new Set([latestRound]));
+      }
       const logsKey = `/tasks/${taskId}/logs/${latestRound}`;
       const hitL2 = swrRead<{ logs: TaskLogEntry[] }>(logsKey);
       const logData = hitL2?.fresh
@@ -1460,7 +1542,7 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
     if (hitA?.fresh && hitU?.fresh) { setLoadingActivities(false); return; }
     if (!hitA) setLoadingActivities(true);
     if (!hitA?.fresh) {
-      api.agents.getActivities(agentId, { taskId, limit: 20 })
+      api.agents.getActivities(agentId, { taskId, limit: 200 })
         .then(d => { swrWrite(actKey, d); setRelatedActivities(d.activities); })
         .catch(() => setRelatedActivities([]))
         .finally(() => setLoadingActivities(false));
@@ -1475,6 +1557,18 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
 
   /** 这张卡自己那一轮是否在跑（别的任务/聊天在跑不算）。 */
   const taskLive = taskIsLive(runningUnits, taskId);
+
+  /** 每轮 token 用量（Owner 2026-12-27）：按 work-unit ref `task_<id>_r<round>`
+   *  匹配 task activities 的 totalTokens 求和；无匹配 ⇒ null ⇒ 徽标显示为 —（不造 0）。 */
+  const roundTokens = useCallback((round: number) => {
+    const ref = `task_${taskId}_r${round}`;
+    let sum = 0;
+    let found = false;
+    for (const act of relatedActivities) {
+      if (act.workUnitRef === ref) { sum += act.totalTokens; found = true; }
+    }
+    return found ? sum : null;
+  }, [relatedActivities, taskId]);
 
   // Load a specific round's logs on demand — SWR：缓存命中先出；fresh 则 0 请求；
   // stale 先出旧数据再后台刷新（重开弹窗后展开旧轮不再打网络）。
@@ -1840,7 +1934,10 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
                     )}
                     {rLoading && <div className="text-xs text-fg-tertiary py-2 text-center">{t('work:task.reviewLoading')}</div>}
                     {rEntries && rEntries.length > 0 && (
-                      <TaskLogTimeline entries={rEntries} comments={[]} agents={agents} isExecuting={false} />
+                      <>
+                        <TaskLogTimeline entries={rEntries} comments={[]} agents={agents} isExecuting={live} />
+                        {live && <ThinkingDots />}
+                      </>
                     )}
                     {rEntries && rEntries.length === 0 && (
                       <div className="text-xs text-fg-tertiary py-2 text-center">{t('work:task.reviewNoTurns')}</div>
@@ -1864,9 +1961,6 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
           const elapsed = rs.lastAt && rs.firstAt
             ? Math.max(0, new Date(rs.lastAt).getTime() - new Date(rs.firstAt).getTime())
             : 0;
-          const elapsedStr = elapsed >= 60000
-            ? `${Math.floor(elapsed / 60000)}m ${Math.floor((elapsed % 60000) / 1000)}s`
-            : elapsed >= 1000 ? `${Math.floor(elapsed / 1000)}s` : '';
 
           return (
             <div key={rs.round} className="border border-border-default/50 rounded-lg overflow-hidden">
@@ -1888,8 +1982,7 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
                   )}
                 </div>
                 <div className="flex items-center gap-3">
-                  <span className="text-[10px] text-fg-tertiary">{t('work:task.toolCount', { count: rs.toolCount })}</span>
-                  {elapsedStr && <span className="text-[10px] text-fg-tertiary tabular-nums">{elapsedStr}</span>}
+                  <RoundStatsBadge tokens={roundTokens(rs.round)} elapsedMs={elapsed} toolCount={rs.toolCount} logCount={rs.logCount} />
                   <svg className={`w-3 h-3 text-fg-tertiary transition-transform ${isExpanded ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor">
                     <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
                   </svg>
@@ -2177,7 +2270,7 @@ function FilePreviewModal({ filePath: initialPath, onClose, onOpenExternal }: { 
 // ─── Task Detail Modal ──────────────────────────────────────────────────────────
 
 function TaskDetailPanel({
-  task, agents, projects, requirements, allTasks, users, onClose, onRefresh, authUser, scrollToComments, onScrollToCommentsDone, onReqClick, onProjectClick,
+  task, agents, projects, requirements, allTasks, users, onClose, onRefresh, authUser, scrollToComments, onScrollToCommentsDone, onReqClick, onProjectClick, tabCycleRef,
 }: {
   task: TaskInfo;
   agents: AgentInfo[];
@@ -2192,6 +2285,8 @@ function TaskDetailPanel({
   onScrollToCommentsDone?: () => void;
   onReqClick?: (req: RequirementInfo) => void;
   onProjectClick?: (projectId: string) => void;
+  /** 页面级 Ctrl+Tab 的注册点：弹窗打开期间由页面调用以切换弹窗内 tab。 */
+  tabCycleRef?: { current: ((dir: number) => void) | null };
 }) {
   const { t } = useTranslation(['work', 'common']);
   const taskStatusBadges = useMemo(() => buildTaskStatusBadges(t), [t]);
@@ -2208,6 +2303,8 @@ function TaskDetailPanel({
   const [actionInFlight, setActionInFlight] = useState(false);
   const [sendToChatOpen, setSendToChatOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'details' | 'activity' | 'deliverables' | 'history'>('details');
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [scrollState, setScrollState] = useState<'top' | 'bottom' | 'middle' | 'none'>('none');
   const [deliverablesPage, setDeliverablesPage] = useState(1);
@@ -2233,6 +2330,18 @@ function TaskDetailPanel({
   }, [loadUnifiedDeliverables]);
   const detailTabs = useMemo(() => [{ id: 'details' as const }, { id: 'activity' as const }, { id: 'deliverables' as const }, { id: 'history' as const }], []);
   const detailSwipe = useSwipeTabs(detailTabs, activeTab, switchTab);
+
+  // Ctrl+Tab 归属（Owner 2026-12-27）：弹窗打开期间页面级 Ctrl+Tab 调这里，
+  // 切弹窗内 tab（详情/活动/交付物/历史），不再切板面视图。
+  useEffect(() => {
+    if (!tabCycleRef) return;
+    tabCycleRef.current = (dir: number) => {
+      const order = detailTabs.map(d => d.id);
+      const next = order[(order.indexOf(activeTabRef.current) + dir + order.length) % order.length]!;
+      switchTab(next);
+    };
+    return () => { tabCycleRef.current = null; };
+  }, [tabCycleRef, detailTabs, switchTab]);
 
   // 评审会话从**权威状态历史**派生（不新增后端/表）：一次「→ review」即一条。
   const [reviewSessions, setReviewSessions] = useState<ReviewSession[]>([]);
@@ -5837,6 +5946,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
   const selectedTaskRef = useRef(selectedTask);
   selectedTaskRef.current = selectedTask;
+  /** TaskDetailPanel 打开期间在此登记它的 Ctrl+Tab 循环函数（Owner 2026-12-27）：
+   *  弹窗开着 ⇒ Ctrl+Tab 切弹窗内 tab；没开 ⇒ 切板面视图。 */
+  const detailTabCycleRef = useRef<((dir: number) => void) | null>(null);
   const selectedReqRef = useRef(selectedReq);
   selectedReqRef.current = selectedReq;
   const rightDetailModeRef = useRef(rightDetailMode);
@@ -6917,9 +7029,15 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
       const mod = isMac ? (e.metaKey && !e.ctrlKey) : (e.ctrlKey && !e.metaKey);
 
-      // Ctrl+Tab (always Ctrl, even on Mac) cycles board views
+      // Ctrl+Tab (always Ctrl, even on Mac): while the task detail modal is open
+      // it cycles the MODAL's tabs (details/activity/deliverables/history);
+      // only with no modal open does it cycle the page's board views.
       if (e.ctrlKey && !e.metaKey && e.key === 'Tab') {
         e.preventDefault();
+        if (selectedTaskRef.current && detailTabCycleRef.current) {
+          detailTabCycleRef.current(e.shiftKey ? -1 : 1);
+          return;
+        }
         const order = BOARD_TYPE_ORDER;
         const idx = order.indexOf(boardTypeRef.current);
         const next = e.shiftKey
@@ -7568,6 +7686,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             onScrollToCommentsDone={() => setScrollToComments(false)}
             onReqClick={req => { setSelectedReq(req); setSelectedTask(null); setRightDetailMode('item'); }}
             onProjectClick={toggleProjectFilter}
+            tabCycleRef={detailTabCycleRef}
           />
         </DetailModalShell>
       ) : showDetailSlot && selectedReq ? (
