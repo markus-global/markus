@@ -3,6 +3,7 @@ import {
   validateWorkflowTemplate,
   extractRoles,
   type WorkflowTemplate,
+  type WorkflowRun,
   type WorkflowScheduleState,
 } from '@markus/shared';
 import { parse as parseYaml } from 'yaml';
@@ -23,6 +24,17 @@ export interface WorkflowInfo {
   schedule?: WorkflowTemplate['schedule'];
   stepCount: number;
   params: WorkflowTemplate['params'];
+}
+
+/**
+ * Aggregate row for the Work page's Workflows tab: one workflow template plus
+ * its most recent runs. `teamId` travels on the item because workflow names
+ * are only unique inside a team — a consumer that keys by name alone collides
+ * as soon as two teams ship the same template name.
+ */
+export interface WorkflowWithRuns extends WorkflowInfo {
+  teamId: string;
+  runs: WorkflowRun[];
 }
 
 export interface RoleCandidate {
@@ -81,6 +93,33 @@ export class WorkflowService {
     }
 
     return result;
+  }
+
+  /**
+   * Aggregate read: every workflow template of `teamIds`, each with its most
+   * recent runs — one call instead of one list per team plus one runs call per
+   * workflow (the N+1 the Workflows tab used to fan out).
+   *
+   * Read-only composition of the two existing readers — {@link listWorkflows}
+   * and the runner's `listRuns` (passed in; runs are the runner's data, this
+   * service does not own them) — so item shapes and read-time run-status
+   * reconciliation stay identical to the per-team endpoints. A run read failure
+   * propagates: a 200 with `runs: []` after a failed read would claim "no runs"
+   * and lie.
+   */
+  async listWorkflowsForTeams(
+    teamIds: string[],
+    runsLimit: number,
+    listRuns: (teamId: string, workflowName: string, limit: number) => Promise<WorkflowRun[]>,
+  ): Promise<WorkflowWithRuns[]> {
+    const out: WorkflowWithRuns[] = [];
+    for (const teamId of teamIds) {
+      for (const workflow of this.listWorkflows(teamId)) {
+        const runs = await listRuns(teamId, workflow.name, runsLimit);
+        out.push({ ...workflow, teamId, runs });
+      }
+    }
+    return out;
   }
 
   getWorkflow(teamId: string, name: string): WorkflowTemplate | null {

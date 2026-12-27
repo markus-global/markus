@@ -14836,6 +14836,55 @@ EXPLANATION_END`;
       return;
     }
 
+    // ── GET /api/workflow-templates — aggregate read for the Workflows tab ──
+    // Collapses the per-team list + per-workflow runs fan-out (13 + 3 requests
+    // against the dev dataset) into one call. Scope is the session's org: with
+    // no `teamIds`, every team of that org; with `teamIds=a,b`, only the ids
+    // that belong to it (foreign or unknown ids are dropped, never leaked).
+    // `runsLimit` defaults to 5 (the tab's preview depth), clamped to 0..50.
+    // Item shape = the per-team endpoint's WorkflowInfo verbatim, plus `teamId`
+    // and its `runs` (the runner's WorkflowRun verbatim) — same producers, no
+    // second shape.
+    //
+    // Deliberately NOT `/api/workflows`: that path is locked to 404 by the
+    // "legacy /api/workflows engine routes were removed" regression tests
+    // (api-server.test.ts / api-server-final.test.ts) — reviving it would
+    // blur which routes are gone.
+    if (path === '/api/workflow-templates' && req.method === 'GET') {
+      const authUser = await this.getAuthUser(req, res);
+      if (!authUser) return;
+      if (!this.workflowService) { this.json(res, 200, { workflows: [] }); return; }
+
+      const orgTeams = this.orgService.listTeams(authUser.orgId);
+      const orgTeamIds = new Set(orgTeams.map(t => t.id));
+      const requested = (url.searchParams.get('teamIds') ?? url.searchParams.get('teamId') ?? '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+      const teamIds = requested.length > 0
+        ? [...new Set(requested)].filter(id => orgTeamIds.has(id))
+        : orgTeams.map(t => t.id);
+
+      const parsedLimit = Number.parseInt(url.searchParams.get('runsLimit') ?? '5', 10);
+      const runsLimit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 0), 50) : 5;
+
+      try {
+        const workflows = await this.workflowService.listWorkflowsForTeams(
+          teamIds,
+          runsLimit,
+          async (tid, name, limit) => {
+            if (!this.workflowRunner) return [];
+            return this.workflowRunner.listRuns(tid, name, limit);
+          },
+        );
+        this.json(res, 200, { workflows });
+      } catch (err) {
+        log.warn('Failed to aggregate workflows', { error: String(err) });
+        this.json(res, 500, { error: `Failed to list workflows: ${String(err)}` });
+      }
+      return;
+    }
+
     // ── Workflow Templates (team-scoped) ─────────────────────────────────
     const wfTeamMatch = path.match(/^\/api\/teams\/([^/]+)\/workflows(?:\/([^/]+))?(?:\/(runs|roles))?$/);
     if (wfTeamMatch) {
@@ -17213,6 +17262,7 @@ EXPLANATION_END`;
 
       // ── Governance / Workflows ───────────────────────────────────────────
       exact('/api/governance/policy', 'GET', 'PUT'),
+      exact('/api/workflow-templates', 'GET'),
       regex(/^\/api\/teams\/[^/]+\/workflows$/, 'GET', 'POST'),
       regex(/^\/api\/teams\/[^/]+\/workflows\/[^/]+$/, 'GET', 'PUT', 'DELETE'),
       regex(/^\/api\/teams\/[^/]+\/workflows\/[^/]+\/roles$/, 'GET'),

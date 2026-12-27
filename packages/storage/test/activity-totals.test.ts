@@ -304,3 +304,60 @@ describe('三表 turnCount 同源（R13-T1）', () => {
     expect(dec.countDistinctPickedItems).toBe(2);
   });
 });
+
+describe('SqliteActivityRepo.queryActivities — 逐活动 LLM 用量三列（owner 12-27「统计信息不全」）', () => {
+  /** 写一条 llm_request 日志（metadata 与 core emitLlmRequestAudit 同形）。 */
+  function llmRequest(activityId: string, seq: number, metadata: Record<string, unknown>): void {
+    repo.insertActivityLog({ activityId, seq, type: 'llm_request', content: '', metadata });
+  }
+
+  it('output = Σ outputTokens；速度优先 generation 计时（与页脚同口径）', () => {
+    startActivity('act_llm', '2026-12-10T00:01:00.000Z');
+    llmRequest('act_llm', 1, { promptTokens: 1000, outputTokens: 80, durationMs: 760, generationDurationMs: 630 });
+    llmRequest('act_llm', 2, { promptTokens: 2000, outputTokens: 120, durationMs: 900, generationDurationMs: 800 });
+
+    const rows = repo.queryActivities('agt_test', { limit: 10 });
+    const act = rows.find(r => r.id === 'act_llm')!;
+    expect(act.llmOutputTokens).toBe(200);
+    // generation 优先：(80+120) / 1.43s ≈ 139.9，而不是 200 / 1.66s = 120.5
+    expect(act.llmTokensPerSecBasis).toBe('generation');
+    expect(act.llmTokensPerSec).toBeCloseTo(139.9, 0);
+  });
+
+  it('没有 generation 计时 ⇒ 回退 request 墙钟（basis=request）', () => {
+    startActivity('act_req', '2026-12-10T00:02:00.000Z');
+    llmRequest('act_req', 1, { promptTokens: 500, outputTokens: 100, durationMs: 2000 });
+
+    const act = repo.queryActivities('agt_test', { limit: 10 }).find(r => r.id === 'act_req')!;
+    expect(act.llmOutputTokens).toBe(100);
+    expect(act.llmTokensPerSec).toBeCloseTo(50, 1);
+    expect(act.llmTokensPerSecBasis).toBe('request');
+  });
+
+  it('provider 没报 usage 的行不进速度分母（没报 = 没测量，不是 0）', () => {
+    startActivity('act_noreport', '2026-12-10T00:03:00.000Z');
+    llmRequest('act_noreport', 1, { durationMs: 5000 }); // 无 promptTokens/outputTokens
+    llmRequest('act_noreport', 2, { promptTokens: 300, outputTokens: 60, durationMs: 1000 });
+
+    const act = repo.queryActivities('agt_test', { limit: 10 }).find(r => r.id === 'act_noreport')!;
+    expect(act.llmOutputTokens).toBe(60); // output 只加报了的行
+    expect(act.llmTokensPerSec).toBeCloseTo(60, 1); // 60 / 1s，5s 的哑行不进分母
+    expect(act.llmTokensPerSecBasis).toBe('request');
+  });
+
+  it('全部未报 ⇒ 速度是 null（未知），不是 0', () => {
+    startActivity('act_unknown', '2026-12-10T00:04:00.000Z');
+    llmRequest('act_unknown', 1, { durationMs: 1000 });
+
+    const act = repo.queryActivities('agt_test', { limit: 10 }).find(r => r.id === 'act_unknown')!;
+    expect(act.llmTokensPerSec).toBeNull();
+    expect(act.llmTokensPerSecBasis).toBeNull();
+  });
+
+  it('没有任何 llm 行的活动不带三列（undefined，不是 0）', () => {
+    startActivity('act_bare', '2026-12-10T00:05:00.000Z');
+    const act = repo.queryActivities('agt_test', { limit: 10 }).find(r => r.id === 'act_bare')!;
+    expect(act.llmOutputTokens).toBeUndefined();
+    expect(act.llmTokensPerSec).toBeUndefined();
+  });
+});

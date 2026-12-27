@@ -146,6 +146,8 @@
     "noHistory": "暂无状态变更记录。",
     "statusHistory": "状态历史",
     "showAllHistory": "显示全部 {{count}} 条记录",
+    "expandReason": "展开全文",
+    "collapseReason": "收起",
     "failedToStart": "启动失败：",
     "errorBlocked": "无法启动：该任务仍被未完成的依赖任务阻塞。请先完成依赖任务。",
     "errorBlockedDeps": "无法启动：以下依赖任务尚未完成：{{deps}}。请先完成它们。",
@@ -313,6 +315,13 @@
     "loadingRound": "正在加载第 {{n}} 轮…",
     "toolCount_one": "{{count}} 个工具",
     "toolCount_other": "{{count}} 个工具",
+    "statDuration": "用时",
+    "statTokens": "token 用量",
+    "statSpeed": "速度",
+    "statTools": "工具调用",
+    "statLogEntries": "日志条数",
+    "statStarted": "开始时间",
+    "noStats": "暂无统计",
     "dropHere": "拖放到此处",
     "backToKanban": "返回看板",
     "projectsCount": "{{count}} 个项目",
@@ -555,7 +564,8 @@
     "toWorkflows": "工作流",
     "workflowYamlParseFailed": "模板 YAML 无法解析",
     "workflowDuplicateName": "{{name}}（副本）",
-    "stepNotFound": "找不到步骤 {{stepId}}"
+    "stepNotFound": "找不到步骤 {{stepId}}",
+    "statusChangedTo": "将状态改为"
   },
   "requirement": {
     "requirements": "需求",

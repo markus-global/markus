@@ -159,7 +159,7 @@ async function fetchEntity(id: string, type: EntityType): Promise<ResolvedEntity
   try {
     switch (type) {
       case 'task': { const r = await api.tasks.get(id); return { ...base, title: r.task.title, status: r.task.status, blockedReason: r.task.blockedReason ?? null }; }
-      case 'requirement': { const r = await api.requirements.get(id); const rr = r.requirement as { blockedReason?: 'deps' | 'hold' | 'workflow' | null }; return { ...base, title: r.requirement.title, status: r.requirement.status, blockedReason: rr.blockedReason ?? null }; }
+      case 'requirement': { const r = await api.requirements.get(id); return { ...base, title: r.requirement.title, status: r.requirement.status, blockedReason: r.requirement.blockedReason ?? null }; }
       case 'project': { const r = await api.projects.get(id); return { ...base, title: r.project.name, status: r.project.status, summary: r.project.description }; }
       case 'deliverable': { const r = await api.deliverables.get(id); return { ...base, title: r.deliverable.title, status: r.deliverable.status, summary: r.deliverable.summary, deliverable: r.deliverable }; }
       case 'agent': { const r = await api.agents.get(id); return { ...base, title: r.name, summary: r.role }; }
