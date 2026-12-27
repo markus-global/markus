@@ -1317,7 +1317,9 @@ function RoundStatsBadge({ tokens, tokensPerSec, elapsedMs, toolCount, logCount,
     return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey); };
   }, [open]);
   const elapsed = elapsedMs > 0 ? formatSessionDuration(elapsedMs) : null;
-  const tokensText = tokens != null ? `${formatCompactTokens(tokens)} tok` : null;
+  // Owner 12-27：旧数据没记 token 用量时后端派生给 0 —— 0 是「没测量」不是
+  // 「用了 0」。与速度行同口径：为 0 就整行不显示，不拿 0 冒充读数。
+  const tokensText = tokens != null && tokens > 0 ? `${formatCompactTokens(tokens)} tok` : null;
   const startedText = startedAt ? new Date(startedAt).toLocaleString() : null;
   const primary = [tokensText, elapsed, startedText].filter(Boolean).join(' · ');
   // Owner 12-27「tps 怎么可能这么高」：速度不再用 总量÷日志窗口墙钟 现算
