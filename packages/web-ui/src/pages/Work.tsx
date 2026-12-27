@@ -9254,8 +9254,8 @@ function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityTy
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {actorBadge(h)}
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-elevated text-fg-tertiary line-through">{statusLabel(h.fromStatus)}</span>
-                    <span className="text-[10px] text-fg-tertiary">→</span>
+                    {/* Owner 12-27：不画 from→to —— 每个节点就是一个状态，
+                        节点徽章即该时刻进入的状态（toStatus）。from 是冗余信息。 */}
                     <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${STATUS_TONE[h.toStatus] ?? 'bg-surface-overlay text-fg-secondary'}`}>{statusLabel(h.toStatus)}</span>
                     <span className="ml-auto text-[10px] text-fg-tertiary tabular-nums shrink-0">{new Date(h.createdAt).toLocaleString()}</span>
                   </div>
