@@ -101,6 +101,8 @@ export { buildClaimsDirectoryQueries, queryClaimsDirectory, type ClaimsViewer } 
 export { ClaimsMemoryReadSource, type MemoryReadEntry, type MemoryReadQuery } from './memory/read-source.js';
 export {
   KNOWLEDGE_VIEW_BANNER,
+  KNOWLEDGE_VIEW_BANNERS,
+  knowledgeViewBanner,
   buildKnowledgeViewFromFacts,
   buildKnowledgeViewWithIds,
   buildKnowledgeViewPreamble,
@@ -111,6 +113,7 @@ export {
   slugifyHeading,
   type KnowledgeClaimRow,
   type KnowledgeFactsReader,
+  type KnowledgeViewOptions,
   type ParsedKnowledge,
   type ParsedKnowledgeSection,
 } from './memory/knowledge-view.js';
@@ -119,6 +122,15 @@ export {
   refreshKnowledgeView,
   type RefreshKnowledgeViewResult,
 } from './memory/knowledge-refresh.js';
+export {
+  resolveMemoryOutputLang,
+  resolveOutputLangSource,
+  configuredUiLocale,
+  toOutputLang,
+  type MemoryOutputLang,
+  type MemoryOutputLangSource,
+  type MemoryOutputLocaleOptions,
+} from './memory/output-locale.js';
 export {
   KNOWLEDGE_MIGRATION_MARKER,
   isKnowledgeMigrationDone,

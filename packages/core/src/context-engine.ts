@@ -75,6 +75,7 @@ import type { EnvironmentProfile } from './environment-profile.js';
 import { scenarioToPack, packToPromptProfile, type PromptProfile } from './capability-packs.js';
 import { deriveAssignment, renderAssignmentPrompt, type AssignmentCallbackRow } from './derive-assignment.js';
 import { renderClaimsContext, renderFactsContext, type ClaimsPromptContext, type FactsPromptContext } from './facts/facts-block.js';
+import { resolveMemoryOutputLang } from './memory/output-locale.js';
 import {
   compactionGuidance,
   compactionActionLine,
@@ -1988,16 +1989,15 @@ export class ContextEngine {
     // asserted, which must never invalidate the cached system prefix. It also
     // sits last so the priority truncation of the block never pushes the
     // behavioural sections (scenario / team docs) out of the tail.
-    if (this.factsProvider) {
-      const factsCtx = this.factsProvider();
-      if (factsCtx) volatile.push(`\n${renderFactsContext(factsCtx)}`);
-    }
+    // Copy language for the generated marks/footer (issue #598): resolved once per
+    // assembly from the UI locale, passed explicitly — the renderers stay pure.
+    const factsCtx = this.factsProvider ? this.factsProvider() : null;
+    const claimsCtx = this.claimsProvider ? this.claimsProvider() : null;
+    const outputLang = factsCtx || claimsCtx ? resolveMemoryOutputLang() : 'en';
+    if (factsCtx) volatile.push(`\n${renderFactsContext(factsCtx, { lang: outputLang })}`);
     // `[CLAIMS:]` — the per-turn directory. Right after the subject block: both are live
     // conclusion state, both belong in the volatile tail (never the cached prefix).
-    if (this.claimsProvider) {
-      const claimsCtx = this.claimsProvider();
-      if (claimsCtx) volatile.push(`\n${renderClaimsContext(claimsCtx)}`);
-    }
+    if (claimsCtx) volatile.push(`\n${renderClaimsContext(claimsCtx, { lang: outputLang })}`);
 
     const volatileText = volatile.join('\n').trim();
 

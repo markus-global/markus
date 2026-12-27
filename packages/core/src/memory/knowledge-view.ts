@@ -15,6 +15,7 @@
  */
 
 import type { FactQuery } from '../facts/fact-service.js';
+import type { MemoryOutputLang } from './output-locale.js';
 
 /** 章节名 -> 族。表里没有的章节一律按 manual 处理。 */
 const SECTION_FAMILIES: Readonly<Record<string, 'agent.procedure' | 'agent.conclusion'>> = {
@@ -217,13 +218,30 @@ export function normalizeKnowledgeMd(content: string): string {
 /**
  * 文件头横幅：明硬 knowledge.md 是 facts 的**派生视图**，手改会被下一次渲染覆盖。
  * 用 HTML 注释而非 `##` 标题 —— 注释落在 preamble 里，不会被解析成一条结论。
+ *
+ * 语言随输出语言（`MemoryOutputLang`，见 output-locale.ts）：只有 `zh` 用中文，
+ * 其余（选中的 UI 语言非中文 / 未知）一律英文（issue #598）。
  */
-export const KNOWLEDGE_VIEW_BANNER =
-  '<!-- 本文件由 facts 派生（agent.procedure.* / agent.conclusion.*），勿手改：改动请写 facts，本文件下次渲染会被覆盖。 -->';
+export const KNOWLEDGE_VIEW_BANNERS: Readonly<Record<MemoryOutputLang, string>> = {
+  en: '<!-- This file is derived from facts (agent.procedure.* / agent.conclusion.*). Do not edit by hand: write facts instead — this file is overwritten on the next render. -->',
+  zh: '<!-- 本文件由 facts 派生（agent.procedure.* / agent.conclusion.*），勿手改：改动请写 facts，本文件下次渲染会被覆盖。 -->',
+};
 
-/** 供 renderKnowledgeMd 使用的 preamble：`# Knowledge` 标题 + 派生横幅。 */
-export function buildKnowledgeViewPreamble(): string {
-  return `# Knowledge\n\n${KNOWLEDGE_VIEW_BANNER}`;
+/**
+ * 默认横幅 = 英文副本（中性默认）。名字保留是为了消费方零改动；语言现在由
+ * `knowledgeViewBanner(lang)` / `buildKnowledgeViewPreamble(lang)` 决定 —— 纯渲染器
+ * 只认调用方给的 `lang`，绝不自己读宿主 locale（同输入 ⇒ 同字节）。
+ */
+export const KNOWLEDGE_VIEW_BANNER = KNOWLEDGE_VIEW_BANNERS.en;
+
+/** 某输出语言下的派生横幅（未知语言回退英文）。 */
+export function knowledgeViewBanner(lang: MemoryOutputLang = 'en'): string {
+  return KNOWLEDGE_VIEW_BANNERS[lang] ?? KNOWLEDGE_VIEW_BANNERS.en;
+}
+
+/** 供 renderKnowledgeMd 使用的 preamble：`# Knowledge` 标题 + 本地化派生横幅。 */
+export function buildKnowledgeViewPreamble(lang: MemoryOutputLang = 'en'): string {
+  return `# Knowledge\n\n${knowledgeViewBanner(lang)}`;
 }
 
 /**
@@ -250,9 +268,16 @@ export interface KnowledgeFactsReader {
   }>;
 }
 
+export interface KnowledgeViewOptions {
+  subjectId: string;
+  preamble?: string;
+  /** 生成内容（横幅等）的输出语言；缺省 `'en'`（纯函数默认，不读宿主 locale）。 */
+  lang?: MemoryOutputLang;
+}
+
 export function buildKnowledgeViewFromFacts(
   facts: KnowledgeFactsReader,
-  opts: { subjectId: string; preamble?: string },
+  opts: KnowledgeViewOptions,
 ): string {
   return buildKnowledgeViewWithIds(facts, opts).content;
 }
@@ -272,7 +297,7 @@ export interface KnowledgeViewBuild {
 
 export function buildKnowledgeViewWithIds(
   facts: KnowledgeFactsReader,
-  opts: { subjectId: string; preamble?: string },
+  opts: KnowledgeViewOptions,
 ): KnowledgeViewBuild {
   const rows: KnowledgeClaimRow[] = [];
   const factIds: string[] = [];
@@ -312,7 +337,8 @@ export function buildKnowledgeViewWithIds(
       });
     }
   }
+  const lang = opts.lang ?? 'en';
   const preamble = opts.preamble
-    ?? (preambleExtra.length > 0 ? `${buildKnowledgeViewPreamble()}\n\n${preambleExtra}` : buildKnowledgeViewPreamble());
+    ?? (preambleExtra.length > 0 ? `${buildKnowledgeViewPreamble(lang)}\n\n${preambleExtra}` : buildKnowledgeViewPreamble(lang));
   return { content: renderKnowledgeMd(rows, preamble), factIds };
 }

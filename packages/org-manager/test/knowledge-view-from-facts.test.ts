@@ -14,6 +14,7 @@ import { SqliteFactService, type FactDb } from '../src/fact-service.js';
 import {
   buildKnowledgeViewFromFacts,
   KNOWLEDGE_VIEW_BANNER,
+  KNOWLEDGE_VIEW_BANNERS,
   parseKnowledgeMd,
 } from '../src/claims/knowledge-view.js';
 import { refreshKnowledgeView } from '../src/claims/knowledge-refresh.js';
@@ -104,5 +105,19 @@ describe('AC2② 手改 md 不被当成事实源（下次渲染覆盖）', () =>
     const derived = buildKnowledgeViewFromFacts(svc, { subjectId: AGENT });
     expect(derived).toContain('canonical body');
     expect(derived).not.toContain('hand edit');
+  });
+});
+
+describe('locale (issue #598): banner follows the explicit lang', () => {
+  it('en default vs zh: Chinese only when zh is asked for', () => {
+    assertProcedure('procedures', 'canonical body');
+    const en = buildKnowledgeViewFromFacts(svc, { subjectId: AGENT });
+    expect(en).toContain(KNOWLEDGE_VIEW_BANNER);
+    expect(KNOWLEDGE_VIEW_BANNER).toBe(KNOWLEDGE_VIEW_BANNERS.en);
+    expect(en.split('\n').slice(0, 3).join('\n')).not.toMatch(/[\u4e00-\u9fff]/);
+
+    const zh = buildKnowledgeViewFromFacts(svc, { subjectId: AGENT, lang: 'zh' });
+    expect(zh).toContain(KNOWLEDGE_VIEW_BANNERS.zh);
+    expect(zh).toContain('本文件由 facts 派生');
   });
 });

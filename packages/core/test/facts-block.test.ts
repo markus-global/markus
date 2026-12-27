@@ -12,8 +12,10 @@
  *   3. truncation always prints a footer, never a silent cut, and never a completeness claim;
  *   4. one oversized value still renders (truncated with `…`) instead of being dropped;
  *   5. byte stability / input-order independence (these blocks ride the volatile tail);
- *   6. the directory marks `⚠未核验` only for families that require a second verification,
- *      and `⚠stale` only inside the last 25 % of a TTL.
+ *   6. the directory marks `⚠unverified` only for families that require a second
+ *      verification, and `⚠stale` only inside the last 25 % of a TTL.
+ *   7. the copy follows the explicit `lang` (issue #598): English by default, Chinese
+ *      only when `lang: 'zh'` — the renderer never reads the host locale itself.
  */
 import { describe, it, expect } from 'vitest';
 import {
@@ -188,7 +190,7 @@ describe('budget: structural invariants, not frozen counts', () => {
 });
 
 describe('verdict marks on [FACTS:] (F6)', () => {
-  it('pass ⇒ no mark, fail ⇒ ⚠未通过, absent ⇒ ⚠未核验', () => {
+  it('pass ⇒ no mark, fail ⇒ ⚠failed, absent ⇒ ⚠unverified (default English copy)', () => {
     const pass = renderFactsBlock(subject.kind, subject.id, [
       view('task.completion_evidence', { s: 1 }, { verification: { result: 'pass' } }),
     ]);
@@ -197,8 +199,10 @@ describe('verdict marks on [FACTS:] (F6)', () => {
     ]);
     const none = renderFactsBlock(subject.kind, subject.id, [view('task.completion_evidence', { s: 1 })]);
     expect(pass).not.toContain('⚠');
-    expect(fail).toContain('⚠未通过');
-    expect(none).toContain('⚠未核验');
+    expect(fail).toContain('⚠failed');
+    expect(none).toContain('⚠unverified');
+    expect(fail).not.toContain('未通过');
+    expect(none).not.toContain('未核验');
   });
 
   it('a verified row outranks an unverified one (sortKey reads the verdict axis)', () => {
@@ -241,18 +245,18 @@ describe('[CLAIMS:] directory', () => {
     for (const line of rows) expect(line).toMatch(FULL_ID);
   });
 
-  it('marks ⚠未核验 only for families that require a second verification', () => {
+  it('marks ⚠unverified only for families that require a second verification', () => {
     const gated = renderClaimsDirectory([row('task.completion_evidence')], { now: NOW });
     const free = renderClaimsDirectory([row('agent.capability_claim')], { now: NOW });
-    expect(gated).toContain('⚠未核验');
-    expect(free).not.toContain('⚠未核验');
+    expect(gated).toContain('⚠unverified');
+    expect(free).not.toContain('⚠unverified');
   });
 
-  it('drops the ⚠未核验 mark once a verdict exists', () => {
+  it('drops the ⚠unverified mark once a verdict exists', () => {
     const out = renderClaimsDirectory([row('task.completion_evidence', { verification: { result: 'pass' } })], {
       now: NOW,
     });
-    expect(out).not.toContain('⚠未核验');
+    expect(out).not.toContain('⚠unverified');
   });
 
   it('marks ⚠stale only inside the last 25 % of the TTL', () => {
@@ -294,6 +298,50 @@ describe('[CLAIMS:] directory', () => {
 
   it('empty directory uses the same scope-scoped empty phrase', () => {
     expect(renderClaimsDirectory([], { now: NOW }).split('\n')[1]).toBe('(no facts in scope yet)');
+  });
+});
+
+describe('locale (issue #598): generated copy follows the explicit lang, English by default', () => {
+  function row(predicate: string, opts: Partial<ClaimsRow> = {}): ClaimsRow {
+    return {
+      id: id(1),
+      predicate,
+      value: { k: 'v' },
+      sourceRefCount: 2,
+      createdAt: new Date(NOW - 3_600_000).toISOString(),
+      ttlMs: null,
+      ...opts,
+    };
+  }
+
+  it('lang: zh renders the Chinese marks and the Chinese directory footer', () => {
+    const fail = renderFactsBlock(
+      subject.kind, subject.id,
+      [view('task.completion_evidence', { s: 1 }, { verification: { result: 'fail' } })],
+      { lang: 'zh' },
+    );
+    expect(fail).toContain('⚠未通过');
+
+    const none = renderFactsBlock(subject.kind, subject.id, [view('task.completion_evidence', { s: 1 })], { lang: 'zh' });
+    expect(none).toContain('⚠未核验');
+
+    const many: ClaimsRow[] = [];
+    for (let i = 0; i < 40; i += 1) many.push(row('agent.capability_claim', { id: id(i) }));
+    const claims = renderClaimsDirectory(many, { now: NOW, lang: 'zh' });
+    expect(claims).toContain('… 更多 · claim_get');
+
+    const gated = renderClaimsDirectory([row('task.completion_evidence')], { now: NOW, lang: 'zh' });
+    expect(gated).toContain('⚠未核验');
+  });
+
+  it('default (en) renders no Chinese — an English-UI user never sees a Chinese mark', () => {
+    const fail = renderClaimsDirectory(
+      [row('task.completion_evidence', { verification: { result: 'fail' } }), row('task.completion_evidence')],
+      { now: NOW },
+    );
+    const block = renderFactsBlock(subject.kind, subject.id, [view('task.completion_evidence', { s: 1 })]);
+    expect(block).toContain('⚠unverified');
+    expect(`${fail}\n${block}`).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });
 

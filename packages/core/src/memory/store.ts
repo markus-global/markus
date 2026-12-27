@@ -72,6 +72,7 @@ import {
   type KnowledgeMigrationReadings,
 } from './knowledge-facts.js';
 import { indexArchiveBodies, healStubLines, accumulateResidue } from './residue-repair.js';
+import { resolveMemoryOutputLang } from './output-locale.js';
 import { writeFileAtomic } from '../atomic-write.js';
 import { isSyntheticMessage } from '../turn-boundary.js';
 import { buildSlotSegment, buildSummarySegment, sanitizeSlotKey, type SlotEntry } from '../context-slot.js';
@@ -608,8 +609,11 @@ export class MemoryStore implements IMemoryStore {
     if (curatedChars > MEMORY_MD_CURATED_HARD_MAX_CHARS) {
       return {
         ok: false,
-        reason: `Curated knowledge would reach ${curatedChars} chars, over the hard ceiling of `
-          + `${MEMORY_MD_CURATED_HARD_MAX_CHARS}. facts 行已写入，knowledge.md 未覆盖。`,
+        reason: resolveMemoryOutputLang() === 'zh'
+          ? `Curated knowledge would reach ${curatedChars} chars, over the hard ceiling of `
+            + `${MEMORY_MD_CURATED_HARD_MAX_CHARS}. facts 行已写入，knowledge.md 未覆盖。`
+          : `Curated knowledge would reach ${curatedChars} chars, over the hard ceiling of `
+            + `${MEMORY_MD_CURATED_HARD_MAX_CHARS}. facts rows were written; knowledge.md was not updated.`,
       };
     }
     writeKnowledgeViewAt(this.longTermFile, rendered);
@@ -1625,7 +1629,8 @@ export class MemoryStore implements IMemoryStore {
       return {
         ok: false,
         reason: `Invalid section key (${String(rawKey).length} chars). Keys are short headings: no line breaks, `
-          + `no "##", at most ${KNOWLEDGE_SECTION_KEY_MAX_CHARS} chars — e.g. "procedures", "定价与计费原则".`,
+          + `no "##", at most ${KNOWLEDGE_SECTION_KEY_MAX_CHARS} chars — e.g. "procedures", `
+          + (resolveMemoryOutputLang() === 'zh' ? '"定价与计费原则".' : '"pricing & billing".'),
       };
     }
     const key = sectionKey;

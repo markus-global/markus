@@ -55,6 +55,7 @@ import { CLAIMS_DIR_MAX_ROWS, toClaimsRow, toFactView, type FactsPromptContext }
 import { queryClaimsDirectory } from './facts/claims-directory.js';
 import { ClaimsMemoryReadSource } from './memory/read-source.js';
 import { createKnowledgeViewProvider } from './memory/knowledge-refresh.js';
+import { resolveMemoryOutputLang } from './memory/output-locale.js';
 import type { FactService } from './facts/fact-service.js';
 // C8-D: action-tool reachability — the whitelist is asserted against the live
 // face at assembly (below), so an "always reachable" tool can never be missing
@@ -3825,6 +3826,8 @@ export class AgentManager {
         facts,
         subjectId: agent.id,
         dataDir: agent.getDataDir(),
+        // 生成文案（横幅等）跟随 UI locale；thunk 每次渲染现读（Settings 改了不用重启）。
+        lang: () => resolveMemoryOutputLang(),
         // 视图①的注入记账（第 6 步 B3）：`refreshKnowledgeView` 回传本回合真正渲染出的
         // fact id。磁盘回退 / 迁移未完成时不回调 —— 那不算 facts 注入。
         onRendered: recordInjection,
@@ -3835,7 +3838,11 @@ export class AgentManager {
     // 顺序不可换：先把存量 md 导入 facts（幂等，marker 落盘），provider 才允许覆盖。
     // 否则首回合渲染会用**空的 facts** 清空 19 个 agent 的 knowledge.md（本次驳回的 P0）。
     const memoryStore = agent.getMemory();
-    memoryStore.setKnowledgeFacts?.({ facts, subjectId: agent.id });
+    memoryStore.setKnowledgeFacts?.({
+      facts,
+      subjectId: agent.id,
+      lang: () => resolveMemoryOutputLang(),
+    });
     const migration = memoryStore.migrateKnowledgeToFacts?.();
     if (migration && !migration.ok) {
       log.warn('knowledge.md → facts migration incomplete; derived view stays read-only until it succeeds', {
