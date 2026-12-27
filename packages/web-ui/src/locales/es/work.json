@@ -322,6 +322,7 @@
     "statSpeed": "Velocidad",
     "statTools": "Llamadas a herramientas",
     "statLogEntries": "Entradas de registro",
+    "statStarted": "Inicio",
     "noStats": "Sin estadísticas",
     "dropHere": "Suelta aquí.",
     "backToKanban": "Volver a Kanban",

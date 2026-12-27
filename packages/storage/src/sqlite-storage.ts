@@ -5101,6 +5101,15 @@ export interface ActivityRecord {
   workUnitRef?: string | null;
   totalTokens: number;
   totalTools: number;
+  /**
+   * 该回合逐次 LLM 调用的用量汇总（owner 12-27「统计信息不全」）：
+   * `llmOutputTokens` = Σ output（与聊天页脚同源）；`llmTokensPerSec` = 生成速度
+   * （generation 优先，回退 request 墙钟）；`llmTokensPerSecBasis` 说明计时来源。
+   * **与 totalTokens（prompt 侧重放账）不是同一个数** —— 两个口径各自诚实。
+   */
+  llmOutputTokens?: number;
+  llmTokensPerSec?: number | null;
+  llmTokensPerSecBasis?: 'generation' | 'request' | null;
   success: boolean;
   summary: string;
   keywords: string;
@@ -5516,7 +5525,71 @@ export class SqliteActivityRepo {
 
     const sql = `SELECT * FROM (${ACTIVITY_CURRENT_SELECT}) WHERE ${conditions.join(' AND ')} ORDER BY started_at DESC LIMIT ?`;
     const rows = this.db.prepare(sql).all(...params) as Record<string, unknown>[];
-    return rows.map(r => this.mapActivity(r));
+    const mapped = rows.map(r => this.mapActivity(r));
+    return this.attachLlmUsage(mapped);
+  }
+
+  /**
+   * 逐活动补上 LLM 用量三列（output / tok-s / basis）。一条 SQL 拿完全部活动，
+   * 不在循环里发查询。口径与 `session-cache-metrics.ts` 的 `aggregateSessionCache`
+   * 同源：output = Σ `llm_request.outputTokens`；速度优先 generation 计时、回退
+   * request 墙钟，且只统计 provider 真的报了 usage 的行（没报 = 没测量，不是 0）。
+   */
+  private attachLlmUsage(activities: ActivityRecord[]): ActivityRecord[] {
+    if (activities.length === 0) return activities;
+    const placeholders = activities.map(() => '?').join(',');
+    const rows = this.db.prepare(`
+      SELECT l.activity_id                                    AS activity_id,
+             json_extract(l.metadata, '$.outputTokens')       AS output,
+             json_extract(l.metadata, '$.durationMs')         AS duration_ms,
+             json_extract(l.metadata, '$.generationDurationMs') AS generation_ms,
+             json_extract(l.metadata, '$.promptTokens')       AS prompt,
+             json_extract(l.metadata, '$.cacheReadTokens')    AS cache_read,
+             json_extract(l.metadata, '$.cacheWriteTokens')   AS cache_write
+        FROM agent_activity_logs l
+       WHERE l.type = 'llm_request'
+         AND l.activity_id IN (${placeholders})
+       ORDER BY l.id
+    `).all(...activities.map(a => a.id)) as Array<Record<string, unknown>>;
+    const byActivity = new Map<string, Array<Record<string, unknown>>>();
+    for (const r of rows) {
+      const id = String(r['activity_id']);
+      const list = byActivity.get(id);
+      if (list) list.push(r); else byActivity.set(id, [r]);
+    }
+    for (const a of activities) {
+      const list = byActivity.get(a.id);
+      if (!list || list.length === 0) continue;
+      let output = 0;
+      let turnOutput = 0, turnRequestMs = 0, turnGenerationMs = 0, turnGenerationOutput = 0;
+      for (const r of list) {
+        const out = Number(r['output'] ?? 0);
+        const dur = Number(r['duration_ms'] ?? 0);
+        const gen = Number(r['generation_ms'] ?? 0);
+        const prompt = Number(r['prompt'] ?? 0);
+        const read = Number(r['cache_read'] ?? 0);
+        const write = Number(r['cache_write'] ?? 0);
+        output += Number.isFinite(out) ? out : 0;
+        // reported gate：provider 真报了 usage 才进速度分母（与页脚同口径）。
+        const reported = (prompt > 0 || read > 0 || write > 0 || (Number.isFinite(out) && out > 0));
+        if (!reported) continue;
+        turnOutput += Number.isFinite(out) ? out : 0;
+        turnRequestMs += Number.isFinite(dur) ? dur : 0;
+        if (gen > 0 && out > 0) { turnGenerationMs += gen; turnGenerationOutput += out; }
+      }
+      a.llmOutputTokens = output;
+      if (turnGenerationMs > 0 && turnGenerationOutput > 0) {
+        a.llmTokensPerSec = Math.round((turnGenerationOutput / (turnGenerationMs / 1000)) * 10) / 10;
+        a.llmTokensPerSecBasis = 'generation';
+      } else if (turnRequestMs > 0 && turnOutput > 0) {
+        a.llmTokensPerSec = Math.round((turnOutput / (turnRequestMs / 1000)) * 10) / 10;
+        a.llmTokensPerSecBasis = 'request';
+      } else {
+        a.llmTokensPerSec = null;
+        a.llmTokensPerSecBasis = null;
+      }
+    }
+    return activities;
   }
 
   getActivityLogs(activityId: string): ActivityLogRecord[] {

@@ -318,6 +318,7 @@
     "statSpeed": "速度",
     "statTools": "工具调用",
     "statLogEntries": "日志条数",
+    "statStarted": "开始时间",
     "noStats": "暂无统计",
     "dropHere": "拖放到此处",
     "backToKanban": "返回看板",

@@ -954,6 +954,11 @@ export interface ActivityRecord {
   workUnitRef?: string | null;
   totalTokens: number;
   totalTools: number;
+  /** 该回合 Σ provider 回报的 output tokens（页脚「输出」同源；totalTokens 是 prompt 侧重放账）。 */
+  llmOutputTokens?: number;
+  /** 该回合生成速度（generation 优先，回退 request 墙钟）；null = 没测量。 */
+  llmTokensPerSec?: number | null;
+  llmTokensPerSecBasis?: 'generation' | 'request' | null;
   success: boolean;
   createdAt: string;
 }

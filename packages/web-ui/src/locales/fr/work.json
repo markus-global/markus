@@ -320,6 +320,7 @@
     "statSpeed": "Vitesse",
     "statTools": "Appels d'outils",
     "statLogEntries": "Entrées de journal",
+    "statStarted": "Début",
     "noStats": "Aucune statistique",
     "dropHere": "Déposer ici",
     "backToKanban": "Retour au Kanban",

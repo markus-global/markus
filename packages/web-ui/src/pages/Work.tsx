@@ -1286,8 +1286,10 @@ const RoundLogTimeline = memo(function RoundLogTimeline({
  * 显示 token 用量 + 总用时；点击弹出触发锚定浮窗，读数口径与聊天输入框
  * 底部 SessionUsageFooter 的浮窗同款（用时 / token / 速度 / 工具调用 / 日志条数）。
  * 缺失读数保持缺失（不造 0）：无 activity 匹配 ⇒ token 显示为 —。
+ * `tokensPerSec` 用后端与页脚同源的速度读数（generation 优先）；`startedAt`
+ * 出现在标题行与浮窗里（Owner 12-27：工作轮次也要有时间）。
  */
-function RoundStatsBadge({ tokens, elapsedMs, toolCount, logCount }: { tokens: number | null; elapsedMs: number; toolCount: number; logCount: number }) {
+function RoundStatsBadge({ tokens, tokensPerSec, elapsedMs, toolCount, logCount, startedAt }: { tokens: number | null; tokensPerSec?: number | null; elapsedMs: number; toolCount: number; logCount: number; startedAt?: string | null }) {
   const { t } = useTranslation(['work', 'common']);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
@@ -1315,8 +1317,12 @@ function RoundStatsBadge({ tokens, elapsedMs, toolCount, logCount }: { tokens: n
   }, [open]);
   const elapsed = elapsedMs > 0 ? formatSessionDuration(elapsedMs) : null;
   const tokensText = tokens != null ? `${formatCompactTokens(tokens)} tok` : null;
-  const primary = [tokensText, elapsed].filter(Boolean).join(' · ');
-  const speed = tokens != null && elapsedMs > 0 ? formatTokensPerSecond(tokens / (elapsedMs / 1000)) : null;
+  const startedText = startedAt ? new Date(startedAt).toLocaleString() : null;
+  const primary = [tokensText, elapsed, startedText].filter(Boolean).join(' · ');
+  // Owner 12-27「tps 怎么可能这么高」：速度不再用 总量÷日志窗口墙钟 现算
+  // （那会把 prompt 重放与等待全摊出去，永远偏高），改用后端与页脚同源的
+  // tokensPerSec（generation 优先）。缺失就显示 —，不造数。
+  const speed = formatTokensPerSecond(tokensPerSec);
   return (
     <span ref={ref} className="relative inline-flex">
       <span
@@ -1340,6 +1346,7 @@ function RoundStatsBadge({ tokens, elapsedMs, toolCount, logCount }: { tokens: n
             <span className="text-fg-tertiary">{t('work:task.statSpeed')}</span><span className="text-right tabular-nums text-fg-primary">{speed ? `${speed} tok/s` : '—'}</span>
             <span className="text-fg-tertiary">{t('work:task.statTools')}</span><span className="text-right tabular-nums text-fg-primary">{formatExactTokens(toolCount)}</span>
             <span className="text-fg-tertiary">{t('work:task.statLogEntries')}</span><span className="text-right tabular-nums text-fg-primary">{formatExactTokens(logCount)}</span>
+            {startedText && (<><span className="text-fg-tertiary">{t('work:task.statStarted')}</span><span className="text-right tabular-nums text-fg-primary">{startedText}</span></>)}
           </span>
         </span>,
         document.body,
@@ -1376,7 +1383,7 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
   const [reviewEntries, setReviewEntries] = useState<Map<string, ExecutionStreamEntryUI[]>>(new Map());
   /** 评审轮的统计（Owner 2026-12-27）：来自 matched activities 的 totalTokens/totalTools
    *  求和 + 日志条数；用时 = 窗口内首末日志时间差。与执行轮 RoundStatsBadge 同口径。 */
-  const [reviewStats, setReviewStats] = useState<Map<string, { tokens: number; tools: number; logCount: number; elapsedMs: number }>>(new Map());
+  const [reviewStats, setReviewStats] = useState<Map<string, { tokens: number; tools: number; logCount: number; elapsedMs: number; startedAt: string | null; tokensPerSec: number | null }>>(new Map());
   const [loadingReviewIds, setLoadingReviewIds] = useState<Set<string>>(new Set());
   const [expandedReviews, setExpandedReviews] = useState<Set<string>>(new Set());
 
@@ -1392,9 +1399,14 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
       const collected: ExecutionStreamEntryUI[] = [];
       let tokens = 0, tools = 0, logCount = 0;
       let firstAt: number | null = null, lastAt: number | null = null;
+      // Owner 12-27：评审轮也补上「开始时间 + 同源速度」（与执行轮同口径）。
+      let startedAt: string | null = null;
+      let tokensPerSec: number | null = null;
       for (const act of matched) {
         tokens += act.totalTokens ?? 0;
         tools += act.totalTools ?? 0;
+        if (!startedAt || act.startedAt < startedAt) startedAt = act.startedAt;
+        if (act.llmTokensPerSec != null && (!startedAt || act.startedAt >= startedAt)) tokensPerSec = act.llmTokensPerSec;
         const { logs } = await api.agents.getActivityLogs(s.reviewerId, act.id);
         logCount += logs.length;
         for (const log of logs) {
@@ -1408,6 +1420,7 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
       setReviewStats(prev => new Map(prev).set(s.id, {
         tokens, tools, logCount,
         elapsedMs: firstAt != null && lastAt != null ? Math.max(0, lastAt - firstAt) : 0,
+        startedAt, tokensPerSec,
       }));
     } catch {
       if (!silent) setReviewEntries(prev => new Map(prev).set(s.id, []));
@@ -1605,6 +1618,23 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
       if (act.workUnitRef === ref) { sum += act.totalTokens; found = true; }
     }
     return found ? sum : null;
+  }, [relatedActivities, taskId]);
+
+  /**
+   * Owner 12-27「统计信息不全」：一轮的执行开始时间 + 与页脚同源的速度读数。
+   * 速度取该轮 activity 的 llmTokensPerSec（后端派生，generation 优先）；
+   * 一轮多 activity 时取**最新**一条（与「最新一轮口径」一致）。缺失 ⇒ null，不造数。
+   */
+  const roundStatsExtra = useCallback((round: number): { startedAt: string | null; tokensPerSec: number | null } => {
+    const ref = 'task_' + taskId + '_r' + round;
+    let startedAt: string | null = null;
+    let tokensPerSec: number | null = null;
+    for (const act of relatedActivities) {
+      if (act.workUnitRef !== ref) continue;
+      if (!startedAt || act.startedAt < startedAt) startedAt = act.startedAt;
+      if (act.llmTokensPerSec != null && act.startedAt >= (startedAt ?? '')) tokensPerSec = act.llmTokensPerSec;
+    }
+    return { startedAt, tokensPerSec };
   }, [relatedActivities, taskId]);
 
   // Load a specific round's logs on demand — SWR：缓存命中先出；fresh 则 0 请求；
@@ -1962,7 +1992,7 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
                       const st = reviewStats.get(s.id);
                       const reviewElapsed = st && st.elapsedMs > 0 ? st.elapsedMs
                         : s.completedAt ? Math.max(0, new Date(s.completedAt).getTime() - new Date(s.queuedAt).getTime()) : 0;
-                      return <RoundStatsBadge tokens={st?.tokens ?? null} elapsedMs={reviewElapsed} toolCount={st?.tools ?? 0} logCount={st?.logCount ?? 0} />;
+                      return <RoundStatsBadge tokens={st?.tokens ?? null} tokensPerSec={st?.tokensPerSec ?? null} elapsedMs={reviewElapsed} toolCount={st?.tools ?? 0} logCount={st?.logCount ?? 0} startedAt={st?.startedAt ?? null} />;
                     })()}
                     <span className="text-[10px] text-fg-tertiary tabular-nums">{new Date(s.queuedAt).toLocaleString()}</span>
                     <svg className={`w-3 h-3 text-fg-tertiary transition-transform ${isOpen ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor">
@@ -2004,6 +2034,8 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
           const elapsed = rs.lastAt && rs.firstAt
             ? Math.max(0, new Date(rs.lastAt).getTime() - new Date(rs.firstAt).getTime())
             : 0;
+          // Owner 12-27：工作轮次标题行也要有时间 + 同源速度（roundStatsExtra 与后端派生同源）。
+          const roundExtra = roundStatsExtra(rs.round);
 
           return (
             <div key={rs.round} className="border border-border-default/50 rounded-lg overflow-hidden">
@@ -2025,7 +2057,7 @@ function TaskExecutionLogs({ task, isRunning, authUser, agents, reviewSessions =
                   )}
                 </div>
                 <div className="flex items-center gap-3">
-                  <RoundStatsBadge tokens={roundTokens(rs.round)} elapsedMs={elapsed} toolCount={rs.toolCount} logCount={rs.logCount} />
+                  <RoundStatsBadge tokens={roundTokens(rs.round)} tokensPerSec={roundExtra.tokensPerSec} elapsedMs={elapsed} toolCount={rs.toolCount} logCount={rs.logCount} startedAt={roundExtra.startedAt ?? rs.firstAt} />
                   <svg className={`w-3 h-3 text-fg-tertiary transition-transform ${isExpanded ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor">
                     <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
                   </svg>

@@ -320,6 +320,7 @@
     "statSpeed": "Speed",
     "statTools": "Tool calls",
     "statLogEntries": "Log entries",
+    "statStarted": "Started",
     "noStats": "No stats",
     "dropHere": "Drop here",
     "backToKanban": "Back to Kanban",

@@ -320,6 +320,7 @@
     "statSpeed": "速度",
     "statTools": "ツール呼び出し",
     "statLogEntries": "ログ件数",
+    "statStarted": "開始",
     "noStats": "統計なし",
     "dropHere": "ここにドロップ",
     "backToKanban": "カンバンに戻る",
