@@ -1336,7 +1336,7 @@ function RoundStatsBadge({ tokens, tokensPerSec, elapsedMs, toolCount, logCount,
       </span>
       {open && pos && createPortal(
         <span
-          className="fixed z-[10060] w-56 rounded-lg border border-border-default bg-surface-elevated shadow-lg block"
+          className="fixed z-[10060] w-72 rounded-lg border border-border-default bg-surface-elevated shadow-lg block"
           style={{ top: pos.top, right: pos.right }}
           onClick={(e) => e.stopPropagation()}
         >
