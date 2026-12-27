@@ -1343,7 +1343,7 @@ function RoundStatsBadge({ tokens, tokensPerSec, elapsedMs, toolCount, logCount,
           <span className="grid grid-cols-[1fr_auto] gap-x-6 gap-y-1.5 px-3.5 py-2.5 text-[11px] leading-5 text-fg-secondary">
             <span className="text-fg-tertiary">{t('work:task.statDuration')}</span><span className="text-right tabular-nums text-fg-primary">{elapsed ?? '—'}</span>
             <span className="text-fg-tertiary">{t('work:task.statTokens')}</span><span className="text-right tabular-nums text-fg-primary">{tokensText ?? '—'}</span>
-            <span className="text-fg-tertiary">{t('work:task.statSpeed')}</span><span className="text-right tabular-nums text-fg-primary">{speed ? `${speed} tok/s` : '—'}</span>
+            {speed && (<><span className="text-fg-tertiary">{t('work:task.statSpeed')}</span><span className="text-right tabular-nums text-fg-primary">{speed} tok/s</span></>)}
             <span className="text-fg-tertiary">{t('work:task.statTools')}</span><span className="text-right tabular-nums text-fg-primary">{formatExactTokens(toolCount)}</span>
             <span className="text-fg-tertiary">{t('work:task.statLogEntries')}</span><span className="text-right tabular-nums text-fg-primary">{formatExactTokens(logCount)}</span>
             {startedText && (<><span className="text-fg-tertiary">{t('work:task.statStarted')}</span><span className="text-right tabular-nums text-fg-primary">{startedText}</span></>)}
