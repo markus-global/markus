@@ -9241,39 +9241,60 @@ function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityTy
       )}
       <div className="relative ml-2">
         <div className="absolute left-[2.5px] top-1 bottom-1 w-px bg-border-default" />
-        <div className="space-y-2.5">
-          {visible.map((h, i) => {
-            const reasonOpen = openReasons.has(h.id);
-            const reasonLong = (h.reason?.length ?? 0) > REASON_CLAMP_LEN;
-            // Owner 12-27：首个状态是「进入」，其后是「改为」——
-            // 状态是一行，谁改的状态是状态之间单独的一行。
-            const changedVerb = i === 0 ? t('work:task.statusEntered') : t('common:actor.statusChangedBy', { actor: actorLabel(h) });
-            return (
-              <div key={h.id}>
-                <div className="flex items-center gap-2 relative">
-                  <div className="w-2 h-2 rounded-full shrink-0 relative z-10" style={{ background: HISTORY_DOT[h.toStatus] ?? '#6b7280' }} />
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${STATUS_TONE[h.toStatus] ?? 'bg-surface-overlay text-fg-secondary'}`}>{statusLabel(h.toStatus)}</span>
-                  <span className="ml-auto text-[10px] text-fg-tertiary tabular-nums shrink-0">{new Date(h.createdAt).toLocaleString()}</span>
-                </div>
-                {h.reason && (
-                  <div className="ml-[18px] mt-0.5">
-                    <p className={`text-[10px] text-fg-secondary leading-snug ${reasonOpen || !reasonLong ? '' : 'line-clamp-2'}`}>{h.reason}</p>
+        {/* Owner 12-27 终版语义：状态是一行（节点），状态**之间**的行写
+            「谁 + 做了什么」把它推到下一个状态：
+              ● pending
+              ├─ Jason Carter · Approved
+              ● in_progress
+              ├─ 运行时工程师 · …
+            首状态是创建时的初始状态（无归因行、无时间）；每条 transition
+            记录产出一个状态节点（时间=该记录的 createdAt）。 */}
+        <div className="space-y-2">
+          {(() => {
+            const first = visible[0]!;
+            const rows: Array<
+              | { kind: 'state'; status: string; time: string | null; key: string }
+              | { kind: 'transition'; h: StatusTransitionInfo; key: string }
+            > = [{ kind: 'state', status: first.fromStatus, time: null, key: `init-${first.id}` }];
+            for (const h of visible) {
+              rows.push({ kind: 'transition', h, key: `t-${h.id}` });
+              rows.push({ kind: 'state', status: h.toStatus, time: h.createdAt, key: `s-${h.id}` });
+            }
+            return rows.map(row => {
+              if (row.kind === 'state') {
+                return (
+                  <div key={row.key} className="flex items-center gap-2 relative">
+                    <div className="w-2 h-2 rounded-full shrink-0 relative z-10" style={{ background: HISTORY_DOT[row.status] ?? '#6b7280' }} />
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${STATUS_TONE[row.status] ?? 'bg-surface-overlay text-fg-secondary'}`}>{statusLabel(row.status)}</span>
+                    {row.time && <span className="ml-auto text-[10px] text-fg-tertiary tabular-nums shrink-0">{new Date(row.time).toLocaleString()}</span>}
+                  </div>
+                );
+              }
+              const h = row.h;
+              const reasonOpen = openReasons.has(h.id);
+              const reasonLong = (h.reason?.length ?? 0) > REASON_CLAMP_LEN;
+              const action = h.reason ?? t('work:task.statusChangedTo');
+              return (
+                <div key={row.key} className="flex items-start gap-2 relative">
+                  <span className="w-2 shrink-0 flex justify-center relative z-10" aria-hidden>
+                    <span className="w-1.5 h-px bg-border-default mt-[7px]" />
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[10px] leading-snug text-fg-tertiary">
+                      <span className="font-medium text-fg-secondary">{actorLabel(h)}</span>
+                      <span className="mx-1 text-fg-tertiary">·</span>
+                      <span className={reasonOpen || !reasonLong ? '' : 'line-clamp-2'}>{action}</span>
+                    </p>
                     {reasonLong && (
                       <button onClick={() => toggleReason(h.id)} className="text-[10px] text-brand-500 hover:underline mt-0.5">
                         {reasonOpen ? t('work:task.collapseReason') : t('work:task.expandReason')}
                       </button>
                     )}
                   </div>
-                )}
-                {i < visible.length - 1 && (
-                  <div className="flex items-center gap-2 relative mt-2.5">
-                    <div className="w-2 h-2 rounded-full shrink-0 relative z-10 bg-border-default" />
-                    <span className="text-[10px] text-fg-tertiary">{changedVerb}</span>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                </div>
+              );
+            });
+          })()}
         </div>
       </div>
     </div>

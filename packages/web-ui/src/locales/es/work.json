@@ -565,7 +565,7 @@
     "workflowYamlParseFailed": "No se pudo analizar el YAML de la plantilla",
     "workflowDuplicateName": "{{name}} (copia)",
     "stepNotFound": "No se encontró el paso {{stepId}}",
-    "statusEntered": "entró a"
+    "statusChangedTo": "cambió el estado a"
   },
   "requirement": {
     "requirements": "Requisitos",

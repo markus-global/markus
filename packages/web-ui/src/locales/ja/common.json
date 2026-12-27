@@ -206,8 +206,7 @@
   "actor": {
     "user": "ユーザー",
     "agent": "エージェント",
-    "system": "システム",
-    "statusChangedBy": "{{actor}} がステータスを変更"
+    "system": "システム"
   },
   "units": {
     "members": "{{count}} 人のメンバー",

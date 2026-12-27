@@ -206,8 +206,7 @@
   "actor": {
     "user": "Usuario",
     "agent": "Agente",
-    "system": "Sistema",
-    "statusChangedBy": "{{actor}} cambió el estado a"
+    "system": "Sistema"
   },
   "units": {
     "members": "{{count}} miembros",

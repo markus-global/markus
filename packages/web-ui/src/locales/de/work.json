@@ -567,7 +567,7 @@
     "workflowYamlParseFailed": "Die Vorlagen-YAML konnte nicht geparst werden",
     "workflowDuplicateName": "{{name}} (Kopie)",
     "stepNotFound": "Schritt {{stepId}} nicht gefunden",
-    "statusEntered": "betreten"
+    "statusChangedTo": "änderte Status zu"
   },
   "requirement": {
     "requirements": "Anforderungen",

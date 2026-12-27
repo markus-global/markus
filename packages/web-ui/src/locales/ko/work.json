@@ -567,7 +567,7 @@
     "workflowYamlParseFailed": "템플릿 YAML을 파싱하지 못했습니다",
     "workflowDuplicateName": "{{name}} (사본)",
     "stepNotFound": "단계 {{stepId}}을(를) 찾을 수 없습니다",
-    "statusEntered": "진입"
+    "statusChangedTo": "상태 변경"
   },
   "requirement": {
     "requirements": "요구사항",
