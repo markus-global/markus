@@ -28,7 +28,7 @@
     "createSkillPrompt": "スキルの作成を手伝ってほしいです: "
   },
   "myCreations": {
-    "title": "マイクリエーション",
+    "title": "マイアセット",
     "subtitle": "保存されたビルダー成果物 — インストールして展開、または Markus Hub に共有できます。",
     "filterAll": "すべて",
     "filterAgents": "エージェント",

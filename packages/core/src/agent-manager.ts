@@ -590,7 +590,7 @@ export class AgentManager {
   private _codingToolsEnabled = false;
   private _codingToolsConfigs?: Record<string, CodingToolConfig>;
   private templateRegistry?: TemplateRegistry;
-  private builderService?: { listArtifacts: (type?: 'agent' | 'team' | 'skill') => Array<{ type: string; name: string; description?: string }>; installArtifact: (type: 'agent' | 'team' | 'skill', name: string, teamId?: string) => Promise<{ type: string; installed: unknown }> };
+  private builderService?: { listArtifacts: (type?: 'agent' | 'team' | 'skill', opts?: { includeBuiltin?: boolean }) => Array<{ type: string; name: string; description?: string }>; installArtifact: (type: 'agent' | 'team' | 'skill', name: string, teamId?: string) => Promise<{ type: string; installed: unknown }> };
   private hubClient?: { search: (opts?: { type?: string; query?: string }) => Promise<Array<{ id: string; name: string; type: string; description: string; author: string; version?: string; downloads?: number }>>; downloadAndInstall: (itemId: string) => Promise<{ type: string; installed: unknown }> };
   private teamUpdater?: (teamId: string, data: { name?: string; description?: string }) => Promise<{ id: string; name: string; description?: string }>;
   private teamCreator?: (orgId: string, name: string, description?: string) => Promise<{ id: string; name: string; description?: string }>;
@@ -2279,7 +2279,7 @@ export class AgentManager {
           ? (type: 'agent' | 'team' | 'skill', name: string, teamId?: string) => this.builderService!.installArtifact(type, name, teamId)
           : undefined,
         listArtifacts: () => this.builderService
-          ? (type?: 'agent' | 'team' | 'skill') => this.builderService!.listArtifacts(type)
+          ? (type?: 'agent' | 'team' | 'skill') => this.builderService!.listArtifacts(type, { includeBuiltin: true })
           : undefined,
         hireFromTemplate: () => this.templateRegistry
           ? async (templateId: string, name: string, skills?: string[], teamId?: string) => {
@@ -3168,7 +3168,7 @@ export class AgentManager {
           ? (type: 'agent' | 'team' | 'skill', name: string, teamId?: string) => this.builderService!.installArtifact(type, name, teamId)
           : undefined,
         listArtifacts: () => this.builderService
-          ? (type?: 'agent' | 'team' | 'skill') => this.builderService!.listArtifacts(type)
+          ? (type?: 'agent' | 'team' | 'skill') => this.builderService!.listArtifacts(type, { includeBuiltin: true })
           : undefined,
         hireFromTemplate: () => this.templateRegistry
           ? async (templateId: string, name: string, skills?: string[], teamId?: string) => {
@@ -4103,7 +4103,7 @@ export class AgentManager {
     return this.templateRegistry;
   }
 
-  setBuilderService(service: { listArtifacts: (type?: 'agent' | 'team' | 'skill') => Array<{ type: string; name: string; description?: string }>; installArtifact: (type: 'agent' | 'team' | 'skill', name: string, teamId?: string) => Promise<{ type: string; installed: unknown }> }): void {
+  setBuilderService(service: { listArtifacts: (type?: 'agent' | 'team' | 'skill', opts?: { includeBuiltin?: boolean }) => Array<{ type: string; name: string; description?: string }>; installArtifact: (type: 'agent' | 'team' | 'skill', name: string, teamId?: string) => Promise<{ type: string; installed: unknown }> }): void {
     this.builderService = service;
   }
 

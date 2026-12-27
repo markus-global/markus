@@ -28,7 +28,7 @@
     "createSkillPrompt": "Ich brauche deine Hilfe, um einen Skill zu erstellen: "
   },
   "myCreations": {
-    "title": "Meine Kreationen",
+    "title": "Meine Assets",
     "subtitle": "Gespeicherte Builder-Artefakte — installieren zum Bereitstellen oder auf Markus Hub teilen.",
     "filterAll": "Alle",
     "filterAgents": "Agenten",
