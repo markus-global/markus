@@ -146,6 +146,8 @@
     "noHistory": "Keine Statusänderungen im Verlauf.",
     "statusHistory": "Statusverlauf",
     "showAllHistory": "Alle {{count}} Übergänge anzeigen",
+    "expandReason": "Mehr anzeigen",
+    "collapseReason": "Weniger anzeigen",
     "failedToStart": "Starten fehlgeschlagen:",
     "errorBlocked": "Starten nicht möglich: Diese Aufgabe wird noch durch unerledigte Abhängigkeiten blockiert. Erledige diese zuerst.",
     "errorBlockedDeps": "Starten nicht möglich: Die folgenden Abhängigkeiten sind nicht abgeschlossen: {{deps}}. Erledige sie zuerst.",

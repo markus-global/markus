@@ -146,6 +146,8 @@
     "noHistory": "ステータス変更の履歴はありません。",
     "statusHistory": "ステータス履歴",
     "showAllHistory": "{{count}} 件の遷移をすべて表示",
+    "expandReason": "全文を表示",
+    "collapseReason": "閉じる",
     "failedToStart": "開始に失敗しました:",
     "errorBlocked": "開始できません: このタスクは未完了の依存関係によってブロックされています。先にそれらを完了してください。",
     "errorBlockedDeps": "開始できません: 次の依存関係が未完了です: {{deps}}。先に完了してください。",

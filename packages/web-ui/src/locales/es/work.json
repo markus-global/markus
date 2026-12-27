@@ -146,6 +146,8 @@
     "noHistory": "No hay historia de cambio de estado.",
     "statusHistory": "Situación",
     "showAllHistory": "Mostrar todo {{count}} transiciones",
+    "expandReason": "Mostrar más",
+    "collapseReason": "Mostrar menos",
     "failedToStart": "Failed to start:",
     "errorBlocked": "No puede comenzar: esta tarea sigue bloqueada por dependencias inacabadas. Complete primero.",
     "errorBlockedDeps": "No puede comenzar: las siguientes dependencias no están completas: {{deps}}. Complete primero.",

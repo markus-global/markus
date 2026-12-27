@@ -146,6 +146,8 @@
     "noHistory": "暂无状态变更记录。",
     "statusHistory": "状态历史",
     "showAllHistory": "显示全部 {{count}} 条记录",
+    "expandReason": "展开全文",
+    "collapseReason": "收起",
     "failedToStart": "启动失败：",
     "errorBlocked": "无法启动：该任务仍被未完成的依赖任务阻塞。请先完成依赖任务。",
     "errorBlockedDeps": "无法启动：以下依赖任务尚未完成：{{deps}}。请先完成它们。",

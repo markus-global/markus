@@ -9178,11 +9178,40 @@ export function RequirementDetailPanel({
 
 // ─── Shared mini-components ─────────────────────────────────────────────────────
 
+/**
+ * 状态历史的时间线配色 —— 按**结果状态**着色（Owner 12-27 重设计）：
+ * 圆点与目标状态徽章跟着 toStatus 的语义走（失败=红、阻塞=琥珀、
+ * 进行中=蓝、评审=brand、完成=绿），演员信息交给演员徽章，不占圆点。
+ * 与 StatusPill 同一套语义，只是徽章/圆点形态。
+ */
+const STATUS_TONE: Record<string, string> = {
+  completed: 'bg-green-500/15 text-green-500',
+  failed: 'bg-red-500/15 text-red-500',
+  blocked: 'bg-amber-500/15 text-amber-500',
+  paused: 'bg-amber-500/15 text-amber-500',
+  in_progress: 'bg-blue-500/15 text-blue-500',
+  review: 'bg-brand-500/15 text-brand-500',
+  cancelled: 'bg-surface-overlay text-fg-tertiary',
+  archived: 'bg-surface-elevated text-fg-tertiary',
+};
+const HISTORY_DOT: Record<string, string> = {
+  completed: '#22c55e', failed: '#ef4444', blocked: '#f59e0b', paused: '#f59e0b',
+  in_progress: '#3b82f6', review: 'var(--color-brand-500)',
+};
+/** 理由超过这个长度才给展开按钮（2 行 clamp 装不下的系统长文）。 */
+const REASON_CLAMP_LEN = 140;
+
 function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityType: 'task' | 'requirement'; entityId: string; statusLabel: (status: string) => string }) {
   const { t } = useTranslation(['work', 'common']);
   const [history, setHistory] = useState<StatusTransitionInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(false);
+  const [openReasons, setOpenReasons] = useState<Set<number>>(() => new Set());
+  const toggleReason = (id: number) => setOpenReasons(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
 
   useEffect(() => {
     const key = entityType === 'task' ? `/tasks/${entityId}/history` : `/requirements/${entityId}/history`;
@@ -9216,21 +9245,34 @@ function StatusHistoryTimeline({ entityType, entityId, statusLabel }: { entityTy
       <div className="relative ml-2">
         <div className="absolute left-[2.5px] top-1 bottom-1 w-px bg-border-default" />
         <div className="space-y-3">
-          {visible.map((h) => (
-            <div key={h.id} className="flex items-start gap-3 relative">
-              <div className="w-1.5 h-1.5 rounded-full mt-[7px] shrink-0 relative z-10" style={{ background: h.changedByType === 'human' ? '#3b82f6' : h.changedByType === 'agent' ? 'var(--color-brand-500)' : '#6b7280' }} />
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {actorBadge(h)}
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-elevated text-fg-tertiary line-through">{statusLabel(h.fromStatus)}</span>
-                  <span className="text-[10px] text-fg-tertiary">→</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-brand-500/15 text-brand-500 font-medium">{statusLabel(h.toStatus)}</span>
+          {visible.map((h) => {
+            const reasonOpen = openReasons.has(h.id);
+            const reasonLong = (h.reason?.length ?? 0) > REASON_CLAMP_LEN;
+            return (
+              <div key={h.id} className="flex items-start gap-3 relative">
+                <div className="w-1.5 h-1.5 rounded-full mt-[6px] shrink-0 relative z-10" style={{ background: HISTORY_DOT[h.toStatus] ?? '#6b7280' }} />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {actorBadge(h)}
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-elevated text-fg-tertiary line-through">{statusLabel(h.fromStatus)}</span>
+                    <span className="text-[10px] text-fg-tertiary">→</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${STATUS_TONE[h.toStatus] ?? 'bg-surface-overlay text-fg-secondary'}`}>{statusLabel(h.toStatus)}</span>
+                    <span className="ml-auto text-[10px] text-fg-tertiary tabular-nums shrink-0">{new Date(h.createdAt).toLocaleString()}</span>
+                  </div>
+                  {h.reason && (
+                    <div className="mt-0.5">
+                      <p className={`text-[10px] text-fg-secondary leading-snug ${reasonOpen || !reasonLong ? '' : 'line-clamp-2'}`}>{h.reason}</p>
+                      {reasonLong && (
+                        <button onClick={() => toggleReason(h.id)} className="text-[10px] text-brand-500 hover:underline mt-0.5">
+                          {reasonOpen ? t('work:task.collapseReason') : t('work:task.expandReason')}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-                {h.reason && <p className="text-[10px] text-fg-secondary mt-0.5 leading-snug">{h.reason}</p>}
-                <p className="text-[9px] text-fg-tertiary mt-0.5">{new Date(h.createdAt).toLocaleString()}</p>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

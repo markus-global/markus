@@ -146,6 +146,8 @@
     "noHistory": "Aucun historique de changement de statut.",
     "statusHistory": "Historique des statuts",
     "showAllHistory": "Afficher les {{count}} transitions",
+    "expandReason": "Voir plus",
+    "collapseReason": "Voir moins",
     "failedToStart": "Impossible de démarrer :",
     "errorBlocked": "Impossible de démarrer : cette tâche est encore bloquée par des dépendances non terminées. Terminez-les d'abord.",
     "errorBlockedDeps": "Impossible de démarrer : les dépendances suivantes ne sont pas terminées : {{deps}}. Terminez-les d'abord.",

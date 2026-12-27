@@ -146,6 +146,8 @@
     "noHistory": "상태 변경 이력이 없습니다.",
     "statusHistory": "상태 이력",
     "showAllHistory": "전체 {{count}}건 변경 보기",
+    "expandReason": "더 보기",
+    "collapseReason": "접기",
     "failedToStart": "시작하지 못했습니다:",
     "errorBlocked": "시작할 수 없습니다: 이 작업이 아직 완료되지 않은 의존성 때문에 차단되어 있습니다. 먼저 의존 작업을 완료하세요.",
     "errorBlockedDeps": "시작할 수 없습니다: 다음 의존성이 완료되지 않았습니다: {{deps}}. 먼저 완료하세요.",
