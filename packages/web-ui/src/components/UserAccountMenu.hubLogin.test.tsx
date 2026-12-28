@@ -2,8 +2,8 @@
  * Guard: the popover's disconnected Hub row is a sign-in entry, not a dead link.
  *
  * Contract:
- *   - Not connected: the row reads "Sign in to Markus Hub" ⇒ clicking it starts
- *     the Hub sign-in flow on the spot (`ensureHubAuth({ force: true })`, so a
+ *   - Not connected: the row reads "Connect Markus Hub" ⇒ clicking it starts
+ *     the Hub connect flow on the spot (`ensureHubAuth({ force: true })`, so a
  *     stale cached JWT is dropped first). It must NOT bounce the user to
  *     Settings → Account for a second click.
  *   - Connected: clicking the row still re-validates the session and opens

@@ -142,7 +142,7 @@ export function UserAccountMenu({
 
   const goAccountSettings = () => {
     setOpen(false);
-    // Signed out: the row reads "Sign in to Markus Hub" — it must sign in, not
+    // Not connected: the row reads "Connect Markus Hub" — it must connect, not
     // drop the user on a settings page that needs a second click. `force` drops
     // a stale cached token (expired JWT / orphaned user) before re-authing.
     if (!hubConnected) {
