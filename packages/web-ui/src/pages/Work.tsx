@@ -35,6 +35,7 @@ import { ContentRenderer } from '../components/ContentRenderer.tsx';
 import { OfficePreviewer } from '../components/OfficePreviewer.tsx';
 import { Avatar } from '../components/Avatar.tsx';
 import { Icon, type IconName } from '../components/Icon.tsx';
+import { WorkEmptyState, EmptyActionButton } from '../components/WorkEmptyState.tsx';
 import { TaskDAG } from '../components/TaskDAG.tsx';
 import { NewProjectModal } from '../components/NewProjectModal.tsx';
 import { CommentInput, type PendingImage } from '../components/CommentInput.tsx';
@@ -57,10 +58,12 @@ import { MobileMenuButton } from '../components/MobileMenuButton.tsx';
 import { useLayout } from '../contexts/LayoutContext.tsx';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { setMobileNavDepth } from '../lib/mobileNavDepth.ts';
-import { ROW_GRID_CLS, ROW_GRID_2COL_CLS, ROW_LABEL_CLS, ROW_INPUT_CLS, ROW_ADD_BTN_CLS } from '../lib/dialogStyles.ts';
+import { ROW_GRID_CLS, ROW_GRID_2COL_CLS, ROW_LABEL_CLS, ROW_INPUT_CLS, ROW_ADD_BTN_CLS, DIALOG_PRIMARY_BTN_CLS, DIALOG_GHOST_BTN_CLS } from '../lib/dialogStyles.ts';
+import { FormDialog, RequiredMark } from '../components/FormDialog.tsx';
 import { filterBoardTasks } from '../lib/boardFilters.ts';
 import { agentsFromIds } from '../lib/commentThinking.ts';
 import { blockedReasonOf, type BlockedReasonValue } from '../lib/blockedReason.ts';
+import { isGroupPrimaryStatus, blockedChipFor } from '../lib/backlogRow.ts';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { WorkflowCard } from '../components/WorkflowCard.tsx';
 import { WorkflowRunDrawer } from '../components/WorkflowRunDrawer.tsx';
@@ -4045,7 +4048,10 @@ const BacklogRowView = memo(function BacklogRowView({ row, idx, dragIdx, agentMa
   const status = row.data.status;
   const isHold = blockedReason === 'hold';
   // 闭态 chip 走词表（带缘由）；静态 taskStatusBadges 只留给切换菜单。
-  const statusDisplay = row.kind === 'task' ? taskStatusChip(status, t, blockedReason) ?? undefined : undefined;
+  // 需求没有 blockedBy 边，缘由只读 blockedReason 字段 —— 同一条 blocked 词表，不另写。
+  const statusDisplay = row.kind === 'task'
+    ? taskStatusChip(status, t, blockedReason) ?? undefined
+    : blockedChipFor(t, row.data) ?? undefined;
   const assignee = row.kind === 'task' ? agentMap.get(row.data.assignedAgentId ?? '') : undefined;
   const proj = (() => {
     const p = projMap.get(row.kind === 'task' ? (row.data.projectId ?? '') : (row.data.projectId ?? ''));
@@ -4061,40 +4067,53 @@ const BacklogRowView = memo(function BacklogRowView({ row, idx, dragIdx, agentMa
   );
 
   if (isMobile) {
+    // 移动端密度收口（Owner 2026-12-28「信息太密集，没有重点」）：
+    //   · 焦点只有一个 —— 标题（14px / text-sm 中等字重，最多两行，不再 1 行截断）；
+    //   · 组头已经说明主状态（「待办」组里的「待处理」），行内 chip 只在**信息不同**时出现
+    //     （例：in_progress 组里的 blocked → 等待依赖项完成 / 被暂停，等待恢复）；
+    //   · 普通任务的「任务」类型徽章没有区分度 → 手机端只在 需求 / 定时 时显示；
+    //   · 更新时间挪到标题行右侧；负责人 / 项目压成一行 10–11px 次级信息。
+    const showTypeBadge = row.kind === 'req' || row.data.taskType === 'scheduled';
+    const showStatus = !!statusDisplay && !isGroupPrimaryStatus(row.group, status);
+    const metaProject = showProject ? proj?.name : undefined;
+    const hasMeta = showStatus || !!assignee || !!metaProject;
     return (
       <div
         data-work-item-id={row.data.id}
         onClick={() => row.kind === 'task' ? onTaskClick(row.data) : onReqClick(row.data)}
-        className={`px-3 py-2 border-b border-border-default/40 cursor-pointer transition-colors border-l-2 ${GROUP_ACCENT[row.group] ?? 'border-l-gray-700'} ${selected ? 'bg-brand-500/25 border-l-brand-500 ring-1 ring-inset ring-brand-500/35' : 'active:bg-surface-elevated/50'}`}
+        className={`px-4 py-3 border-b border-border-default/40 cursor-pointer transition-colors border-l-2 ${GROUP_ACCENT[row.group] ?? 'border-l-gray-700'} ${selected ? 'bg-brand-500/25 border-l-brand-500 ring-1 ring-inset ring-brand-500/35' : 'active:bg-surface-elevated/50'}`}
       >
-        <div className="flex items-center gap-2 min-w-0">
-          {typeBadge}
-          {isHold && <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${BLOCKED_TONE.hold.chip}`}><Icon name="alert-triangle" size={10} className="inline-block align-[-0.125em]" /></span>}
-          <span className="text-sm text-fg-primary truncate flex-1" title={row.data.title}>{row.data.title}</span>
+        <div className="flex items-start gap-2 min-w-0">
+          {showTypeBadge && <span className="mt-0.5 shrink-0">{typeBadge}</span>}
+          <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-fg-primary line-clamp-2" title={row.data.title}>{row.data.title}</span>
+          <span className="shrink-0 mt-0.5 text-[10px] text-fg-muted tabular-nums whitespace-nowrap">{relativeTime(row.data.updatedAt ?? '', t)}</span>
         </div>
-        <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-          <div onClick={e => e.stopPropagation()}>
-            <TagPicker
-              value={status}
-              display={statusDisplay}
-              options={
-                row.kind === 'task'
-                  ? TASK_STATUS_CYCLE.map(s => ({ value: s, label: taskStatusBadges[s]?.label ?? s, cls: taskStatusBadges[s]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))
-                  : REQ_STATUS_CYCLE.map(s => ({ value: s, label: reqStatusBadges[s]?.label ?? s, cls: reqStatusBadges[s]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))
-              }
-              allowedValues={row.kind === 'task' ? TASK_ALLOWED_TRANSITIONS[status] : REQ_ALLOWED_TRANSITIONS[status]}
-              onSelect={val => void handleStatusChange(row, val)}
-            />
+        {hasMeta && (
+          <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+            {showStatus && (
+              <div onClick={e => e.stopPropagation()}>
+                <TagPicker
+                  value={status}
+                  display={statusDisplay}
+                  options={
+                    row.kind === 'task'
+                      ? TASK_STATUS_CYCLE.map(s => ({ value: s, label: taskStatusBadges[s]?.label ?? s, cls: taskStatusBadges[s]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))
+                      : REQ_STATUS_CYCLE.map(s => ({ value: s, label: reqStatusBadges[s]?.label ?? s, cls: reqStatusBadges[s]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))
+                  }
+                  allowedValues={row.kind === 'task' ? TASK_ALLOWED_TRANSITIONS[status] : REQ_ALLOWED_TRANSITIONS[status]}
+                  onSelect={val => void handleStatusChange(row, val)}
+                />
+              </div>
+            )}
+            {assignee && (
+              <span className="flex items-center gap-1 text-[11px]">
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[assignee.status] ?? 'bg-gray-500'}`} />
+                <span className={`${AGENT_STATUS_TEXT[assignee.status] ?? 'text-fg-secondary'}`}>{assignee.name}</span>
+              </span>
+            )}
+            {metaProject && <span className="text-[10px] text-fg-tertiary truncate max-w-[110px]">{metaProject}</span>}
           </div>
-          {assignee && (
-            <span className="flex items-center gap-1 text-[10px]">
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[assignee.status] ?? 'bg-gray-500'}`} />
-              <span className={`${AGENT_STATUS_TEXT[assignee.status] ?? 'text-fg-secondary'}`}>{assignee.name}</span>
-            </span>
-          )}
-          {showProject && proj?.name && <span className="text-[10px] text-brand-400/70 truncate max-w-[80px]">{proj.name}</span>}
-          <span className="text-[9px] text-fg-muted ml-auto">{relativeTime(row.data.updatedAt ?? '', t)}</span>
-        </div>
+        )}
       </div>
     );
   }
@@ -4317,7 +4336,7 @@ function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn
             return (
               <div key={groupId}>
                 <div
-                  className={`flex items-center gap-2 px-6 py-2 border-l-2 bg-surface-primary/80 sticky top-0 z-10 ${GROUP_HEADER_CLS[groupId] ?? ''} ${dragOverGroup === groupId ? 'ring-1 ring-brand-500/40' : ''}`}
+                  className={`flex items-center gap-2 ${isMobile ? 'px-4' : 'px-6'} py-2 border-l-2 bg-surface-primary/80 sticky top-0 z-10 ${GROUP_HEADER_CLS[groupId] ?? ''} ${dragOverGroup === groupId ? 'ring-1 ring-brand-500/40' : ''}`}
                   onDragOver={e => onGroupDragOver(e, groupId)}
                   onDragLeave={() => setDragOverGroup(null)}
                   onDrop={e => void onGroupDrop(e, groupId)}
@@ -7700,59 +7719,45 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         )}
 
         {projects.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center p-8">
-            <div className="max-w-sm w-full text-center space-y-3">
-              <div className="w-12 h-12 mx-auto rounded-xl bg-brand-500/10 flex items-center justify-center">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-brand-500"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>
-              </div>
-              <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyNoProjectsTitle')}</h3>
-              <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyNoProjectsHint')}</p>
-              <button onClick={() => setShowCreateProject(true)} className="inline-flex items-center gap-1.5 px-4 py-2 text-xs bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium transition-colors">
-                {t('work:project.newProject')}
-              </button>
-            </div>
-          </div>
+          <WorkEmptyState
+            icon="folder"
+            title={t('work:task.emptyNoProjectsTitle')}
+            description={t('work:task.emptyNoProjectsHint')}
+            actions={
+              <EmptyActionButton tone="primary" title={t('work:project.newProject')} onClick={() => setShowCreateProject(true)} />
+            }
+          />
         ) : filteredTasksFlat.length === 0 && filteredReqs.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center p-8">
-            <div className="max-w-sm w-full text-center space-y-3">
-              <div className="w-12 h-12 mx-auto rounded-xl bg-brand-500/10 flex items-center justify-center">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-brand-500"><path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
-              </div>
-              {(agentFilter.size > 0 || myTasksOnly) ? (
+          (agentFilter.size > 0 || myTasksOnly) ? (
+            <WorkEmptyState
+              icon="inbox"
+              title={t('work:task.emptyFilteredTitle', { defaultValue: 'No matching work' })}
+              description={t('work:task.emptyFilteredHint', { defaultValue: 'Nothing matches the current assignee filter. Clear filters to see all items in this project.' })}
+              actions={
+                <EmptyActionButton tone="secondary" title={t('work:task.clear')} onClick={() => { setAgentFilter(new Set()); setMyTasksOnly(false); }} />
+              }
+            />
+          ) : (
+            <WorkEmptyState
+              icon="check-square"
+              title={t('work:task.emptyNoReqsTitle')}
+              description={t('work:task.emptyNoReqsHint')}
+              actions={
                 <>
-                  <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyFilteredTitle', { defaultValue: 'No matching work' })}</h3>
-                  <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyFilteredHint', { defaultValue: 'Nothing matches the current assignee filter. Clear filters to see all items in this project.' })}</p>
-                  <button type="button" onClick={() => { setAgentFilter(new Set()); setMyTasksOnly(false); }}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs border border-border-default text-fg-secondary hover:bg-surface-elevated rounded-lg font-medium transition-colors">
-                    {t('work:task.clear')}
+                  <EmptyActionButton tone="primary" title={t('work:task.emptyActionReqTitle')} onClick={openCreateReq} />
+                  <EmptyActionButton tone="secondary" title={t('work:task.emptyActionTaskTitle')} onClick={() => { setTaskProjectId(selectedProjectId ?? ''); setShowCreateTask(true); }} />
+                </>
+              }
+              footnote={viewMode === 'project' ? (
+                <>
+                  {t('work:task.emptyNoReqsUnassignedHint')}{' '}
+                  <button type="button" onClick={() => selectAllProjects()} className="inline text-brand-500 hover:underline font-medium">
+                    {t('work:allProjects')}
                   </button>
                 </>
-              ) : (
-                <>
-                  <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyNoReqsTitle')}</h3>
-                  <p className="text-xs text-fg-tertiary leading-relaxed whitespace-pre-line">{t('work:task.emptyNoReqsHint')}</p>
-                  <div className="flex items-center justify-center gap-2 pt-1">
-                    <button onClick={openCreateReq} className="inline-flex items-center gap-1.5 px-4 py-2 text-xs bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium transition-colors">
-                      {t('work:task.createRequirementCta')}
-                    </button>
-                    <button onClick={() => { setTaskProjectId(selectedProjectId ?? ''); setShowCreateTask(true); }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs border border-amber-500/60 text-amber-600 hover:bg-amber-500/10 rounded-lg font-medium transition-colors">
-                      {t('work:task.newTaskBtn')}
-                    </button>
-                  </div>
-                  {viewMode === 'project' && (
-                    <p className="pt-3 text-[11px] text-fg-tertiary leading-relaxed">
-                      {t('work:task.emptyNoReqsUnassignedHint')}{' '}
-                      <button type="button" onClick={() => selectAllProjects()}
-                        className="inline text-brand-500 hover:text-brand-500 hover:underline">
-                        {t('work:allProjects')}
-                      </button>
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
+              ) : undefined}
+            />
+          )
         ) : boardType === 'backlog' ? (
           <div className="flex-1 min-h-0 flex flex-col">
           <BacklogTable
@@ -7894,7 +7899,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                         return items.map(item => {
                           if (item.kind === 'req') {
                             const req = item.data;
-                            const badge = reqStatusBadges[req.status] ?? { label: req.status, cls: 'bg-gray-500/15 text-fg-secondary' };
+                            // blocked 需求同样按缘由显示（等待依赖项完成 / 被暂停，等待恢复），与任务卡同一条词表。
+                            const badge = blockedChipFor(t, req) ?? reqStatusBadges[req.status] ?? { label: req.status, cls: 'bg-gray-500/15 text-fg-secondary' };
                             const reqProject = viewMode === 'all' && req.projectId ? projects.find(p => p.id === req.projectId) ?? null : null;
                             const creatorName = resolveActorName(req.createdBy, agents, users) ?? req.createdBy.slice(0, 10);
                             return (
@@ -8077,10 +8083,19 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       {/* Portal 到 body + 顶层档位（z-50）：详情内「+ Task」已改为先关详情
           再开本弹窗（实体转移，见 onCreateTask）；portal 是防御——本弹窗也从
           工具栏打开，任何未来路径都不该再与 portal 弹窗同 z 竞争。 */}
-      {showCreateTask && createPortal(
-        <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/60 p-3" onClick={() => { setShowCreateTask(false); setTaskCreateError(''); }}>
-          <div className={`bg-surface-secondary border border-border-default rounded-xl p-6 space-y-4 max-h-[90dvh] overflow-y-auto ${isMobile ? 'w-full' : 'w-[28rem]'}`} onClick={e => e.stopPropagation()}>
-            <h3 className="text-base font-semibold text-fg-primary">{t('work:task.newTask')}</h3>
+      {showCreateTask && (
+        <FormDialog
+          title={t('work:task.newTask')}
+          subtitle={t('work:task.newTaskHint')}
+          onClose={() => { setShowCreateTask(false); setTaskCreateError(''); }}
+          error={taskCreateError}
+          footer={
+            <>
+              <button type="button" onClick={() => { setShowCreateTask(false); setTaskCreateError(''); }} className={DIALOG_GHOST_BTN_CLS}>{t('common:cancel')}</button>
+              <button type="button" onClick={() => void createTask()} disabled={!taskTitle.trim() || !taskAssignTo || !taskReviewer || taskCreating} className={DIALOG_PRIMARY_BTN_CLS}>{taskCreating ? t('common:creating') : t('common:create')}</button>
+            </>
+          }
+        >
             <div className={ROW_GRID_CLS}>
               <label className={ROW_LABEL_CLS}>{t('work:task.taskType')}</label>
               <div className="inline-flex w-full p-0.5 bg-surface-elevated border border-border-default rounded-lg">
@@ -8091,12 +8106,14 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                   </button>
                 ))}
               </div>
-              <label className={ROW_LABEL_CLS}>{t('work:task.titleLabel')}</label>
+              <label className={ROW_LABEL_CLS}>{t('work:task.titleLabel')}<RequiredMark /></label>
               <input autoFocus={!isMobile} value={taskTitle} onChange={e => setTaskTitle(e.target.value)}
+                placeholder={t('work:task.taskTitlePlaceholder')}
                 onKeyDown={e => { if (e.key === 'Enter') void createTask(); }}
                 className={ROW_INPUT_CLS} />
               <label className={ROW_LABEL_CLS}>{t('work:task.descriptionField')}</label>
               <textarea value={taskDesc} onChange={e => setTaskDesc(e.target.value)} rows={2}
+                placeholder={t('work:task.taskDescPlaceholder')}
                 className={`${ROW_INPUT_CLS} resize-none`} />
               <label className={ROW_LABEL_CLS}>{t('work:task.priorityField')}</label>
               <PriorityChips value={taskPriority} onChange={setTaskPriority} />
@@ -8190,26 +8207,25 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                 )}
               </div>
             </div>
-            {taskCreateError && <div className="px-3 py-2 bg-red-500/15 text-red-500 text-xs rounded-lg">{taskCreateError}</div>}
-            <div className="flex justify-end gap-3 pt-1">
-              <button onClick={() => { setShowCreateTask(false); setTaskCreateError(''); }} className="px-4 py-2 text-sm border border-border-default rounded-lg hover:bg-surface-elevated text-fg-secondary">{t('common:cancel')}</button>
-              <button onClick={() => void createTask()} disabled={!taskTitle.trim() || !taskAssignTo || !taskReviewer || taskCreating} className="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand disabled:opacity-50">{taskCreating ? t('common:creating') : t('common:create')}</button>
-            </div>
-          </div>
-        </div>,
-        document.body,
+        </FormDialog>
       )}
 
       {/* Portal 到 body + 顶层档位（z-[10050]，与 ConfirmModal 同档）：本弹窗也可
           从空详情弹窗（portal, z-50）内打开（empty-detail 的「+ 需求」按钮），
           页内手写 overlay 与 portal 同 z 竞争时恒败（DOM 序在 #root 内）。 */}
-      {showCreateReq && createPortal(
-        <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/60 p-3" onClick={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCriteriaTouched(false); setReqCreateError(''); }}>
-          <div className={`bg-surface-secondary border border-border-default rounded-xl p-6 space-y-4 max-h-[90dvh] overflow-y-auto ${isMobile ? 'w-full' : 'w-[28rem]'}`} onClick={e => e.stopPropagation()}>
-            <div>
-              <h3 className="text-base font-semibold text-fg-primary">{t('work:task.newRequirementModalTitle')}</h3>
-              <p className="text-xs text-fg-tertiary mt-1">{t('work:task.newRequirementModalHint')}</p>
-            </div>
+      {showCreateReq && (
+        <FormDialog
+          title={t('work:task.newRequirementModalTitle')}
+          subtitle={t('work:task.newRequirementModalHint')}
+          onClose={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCriteriaTouched(false); setReqCreateError(''); }}
+          error={reqCreateError}
+          footer={
+            <>
+              <button type="button" onClick={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCriteriaTouched(false); setReqCreateError(''); }} className={DIALOG_GHOST_BTN_CLS}>{t('common:cancel')}</button>
+              <button type="button" onClick={() => void handleCreateReq()} disabled={!reqTitle.trim() || !reqDesc.trim() || !reqCriteria.trim() || !reqProjectId || reqCreating} className={DIALOG_PRIMARY_BTN_CLS}>{reqCreating ? t('common:creating') : t('common:create')}</button>
+            </>
+          }
+        >
             <div className={ROW_GRID_CLS}>
               <label className={ROW_LABEL_CLS}>{t('work:task.projectLabel')}<span className="text-red-500"> *</span></label>
               <div className="flex items-center gap-2 min-w-0">
@@ -8238,14 +8254,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
               <label className={ROW_LABEL_CLS}>{t('work:task.priorityField')}</label>
               <PriorityChips value={reqPriority} onChange={setReqPriority} />
             </div>
-            {reqCreateError && <div className="px-3 py-2 bg-red-500/15 text-red-500 text-xs rounded-lg">{reqCreateError}</div>}
-            <div className="flex justify-end gap-3 pt-1">
-              <button onClick={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCriteriaTouched(false); setReqCreateError(''); }} className="px-4 py-2 text-sm border border-border-default rounded-lg hover:bg-surface-elevated text-fg-secondary">{t('common:cancel')}</button>
-              <button onClick={() => void handleCreateReq()} disabled={!reqTitle.trim() || !reqDesc.trim() || !reqCriteria.trim() || !reqProjectId || reqCreating} className="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand disabled:opacity-40 disabled:cursor-not-allowed">{reqCreating ? t('common:creating') : t('common:create')}</button>
-            </div>
-          </div>
-        </div>,
-        document.body,
+        </FormDialog>
       )}
 
       {/* ── Reject Requirement Modal ── */}
@@ -8721,7 +8730,7 @@ export function RequirementDetailPanel({
     }, 300);
     return () => clearTimeout(timer);
   }, [scrollToComments, onScrollToCommentsDone]);
-  const badge = reqBadges[req.status] ?? { label: req.status, cls: 'bg-gray-500/15 text-fg-secondary' };
+  const badge = blockedChipFor(t, req) ?? reqBadges[req.status] ?? { label: req.status, cls: 'bg-gray-500/15 text-fg-secondary' };
   const isAgent = req.source === 'agent';
   const needsReview = isAgent && req.status === 'pending';
   const canCancel = req.status === 'pending' || req.status === 'in_progress';
@@ -9247,7 +9256,7 @@ export function RequirementDetailPanel({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg bg-surface-elevated border border-border-default text-fg-secondary hover:border-gray-500 hover:text-fg-primary transition-colors"
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[req.status] ?? 'bg-fg-muted'}`} aria-hidden="true" />
-                {reqBadges[req.status]?.label ?? req.status}
+                {badge.label}
                 <svg className="w-3 h-3 text-fg-tertiary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M18 15l-6-6-6 6" />
                 </svg>

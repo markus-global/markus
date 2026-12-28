@@ -22,6 +22,8 @@ import '@xyflow/react/dist/style.css';
 import type { TaskInfo, AgentInfo, RequirementInfo, HumanUserInfo } from '../api.ts';
 import { api } from '../api.ts';
 import { resolveActorName } from '../lib/actorName.ts';
+import { blockedReasonOf } from '../lib/blockedReason.ts';
+import { BLOCKED_TONE, taskStatusLabel } from '../lib/stateVocabulary.ts';
 import { TERMINAL_REQUIREMENT_STATUSES, TERMINAL_STATUSES } from '../lib/taskStatus.ts';
 import { resolveDagNodeClick, visibleIdsInFocus, defaultGroupsFor, countArchivedTasks, collectAnchoredTaskIds, isArchivedTask, isRequirementNode, REQ_NODE_PREFIX } from '../lib/dagFocus.ts';
 import { layoutDagFlat, assignTaskGroups } from '../lib/dagContainerLayout.ts';
@@ -48,6 +50,10 @@ const PRIORITY_INDICATOR: Record<string, string> = {
 function TaskNode({ data }: { data: { task: TaskInfo; agentName?: string; selected?: boolean; direction?: 'TB' | 'LR' } }) {
   const { t } = useTranslation(['work', 'common']);
   const { task, agentName, selected, direction = 'TB' } = data;
+  // blocked 的缘由（deps/hold/workflow）只读唯一判别位 —— 与列表 / 看板 / 详情同一写者，
+  // 不再把 blocked 一律渲染成「已阻塞」（取决于原因：等待依赖 = 中性，被暂停 = 卡住色）。
+  const blockedReason = task.status === 'blocked' ? blockedReasonOf(task) : null;
+  const blockedTone = blockedReason ? BLOCKED_TONE[blockedReason] : null;
   const colors = STATUS_COLORS[task.status] ?? STATUS_COLORS['pending']!;
   const isSched = task.taskType === 'scheduled' && !!task.scheduleConfig;
   const schedLabel = isSched
@@ -59,13 +65,19 @@ function TaskNode({ data }: { data: { task: TaskInfo; agentName?: string; select
   const sourcePos = direction === 'LR' ? Position.Right : Position.Bottom;
 
   return (
-    <div className={`relative rounded-lg border px-3 py-2 w-[200px] shadow-md backdrop-blur-sm ${isSched ? `${colors.bg} border-blue-500/40 ring-1 ring-blue-500/20` : `${colors.bg} ${colors.border}`} ${selected ? 'ring-2 ring-brand-500 shadow-brand-500/25 shadow-lg' : ''}`}>
+    <div className={`relative rounded-lg border px-3 py-2 w-[200px] shadow-md backdrop-blur-sm ${isSched ? `${colors.bg} border-blue-500/40 ring-1 ring-blue-500/20` : blockedTone ? blockedTone.card : `${colors.bg} ${colors.border}`} ${selected ? 'ring-2 ring-brand-500 shadow-brand-500/25 shadow-lg' : ''}`}>
       <Handle type="target" position={targetPos} className="!bg-border-default !w-2 !h-2" />
       <div className="flex items-center gap-1.5 mb-1">
         <span className={`w-2 h-2 rounded-full shrink-0 ${PRIORITY_INDICATOR[task.priority] ?? 'bg-gray-500'}`} />
-        <span className={`text-[10px] font-medium uppercase tracking-wider ${colors.text}`}>
-          {t(`work:status.task.${task.status}`, { defaultValue: task.status.replace('_', ' ') })}
-        </span>
+        {blockedReason && blockedTone ? (
+          <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${blockedTone.chip}`}>
+            {taskStatusLabel('blocked', t, blockedReason)}
+          </span>
+        ) : (
+          <span className={`text-[10px] font-medium uppercase tracking-wider ${colors.text}`}>
+            {t(`work:status.task.${task.status}`, { defaultValue: task.status.replace('_', ' ') })}
+          </span>
+        )}
         {isSched && (
           <span className="text-[9px] px-1 py-0.5 rounded bg-blue-500/15 text-blue-600 ml-auto whitespace-nowrap inline-flex items-center gap-0.5"><svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.3"/></svg>{schedLabel}</span>
         )}
@@ -128,17 +140,28 @@ function RequirementNode({ data }: { data: RequirementNodeData }) {
   const { t } = useTranslation(['work', 'common']);
   const { req, selected, focused, direction = 'TB', doneCount = 0, totalCount = 0, creatorName } = data;
   const colors = REQ_STATUS_COLORS[req.status] ?? REQ_STATUS_COLORS['pending']!;
+  // 需求被 blocked 时同样按缘由显示（deps / hold / workflow），与任务节点同一词表。
+  const blockedReason = req.status === 'blocked' ? blockedReasonOf(req) : null;
+  const blockedTone = blockedReason ? BLOCKED_TONE[blockedReason] : null;
   const targetPos = direction === 'LR' ? Position.Left : Position.Top;
   const sourcePos = direction === 'LR' ? Position.Right : Position.Bottom;
-  const statusLabel = t(`work:status.requirement.${req.status}`, { defaultValue: req.status.replace('_', ' ') });
+  const statusLabel = blockedReason
+    ? taskStatusLabel('blocked', t, blockedReason)
+    : t(`work:status.requirement.${req.status}`, { defaultValue: req.status.replace('_', ' ') });
   return (
-    <div className={`relative rounded-lg border px-3 py-2 w-[200px] shadow-md backdrop-blur-sm bg-amber-500/5 ${colors.border} ${selected || focused ? 'ring-2 ring-brand-500 shadow-brand-500/25 shadow-lg' : ''}`}>
+    <div className={`relative rounded-lg border px-3 py-2 w-[200px] shadow-md backdrop-blur-sm ${blockedTone ? blockedTone.card : `bg-amber-500/5 ${colors.border}`} ${selected || focused ? 'ring-2 ring-brand-500 shadow-brand-500/25 shadow-lg' : ''}`}>
       <Handle type="target" position={targetPos} isConnectable={false} className="!bg-border-default !w-2 !h-2" />
       <div className="flex items-center gap-1.5 mb-1">
         <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-[9px] font-semibold text-amber-600">{t('work:dag.reqLabel')}</span>
-        <span className={`text-[10px] font-medium uppercase tracking-wider ${colors.text}`}>
-          {statusLabel}
-        </span>
+        {blockedReason && blockedTone ? (
+          <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${blockedTone.chip}`}>
+            {statusLabel}
+          </span>
+        ) : (
+          <span className={`text-[10px] font-medium uppercase tracking-wider ${colors.text}`}>
+            {statusLabel}
+          </span>
+        )}
         {totalCount > 0 && (
           <span className="ml-auto shrink-0 text-[10px] tabular-nums text-fg-tertiary">{doneCount}/{totalCount}</span>
         )}

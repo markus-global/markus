@@ -83,14 +83,14 @@ function translatorFor(locale: string) {
 }
 
 describe('taskStatusChip：闭态 chip 的唯一写者（列表行 / 看板卡 / 详情头不得各自配色）', () => {
-  it('hold → 已挂起 + 卡住色；deps/workflow → 中性灰；hold 与 deps 不同色', () => {
+  it('hold → 被暂停，等待恢复 + 卡住色；deps/workflow → 中性灰；hold 与 deps 不同色', () => {
     const t = translatorFor('zh-CN');
     const hold = taskStatusChip('blocked', t, 'hold');
     const deps = taskStatusChip('blocked', t, 'deps');
     const workflow = taskStatusChip('blocked', t, 'workflow');
     // 字面读真实 locale 文件：把 hold 渲染回通用「已阻塞」即红。
-    expect(hold).toEqual({ label: '已挂起', cls: BLOCKED_TONE.hold.chip });
-    expect(deps).toEqual({ label: '等待依赖', cls: BLOCKED_TONE.deps.chip });
+    expect(hold).toEqual({ label: '被暂停，等待恢复', cls: BLOCKED_TONE.hold.chip });
+    expect(deps).toEqual({ label: '等待依赖项完成', cls: BLOCKED_TONE.deps.chip });
     expect(workflow?.cls).toBe(TONE.neutral.chip);
     expect(hold!.cls).not.toBe(deps!.cls);
   });
@@ -230,10 +230,10 @@ describe('blocked 的原因：等待依赖 ≠ 已挂起', () => {
     });
   }
 
-  it('zh-CN 用词：deps = 等待依赖（中性），hold = 已挂起（警示），都不叫「故障」', () => {
+  it('zh-CN 用词：deps = 等待依赖项完成（中性），hold = 被暂停，等待恢复（警示），都不叫「故障」', () => {
     const t = translatorFor('zh-CN');
-    expect(taskStatusLabel('blocked', t, 'deps')).toBe('等待依赖');
-    expect(taskStatusLabel('blocked', t, 'hold')).toBe('已挂起');
+    expect(taskStatusLabel('blocked', t, 'deps')).toBe('等待依赖项完成');
+    expect(taskStatusLabel('blocked', t, 'hold')).toBe('被暂停，等待恢复');
   });
 
   it('语气与文案同源：deps 不带警示色，hold 用「卡住」色，两者不同', () => {
@@ -254,7 +254,7 @@ describe('blocked 的原因：等待依赖 ≠ 已挂起', () => {
   it('新增的两个词条不与其他概念撞字面（同屏可读性）', () => {
     // `vocabularyOf` 已把 common:taskStatus.* 全量纳入，这里补一条显式失败信息。
     const collisions = crossVocabularyCollisions(vocabularyOf('zh-CN'));
-    const labels = ['等待依赖', '已挂起'];
+    const labels = ['等待依赖项完成', '被暂停，等待恢复'];
     for (const label of labels) {
       expect(collisions.filter((c) => c.label === label), `「${label}」不该同时属于两个概念`).toEqual([]);
     }

@@ -15,11 +15,16 @@
  * 前端只在这里读它。旧行 `blockedReason` 为 NULL，则回退到原先那套 `blockedBy` 推断，
  * **行为与引入该字段之前逐字一致**，所以不需要数据迁移。
  */
-import type { TaskInfo } from '../api.ts';
-
 export type BlockedReasonValue = 'deps' | 'hold' | 'workflow';
 
-type BlockedShape = Pick<TaskInfo, 'blockedReason' | 'blockedBy'>;
+/**
+ * 判定所需的最小形状：任务与需求都带 `blockedReason`；
+ * `blockedBy` 是任务的旧数据回退位（需求没有依赖边，缺省即可）。
+ */
+type BlockedShape = {
+  blockedReason?: 'deps' | 'hold' | 'workflow' | null;
+  blockedBy?: readonly string[];
+};
 
 /**
  * 判定一张 blocked 卡的缘由。

@@ -36,18 +36,23 @@ describe('modal layering (portal + top tier)', () => {
     expect(block).not.toMatch(/fixed inset-0 z-50 /);
   });
 
-  it('新建任务弹窗 portal 到 body 且用顶层档位 z-[10050]', () => {
-    const block = blockAfter('showCreateTask');
-    expect(block).toContain('createPortal(');
-    expect(block).toContain('document.body');
-    expect(block).toContain('z-[10050]');
+  it('新建任务 / 新建需求弹窗走 FormDialog（portal 到 body + 顶层档位 z-[10050]）', () => {
+    const formDialogSrc = readFileSync(resolve(here, '../components/FormDialog.tsx'), 'utf8');
+    for (const flag of ['showCreateTask', 'showCreateReq']) {
+      const block = blockAfter(flag);
+      expect(block).toContain('<FormDialog');
+    }
+    expect(formDialogSrc).toContain('createPortal(');
+    expect(formDialogSrc).toContain('document.body');
+    expect(formDialogSrc).toContain('z-[10050]');
   });
 
-  it('新建需求弹窗 portal 到 body 且用顶层档位 z-[10050]', () => {
-    const block = blockAfter('showCreateReq');
-    expect(block).toContain('createPortal(');
-    expect(block).toContain('document.body');
-    expect(block).toContain('z-[10050]');
+  it('三种创建弹窗共用 FormDialog 壳（项目 / 需求 / 任务，同一版式、扁平无阴影）', () => {
+    const projectSrc = readFileSync(resolve(here, '../components/NewProjectModal.tsx'), 'utf8');
+    expect(projectSrc).toContain('<FormDialog');
+    expect(projectSrc).not.toContain('shadow-2xl');
+    expect((workSrc.match(/<FormDialog/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect(workSrc).not.toContain('w-[28rem]');
   });
 
   it('详情内「+ Task」是实体转移：先关详情再显示新建弹窗', () => {
