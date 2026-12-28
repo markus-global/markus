@@ -164,17 +164,19 @@ describe('drawer i18n keys exist in both locales', () => {
   }
 });
 
-describe('hubDisconnected copy — the row is a sign-in action', () => {
+describe('hubDisconnected copy — the row is a connect action', () => {
   // The row used to read "Hub not connected": users do not know what "Hub" or
   // "not connected" means, and the row does not explain what clicking does.
-  it('zh-CN says 登录 Markus Hub', () => {
+  // It must NOT say "登录" — local Markus login and linking a Hub account are
+  // different things (see Settings' connectHub button, same wording).
+  it('zh-CN says 连接 Markus Hub', () => {
     const sidebar = (zhNav as unknown as { sidebar: Record<string, string> }).sidebar;
-    expect(sidebar.hubDisconnected).toBe('登录 Markus Hub');
+    expect(sidebar.hubDisconnected).toBe('连接 Markus Hub');
   });
 
-  it('en says Sign in to Markus Hub', () => {
+  it('en says Connect Markus Hub', () => {
     const sidebar = (enNav as unknown as { sidebar: Record<string, string> }).sidebar;
-    expect(sidebar.hubDisconnected).toBe('Sign in to Markus Hub');
+    expect(sidebar.hubDisconnected).toBe('Connect Markus Hub');
   });
 });
 

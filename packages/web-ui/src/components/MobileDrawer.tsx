@@ -78,7 +78,7 @@ export function MobileDrawer({ authUser, onNavigate, onLogout }: MobileDrawerPro
   };
 
   /**
-   * Signed out: the row reads "Sign in to Markus Hub" — start the sign-in flow
+   * Not connected: the row reads "Connect Markus Hub" — start the connect flow
    * directly. Signed in: jump to Settings → Account, where the cap-aware
    * credit breakdown lives.
    */
