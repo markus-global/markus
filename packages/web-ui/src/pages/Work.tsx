@@ -4152,7 +4152,7 @@ function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn
   hideProjectColumn?: boolean;
   onTaskClick: (t: TaskInfo) => void;
   onReqClick: (r: RequirementInfo) => void;
-  onRefresh: () => void;
+  onRefresh: (kind: 'task' | 'req') => void;
   selectedTaskId?: string | null;
   selectedReqId?: string | null;
   onQuickCreateReq: (title: string) => void;
@@ -4208,7 +4208,7 @@ function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn
       } else {
         await api.requirements.updateStatus(row.data.id, newStatus);
       }
-      onRefresh();
+      onRefresh(row.kind);
     } catch { /* */ }
   };
 
@@ -4244,7 +4244,7 @@ function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn
         const reqStatus = REQ_DROP_STATUS[groupId];
         if (reqStatus) await api.requirements.updateStatus(row.data.id, reqStatus);
       }
-      onRefresh();
+      onRefresh(row.kind);
     } catch { /* */ }
     setDragIdx(null);
   };
@@ -5588,6 +5588,25 @@ const KanbanTaskCard = memo(function KanbanTaskCard({
   );
 });
 
+/**
+ * 用 WS 事件 payload 里的整条 requirement 替换列表中的那一行（行身份 = id）。
+ *
+ * 事件 payload 来自 `requirementService.broadcast(type, req)` —— 与服务端
+ * `GET /api/requirements` 的列表项是同一个对象 ⇒ 就地替换等价于重新拉全表。
+ * 返回新数组；未命中（新需求 / 形状不认识）或内容没变时返回 null（调用方走回退路径）。
+ */
+function patchRequirementInList(prev: RequirementInfo[], p?: Record<string, unknown>): RequirementInfo[] | null {
+  const id = (p?.id ?? p?.requirementId) as string | undefined;
+  if (!id || typeof p?.status !== 'string' || typeof p?.title !== 'string') return null;
+  const i = prev.findIndex(r => r.id === id);
+  if (i < 0) return null;
+  const cur = prev[i]!;
+  if (cur.status === (p.status as string) && cur.updatedAt === (p.updatedAt as string | undefined)) return prev;
+  const next = prev.slice();
+  next[i] = { ...cur, ...(p as unknown as Partial<RequirementInfo>) } as RequirementInfo;
+  return next;
+}
+
 export function WorkPage({ authUser, previewMode, previewData }: { authUser?: AuthUser; previewMode?: boolean; previewData?: WorkPreviewData } = {}) {
   const { t } = useTranslation(['work', 'common']);
   const isActive = usePageActive(PAGE.WORK);
@@ -5837,6 +5856,24 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
   // ── Data fetching ──
 
+  /**
+   * 各数据源最近一次成功同步的时间与「后台错过了刷新」标记。
+   *
+   * 切回任务页不再无条件三连请求：实测一次全量 = taskboard 2.2 MB + requirements
+   * 656 KB + agents 85 KB，而且 /api/taskboard 在桌面端主进程里是同步组装（单次
+   * ~140 ms），并发几条就把事件循环堵住、整窗转圈。以后只有过期（> FRESH_MS）
+   * 或后台期间有 WS 事件 / 断线（stale）才补拉。
+   */
+  const FRESH_MS = 30_000;
+  const lastSyncRef = useRef<{ board: number; agents: number; reqs: number }>({ board: 0, agents: 0, reqs: 0 });
+  const staleRef = useRef<{ board: boolean; agents: boolean; reqs: boolean }>({ board: false, agents: false, reqs: false });
+  const isActiveRef = useRef(false);
+  // 下面的 WS 订阅与轮询用到的回调/状态一律走 ref，避免把长寿命订阅挂到会变的
+  // useCallback 身份上（旧写法把 refreshBoard 放进依赖 ⇒ 切项目 / 切视图就整块
+  // 拆除重装并立刻三连重拉，和挂载预取 effect 叠成两套请求）。
+  // selectedProjectIdRef 复用本组件下方已有的那一份（渲染期同步）。
+  const milestoneFilterRef = useRef<string>(MILESTONE_ALL);
+
   const refreshProjects = useCallback(async () => {
     try { const { projects: p } = await api.projects.list(); setProjects(p); } catch { /* */ }
   }, []);
@@ -5862,6 +5899,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       setBoardCounts(c ?? {});
       // boardRev 只对默认板有效（delta 的起点 seq）；项目板 ⇒ null ⇒ delta 全忽略。
       boardRevRef.current = filters.projectId ? null : (boardRev ?? null);
+      lastSyncRef.current.board = Date.now();
+      staleRef.current.board = false;
     } catch { /* */ }
   }, [viewMode, selectedProjectId]);
 
@@ -5926,7 +5965,12 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
   const refreshAgents = useCallback(async () => {
     // 身份保持：轮询重拉但内容未变 ⇒ 保留旧数组引用 ⇒ 下游 useMemo/memo 全部跳过。
-    try { const { agents: a } = await api.agents.list(); setAgents(prev => preserveListIdentity(prev, a, ag => `${ag.id}|${ag.status}|${ag.name}|${ag.avatarUrl ?? ''}`)); } catch { /* */ }
+    try {
+      const { agents: a } = await api.agents.list();
+      setAgents(prev => preserveListIdentity(prev, a, ag => `${ag.id}|${ag.status}|${ag.name}|${ag.avatarUrl ?? ''}`));
+      lastSyncRef.current.agents = Date.now();
+      staleRef.current.agents = false;
+    } catch { /* */ }
   }, []);
 
   const refreshTeams = useCallback(async () => {
@@ -5945,19 +5989,59 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
    * milestone CRUD left the badges stale until a project switch (found in review 2026-11-28).
    */
   const refreshRequirements = useCallback(async () => {
-    try { const { requirements: r } = await api.requirements.list({}); setAllRequirements(prev => preserveListIdentity(prev, r, rq => `${rq.id}|${rq.status}|${rq.updatedAt}`)); } catch { /* */ }
-    void refreshMilestones(selectedProjectId ?? undefined);
-  }, [refreshMilestones, selectedProjectId]);
+    try {
+      const { requirements: r } = await api.requirements.list({});
+      setAllRequirements(prev => preserveListIdentity(prev, r, rq => `${rq.id}|${rq.status}|${rq.updatedAt}`));
+      lastSyncRef.current.reqs = Date.now();
+      staleRef.current.reqs = false;
+    } catch { /* */ }
+    void refreshMilestones(selectedProjectIdRef.current ?? undefined);
+  }, [refreshMilestones]);
 
   const refresh = useCallback(async () => {
     await Promise.all([refreshProjects(), refreshBoard(), refreshAgents(), refreshUsers(), refreshRequirements(), refreshTeams()]);
     setLoading(false);
   }, [refreshProjects, refreshBoard, refreshAgents, refreshUsers, refreshRequirements, refreshTeams]);
 
+  /**
+   * 激活时的「新鲜度刷新」：只补拉过期或后台期间被标脏的数据源。
+   *
+   * 旧写法 isActive 一变 true 就无条件 `refreshBoard(); refreshAgents();
+   * refreshRequirements();` —— 哪怕 5 秒前刚从同一个页面离开、数据一条没变，
+   * 也要搬 3 MB 并把整页重渲一遍。现在默认板靠 taskboard:delta 常驻补丁
+   * （见下面的 WS effect），requirements 的 WS 事件也在后台标脏，所以真正需要的
+   * 只有「过期」或「后台错过事件」两种情形。
+   */
+  const refreshStaleOnActivate = useCallback(() => {
+    const now = Date.now();
+    if (staleRef.current.board || now - lastSyncRef.current.board > FRESH_MS) void refreshBoard();
+    if (staleRef.current.agents || now - lastSyncRef.current.agents > FRESH_MS) void refreshAgents();
+    if (staleRef.current.reqs || now - lastSyncRef.current.reqs > FRESH_MS) void refreshRequirements();
+  }, [refreshBoard, refreshAgents, refreshRequirements]);
+
+  // 长寿命 WS / 轮询 / 激活逻辑统一走 ref 读最新回调与作用域（见下），
+  // 这样它们只随 previewMode / isActive 重装，不随 selectedProjectId / 视图切换重装。
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  const refreshBoardRef = useRef(refreshBoard);
+  refreshBoardRef.current = refreshBoard;
+  const refreshAgentsRef = useRef(refreshAgents);
+  refreshAgentsRef.current = refreshAgents;
+  const refreshRequirementsRef = useRef(refreshRequirements);
+  refreshRequirementsRef.current = refreshRequirements;
+  const refreshMilestonesRef = useRef(refreshMilestones);
+  refreshMilestonesRef.current = refreshMilestones;
+  const refreshStaleOnActivateRef = useRef(refreshStaleOnActivate);
+  refreshStaleOnActivateRef.current = refreshStaleOnActivate;
+  milestoneFilterRef.current = milestoneFilter;
+  isActiveRef.current = isActive;
+
   // Owner 12-27 Q3「重启后点任务页还要等」：页面在后台也预取一次（不 gate isActive）。
   // WorkPage 常驻挂载（App.tsx 全页映射），hash 切页不卸载组件 ⇒ 挂载即拉全量数据，
   // 之后点进任务页时数据已在手里，isActive effect 只做一次新鲜度刷新。
-  useEffect(() => { if (previewMode) return; refresh(); }, [previewMode, refresh]);
+  // 只跑一次（挂载）：依赖 refresh 会随 viewMode/selectedProjectId 换身份 ⇒ 切项目
+  // 时把 6 个接口又拉一遍（与 isActive effect 叠成两套请求）。
+  useEffect(() => { if (previewMode) return; void refreshRef.current(); }, [previewMode]);
 
   useEffect(() => {
     if (!previewMode || !previewData) return;
@@ -6084,40 +6168,33 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
 
 
+  // ── WS 订阅（常驻；不 gate isActive、不随作用域/筛选重装）──
+  // 旧写法把整块订阅挂在 [isActive, refreshBoard, refreshAgents, refreshRequirements,
+  // selectedProjectId, milestoneFilter] 上：切去别的页面就全部退订（切回来整板 2.2 MB
+  // 重拉）；切个项目 / 换里程碑筛选也要整块拆除、重装并立刻三连重拉。现在只装一次：
+  //  - taskboard:delta 在后台照常打补丁（一条 ~3 KB），板面始终新鲜；
+  //  - 其余要靠网络补的刷新在 !isActive 时只标脏（staleRef），回到页面由激活 effect 补拉。
   useEffect(() => {
     if (previewMode) return;
-    if (!isActive) return;
-    refreshBoard(); refreshAgents(); refreshRequirements();
     let boardDebounce: ReturnType<typeof setTimeout> | null = null;
     const debouncedRefreshBoard = () => {
       if (boardDebounce) return;
-      boardDebounce = setTimeout(() => { boardDebounce = null; refreshBoard(); }, 800);
+      boardDebounce = setTimeout(() => { boardDebounce = null; void refreshBoardRef.current(); }, 800);
     };
     let reqDebounce: ReturnType<typeof setTimeout> | null = null;
     const debouncedRefreshReqs = () => {
       if (reqDebounce) return;
-      reqDebounce = setTimeout(() => { reqDebounce = null; refreshRequirements(); }, 800);
+      reqDebounce = setTimeout(() => { reqDebounce = null; void refreshRequirementsRef.current(); }, 800);
     };
-    // 单一刷新入口（P2-2）：轮询与 data-changed/WS 都走同一个防抖 requirements
-    // 刷新——800ms 内两个写点合并为一次请求（原来「requirements ×2」）。
-    // 动态间隔（P2-3）：board 无活跃 run（无 in_progress/review）→ 120s；有活跃 → 45s；
-    // 详情弹窗打开 → 120s（既有口径）。递归 setTimeout 每轮重新取间隔。
-    let pollTimer: ReturnType<typeof setTimeout> | null = null;
-    const nextPollMs = () => {
-      if (selectedTaskRef.current) return 120000;
-      const hasActive = Object.values(boardRef.current).some(
-        rows => (rows ?? []).some(tk => tk.status === 'in_progress' || tk.status === 'review'),
-      );
-      return hasActive ? 45000 : 120000;
+    /** 需要网络的刷新：页面不可见时只标脏（等激活 effect 补），可见才真发。 */
+    const refreshBoardIfActive = () => {
+      if (isActiveRef.current) { invalidateApiCache('/taskboard'); void refreshBoardRef.current(); }
+      else staleRef.current.board = true;
     };
-    const schedulePoll = () => {
-      pollTimer = setTimeout(() => {
-        refreshBoard(); refreshAgents();
-        debouncedRefreshReqs();
-        schedulePoll();
-      }, nextPollMs());
+    const refreshReqsIfActive = () => {
+      if (isActiveRef.current) debouncedRefreshReqs();
+      else staleRef.current.reqs = true;
     };
-    schedulePoll();
     const unsub = wsClient.on('task:update', (event) => {
       invalidateApiCache('/taskboard');
       const p = event?.payload as Record<string, unknown> | undefined;
@@ -6155,8 +6232,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       if (action === 'ignore') return;
       if (action === 'resync') {
         // epoch 变化 / seq 缺口 / resync=true ⇒ 丢弃缓存整板重拉（refreshBoard 带回新 boardRev）。
-        invalidateApiCache('/taskboard');
-        refreshBoard();
+        refreshBoardIfActive();
         return;
       }
       // apply：先 removals 后 upserts（契约 §4）；行与 GET 板面同 normalize；
@@ -6165,10 +6241,12 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       setBoard(prev => applyTaskBoardDelta(prev, rows, p.removals ?? []));
       setBoardCounts(p.counts ?? {});
       boardRevRef.current = { epoch: p.epoch, seq: p.seq };
+      lastSyncRef.current.board = Date.now();
+      staleRef.current.board = false;
     });
-    // WS 重连 ⇒ 断线期间的 delta 已丢 ⇒ 整板重拉（契约 §5）。
+    // WS 重连 ⇒ 断线期间的 delta 已丢 ⇒ 整板重拉（契约 §5）；页面不可见时只标脏。
     const unsubState = wsClient.onStateChange((connected) => {
-      if (connected) { invalidateApiCache('/taskboard'); refreshBoard(); }
+      if (connected) refreshBoardIfActive();
     });
     const reqEvents = [
       'requirement:created', 'requirement:approved', 'requirement:rejected',
@@ -6178,9 +6256,18 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     const reqUnsubs = reqEvents.map(evt =>
       wsClient.on(evt, (event) => {
         invalidateApiCache('/requirements');
-        debouncedRefreshReqs();
         const p = event?.payload as Record<string, unknown> | undefined;
         const reqId = (p?.id ?? p?.requirementId) as string | undefined;
+        // 事件 payload 就是服务端的整条 requirement（requirement-service.broadcast(req)，
+        // 与 GET /api/requirements 的列表项同源）⇒ 命中现有行时直接就地替换，不再为一次
+        // 状态改动搬 656 KB 全表。形状不认识 / 新需求（不在列表里）⇒ 回退防抖全量刷新。
+        const patched = patchRequirementInList(allRequirementsRef.current, p);
+        if (patched) setAllRequirements(patched);
+        else refreshReqsIfActive();
+        // 里程碑进度派生自需求状态 ⇒ 需求事件后补贴一下里程碑列表（小请求）。
+        if (patched && isActiveRef.current) {
+          void refreshMilestonesRef.current(selectedProjectIdRef.current ?? undefined);
+        }
         if (reqId && selectedReqRef.current?.id === reqId) {
           invalidateApiCache('/requirements/' + reqId);
           api.requirements.get(reqId).then(r => {
@@ -6193,27 +6280,28 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     // requirements, so a delete also invalidates the requirement list (its members get unlinked).
     let msDebounce: ReturnType<typeof setTimeout> | null = null;
     const debouncedRefreshMilestones = () => {
+      if (!isActiveRef.current) { staleRef.current.reqs = true; return; }
       if (msDebounce) return;
-      msDebounce = setTimeout(() => { msDebounce = null; void refreshMilestones(selectedProjectId ?? undefined); }, 800);
+      msDebounce = setTimeout(() => { msDebounce = null; void refreshMilestonesRef.current(selectedProjectIdRef.current ?? undefined); }, 800);
     };
     const msUnsubs = ['milestone:created', 'milestone:updated', 'milestone:deleted'].map(evt =>
       wsClient.on(evt, (event: { payload?: { id?: string } }) => {
         invalidateApiCache('/milestones');
         // Another window deleted the milestone this page is filtered on: the filter would match
         // nothing and read as "no work here". Reset it to ALL instead of showing an empty board.
-        if (evt === 'milestone:deleted' && event?.payload?.id && event.payload.id === milestoneFilter) {
+        if (evt === 'milestone:deleted' && event?.payload?.id && event.payload.id === milestoneFilterRef.current) {
           setMilestoneFilter(MILESTONE_ALL);
         }
         debouncedRefreshMilestones();
-        debouncedRefreshReqs();
+        refreshReqsIfActive();
       })
     );
     const onDataChanged = () => {
       invalidateApiCache('/taskboard');
       invalidateApiCache('/tasks');
       invalidateApiCache('/requirements');
-      refreshBoard();
-      debouncedRefreshReqs();
+      refreshBoardIfActive();
+      refreshReqsIfActive();
       if (selectedTaskRef.current) {
         api.tasks.get(selectedTaskRef.current.id).then(r => {
           if (r.task) setSelectedTask(prev => prev?.id === r.task.id ? r.task : prev);
@@ -6226,8 +6314,55 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       }
     };
     window.addEventListener('markus:data-changed', onDataChanged);
-    return () => { if (pollTimer) clearTimeout(pollTimer); unsub(); unsubTaskCreate(); unsubDelta(); unsubState(); reqUnsubs.forEach(u => u()); msUnsubs.forEach(u => u()); window.removeEventListener('markus:data-changed', onDataChanged); if (boardDebounce) clearTimeout(boardDebounce); if (reqDebounce) clearTimeout(reqDebounce); if (msDebounce) clearTimeout(msDebounce); };
-  }, [previewMode, isActive, refreshBoard, refreshAgents, refreshRequirements, refreshMilestones, selectedProjectId, milestoneFilter]);
+    return () => { unsub(); unsubTaskCreate(); unsubDelta(); unsubState(); reqUnsubs.forEach(u => u()); msUnsubs.forEach(u => u()); window.removeEventListener('markus:data-changed', onDataChanged); if (boardDebounce) clearTimeout(boardDebounce); if (reqDebounce) clearTimeout(reqDebounce); if (msDebounce) clearTimeout(msDebounce); };
+  }, [previewMode]);
+
+  // ── 轮询 + 激活时的新鲜度刷新（只随 previewMode / isActive 重装）──
+  // 切回任务页不再无条件三连重拉：过期（> FRESH_MS）或后台被标脏才补拉。
+  useEffect(() => {
+    if (previewMode) return;
+    if (!isActive) return;
+    refreshStaleOnActivateRef.current();
+    // 单一刷新入口（P2-2）：轮询与 data-changed/WS 都走同一个防抖 requirements
+    // 刷新——800ms 内两个写点合并为一次请求（原来「requirements ×2」）。
+    // 动态间隔（P2-3）：board 无活跃 run（无 in_progress/review）→ 120s；有活跃 → 45s；
+    // 详情弹窗打开 → 120s（既有口径）。递归 setTimeout 每轮重新取间隔。
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    const nextPollMs = () => {
+      if (selectedTaskRef.current) return 120000;
+      const hasActive = Object.values(boardRef.current).some(
+        rows => (rows ?? []).some(tk => tk.status === 'in_progress' || tk.status === 'review'),
+      );
+      return hasActive ? 45000 : 120000;
+    };
+    const schedulePoll = () => {
+      pollTimer = setTimeout(() => {
+        void refreshBoardRef.current();
+        void refreshAgentsRef.current();
+        void refreshRequirementsRef.current();
+        schedulePoll();
+      }, nextPollMs());
+    };
+    schedulePoll();
+    return () => { if (pollTimer) clearTimeout(pollTimer); };
+  }, [previewMode, isActive]);
+
+  // 作用域变化（全部 ↔ 某项目 / 切项目）只重拉真正与作用域有关的那一份：board
+  // （project-scoped）。requirements / agents 与项目无关；旧写法因为 refreshBoard
+  // 身份变化把整块 WS effect 拆掉重装，顺手把 agents + requirements + milestones
+  // 又各拉了一遍。
+  const boardScopeKey = `${viewMode}|${selectedProjectId ?? ''}`;
+  const prevBoardScopeKeyRef = useRef(boardScopeKey);
+  useEffect(() => {
+    if (previewMode) return;
+    if (prevBoardScopeKeyRef.current === boardScopeKey) return;
+    prevBoardScopeKeyRef.current = boardScopeKey;
+    staleRef.current.board = true;
+    if (isActiveRef.current) {
+      invalidateApiCache('/taskboard');
+      void refreshBoardRef.current();
+    }
+  }, [boardScopeKey, previewMode]);
 
   // Refs for event handlers that need current state without re-registering
   const allRequirementsRef = useRef(allRequirements);
@@ -6703,9 +6838,28 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     window.dispatchEvent(new CustomEvent('markus:mark-read-by-ref', { detail: ref }));
   }, []);
 
+  /**
+   * 改完一条工作项后的「补拉策略」——不再无条件全量重拉。
+   *
+   *  - task 状态迁移：默认板由 `taskboard:delta` 打补丁（一条 ~3 KB）；只有项目作用域板
+   *    （契约 §5：v1 不发 delta）才需要整板重拉。
+   *  - requirement：WS `requirement:updated` 的 payload 就是整条需求，handler 会就地替换
+   *    对应行；WS 断开时没有补丁来源，才回退成拉列表。
+   *
+   * 旧写法每次改状态都 `refreshBoard(); refreshRequirements();` —— 一次点击搬
+   * 2.2 MB + 656 KB，并且紧跟着 WS 又触发一轮，页面自然卡。
+   */
+  const afterWorkItemMutation = useCallback((kind: 'task' | 'req') => {
+    if (kind === 'task') {
+      if (boardScopeRef.current === 'project' || !wsClient.isConnected()) void refreshBoard();
+      return;
+    }
+    if (!wsClient.isConnected()) void refreshRequirements();
+  }, [refreshBoard, refreshRequirements]);
+
   const handleTaskRefresh = () => {
     invalidateApiCache('/taskboard');
-    refreshBoard();
+    afterWorkItemMutation('task');
     if (selectedTask) {
       markNotifRead({ taskId: selectedTask.id });
       invalidateApiCache('/tasks/' + selectedTask.id);
@@ -6717,7 +6871,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
 
   const handleReqRefresh = useCallback(() => {
     invalidateApiCache('/requirements');
-    refreshRequirements();
+    afterWorkItemMutation('req');
     const sel = selectedReqRef.current;
     if (sel) {
       invalidateApiCache('/requirements/' + sel.id);
@@ -6725,7 +6879,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         if (r.requirement) setSelectedReq(prev => prev?.id === r.requirement.id ? r.requirement : prev);
       }).catch(() => {});
     }
-  }, [refreshRequirements]);
+  }, [afterWorkItemMutation]);
 
   // ── Requirement actions ──
 
@@ -6803,12 +6957,12 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       const targetStatus = targetCol.dropStatus;
       if (task.status === targetStatus) return;
       if (task.status === 'pending') return;
-      try { await api.tasks.updateStatus(task.id, targetStatus); refreshBoard(); } catch { /* */ }
+      try { await api.tasks.updateStatus(task.id, targetStatus); afterWorkItemMutation('task'); } catch { /* */ }
     } else if (req) {
       const targetReqStatus = REQ_DROP_STATUS[colId];
       if (!targetReqStatus) return;
       if (req.status === targetReqStatus) return;
-      try { await api.requirements.updateStatus(req.id, targetReqStatus); refreshRequirements(); } catch { /* */ }
+      try { await api.requirements.updateStatus(req.id, targetReqStatus); afterWorkItemMutation('req'); } catch { /* */ }
     }
   };
 
@@ -7603,7 +7757,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             hideProjectColumn={!!selectedProjectId}
             onTaskClick={task => handleSelectTask(task)}
             onReqClick={req => handleSelectReq(req)}
-            onRefresh={() => { refreshBoard(); refreshRequirements(); }}
+            onRefresh={afterWorkItemMutation}
             selectedTaskId={selectedTask?.id}
             selectedReqId={selectedReq?.id}
             onQuickCreateReq={handleQuickCreateReq}
@@ -7816,7 +7970,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             onReject={id => { setRejectReqId(id); }}
             onCancel={async id => { await handleDeleteReq(id); handleCloseDetail(); }}
             onStatusChange={async (id, status) => {
-              try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(`Error: ${e}`); }
+              try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); } catch (e) { msg(`Error: ${e}`); }
             }}
             scrollToComments={scrollToComments}
             onScrollToCommentsDone={() => setScrollToComments(false)}
