@@ -19,6 +19,7 @@ import i18n from '../i18n/index.ts';
 import { api, type SessionCacheMetrics } from '../api.ts';
 import { formatCompactTokens } from './SessionCacheBadge.tsx';
 import { CHAT_COLUMN } from '../lib/chatColumn.ts';
+import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
 
 function formatLocaleNumber(value: number, options?: Intl.NumberFormatOptions): string {
   try {
@@ -147,6 +148,10 @@ export function SessionUsageFooter({
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  // Electron 的右栏浏览器是原生 WebContentsView，永远画在 HTML 之上——CSS
+  // z-index 再高也挡不住。浮窗打开期间拿平台 overlay 锁把原生视图隐藏，
+  // 关闭即释放并 resync（与模态框 / 地址栏历史菜单同一机制）。
+  useNativeBrowserOverlay(dialog !== null);
 
   useEffect(() => {
     if (!sessionId || (placeholderId && sessionId === placeholderId)) {

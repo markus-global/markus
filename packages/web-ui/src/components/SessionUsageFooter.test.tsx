@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
 import { render, cleanup, waitFor, fireEvent } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   SessionUsageFooter, formatCacheHitPercent, formatTokensPerSecond, formatExactTokens,
 } from './SessionUsageFooter.tsx';
@@ -12,6 +15,16 @@ import i18n from '../i18n/index.ts';
 const h = vi.hoisted(() => ({ cacheMetrics: vi.fn() }));
 vi.mock('../api.ts', () => ({
   api: { sessions: { cacheMetrics: (...args: unknown[]) => h.cacheMetrics(...args) } },
+}));
+
+// 原生浏览器 overlay 锁：Electron 的右栏 WebContentsView 永远画在 HTML 之上，
+// 浮窗打开期间必须通过该锁隐藏它（与模态框同一机制）。
+const overlay = vi.hoisted(() => ({ acquire: vi.fn(), release: vi.fn() }));
+vi.mock('../lib/nativeBrowserOverlay.ts', () => ({
+  acquireNativeBrowserOverlay: () => {
+    overlay.acquire();
+    return overlay.release;
+  },
 }));
 
 function metrics(over: Partial<SessionCacheMetrics> = {}): SessionCacheMetrics {
@@ -43,6 +56,8 @@ describe('session usage footer', () => {
   afterEach(() => {
     cleanup();
     h.cacheMetrics.mockReset();
+    overlay.acquire.mockReset();
+    overlay.release.mockReset();
   });
 
   it('renders turn/step, tok/s, session total, cache hit and context %', async () => {
@@ -197,5 +212,38 @@ describe('session usage footer', () => {
     expect(document.querySelector('[data-session-stat-dialog="usage"]')).toBeTruthy();
     fireEvent.click(container.querySelector('[data-session-stat="usage"]')!);
     expect(document.querySelector('[data-session-stat-dialog]')).toBeNull();
+  });
+
+  it('输入框底部统计浮窗打开时拿原生浏览器 overlay 锁，关闭释放（不被右栏浏览器盖住）', async () => {
+    h.cacheMetrics.mockResolvedValue(metrics());
+    const { container } = render(<SessionUsageFooter sessionId="cs_1" />);
+    await waitFor(() => expect(container.querySelector('[data-session-stat="usage"]')).toBeTruthy());
+    fireEvent.click(container.querySelector('[data-session-stat="usage"]')!);
+    expect(document.querySelector('[data-session-stat-dialog="usage"]')).toBeTruthy();
+    expect(overlay.acquire).toHaveBeenCalledTimes(1);
+    expect(overlay.release).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.querySelector('[data-session-stat-dialog]')).toBeNull();
+    expect(overlay.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('消息气泡底部用量浮窗打开时拿原生浏览器 overlay 锁，关闭释放（不被右栏浏览器盖住）', () => {
+    const { container } = render(<TurnUsageBadge metrics={metrics()} />);
+    fireEvent.click(container.querySelector('[data-turn-usage]')!);
+    expect(document.querySelector('[data-turn-usage-dialog]')).toBeTruthy();
+    expect(overlay.acquire).toHaveBeenCalledTimes(1);
+    expect(overlay.release).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.querySelector('[data-turn-usage-dialog]')).toBeNull();
+    expect(overlay.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('Team.tsx 只在 direct 会话挂 SessionUsageFooter（群聊/私聊不得把别的会话数字带进来）', () => {
+    const self = dirname(fileURLToPath(import.meta.url));
+    const src = readFileSync(join(self, '../pages/Team.tsx'), 'utf8');
+    expect(src.split('<SessionUsageFooter').length - 1).toBe(1);
+    const idx = src.indexOf('<SessionUsageFooter');
+    const before = src.slice(Math.max(0, idx - 220), idx);
+    expect(before).toMatch(/chatMode === 'direct' && \(\s*$/);
   });
 });

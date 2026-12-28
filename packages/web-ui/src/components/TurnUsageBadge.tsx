@@ -11,6 +11,7 @@ import i18n from '../i18n/index.ts';
 import type { SessionCacheMetrics } from '../api.ts';
 import { formatCompactTokens } from './SessionCacheBadge.tsx';
 import { formatCacheHitPercent, formatExactTokens } from './SessionUsageFooter.tsx';
+import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
 
 const DIALOG_WIDTH = 380;
 // 标签列固定宽、数值列吃掉剩余空间：`auto` 数值列在「提供方 / 模型」这类长文本
@@ -43,6 +44,9 @@ export function TurnUsageBadge({ metrics }: { metrics: SessionCacheMetrics | nul
   const [pos, setPos] = useState({ left: 8, bottom: 8 });
   const rootRef = useRef<HTMLSpanElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  // 同 SessionUsageFooter：Electron 右栏的原生 WebContentsView 在 HTML 之上，
+  // 浮窗开着的时候必须拿 overlay 锁把它隐藏，否则浮窗会被浏览器盖住。
+  useNativeBrowserOverlay(open);
 
   useEffect(() => {
     if (!metrics || metrics.llmCalls <= 0) setOpen(false);
