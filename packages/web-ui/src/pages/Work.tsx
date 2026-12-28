@@ -61,6 +61,7 @@ import { ROW_GRID_CLS, ROW_GRID_2COL_CLS, ROW_LABEL_CLS, ROW_INPUT_CLS, ROW_ADD_
 import { filterBoardTasks } from '../lib/boardFilters.ts';
 import { agentsFromIds } from '../lib/commentThinking.ts';
 import { blockedReasonOf, type BlockedReasonValue } from '../lib/blockedReason.ts';
+import { isGroupPrimaryStatus, blockedChipFor } from '../lib/backlogRow.ts';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { WorkflowCard } from '../components/WorkflowCard.tsx';
 import { WorkflowRunDrawer } from '../components/WorkflowRunDrawer.tsx';
@@ -4045,7 +4046,10 @@ const BacklogRowView = memo(function BacklogRowView({ row, idx, dragIdx, agentMa
   const status = row.data.status;
   const isHold = blockedReason === 'hold';
   // 闭态 chip 走词表（带缘由）；静态 taskStatusBadges 只留给切换菜单。
-  const statusDisplay = row.kind === 'task' ? taskStatusChip(status, t, blockedReason) ?? undefined : undefined;
+  // 需求没有 blockedBy 边，缘由只读 blockedReason 字段 —— 同一条 blocked 词表，不另写。
+  const statusDisplay = row.kind === 'task'
+    ? taskStatusChip(status, t, blockedReason) ?? undefined
+    : blockedChipFor(t, row.data) ?? undefined;
   const assignee = row.kind === 'task' ? agentMap.get(row.data.assignedAgentId ?? '') : undefined;
   const proj = (() => {
     const p = projMap.get(row.kind === 'task' ? (row.data.projectId ?? '') : (row.data.projectId ?? ''));
@@ -4061,40 +4065,53 @@ const BacklogRowView = memo(function BacklogRowView({ row, idx, dragIdx, agentMa
   );
 
   if (isMobile) {
+    // 移动端密度收口（Owner 2026-12-28「信息太密集，没有重点」）：
+    //   · 焦点只有一个 —— 标题（14px / text-sm 中等字重，最多两行，不再 1 行截断）；
+    //   · 组头已经说明主状态（「待办」组里的「待处理」），行内 chip 只在**信息不同**时出现
+    //     （例：in_progress 组里的 blocked → 等待依赖项完成 / 被暂停，等待恢复）；
+    //   · 普通任务的「任务」类型徽章没有区分度 → 手机端只在 需求 / 定时 时显示；
+    //   · 更新时间挪到标题行右侧；负责人 / 项目压成一行 10–11px 次级信息。
+    const showTypeBadge = row.kind === 'req' || row.data.taskType === 'scheduled';
+    const showStatus = !!statusDisplay && !isGroupPrimaryStatus(row.group, status);
+    const metaProject = showProject ? proj?.name : undefined;
+    const hasMeta = showStatus || !!assignee || !!metaProject;
     return (
       <div
         data-work-item-id={row.data.id}
         onClick={() => row.kind === 'task' ? onTaskClick(row.data) : onReqClick(row.data)}
-        className={`px-3 py-2 border-b border-border-default/40 cursor-pointer transition-colors border-l-2 ${GROUP_ACCENT[row.group] ?? 'border-l-gray-700'} ${selected ? 'bg-brand-500/25 border-l-brand-500 ring-1 ring-inset ring-brand-500/35' : 'active:bg-surface-elevated/50'}`}
+        className={`px-4 py-3 border-b border-border-default/40 cursor-pointer transition-colors border-l-2 ${GROUP_ACCENT[row.group] ?? 'border-l-gray-700'} ${selected ? 'bg-brand-500/25 border-l-brand-500 ring-1 ring-inset ring-brand-500/35' : 'active:bg-surface-elevated/50'}`}
       >
-        <div className="flex items-center gap-2 min-w-0">
-          {typeBadge}
-          {isHold && <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${BLOCKED_TONE.hold.chip}`}><Icon name="alert-triangle" size={10} className="inline-block align-[-0.125em]" /></span>}
-          <span className="text-sm text-fg-primary truncate flex-1" title={row.data.title}>{row.data.title}</span>
+        <div className="flex items-start gap-2 min-w-0">
+          {showTypeBadge && <span className="mt-0.5 shrink-0">{typeBadge}</span>}
+          <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-fg-primary line-clamp-2" title={row.data.title}>{row.data.title}</span>
+          <span className="shrink-0 mt-0.5 text-[10px] text-fg-muted tabular-nums whitespace-nowrap">{relativeTime(row.data.updatedAt ?? '', t)}</span>
         </div>
-        <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-          <div onClick={e => e.stopPropagation()}>
-            <TagPicker
-              value={status}
-              display={statusDisplay}
-              options={
-                row.kind === 'task'
-                  ? TASK_STATUS_CYCLE.map(s => ({ value: s, label: taskStatusBadges[s]?.label ?? s, cls: taskStatusBadges[s]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))
-                  : REQ_STATUS_CYCLE.map(s => ({ value: s, label: reqStatusBadges[s]?.label ?? s, cls: reqStatusBadges[s]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))
-              }
-              allowedValues={row.kind === 'task' ? TASK_ALLOWED_TRANSITIONS[status] : REQ_ALLOWED_TRANSITIONS[status]}
-              onSelect={val => void handleStatusChange(row, val)}
-            />
+        {hasMeta && (
+          <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+            {showStatus && (
+              <div onClick={e => e.stopPropagation()}>
+                <TagPicker
+                  value={status}
+                  display={statusDisplay}
+                  options={
+                    row.kind === 'task'
+                      ? TASK_STATUS_CYCLE.map(s => ({ value: s, label: taskStatusBadges[s]?.label ?? s, cls: taskStatusBadges[s]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))
+                      : REQ_STATUS_CYCLE.map(s => ({ value: s, label: reqStatusBadges[s]?.label ?? s, cls: reqStatusBadges[s]?.cls ?? 'bg-gray-500/15 text-fg-tertiary' }))
+                  }
+                  allowedValues={row.kind === 'task' ? TASK_ALLOWED_TRANSITIONS[status] : REQ_ALLOWED_TRANSITIONS[status]}
+                  onSelect={val => void handleStatusChange(row, val)}
+                />
+              </div>
+            )}
+            {assignee && (
+              <span className="flex items-center gap-1 text-[11px]">
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[assignee.status] ?? 'bg-gray-500'}`} />
+                <span className={`${AGENT_STATUS_TEXT[assignee.status] ?? 'text-fg-secondary'}`}>{assignee.name}</span>
+              </span>
+            )}
+            {metaProject && <span className="text-[10px] text-fg-tertiary truncate max-w-[110px]">{metaProject}</span>}
           </div>
-          {assignee && (
-            <span className="flex items-center gap-1 text-[10px]">
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_DOT[assignee.status] ?? 'bg-gray-500'}`} />
-              <span className={`${AGENT_STATUS_TEXT[assignee.status] ?? 'text-fg-secondary'}`}>{assignee.name}</span>
-            </span>
-          )}
-          {showProject && proj?.name && <span className="text-[10px] text-brand-400/70 truncate max-w-[80px]">{proj.name}</span>}
-          <span className="text-[9px] text-fg-muted ml-auto">{relativeTime(row.data.updatedAt ?? '', t)}</span>
-        </div>
+        )}
       </div>
     );
   }
@@ -4317,7 +4334,7 @@ function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn
             return (
               <div key={groupId}>
                 <div
-                  className={`flex items-center gap-2 px-6 py-2 border-l-2 bg-surface-primary/80 sticky top-0 z-10 ${GROUP_HEADER_CLS[groupId] ?? ''} ${dragOverGroup === groupId ? 'ring-1 ring-brand-500/40' : ''}`}
+                  className={`flex items-center gap-2 ${isMobile ? 'px-4' : 'px-6'} py-2 border-l-2 bg-surface-primary/80 sticky top-0 z-10 ${GROUP_HEADER_CLS[groupId] ?? ''} ${dragOverGroup === groupId ? 'ring-1 ring-brand-500/40' : ''}`}
                   onDragOver={e => onGroupDragOver(e, groupId)}
                   onDragLeave={() => setDragOverGroup(null)}
                   onDrop={e => void onGroupDrop(e, groupId)}
@@ -7894,7 +7911,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                         return items.map(item => {
                           if (item.kind === 'req') {
                             const req = item.data;
-                            const badge = reqStatusBadges[req.status] ?? { label: req.status, cls: 'bg-gray-500/15 text-fg-secondary' };
+                            // blocked 需求同样按缘由显示（等待依赖项完成 / 被暂停，等待恢复），与任务卡同一条词表。
+                            const badge = blockedChipFor(t, req) ?? reqStatusBadges[req.status] ?? { label: req.status, cls: 'bg-gray-500/15 text-fg-secondary' };
                             const reqProject = viewMode === 'all' && req.projectId ? projects.find(p => p.id === req.projectId) ?? null : null;
                             const creatorName = resolveActorName(req.createdBy, agents, users) ?? req.createdBy.slice(0, 10);
                             return (
@@ -8721,7 +8739,7 @@ export function RequirementDetailPanel({
     }, 300);
     return () => clearTimeout(timer);
   }, [scrollToComments, onScrollToCommentsDone]);
-  const badge = reqBadges[req.status] ?? { label: req.status, cls: 'bg-gray-500/15 text-fg-secondary' };
+  const badge = blockedChipFor(t, req) ?? reqBadges[req.status] ?? { label: req.status, cls: 'bg-gray-500/15 text-fg-secondary' };
   const isAgent = req.source === 'agent';
   const needsReview = isAgent && req.status === 'pending';
   const canCancel = req.status === 'pending' || req.status === 'in_progress';
@@ -9247,7 +9265,7 @@ export function RequirementDetailPanel({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg bg-surface-elevated border border-border-default text-fg-secondary hover:border-gray-500 hover:text-fg-primary transition-colors"
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[req.status] ?? 'bg-fg-muted'}`} aria-hidden="true" />
-                {reqBadges[req.status]?.label ?? req.status}
+                {badge.label}
                 <svg className="w-3 h-3 text-fg-tertiary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M18 15l-6-6-6 6" />
                 </svg>
