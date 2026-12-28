@@ -222,6 +222,25 @@ describe('discoverProviderModels', () => {
     expect(url).toBe('https://openrouter.ai/api/v1/models');
   });
 
+  it('reads the public TrustedRouter text list and keeps the key out of that request', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      data: [{
+        id: 'anthropic/claude-sonnet-5.5',
+        name: 'Anthropic: Claude Sonnet 5.5',
+        context_length: 1000000,
+        architecture: { modality: 'text+image->text', input_modalities: ['text', 'image'], output_modalities: ['text'] },
+        supported_parameters: ['tools', 'max_tokens', 'reasoning', 'reasoning_effort'],
+      }],
+    }), { status: 200 })) as unknown as typeof fetch;
+
+    const [m] = await discoverProviderModels({ provider: 'trustedrouter', apiKey: 'tr-secret', fetchImpl });
+
+    const [url, init] = (fetchImpl as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0]!;
+    expect(url).toBe('https://api.trustedrouter.com/v1/models?output_modalities=text');
+    expect(JSON.stringify(init.headers)).not.toContain('tr-secret');
+    expect(m).toMatchObject({ id: 'anthropic/claude-sonnet-5.5', contextWindow: 1000000, vision: true, reasoning: true });
+  });
+
   it('throws a descriptive error on a non-2xx response', async () => {
     const fetchImpl = vi.fn(async () => new Response('nope', { status: 404 })) as unknown as typeof fetch;
     await expect(discoverProviderModels({

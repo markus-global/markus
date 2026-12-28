@@ -56,7 +56,7 @@ const TOOL_GROUPS: ToolGroup[] = [
   {
     name: 'llm-settings',
     keywords: ['model', 'provider', 'llm', 'switch model', 'change model', 'default model', 'api key',
-      'openai', 'anthropic', 'claude', 'gpt', 'gemini', 'deepseek', 'openrouter', 'ollama',
+      'openai', 'anthropic', 'claude', 'gpt', 'gemini', 'deepseek', 'openrouter', 'trustedrouter', 'ollama',
       '模型', '切换模型', '换模型', '大模型', '提供商', '默认模型', '模型配置', '模型路由'],
     toolNames: ['llm_list_providers', 'llm_switch_model', 'llm_switch_default_provider',
       'llm_add_provider', 'llm_edit_provider', 'llm_add_model', 'llm_set_capability_routing'],

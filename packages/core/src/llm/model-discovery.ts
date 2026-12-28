@@ -92,7 +92,10 @@ export function buildModelsEndpoint(baseUrl: string, provider?: string): string 
   }
   // Already a full models URL.
   if (/\/models$/i.test(base)) return base;
-  return VERSION_SEGMENT_RE.test(base) ? `${base}/models` : `${base}/v1/models`;
+  const url = VERSION_SEGMENT_RE.test(base) ? `${base}/models` : `${base}/v1/models`;
+  // TrustedRouter lists image / speech / embedding models in the same payload,
+  // and those are not served on /chat/completions. Ask for the text ones only.
+  return p === 'trustedrouter' ? `${url}?output_modalities=text` : url;
 }
 
 /**
@@ -110,6 +113,8 @@ export function buildModelsAuthHeaders(
   const key = (apiKey ?? '').trim();
   if (!key) return headers;
   const p = (provider ?? '').toLowerCase();
+  // TrustedRouter's model list is public, so the key is not sent with it.
+  if (p === 'trustedrouter') return headers;
   if (p === 'anthropic') {
     headers['x-api-key'] = key;
     headers['anthropic-version'] = ANTHROPIC_VERSION;

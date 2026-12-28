@@ -13175,7 +13175,7 @@ EXPLANATION_END`;
       // the environment. It is not a model list.
       const ENV_DETECT_PROVIDER_IDS = [
         'anthropic', 'openai', 'google', 'siliconflow', 'siliconflow-intl',
-        'minimax', 'minimax-cn', 'openrouter', 'zai', 'deepseek',
+        'minimax', 'minimax-cn', 'openrouter', 'trustedrouter', 'zai', 'deepseek',
       ];
       const ENV_MODEL_MAP: Array<{
         provider: string;
@@ -13333,6 +13333,7 @@ EXPLANATION_END`;
             minimax: 'MINIMAX_API_KEY',
             'minimax-cn': 'MINIMAX_CN_API_KEY',
             openrouter: 'OPENROUTER_API_KEY',
+            trustedrouter: 'TRUSTEDROUTER_API_KEY',
             zai: 'ZAI_API_KEY',
             deepseek: 'DEEPSEEK_API_KEY',
           };

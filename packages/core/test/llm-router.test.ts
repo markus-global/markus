@@ -474,6 +474,22 @@ describe('LLMRouter provider management', () => {
     expect(enhanced.providers.anthropic.configured).toBe(false);
   });
 
+  it('offers TrustedRouter before it is configured and passes its vendor/model ids through', async () => {
+    const empty = new LLMRouter('openai');
+    expect(empty.getSettings().providers.trustedrouter).toEqual({ model: '', configured: false });
+    expect(empty.getEnhancedSettings().providers.trustedrouter.displayName).toBe('TrustedRouter');
+
+    let seen: LLMRequest | undefined;
+    const router = new LLMRouter('trustedrouter');
+    router.registerProvider('trustedrouter', mockProvider('trustedrouter', 'google/gemini-3.8-flash', async (req) => {
+      seen = req;
+      return successResponse();
+    }));
+    // The live list has not been fetched yet, so this id is not in any catalog.
+    await router.chat({ messages: [{ role: 'user', content: 'hi' }], model: 'z-ai/glm-5.3' });
+    expect(seen?.model).toBe('z-ai/glm-5.3');
+  });
+
   it('setDefaultProvider updates default and tiers', () => {
     const router = new LLMRouter('openai');
     router.registerProvider('openai', mockProvider('openai', 'gpt-4o'));

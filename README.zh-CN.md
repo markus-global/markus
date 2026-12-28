@@ -74,7 +74,7 @@ copilot 很擅长单个任务：它记不住明天，还给自己打分。但真
 | **跑在哪**       | 别人的云上               | 你的机器、你的密钥、你的数据                  |
 
 **模型与技能：** 任何供应商——Anthropic、OpenAI、Google、xAI、DeepSeek、通义千问、Kimi、
-MiniMax、Groq、Mistral、智谱 GLM、Fireworks、OpenRouter 等等，或用 Ollama 跑本地模型；
+MiniMax、Groq、Mistral、智谱 GLM、Fireworks、OpenRouter、TrustedRouter 等等，或用 Ollama 跑本地模型；
 技能双向互通：从 skills.sh、SkillHub、OpenClaw（含 SOUL）、AgentScope 或任意 MCP server
 导入，也能把自己的导出回去。
 

@@ -75,7 +75,7 @@ not one task.
 | **Where it runs**    | Someone else's cloud        | Your machine, your keys, your data               |
 
 **Models and skills:** bring your own provider — Anthropic, OpenAI, Google, xAI, DeepSeek, Qwen,
-Kimi, MiniMax, Groq, Mistral, Z.AI, Fireworks, OpenRouter and more, or a local model via Ollama —
+Kimi, MiniMax, Groq, Mistral, Z.AI, Fireworks, OpenRouter, TrustedRouter and more, or a local model via Ollama —
 and skills in both directions: import from skills.sh, SkillHub, OpenClaw (including SOUL),
 AgentScope or any MCP server, export your own back.
 

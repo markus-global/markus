@@ -175,6 +175,13 @@ export class OpenAIProvider implements MultiModalProviderInterface {
     return this.name === 'openrouter' || this.baseUrl.includes('openrouter.ai');
   }
 
+  /** App attribution for TrustedRouter; every other provider gets no extra headers. */
+  private get attributionHeaders(): Record<string, string> {
+    return this.name === 'trustedrouter'
+      ? { 'HTTP-Referer': 'https://markus.global', 'X-Title': 'Markus' }
+      : {};
+  }
+
   /**
    * OpenAI's reasoning families reject the legacy `max_tokens` field with
    * `400 Unsupported parameter: 'max_tokens' is not supported with this model.
@@ -246,6 +253,7 @@ export class OpenAIProvider implements MultiModalProviderInterface {
         headers: {
           'Content-Type': 'application/json',
           Authorization: authorization,
+          ...this.attributionHeaders,
         },
         body: JSON.stringify(body),
         signal: controller.signal,
@@ -350,6 +358,7 @@ export class OpenAIProvider implements MultiModalProviderInterface {
       headers: {
         'Content-Type': 'application/json',
         Authorization: authorization,
+        ...this.attributionHeaders,
       },
       body: JSON.stringify(body),
       signal: controller.signal,

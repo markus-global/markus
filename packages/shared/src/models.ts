@@ -119,6 +119,15 @@ export const PROVIDERS: ProviderModel[] = [
     defaultModel: 'google/gemini-3.8-flash',
   },
   {
+    id: 'trustedrouter',
+    label: 'TrustedRouter',
+    envKey: 'TRUSTEDROUTER_API_KEY',
+    modelEnv: 'TRUSTEDROUTER_MODEL',
+    baseUrlEnv: 'TRUSTEDROUTER_BASE_URL',
+    baseUrl: 'https://api.trustedrouter.com/v1',
+    defaultModel: 'google/gemini-3.8-flash',
+  },
+  {
     id: 'zai',
     label: 'ZAI (GLM)',
     envKey: 'ZAI_API_KEY',
