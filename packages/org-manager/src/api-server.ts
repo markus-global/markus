@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { readdirSync, readFileSync, existsSync, writeFileSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { rm as rmAsync } from 'node:fs/promises';
-import { gzipSync, brotliCompressSync } from 'node:zlib';
+import { gzipSync, brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import { homedir } from 'node:os';
 import { execSync } from 'node:child_process';
 import { createLogger, generateId, type FactSubjectKind, userId as genUserId, resolveJwtSecret, imAddressRef, resolveInitialAdminPassword, initialAdminPasswordFile, clearInitialAdminPassword, kebab, saveConfig, loadConfig, setEnvValue, unsetEnvValue, persistProviderSecret as storeProviderSecret, markusHome, getTextContent, stripInternalBlocks, extractThinkBlocks, APP_VERSION, checkForUpdate, buildManifest, manifestFilename, CHANNEL_CONTEXT_MESSAGES, SESSION_RESTORE_MAX_MESSAGES, UPLOAD_IMAGE_MAX_BYTES, UPLOAD_FILES_PER_REQUEST_MAX, PROVIDERS, REMOTE_TUNNEL_MODES, getProviderBootstrapModel, pickOrgSecretary, checkTagsInput, type TaskStatus, type TaskPriority, type TaskSortField, type SortOrder, type PackageType, type RequirementStatus, type IntegrationConfig, type UserInputAnswer, type AgentActivity, taskIdOfWorkUnitRef, normalizeSignalStatus, isExternalIngressPolicy, REASONING_EFFORT_LEVELS } from '@markus/shared';
@@ -278,9 +278,39 @@ function pickContentEncoding(acceptEncoding: string | undefined, size: number): 
   return null;
 }
 
+/**
+ * Compression quality is a LATENCY budget, not a max-ratio contest.
+ *
+ * These `*Sync` calls run ON THE EVENT LOOP, so node's default brotli quality
+ * (11) freezes the whole server for the duration of the encode. Measured
+ * 2026-12-28 on the live org's default board (2 228 698 B):
+ *
+ *   brotli q11 (node default) : 5 010 ms, 816 KB   ← one request = 5 s stall
+ *   brotli q5                 :    60 ms, 916 KB
+ *   brotli q4                 :    34 ms, 1 059 KB
+ *   gzip L6 (node default)    :    82 ms, 1 081 KB
+ *   gzip L4                   :    50 ms, 1 119 KB
+ *
+ * Every browser advertises `br`, so EVERY large JSON response (taskboard 2.2 MB,
+ * requirements 656 KB) and every JS bundle paid that stall — SSE chat streams,
+ * WS events and the next request all queued behind it, and the window span.
+ * Small bodies keep the tight setting (q11 is a few ms at that size); large ones
+ * trade a couple hundred KB for a ~150x shorter block.
+ */
+const FAST_BROTLI_QUALITY = 4;
+const FAST_GZIP_LEVEL = 4;
+/** Below this size the slow-but-tight brotli setting is still only a few ms. */
+const BROTLI_SLOW_MAX_BYTES = 32 * 1024;
+
 /** Encode a body buffer with the chosen content-encoding. */
 function encodeBody(body: Buffer, encoding: 'br' | 'gzip'): Buffer {
-  return encoding === 'br' ? brotliCompressSync(body) : gzipSync(body);
+  if (encoding === 'br') {
+    const quality = body.byteLength <= BROTLI_SLOW_MAX_BYTES
+      ? zlibConstants.BROTLI_MAX_QUALITY
+      : FAST_BROTLI_QUALITY;
+    return brotliCompressSync(body, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: quality } });
+  }
+  return gzipSync(body, { level: FAST_GZIP_LEVEL });
 }
 
 /** One top-level entry of an agent directory, as reported to the storage panel. */

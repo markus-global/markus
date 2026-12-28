@@ -1,4 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { TaskService } from '../src/task-service.js';
 import { createTestServer, createMockHITLService, request, type TestContext } from './api-server-test-helpers.js';
 
@@ -15,6 +19,7 @@ import { createTestServer, createMockHITLService, request, type TestContext } fr
 // getter, so a module-scope set is enough (vitest isolates each test file).
 process.env['AUTH_ENABLED'] = 'false';
 
+const here = dirname(fileURLToPath(import.meta.url));
 const BIG_DESC = 'x'.repeat(4000);
 
 function setRequirements(ctx: TestContext, rows: Array<Record<string, unknown>>): void {
@@ -62,6 +67,34 @@ describe('API response optimizations', () => {
       setRequirements(ctx, [{ id: 'req-1', title: 'Big', description: BIG_DESC, status: 'draft' }]);
       const res = await request(ctx.server, 'GET', '/api/requirements');
       expect(res.headers['Content-Encoding']).toBeUndefined();
+    });
+
+    // 2026-12-28：brotli 默认质量 (11) 是同步调用（brotliCompressSync 跑在事件循环），
+    // 实测 2.2 MB 的 /api/taskboard 一次压缩就 5 010 ms —— 整个服务端一起冻住，
+    // 页面转圈。大响应必须走快速档（q4：同体量 34 ms / 1 059 KB）。
+    it('大响应走快速 br 档：不可压缩的 1.5 MB 体量压缩后耗时远低于默认质量的秒级阻塞', async () => {
+      // 不可压缩的数据（重复字符 / 低熵文本会让 q11 也很便宜，测不出来）。
+      const rows = Array.from({ length: 400 }, (_, i) => ({
+        id: `req-${i}`, title: `T${i}`, status: 'draft',
+        description: randomBytes(3000).toString('base64'),
+      }));
+      setRequirements(ctx, rows);
+      const t0 = Date.now();
+      const res = await request(ctx.server, 'GET', '/api/requirements', undefined, { 'accept-encoding': 'br' });
+      const elapsed = Date.now() - t0;
+      expect(res.status).toBe(200);
+      expect(res.headers['Content-Encoding']).toBe('br');
+      // q4 约 30 ms；这里留 ~30x 余量，但默认 q11 在这一体量上是数秒，必红。
+      expect(elapsed).toBeLessThan(1000);
+    }, 30_000);
+
+    it('源码不变量：encodeBody 必须显式指定 brotli 质量（不得回落 node 默认 11）', () => {
+      const src = readFileSync(resolve(here, '../src/api-server.ts'), 'utf8');
+      expect(src).toMatch(/BROTLI_PARAM_QUALITY/);
+      expect(src).toMatch(/FAST_BROTLI_QUALITY/);
+      // 裸调用 `brotliCompressSync(body)` = 默认 q11（同步、秒级阻塞）—— 不得回来。
+      expect(src).not.toMatch(/brotliCompressSync\(\s*body\s*\)/);
+      expect(src).not.toMatch(/gzipSync\(\s*body\s*\)/);
     });
   });
 
