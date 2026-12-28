@@ -194,6 +194,11 @@
       "message": "\"{{name}}\" 및 모든 메시지를 삭제할까요?",
       "confirm": "삭제",
       "menuLabel": "그룹 삭제"
+    },
+    "deleteSession": {
+      "title": "채팅을 삭제할까요?",
+      "message": "\"{{title}}\"과(와) 모든 메시지를 삭제할까요? 대화 기록이 제거됩니다.",
+      "confirm": "삭제"
     }
   },
   "notifications": {
@@ -408,6 +413,9 @@
     "sessionConversation": "대화",
     "noConversationsYet": "아직 대화가 없습니다",
     "renameSession": "이름 변경",
+    "deleteSession": "삭제",
+    "sessionDeleted": "\"{{title}}\" 삭제됨",
+    "sessionDeleteFailed": "삭제 실패: {{error}}",
     "loadMoreSessions": "세션 더 불러오기",
     "chatGreetings": [
       "무엇을 도와드릴까요?",

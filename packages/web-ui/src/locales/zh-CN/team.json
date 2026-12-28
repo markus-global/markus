@@ -194,6 +194,11 @@
       "message": "删除「{{name}}」及其所有消息？",
       "confirm": "删除",
       "menuLabel": "删除群聊"
+    },
+    "deleteSession": {
+      "title": "删除会话？",
+      "message": "删除「{{title}}」及其所有消息？会话历史将被移除。",
+      "confirm": "删除"
     }
   },
   "notifications": {
@@ -408,6 +413,9 @@
     "sessionConversation": "对话",
     "noConversationsYet": "暂无对话",
     "renameSession": "重命名",
+    "deleteSession": "删除",
+    "sessionDeleted": "已删除「{{title}}」",
+    "sessionDeleteFailed": "删除失败：{{error}}",
     "loadMoreSessions": "加载更多会话",
     "chatGreetings": [
       "您有什么吩咐？",

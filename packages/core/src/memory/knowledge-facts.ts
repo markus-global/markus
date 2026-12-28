@@ -25,8 +25,14 @@ import {
   type KnowledgeFactsReader,
 } from './knowledge-view.js';
 import { knowledgePath, writeKnowledgeViewAt } from './taxonomy.js';
+import { resolveOutputLangSource, type MemoryOutputLangSource } from './output-locale.js';
 
 export { KNOWLEDGE_PREAMBLE_PREDICATE };
+
+/** 生成文案的输出语言（zh 才中文；缺省 en —— 纯渲染器不读宿主 locale）。 */
+function outputLangOf(binding: KnowledgeFactsBinding): 'en' | 'zh' {
+  return resolveOutputLangSource(binding.lang);
+}
 
 /** 迁移 marker：文件存在 ⇒ 该 agent 的 md 已完成一次性导入，视图可以开始覆盖。 */
 export const KNOWLEDGE_MIGRATION_MARKER = '.knowledge-facts-migrated';
@@ -56,6 +62,11 @@ export interface KnowledgeFactsBinding {
   subjectId: string;
   /** provenance：WorkUnit 引用。缺省 `memory:knowledge.md`（memory_update 是本卡唯一写者）。 */
   workUnitRef?: string;
+  /**
+   * 生成文案（横幅、reason）的输出语言。装配点传 `() => resolveMemoryOutputLang()`
+   * 以跟随 UI locale；缺省 `'en'`（渲染器纯函数默认，不读宿主 locale）。
+   */
+  lang?: MemoryOutputLangSource;
 }
 
 const DEFAULT_WORK_UNIT_REF = 'memory:knowledge.md';
@@ -151,7 +162,9 @@ export function writeKnowledgeSection(
     const res = binding.facts.supersede({
       ...assertInput(binding, predicate, body, sourceRef),
       supersededFactId: current.id!,
-      reason: opts?.reason ?? 'knowledge section overwrite (memory_update; knowledge.md 是投影)',
+      reason: opts?.reason ?? (outputLangOf(binding) === 'zh'
+        ? 'knowledge section overwrite (memory_update; knowledge.md 是投影)'
+        : 'knowledge section overwrite (memory_update; knowledge.md is derived)'),
     });
     if (res.status !== 'asserted') return { ok: false, predicate, reason: res.message ?? res.status };
     return { ok: true, predicate };
@@ -204,7 +217,9 @@ export function writeKnowledgePreamble(
   const res = binding.facts.supersede({
     ...assertInput(binding, KNOWLEDGE_PREAMBLE_PREDICATE, body, sourceRef),
     supersededFactId: current.id!,
-    reason: 'preamble overwrite (memory_update; knowledge.md 是投影)',
+    reason: outputLangOf(binding) === 'zh'
+      ? 'preamble overwrite (memory_update; knowledge.md 是投影)'
+      : 'preamble overwrite (memory_update; knowledge.md is derived)',
   });
   return res.status === 'asserted' ? { ok: true } : { ok: false, reason: res.message ?? res.status };
 }
@@ -217,7 +232,10 @@ export function readKnowledgePreamble(binding: KnowledgeFactsBinding): string {
 
 /** facts → knowledge.md 文本（与注入侧、导出侧同一渲染器）。 */
 export function renderKnowledgeForSubject(binding: KnowledgeFactsBinding): string {
-  return buildKnowledgeViewFromFacts(binding.facts, { subjectId: binding.subjectId });
+  return buildKnowledgeViewFromFacts(binding.facts, {
+    subjectId: binding.subjectId,
+    lang: outputLangOf(binding),
+  });
 }
 
 /** 读一个章节的正文：读的也是渲染结果（读口唯一，不另立格式）。 */
@@ -305,7 +323,9 @@ export function migrateKnowledgeFromMarkdown(
     usedPredicates.add(predicate);
     const res = writeKnowledgeSection(binding, sec.name, sec.body, {
       sourceRef: `${KNOWLEDGE_MANUAL_SOURCE_PREFIX}${sec.name}`,
-      reason: 'knowledge.md 存量迁移（一次性导入）',
+      reason: outputLangOf(binding) === 'zh'
+        ? 'knowledge.md 存量迁移（一次性导入）'
+        : 'knowledge.md legacy migration (one-time import)',
       predicateOverride: predicate,
     });
     if (res.ok) importedSections += 1;

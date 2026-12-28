@@ -8,6 +8,8 @@
  */
 export {
   KNOWLEDGE_VIEW_BANNER,
+  KNOWLEDGE_VIEW_BANNERS,
+  knowledgeViewBanner,
   buildKnowledgeViewFromFacts,
   buildKnowledgeViewPreamble,
   normalizeKnowledgeMd,
@@ -17,6 +19,8 @@ export {
   slugifyHeading,
   type KnowledgeClaimRow,
   type KnowledgeFactsReader,
+  type KnowledgeViewOptions,
+  type MemoryOutputLang,
   type ParsedKnowledge,
   type ParsedKnowledgeSection,
 } from '@markus/core';

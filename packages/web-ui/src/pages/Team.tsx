@@ -6,7 +6,6 @@ import { applyComposerAutosize } from '../lib/composerAutosize.ts';
 import { usePeriodicRefresh } from '../hooks/usePeriodicRefresh.ts';
 import { setMobileNavDepth } from '../lib/mobileNavDepth.ts';
 import { startVisibilityInterval } from '../lib/visibilityPoll.ts';
-import type { TFunction } from 'i18next';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   api, wsClient, invalidateApiCache,
@@ -114,6 +113,9 @@ import { renderMentionText } from '../components/CommentInput.tsx';
 import { ChatTeamSidebar } from '../components/ChatTeamSidebar.tsx';
 import { RightPanel } from '../components/RightPanel.tsx';
 import { GroupMemberPanel, type PanelCandidate } from './teamPanels.tsx';
+import { SessionHistoryPanel } from '../components/SessionHistoryPanel.tsx';
+import { sessionTabTitle, sessionTabTooltip } from '../lib/sessionTitles.ts';
+import { planSessionDeletion } from '../lib/sessionDelete.ts';
 import { foldChannelThreads, type ThreadMeta } from '../lib/channelThreads.ts';
 import { dispatchSearchOpen, type SearchCategory } from '../components/SearchModal.tsx';
 import type { ChatSearchableMessage } from '../lib/chatSearch.ts';
@@ -172,38 +174,8 @@ import {
 } from './ChatComponents.tsx';
 export type { MsgSegment };
 
-/**
- * 会话在 tab 栏 / 历史列表里的**默认**标签。
- *
- * 主会话（isMain）有特殊性：它是与当前 Agent 的一号对话，标签位是它的「身份
- * 锚点」，因此**无论是否被重命名都一律显示「主会话」**，真实标题只在悬停时
- * 露出（见 sessionTabTooltip）。其余会话显示自己的标题。
- */
-function sessionTabTitle(s: ChatSessionInfo, t: TFunction): string {
-  if (s.id === NEW_CHAT_PLACEHOLDER_ID) return t('page.newChat');
-  if (s.isMain) return t('page.sessionMain');
-  return s.title?.trim() || t('page.sessionConversation');
-}
-
-/**
- * hover tooltip —— 悬停时显示的完整信息。
- *
- * 两个来源都需要它：① 普通 tab 在 max-w-[180px] 处被截断；② 主会话的默认
- * 标签根本不含真实标题。主会话一旦被命名，悬停显示「主会话 · 真实标题」，
- * 既保留身份锚点又给出全名。
- */
-function sessionTabTooltip(s: ChatSessionInfo, t: TFunction): string {
-  const titled = s.title?.trim();
-  // "Has a real title" is just "the title is non-empty". It used to also require
-  // `!== 'Main'`, a sentinel the storage layer fabricated — structure inferred
-  // from a payload value. The storage now leaves the title NULL when there is no
-  // real one, so the field alone is authoritative.
-  const hasOwnTitle = !!titled;
-  if (s.isMain) {
-    return hasOwnTitle ? `${t('page.sessionMain')} · ${titled}` : t('page.sessionMain');
-  }
-  return sessionTabTitle(s, t);
-}
+// sessionTabTitle / sessionTabTooltip 移到 lib/sessionTitles.ts（#597）：
+// 历史面板抽成 SessionHistoryPanel 组件后与 tab 栏共用同一份实现。
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
@@ -1018,6 +990,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   }, []);
 
   // Session management (direct mode)
+  // Toast — same look as the sidebar's (#597 delete feedback: success + error).
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3000);
+  };
+
   // Persist closed session tabs in localStorage so they don't reappear on refresh
   const getClosedTabs = (agentId: string): Set<string> => {
     try {
@@ -4414,6 +4393,64 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     }
   };
 
+  // Delete a 1:1 session (#597). The confirm dialog lives in SessionHistoryPanel;
+  // this is the post-confirm path: API call + no-reload local state evolution
+  // (lib/sessionDelete.ts is the single decision point for what the view does
+  // next). Server-side cascade: chat_messages rows die with the session
+  // (FK ON DELETE CASCADE); agent memory / uploaded files / compaction
+  // artifacts are NOT touched — they belong to the agent, not the session row.
+  const handleDeleteSession = useCallback(async (s: ChatSessionInfo) => {
+    const agentId = selectedAgent;
+    try {
+      await api.sessions.delete(s.id);
+    } catch (err) {
+      showToast(
+        t('page.sessionDeleteFailed', { error: err instanceof Error ? err.message : String(err) }),
+        'error',
+      );
+      return;
+    }
+    // Drop this session's local buffer family FIRST, while nothing can still
+    // write into it: a late stream delta for a deleted session must not
+    // resurrect a buffer row that no session list entry will ever show.
+    bufMgr.buffers.delete(s.id);
+    bufMgr.actBuffers.delete(s.id);
+    bufMgr.setWindowBounds(s.id, { hasMore: false, oldestCursor: null });
+    // The server-side cascade already removed the transcript; a re-fetch of the
+    // deleted session would 404/empty — the local plan below is authoritative.
+    const plan = planSessionDeletion({
+      sessions,
+      sessionsTotal,
+      openSessionTabs,
+      activeSessionId,
+      deletedSessionId: s.id,
+      placeholderId: NEW_CHAT_PLACEHOLDER_ID,
+      sessionsPage,
+    });
+    setSessions(plan.sessions);
+    setSessionsTotal(plan.sessionsTotal);
+    setOpenSessionTabs(plan.openSessionTabs);
+    // 游标随列表缩水回退一页（决策在 planSessionDeletion，这里只落 state）——
+    // 不退的话下次 load more 按旧页号请求，顶上来未加载的那行会被去重吞掉。
+    setSessionsPage(plan.nextSessionsPage);
+    if (agentId) {
+      // Closed-tab bookkeeping: a deleted session must not linger in the
+      // closed-tabs set (it would shadow nothing, but keeps the set growing).
+      removeClosedTab(agentId, s.id);
+      if (getStoredActiveSession(agentId) === s.id) setStoredActiveSession(agentId, null);
+    }
+    if (plan.next.kind === 'switch') {
+      void switchSession(plan.next.session);
+    } else if (plan.next.kind === 'newChat') {
+      newConversation();
+    }
+    showToast(t('page.sessionDeleted', { title: sessionTabTitle(s, t) }));
+  }, [
+    selectedAgent, sessions, sessionsTotal, openSessionTabs, activeSessionId,
+    sessionsPage, bufMgr, t, switchSession, newConversation,
+  ]);
+
+
   // ── 需求3：输入框自动聚焦（切换 agent / session tab / 从其他页面进入 Team chat）──
   const focusComposer = useCallback(() => {
     if (previewMode || !isActive) return;
@@ -5812,123 +5849,27 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             );
           })()}
 
-          {/* Floating history panel */}
+          {/* Floating history panel — extracted to SessionHistoryPanel (#597) */}
           {chatMode === 'direct' && selectedAgent && showSessions && (
-            <div
-              ref={historyPanelRef}
-              className="absolute right-4 top-full mt-1 w-72 max-h-[420px] bg-surface-secondary border border-border-default rounded-xl shadow-2xl shadow-black/40 z-50 flex flex-col overflow-hidden"
-            >
-              <div className="px-4 py-3 border-b border-border-default flex items-center justify-between">
-                <span className="text-xs font-semibold text-fg-secondary uppercase tracking-wider">{t('page.historyTitle')}</span>
-                <button onClick={() => setShowSessions(false)} className="text-fg-tertiary hover:text-fg-secondary text-xs"><Icon name="x" size={12} /></button>
-              </div>
-              <div className="flex-1 overflow-y-auto p-2">
-                {sessionsLoading && sessions.length === 0 ? (
-                  <ListLoading rows={3} variant="skeleton" className="px-2 py-2" />
-                ) : sessions.length === 0 ? (
-                  <div className="text-xs text-fg-tertiary text-center py-6">{t('page.noConversationsYet')}</div>
-                ) : null}
-                {(() => {
-                  const now = new Date();
-                  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-                  const yesterdayStart = todayStart - 86400000;
-                  const weekStart = todayStart - 7 * 86400000;
-                  const groups: Array<{ label: string; items: ChatSessionInfo[] }> = [];
-                  const today: ChatSessionInfo[] = [];
-                  const yesterday: ChatSessionInfo[] = [];
-                  const week: ChatSessionInfo[] = [];
-                  const older: ChatSessionInfo[] = [];
-                  for (const s of sessions) {
-                    const t = new Date(s.lastMessageAt).getTime();
-                    if (t >= todayStart) today.push(s);
-                    else if (t >= yesterdayStart) yesterday.push(s);
-                    else if (t >= weekStart) week.push(s);
-                    else older.push(s);
-                  }
-                  if (today.length > 0) groups.push({ label: t('page.dateToday'), items: today });
-                  if (yesterday.length > 0) groups.push({ label: t('page.dateYesterday'), items: yesterday });
-                  if (week.length > 0) groups.push({ label: t('page.datePrevious7Days'), items: week });
-                  if (older.length > 0) groups.push({ label: t('page.dateOlder'), items: older });
-                  return groups.map(g => (
-                    <div key={g.label} className="mb-2">
-                      <div className="text-[10px] font-semibold text-fg-tertiary uppercase tracking-wider px-3 py-1.5">{g.label}</div>
-                      {g.items.map(s => (
-                        <div
-                          key={s.id}
-                          className={`w-full text-left px-3 py-2 rounded-lg text-xs mb-0.5 transition-colors ${
-                            s.id === activeSessionId ? 'bg-brand-600/20 text-brand-500' : 'hover:bg-surface-elevated'
-                          }`}
-                        >
-                          {renamingSessionId === s.id ? (
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                autoFocus
-                                value={renamingDraft}
-                                onChange={(e) => setRenamingDraft(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') { e.stopPropagation(); void submitRenameSession(s); }
-                                  if (e.key === 'Escape') cancelRenameSession();
-                                }}
-                                onClick={(e) => e.stopPropagation()}
-                                placeholder={s.isMain ? t('page.sessionMain') : (s.title || t('page.sessionConversation'))}
-                                className="w-full bg-surface-primary border border-brand-500/50 rounded-md px-2 py-1 text-xs text-fg-primary outline-none focus:ring-1 focus:ring-brand-500/50"
-                              />
-                              <button
-                                onClick={(e) => { e.stopPropagation(); void submitRenameSession(s); }}
-                                className="text-brand-400 hover:text-brand-300 shrink-0"
-                                title={t('common:save')}
-                              >
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
-                              </button>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); cancelRenameSession(); }}
-                                className="text-fg-tertiary hover:text-fg-secondary shrink-0"
-                                title={t('common:cancel')}
-                              >
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => void switchSession(s)}
-                              title={sessionTabTooltip(s, t)}
-                              className="w-full text-left group/session"
-                            >
-                              <div className="truncate font-medium flex items-center gap-1">
-                                {s.isMain && <span className="text-[10px] text-brand-500 opacity-80">●</span>}
-                                <span className="truncate">{sessionTabTitle(s, t)}</span>
-                                {!s.isMain && (
-                                  <span
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={(e) => { e.stopPropagation(); startRenameSession(s); }}
-                                    onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); startRenameSession(s); } }}
-                                    className="opacity-0 group-hover/session:opacity-100 transition-opacity ml-auto text-fg-tertiary hover:text-brand-400 shrink-0"
-                                    title={t('page.renameSession')}
-                                  >
-                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-fg-tertiary text-[10px] mt-0.5">{new Date(s.lastMessageAt).toLocaleString()}</div>
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  ));
-                })()}
-                {sessionsHasMore && (
-                  <button
-                    onClick={() => void loadMoreSessions()}
-                    disabled={sessionsLoadingMore}
-                    className="w-full text-center text-[11px] text-fg-tertiary hover:text-brand-400 py-2 rounded-lg transition-colors disabled:opacity-50"
-                  >
-                    {sessionsLoadingMore ? t('page.loadingEarlierMessages') : `${t('page.loadMoreSessions')} (${sessions.length}/${sessionsTotal})`}
-                  </button>
-                )}
-              </div>
-            </div>
+            <SessionHistoryPanel
+              panelRef={historyPanelRef}
+              sessions={sessions}
+              sessionsLoading={sessionsLoading}
+              sessionsHasMore={sessionsHasMore}
+              sessionsLoadingMore={sessionsLoadingMore}
+              sessionsTotal={sessionsTotal}
+              renamingSessionId={renamingSessionId}
+              renamingDraft={renamingDraft}
+              activeSessionId={activeSessionId}
+              onClose={() => setShowSessions(false)}
+              onSelectSession={(s) => void switchSession(s)}
+              onStartRename={startRenameSession}
+              onSubmitRename={(s) => void submitRenameSession(s)}
+              onCancelRename={cancelRenameSession}
+              onRenameDraftChange={setRenamingDraft}
+              onLoadMore={() => void loadMoreSessions()}
+              onDeleteSession={handleDeleteSession}
+            />
           )}
         </div>
 
@@ -6898,6 +6839,16 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
       {imagePreviewSrc && (
         <ImagePreviewModal src={imagePreviewSrc} onClose={() => setImagePreviewSrc(null)} />
+      )}
+
+      {toast && (
+        <div className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-lg shadow-xl text-sm font-medium ${
+          toast.type === 'error'
+            ? 'bg-red-500/10 text-red-500 border border-red-500/30'
+            : 'bg-surface-elevated/95 text-fg-primary border border-border-default/50'
+        }`}>
+          {toast.message}
+        </div>
       )}
     </div>
   );

@@ -17,6 +17,11 @@ import { createLogger } from '@markus/shared';
 import { buildKnowledgeViewWithIds, parseKnowledgeMd, type KnowledgeFactsReader } from './knowledge-view.js';
 import { knowledgePath, writeKnowledgeViewAt } from './taxonomy.js';
 import { isKnowledgeMigrationDone } from './knowledge-facts.js';
+import {
+  resolveOutputLangSource,
+  type MemoryOutputLang,
+  type MemoryOutputLangSource,
+} from './output-locale.js';
 
 const log = createLogger('knowledge-refresh');
 
@@ -53,7 +58,7 @@ function countSectionsWithBody(md: string): number {
  */
 export function refreshKnowledgeView(
   facts: KnowledgeFactsReader,
-  opts: { subjectId: string; filePath: string; preamble?: string },
+  opts: { subjectId: string; filePath: string; preamble?: string; lang?: MemoryOutputLang },
 ): RefreshKnowledgeViewResult {
   const built = buildKnowledgeViewWithIds(facts, opts);
   const content = built.content;
@@ -71,9 +76,13 @@ export function refreshKnowledgeView(
     if (!warnedPaths.has(opts.filePath)) {
       warnedPaths.add(opts.filePath);
       log.warn(
-        `[knowledge-view] 渲染出 0 段正文，但 ${opts.filePath} 有 ${diskBodies} 段存量正文；` +
-          '疑似 facts 存储丢失/重置（marker 还在但 facts 空），已拒绝覆盖以保住唯一副本。' +
-          '请核对 facts 表并重新导入。',
+        (opts.lang ?? 'en') === 'zh'
+          ? `[knowledge-view] 渲染出 0 段正文，但 ${opts.filePath} 有 ${diskBodies} 段存量正文；` +
+            '疑似 facts 存储丢失/重置（marker 还在但 facts 空），已拒绝覆盖以保住唯一副本。' +
+            '请核对 facts 表并重新导入。'
+          : `[knowledge-view] rendered 0 sections with body, but ${opts.filePath} still has ${diskBodies}; ` +
+            'facts store looks lost/reset (marker present, facts empty) — refusing to overwrite to keep the only copy. ' +
+            'Check the facts table and re-import.',
       );
     }
     // 走了磁盘回退：这回合**没有**从 facts 渲染出结论 ⇒ 不记拉取（记了就是假注入）。
@@ -100,6 +109,8 @@ export function createKnowledgeViewProvider(opts: {
   subjectId: string;
   dataDir: string;
   preamble?: string;
+  /** Generated-output language; a thunk is read per render (Settings can change mid-run). */
+  lang?: MemoryOutputLangSource;
   /**
    * 本回合真正被渲染进 prompt 的 fact id（第 6 步 B3）。**唯一调用方是装配点**
    * （`agent-manager` 的 `recordInjection`）—— 视图①如果没人记账，它就是一个
@@ -123,6 +134,7 @@ export function createKnowledgeViewProvider(opts: {
       subjectId: opts.subjectId,
       filePath,
       preamble: opts.preamble,
+      lang: resolveOutputLangSource(opts.lang),
     });
     if (result.factIds.length > 0) opts.onRendered?.(result.factIds);
     return result.content;

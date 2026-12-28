@@ -18,6 +18,7 @@ import {
   buildKnowledgeViewFromFacts,
   buildKnowledgeViewPreamble,
   KNOWLEDGE_VIEW_BANNER,
+  KNOWLEDGE_VIEW_BANNERS,
 } from '../src/claims/knowledge-view.js';
 import { refreshKnowledgeView } from '../src/claims/knowledge-refresh.js';
 
@@ -103,5 +104,37 @@ describe('AC2② 手改 md 不被当成事实源（下次渲染覆盖）', () =>
 
     // 再刷新一次：内容未变 => changed=false（幂等，不重复写盘）
     expect(refreshKnowledgeView(svc, { subjectId: AGENT, filePath: file }).changed).toBe(false);
+  });
+});
+
+describe('locale (issue #598): the derived view follows the resolved UI language', () => {
+  it('default (no lang) is the English banner — file header carries no Chinese', () => {
+    assertSection('agent.procedure.procedures', 'run tsc -b before vitest.');
+    const md = buildKnowledgeViewFromFacts(svc, { subjectId: AGENT });
+    expect(md).toContain(KNOWLEDGE_VIEW_BANNER);
+    expect(KNOWLEDGE_VIEW_BANNER).toBe(KNOWLEDGE_VIEW_BANNERS.en);
+    expect(md.split('\n').slice(0, 3).join('\n')).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(buildKnowledgeViewPreamble()).toBe(`# Knowledge\n\n${KNOWLEDGE_VIEW_BANNERS.en}`);
+  });
+
+  it("lang: 'zh' keeps the Chinese banner (Chinese only when zh is selected)", () => {
+    assertSection('agent.procedure.procedures', 'run tsc -b before vitest.');
+    const md = buildKnowledgeViewFromFacts(svc, { subjectId: AGENT, lang: 'zh' });
+    expect(md).toContain(KNOWLEDGE_VIEW_BANNERS.zh);
+    expect(md).toContain('本文件由 facts 派生');
+    expect(buildKnowledgeViewPreamble('zh')).toContain(KNOWLEDGE_VIEW_BANNERS.zh);
+  });
+
+  it('re-rendering an existing file switches its banner to the new locale', () => {
+    assertSection('agent.procedure.procedures', 'canonical body.');
+    const file = join(tempDir, 'knowledge.md');
+    refreshKnowledgeView(svc, { subjectId: AGENT, filePath: file, lang: 'zh' });
+    expect(readFileSync(file, 'utf8')).toContain(KNOWLEDGE_VIEW_BANNERS.zh);
+
+    const switched = refreshKnowledgeView(svc, { subjectId: AGENT, filePath: file, lang: 'en' });
+    expect(switched.changed).toBe(true);
+    const onDisk = readFileSync(file, 'utf8');
+    expect(onDisk).toContain(KNOWLEDGE_VIEW_BANNERS.en);
+    expect(onDisk.split('\n').slice(0, 3).join('\n')).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });

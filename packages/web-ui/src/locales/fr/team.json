@@ -194,6 +194,11 @@
       "message": "Supprimer \"{{name}}\" et tous ses messages ?",
       "confirm": "Supprimer",
       "menuLabel": "Supprimer le groupe"
+    },
+    "deleteSession": {
+      "title": "Supprimer la discussion ?",
+      "message": "Supprimer « {{title}} » et tous ses messages ? L’historique de la conversation sera supprimé.",
+      "confirm": "Supprimer"
     }
   },
   "notifications": {
@@ -408,6 +413,9 @@
     "sessionConversation": "Conversation",
     "noConversationsYet": "Aucune conversation pour l'instant",
     "renameSession": "Renommer",
+    "deleteSession": "Supprimer",
+    "sessionDeleted": "« {{title}} » supprimé",
+    "sessionDeleteFailed": "Échec de la suppression : {{error}}",
     "loadMoreSessions": "Charger plus de sessions",
     "chatGreetings": [
       "Comment puis-je vous aider ?",

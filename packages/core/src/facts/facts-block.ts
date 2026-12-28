@@ -34,6 +34,28 @@
  */
 import { findFactFamily, resolveFactPredicate, type FactSubjectKind } from '@markus/shared';
 import { stableJson, type FactRecord } from './fact-service.js';
+import type { MemoryOutputLang } from '../memory/output-locale.js';
+
+/**
+ * 生成文案的输出语言（issue #598）——**渲染器只认 opts.lang，缺省英文**；绝不自己读
+ * 宿主 locale（纯函数：同输入 ⇒ 同字节）。zh 才用中文，其余一律英文。
+ */
+interface BlockCopy {
+  fail: string;
+  unverified: string;
+  stale: string;
+  /** `[CLAIMS:]` 截断页脚（无数字，点名 claim_get）。 */
+  moreClaims: string;
+}
+
+const BLOCK_COPY: Readonly<Record<MemoryOutputLang, BlockCopy>> = {
+  en: { fail: '⚠failed', unverified: '⚠unverified', stale: '⚠stale', moreClaims: '… more · claim_get' },
+  zh: { fail: '⚠未通过', unverified: '⚠未核验', stale: '⚠stale', moreClaims: '… 更多 · claim_get' },
+};
+
+function copyOf(lang: MemoryOutputLang = 'en'): BlockCopy {
+  return BLOCK_COPY[lang] ?? BLOCK_COPY.en;
+}
 
 export const FACTS_BLOCK_MAX_FACTS = 20;
 export const FACTS_BLOCK_MAX_CHARS = 2000;
@@ -54,7 +76,7 @@ export const FACTS_VALUE_PREVIEW = 200;
 export const FACTS_FOOTER_RESERVED_CHARS = 36;
 /**
  * Same idea for the directory footer. Card F10 pins the wording to `… 更多 · claim_get`
- * (no digits); measured 17 chars, +7 margin.
+ * (zh) / `… more · claim_get` (en, the default) — no digits; measured ≤18 chars, +6 margin.
  */
 export const CLAIMS_FOOTER_RESERVED_CHARS = 24;
 
@@ -96,6 +118,8 @@ export interface FactsBlockOptions {
   maxChars?: number;
   /** The caller's own window was truncated (`rows.length === limit`). Distinct from `omitted`. */
   truncated?: boolean;
+  /** Copy language for the marks/footer; omitted ⇒ `'en'` (the renderer never reads the host locale). */
+  lang?: MemoryOutputLang;
 }
 
 /** Cut to `maxChars`, ending with `…`. Never silently complete-looking. */
@@ -174,18 +198,19 @@ export function factsSubjectLabel(subjectKind: FactSubjectKind, subjectId: strin
  * clean" would make a **refuted** conclusion look verified — worse than the defect this
  * block replaces.
  */
-function factMarks(fact: FactView): string {
+function factMarks(fact: FactView, lang: MemoryOutputLang): string {
+  const copy = copyOf(lang);
   const result = fact.verification?.result;
   if (result === 'pass') return '';
-  if (result === 'fail') return ' ⚠未通过';
-  return ' ⚠未核验';
+  if (result === 'fail') return ` ${copy.fail}`;
+  return ` ${copy.unverified}`;
 }
 
-function lineOf(fact: FactView): string {
+function lineOf(fact: FactView, lang: MemoryOutputLang): string {
   const refs = fact.sourceRefCount ?? 0;
   const suffix = refs > 0 ? ` (refs: ${refs})` : '';
   return clip(
-    `· ${fact.id} ${fact.predicate} ${previewOf(fact.value, FACTS_VALUE_PREVIEW)}${suffix}${factMarks(fact)}`,
+    `· ${fact.id} ${fact.predicate} ${previewOf(fact.value, FACTS_VALUE_PREVIEW)}${suffix}${factMarks(fact, lang)}`,
     FACTS_LINE_MAX_CHARS,
   );
 }
@@ -206,6 +231,7 @@ export function renderFactsBlock(
 ): string {
   const maxFacts = opts.maxFacts ?? FACTS_BLOCK_MAX_FACTS;
   const maxChars = opts.maxChars ?? FACTS_BLOCK_MAX_CHARS;
+  const lang = opts.lang ?? 'en';
   const header = `[FACTS:${factsSubjectLabel(subjectKind, subjectId)}]`;
 
   if (facts.length === 0) return `${header}\n(no facts in scope yet)`;
@@ -222,7 +248,7 @@ export function renderFactsBlock(
   let chars = header.length;
   for (const fact of ranked) {
     if (kept.length >= maxFacts) break;
-    const lineLen = 1 + lineOf(fact).length;
+    const lineLen = 1 + lineOf(fact, lang).length;
     if (chars + lineLen > selectionBudget) break;
     kept.push(fact);
     chars += lineLen;
@@ -235,7 +261,7 @@ export function renderFactsBlock(
 
   const omitted = facts.length - kept.length;
   const useFooter = omitted > 0 || opts.truncated === true;
-  const lines = [header, ...kept.map(lineOf)];
+  const lines = [header, ...kept.map(fact => lineOf(fact, lang))];
   if (useFooter) lines.push(factsFooter(omitted));
   return lines.join('\n');
 }
@@ -270,7 +296,7 @@ function isStale(row: ClaimsRow, now: number): boolean {
 }
 
 /**
- * Family gate for the directory's `⚠未核验` mark. The three `false` families
+ * Family gate for the directory's unverified mark (`⚠unverified` / `⚠未核验`). The three `false` families
  * (`agent.focus` / `agent.procedure` / `agent.conclusion`) are conclusions that BY DESIGN
  * need no second verification — marking them would train the reader to ignore the mark.
  * Unregistered predicates resolve to `undefined` ⇒ no mark (their policy is not invented here).
@@ -281,22 +307,23 @@ function familyRequiresSecondVerification(predicate: string): boolean {
 
 /**
  * `[CLAIMS:]` row marks (F7/F8) — two mutually exclusive states, both reachable:
- * `⚠未核验` (family requires a second verification, none recorded) and `⚠stale` (remaining
- * TTL below 25 %). `⚠未通过` is deliberately absent: `verify(fail)` leaves `state='draft'`
+ * unverified (family requires a second verification, none recorded) and `⚠stale` (remaining
+ * TTL below 25 %). The failed mark is deliberately absent: `verify(fail)` leaves `state='draft'`
  * and the directory only reads `active`, so a failed row is unreachable here.
  */
-function claimMarks(row: ClaimsRow, now: number): string {
+function claimMarks(row: ClaimsRow, now: number, lang: MemoryOutputLang): string {
+  const copy = copyOf(lang);
   let out = '';
-  if (familyRequiresSecondVerification(row.predicate) && !row.verification) out += ' ⚠未核验';
-  if (isStale(row, now)) out += ' ⚠stale';
+  if (familyRequiresSecondVerification(row.predicate) && !row.verification) out += ` ${copy.unverified}`;
+  if (isStale(row, now)) out += ` ${copy.stale}`;
   return out;
 }
 
-function claimLineOf(row: ClaimsRow, now: number): string {
+function claimLineOf(row: ClaimsRow, now: number, lang: MemoryOutputLang): string {
   const refs = row.sourceRefCount ?? 0;
   const suffix = refs > 0 ? ` (refs: ${refs})` : '';
   return clip(
-    `· ${row.id} ${row.predicate} ${previewOf(row.value, CLAIMS_DIR_VALUE_PREVIEW)}${suffix} · ${ageOf(row.createdAt, now)}${claimMarks(row, now)}`,
+    `· ${row.id} ${row.predicate} ${previewOf(row.value, CLAIMS_DIR_VALUE_PREVIEW)}${suffix} · ${ageOf(row.createdAt, now)}${claimMarks(row, now, lang)}`,
     FACTS_LINE_MAX_CHARS,
   );
 }
@@ -308,6 +335,8 @@ export interface ClaimsDirectoryOptions {
   maxChars?: number;
   /** The caller's query hit its `limit` ⇒ there are rows beyond this window. */
   truncated?: boolean;
+  /** Copy language for the marks/footer; omitted ⇒ `'en'` (the renderer never reads the host locale). */
+  lang?: MemoryOutputLang;
 }
 
 /**
@@ -318,7 +347,8 @@ export interface ClaimsDirectoryOptions {
  * ranking would have chosen.
  *
  * The footer prints no number and names the retrieval channel, `claim_get` — the card's final
- * wording (`… 更多 · claim_get`) is the same in both blocks, so the two speak one vocabulary.
+ * wording (`… 更多 · claim_get` / `… more · claim_get`) is the same in both blocks, so the two
+ * speak one vocabulary.
  * It does NOT claim the dropped rows are recoverable: `claim_get` takes an id and a row the
  * window cut printed no id. That gap is registered known limit ② — the footer must never
  * imply completeness (「只有这些」 is forbidden).
@@ -330,6 +360,7 @@ export function renderClaimsDirectory(
   const header = '[CLAIMS:]';
   const maxRows = opts.maxRows ?? CLAIMS_DIR_MAX_ROWS;
   const maxChars = opts.maxChars ?? CLAIMS_DIR_MAX_CHARS;
+  const lang = opts.lang ?? 'en';
   if (rows.length === 0) return `${header}\n(no facts in scope yet)`;
 
   const selectionBudget = Math.max(header.length + 1, maxChars - CLAIMS_FOOTER_RESERVED_CHARS);
@@ -338,14 +369,14 @@ export function renderClaimsDirectory(
   let kept = 0;
   for (const row of rows) {
     if (kept >= maxRows) break;
-    const line = claimLineOf(row, opts.now);
+    const line = claimLineOf(row, opts.now, lang);
     if (chars + 1 + line.length > selectionBudget) break;
     lines.push(line);
     chars += 1 + line.length;
     kept += 1;
   }
   if (kept === 0) {
-    lines.push(claimLineOf(rows[0], opts.now));
+    lines.push(claimLineOf(rows[0], opts.now, lang));
     kept = 1;
   }
   if (rows.length - kept > 0 || opts.truncated === true) {
@@ -353,7 +384,7 @@ export function renderClaimsDirectory(
     // digit here would be a fabricated number (acceptance leg: `not.toMatch(/[0-9]/)`).
     // `claim_get` names the channel only — the cut rows printed no id, so the footer does not
     // promise they are reachable (known limit ② in the delivery doc).
-    lines.push('… 更多 · claim_get');
+    lines.push(copyOf(lang).moreClaims);
   }
   return lines.join('\n');
 }
@@ -408,7 +439,7 @@ export function renderFactsContext(
 
 export function renderClaimsContext(
   ctx: ClaimsPromptContext,
-  opts: { maxRows?: number; maxChars?: number } = {},
+  opts: { maxRows?: number; maxChars?: number; lang?: MemoryOutputLang } = {},
 ): string {
   return renderClaimsDirectory(ctx.rows, { ...opts, now: ctx.now, truncated: ctx.truncated });
 }

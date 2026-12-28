@@ -194,6 +194,11 @@
       "message": "\"{{name}}\" とそのすべてのメッセージを削除しますか？",
       "confirm": "削除",
       "menuLabel": "グループを削除"
+    },
+    "deleteSession": {
+      "title": "チャットを削除？",
+      "message": "「{{title}}」とそのすべてのメッセージを削除しますか？会話履歴が削除されます。",
+      "confirm": "削除"
     }
   },
   "notifications": {
@@ -408,6 +413,9 @@
     "sessionConversation": "会話",
     "noConversationsYet": "会話はまだありません",
     "renameSession": "名前を変更",
+    "deleteSession": "削除",
+    "sessionDeleted": "「{{title}}」を削除しました",
+    "sessionDeleteFailed": "削除に失敗：{{error}}",
     "loadMoreSessions": "さらにセッションを読み込む",
     "chatGreetings": [
       "どのようなご用件でしょうか？",

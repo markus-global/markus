@@ -55,3 +55,25 @@ describe('dispatchThinkingDelta', () => {
     expect(() => dispatchThinkingDelta({}, '推理 C')).not.toThrow();
   });
 });
+
+/**
+ * #597 真机事故回归：`DELETE /api/sessions/:id` 按规范回 **204 无 body**
+ * （org-manager `json(res, 204, {})` 走 bodyless 分支）。通用 `request()`
+ * 此前无条件 `res.json()` —— 204 上抛 "Unexpected end of JSON input"，
+ * 删除在 UI 上表现为「失败 toast」而服务端其实已删。
+ */
+describe('request() 对 204 无 body 响应（#597）', () => {
+  it('sessions.delete 在 204 上 resolve 而不是抛 JSON 解析错', async () => {
+    const { api } = await import('./api.ts');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    await expect(api.sessions.delete('cs_x')).resolves.toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
+  it('204 之外的 JSON body 响应不受影响', async () => {
+    const { api } = await import('./api.ts');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true })));
+    await expect(api.settings.getOrg()).resolves.toEqual({ ok: true });
+    vi.unstubAllGlobals();
+  });
+});

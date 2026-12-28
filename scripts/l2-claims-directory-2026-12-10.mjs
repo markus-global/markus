@@ -195,7 +195,7 @@ try {
     bodyLines.length > 0 && bodyLines.every(l => ID_RE.test(l)),
     `${bodyLines.filter(l => !ID_RE.test(l)).length} 行不合格`);
   check('未核验标记不进目录（族门控：agent.conclusion 无需第二核验）',
-    !rendered.includes('⚠未核验'), rendered.includes('⚠未核验') ? '出现了 ⚠未核验' : '');
+    !rendered.includes('⚠unverified'), rendered.includes('⚠unverified') ? '出现了 ⚠unverified' : '');
 
   // ─── ③ 可达性腿：被窗口切掉的行必须能再读到（页脚从散文变事实）─────────
   console.log('\n③ 可达性（被窗口切掉的行）');
@@ -251,7 +251,7 @@ try {
   const fLines = factsBlock.split('\n').slice(1).filter(l => l.startsWith('·'));
   check('渲染出 2 行 fact（不是「0 行 + +N more」）', fLines.length === 2, `实测 ${fLines.length} 行`);
   check('每行行首是完整 id', fLines.every(l => ID_RE.test(l)));
-  check('draft 行带「未核验」标记（reviewer 看得到未核验证据）', fLines.every(l => l.includes('⚠未核验')));
+  check('draft 行带「未核验」标记（reviewer 看得到未核验证据）', fLines.every(l => l.includes('⚠unverified')));
   check('未截断时不出页脚', !factsBlock.includes('more ('));
   // truncated 是调用方的独立输入（行数 == limit）：即使全部放得下也必须出页脚，否则=声明完整。
   const truncatedBlock = renderFactsBlock('task', TASK, prereqRows.map(toFactView), { truncated: true });
