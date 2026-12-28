@@ -1,7 +1,7 @@
 /**
  * `groupChats.update` 的 owner 写契约。
  *
- * 群负责人只有一个写入口：`PATCH /group-chats/:id { ownerId }`（T7 后端窄写通道）。
+ * 群负责人：创建时 POST 必带 ownerId；创建后修改走 `PATCH /group-chats/:id { ownerId }`。
  * 这里钉死**载荷形状**，防止前端悄悄省略 `ownerId`（省略 = 后端不改 → 用户以为改了其实没改）：
  *  - 设置：body 必须含 `{ ownerId: string }`
  *  - 清空：body 必须含 `{ ownerId: null }`（显式 null，不是缺字段）

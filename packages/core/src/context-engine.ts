@@ -2401,7 +2401,7 @@ export class ContextEngine {
         lines.push('6. @MENTION — CRITICAL ROUTING MECHANISM:');
         lines.push('   The @ symbol controls message routing. You MUST use it correctly:');
         lines.push('   - WITH @: `@Name` or `@[Full Name]` → the named agent receives a direct notification and is expected to respond.');
-        lines.push('   - WITHOUT @: Writing a name without @ (e.g., "Alice, confirmed") does NOT notify anyone — it is just text.');
+        lines.push('   - WITHOUT @: the message goes only to the group owner (or the earliest-created agent member if the group has no owner). Other members are not notified; they can still read the channel history later. Writing a name without @ (e.g., "Alice, confirmed") is just text and does not notify that person.');
         lines.push('   - FORMAT: `@Name` for single-word names, `@[Name With Spaces]` for multi-word names (e.g., `@[Sam Altman]`).');
         lines.push('   - You can @mention MULTIPLE agents in one message to address several people at once.');
         lines.push('   - @mentions can appear ANYWHERE in the message — beginning, middle, or end. Place each @mention naturally next to the content directed at that person.');

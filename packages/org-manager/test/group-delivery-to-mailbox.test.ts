@@ -43,12 +43,13 @@ function makeDeps() {
 /** 人类在群里说一句话：与 api-server 群分支同一条路径（plan → deliver）。 */
 function humanGroupMessage(
   delivery: AgentDelivery,
-  opts: { mentionIds?: string[]; ownerId?: string | null; isAgent?: (id: string) => boolean },
+  opts: { mentionIds?: string[]; ownerId?: string | null; earliestAgentId?: string; isAgent?: (id: string) => boolean },
 ) {
   const isAgent = opts.isAgent ?? ((id: string) => id !== 'user_human');
   const plan = planGroupDelivery({
     mentionAgentIds: opts.mentionIds ?? [],
     ownerAgentId: opts.ownerId ?? null,
+    earliestAgentId: opts.earliestAgentId,
     senderId: 'user_human',
     isAgent,
     roleOf: (id: string) => (isAgent(id) ? 'member' : null),
@@ -65,6 +66,7 @@ function humanGroupMessage(
     ...((opts.mentionIds ?? []).length > 0 ? { mentions: opts.mentionIds } : {}),
     ...(plan.addressedTargetIds.length > 0 ? { addressedTargetIds: plan.addressedTargetIds } : {}),
     ...(plan.ownerTargetIds.length > 0 ? { ownerTargetIds: plan.ownerTargetIds } : {}),
+    ...(plan.fallbackTargetIds.length > 0 ? { fallbackTargetIds: plan.fallbackTargetIds } : {}),
     chainId: 'chain_1',
     depth: 1,
   });
@@ -102,13 +104,31 @@ describe('人类群消息 → mailbox —— 范围恰好是「点名 / owner」
     expect(enqueued.map(e => e.agentId).sort()).toEqual(['agt_a', 'agt_c']);
   });
 
-  it('无 @ 且无 owner ⇒ 0 项投递（消息仍留在频道历史里，但不唤醒任何人）', () => {
+  it('无 @ 且无 owner 且无最早 agent 候选 ⇒ 0 项投递（消息仍留在频道历史里）', () => {
     const { deps, enqueued } = makeDeps();
     const { plan, outcome } = humanGroupMessage(new AgentDelivery(deps), { ownerId: null });
     expect(plan.reason).toBe('no_recipient');
     expect(outcome.state).toBe('undelivered');
     expect(outcome.deliveredTo).toEqual([]);
     expect(enqueued).toHaveLength(0);
+  });
+
+  it('无 @ 且无 owner ⇒ 只投最早创建的 agent 一个，并带 fallback 标记', () => {
+    const { deps, enqueued } = makeDeps();
+    const { plan, outcome } = humanGroupMessage(new AgentDelivery(deps), {
+      ownerId: null,
+      earliestAgentId: 'agt_a',
+    });
+    expect(plan.reason).toBe('earliest_agent');
+    expect(plan.targetAgentIds).toEqual(['agt_a']);
+    expect(plan.fallbackTargetIds).toEqual(['agt_a']);
+    expect(outcome.deliveredTo).toEqual(['agt_a']);
+    expect(enqueued).toHaveLength(1);
+    const payload = enqueued[0]!.payload as { content: string; extra: Record<string, unknown> };
+    expect(payload.content).toContain('[CHANNEL FALLBACK]');
+    expect(payload.content).not.toContain('[CHANNEL OWNER]');
+    expect(payload.extra['channelFallback']).toBe(true);
+    expect(payload.extra['channelOwner']).toBeUndefined();
   });
 });
 

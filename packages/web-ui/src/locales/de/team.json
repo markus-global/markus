@@ -182,6 +182,9 @@
     "createGroupChat": {
       "title": "Gruppenchat erstellen",
       "subtitle": "Agenten und Personen zum gemeinsamen Chatten hinzufügen",
+      "ownerLabel": "Verantwortliche Person",
+      "ownerPlaceholder": "Verantwortliche Person auswählen...",
+      "ownerHint": "Gruppennachrichten ohne @-Erwähnung werden an die verantwortliche Person zugestellt.",
       "groupNamePlaceholder": "Gruppenname...",
       "searchPlaceholder": "Mitglieder suchen...",
       "noMembersFound": "Keine Mitglieder gefunden",
@@ -461,7 +464,7 @@
     "addMemberPlaceholder": "+ Mitglied hinzufügen...",
     "ownerLabel": "Antwortgeber",
     "ownerNone": "Niemand",
-    "noOwner": "Niemand ist für die Beantwortung dieser Gruppe zugewiesen. Gruppennachrichten werden an keinen einzelnen Agenten weitergeleitet, bis du jemanden auswählst.",
+    "noOwner": "Diese Gruppe hat keine verantwortliche Person. Nachrichten ohne @-Erwähnung gehen an das zuerst erstellte Agent-Mitglied.",
     "ownerBadge": "Antwortgeber",
     "threadReplies": "{{count}} Antworten",
     "threadShow": "Antworten anzeigen",

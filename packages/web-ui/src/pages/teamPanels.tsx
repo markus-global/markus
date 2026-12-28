@@ -98,8 +98,9 @@ export interface GroupMemberPanelProps {
   memberCount: number;
   /**
    * 「谁该回这个群」——后端 `resolveChannelOwner` 的答案（GroupChatInfo.ownerId）。
-   * `null`/缺失 = 本群没有负责人，这是一个**合法状态**，界面必须显式提示，
-   * 绝不静默兜底成「全员」或某个默认成员。唯一写入口是 onSetOwner → 后端 PATCH。
+   * `null`/缺失 = 本群没有负责人（历史群可合法处于该状态）。界面必须显式提示；
+   * 投递侧会把无 @ 消息交给创建时间最早的 agent 成员，绝不扇出全员。
+   * 创建后修改负责人走 onSetOwner → 后端 PATCH。
    */
   ownerId?: string | null;
   onSetOwner: (ownerId: string | null) => void;

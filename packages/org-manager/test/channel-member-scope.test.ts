@@ -251,14 +251,14 @@ describe('guest/member — 端到端（真实 sqlite group_chat_members）', () 
     // 阶段 1：ext 还是 guest ⇒ 点名投不出去 ⇒ owner 兜底。
     const p1 = planGroupDelivery({ mentionAgentIds: ['agt_ext'], ownerAgentId: 'agt_owner', senderId: 'user_1', roleOf, isAgent });
     expect(p1).toEqual({
-      targetAgentIds: ['agt_owner'], addressedTargetIds: [], ownerTargetIds: ['agt_owner'], reason: 'channel_owner',
+      targetAgentIds: ['agt_owner'], addressedTargetIds: [], ownerTargetIds: ['agt_owner'], fallbackTargetIds: [], reason: 'channel_owner',
     });
 
     // 阶段 2：显式邀请之后 ⇒ 点名投递恢复。
     expect(repo.setMemberRole(gcId, 'agt_ext', 'member')).toBe(true);
     const p2 = planGroupDelivery({ mentionAgentIds: ['agt_ext'], ownerAgentId: 'agt_owner', senderId: 'user_1', roleOf, isAgent });
     expect(p2).toEqual({
-      targetAgentIds: ['agt_ext'], addressedTargetIds: ['agt_ext'], ownerTargetIds: [], reason: 'mentions',
+      targetAgentIds: ['agt_ext'], addressedTargetIds: ['agt_ext'], ownerTargetIds: [], fallbackTargetIds: [], reason: 'mentions',
     });
   });
 

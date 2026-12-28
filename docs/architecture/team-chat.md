@@ -93,6 +93,22 @@ with `addressedTargetIds` — the agents that the *human* explicitly named
 the `[MENTIONED]` marker prefixed to the recipient's message, so the marker and the
 delivery set can never disagree.
 
+**2026-12-28 — no-@ routing, required owner, earliest fallback.** A group message with
+no `@` is never fanned out to all peers (this applies to agent-authored messages too).
+Routing order is `@ mentions` → group owner → **earliest-created agent member** →
+no recipient:
+
+- Creating a group now requires an owner (`POST /api/group-chats` requires a valid
+  `ownerId` agent member; the UI has a required owner selector; the
+  `agent_create_group_chat` tool requires `owner_id` and rejects calls without it).
+- For legacy/cleared-owner groups, the fallback is the group's agent member with the
+  earliest persistent `agents.created_at` (tie: `group_chat_members.added_at`, then
+  agent id). Guests/deleted agents are not eligible. This is not a fan-out: exactly one
+  recipient. The delivery uses a `[CHANNEL FALLBACK]` marker, distinct from
+  `[CHANNEL OWNER]`, so the agent does not read a false premise.
+- Teams whose manager is human have no agent owner and use the same earliest-agent
+  fallback.
+
 ---
 
 ## 4. Who writes a reply
