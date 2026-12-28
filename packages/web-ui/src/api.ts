@@ -30,6 +30,7 @@ import {
 import type { ExternalIngressPolicy, ExternalSourcesResponse } from './lib/externalSources.ts';
 import type { DeletionJobsListResponse, DeletionJobResponse } from './lib/deletionJobs.ts';
 import i18n from './i18n/index.ts';
+import { hubTokenNeedsRefresh } from './lib/hubTokenExpiry.ts';
 
 export type { RemoteStatusV2 } from './lib/remoteAccess.ts';
 
@@ -3991,7 +3992,44 @@ export function ensureHubAuth(methodOrOpts?: string | EnsureHubAuthOpts): Promis
   return p;
 }
 
-async function hubRequest<T>(path: string, init?: RequestInit): Promise<T> {
+let _hubRefreshInFlight: Promise<void> | null = null;
+
+/**
+ * Sliding Hub session: exchange a soon-to-expire JWT for a fresh 7-day one
+ * before it dies, so an actively used machine never hits "not connected".
+ * Hub accepts POST /api/auth/refresh from any still-valid token (expired
+ * tokens are 401 — renewal never resurrects a dead session).
+ *
+ * Runs inside hubRequest so every Hub call (plan, orgs, share, …) keeps the
+ * session fresh without anyone remembering to call it. Deduped to one
+ * in-flight request; a failed renewal keeps the current token and retries on
+ * the next call (a 401 already cleared auth in hubRequest).
+ */
+async function refreshHubTokenIfDue(): Promise<void> {
+  const token = getHubToken();
+  if (!token || !hubTokenNeedsRefresh(token)) return;
+  if (_hubRefreshInFlight) return _hubRefreshInFlight;
+  _hubRefreshInFlight = (async () => {
+    try {
+      const data = await hubRequest<{ token: string; user: HubUser }>(
+        '/auth/refresh',
+        { method: 'POST' },
+        { skipRefresh: true },
+      );
+      if (data?.token && data.user) saveHubAuth(data.token, data.user);
+    } catch {
+      /* Invalid/expired token → hubRequest already cleared auth on 401. */
+    } finally {
+      _hubRefreshInFlight = null;
+    }
+  })();
+  return _hubRefreshInFlight;
+}
+
+async function hubRequest<T>(path: string, init?: RequestInit, opts?: { skipRefresh?: boolean }): Promise<T> {
+  if (!opts?.skipRefresh && path !== '/auth/refresh') {
+    await refreshHubTokenIfDue();
+  }
   const token = getHubToken();
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...init?.headers as Record<string, string> };
   if (token) headers['Authorization'] = `Bearer ${token}`;
