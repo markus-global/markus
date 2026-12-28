@@ -6743,12 +6743,18 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
             </div>
           </div>
           </div>
-          <SessionUsageFooter
-            sessionId={activeSessionId}
-            placeholderId={NEW_CHAT_PLACEHOLDER_ID}
-            busy={sending}
-            refreshKey={`${visibleMessages.length}:${sending ? 1 : 0}:${lastAgentMsgId ?? ''}`}
-          />
+          {/* 会话用量脚注只属于 direct 会话（有 sessionId 的那种）。群聊 / 私聊
+              （channel / dm）没有「当前会话」——activeSessionId 会残留上一个
+              direct 会话的 id，挂上脚注就把别的会话的数字带进群聊输入框下面。
+              与消息气泡里的 SessionCacheBadgeHost 同一条 direct 闸门。 */}
+          {chatMode === 'direct' && (
+            <SessionUsageFooter
+              sessionId={activeSessionId}
+              placeholderId={NEW_CHAT_PLACEHOLDER_ID}
+              busy={sending}
+              refreshKey={`${visibleMessages.length}:${sending ? 1 : 0}:${lastAgentMsgId ?? ''}`}
+            />
+          )}
           {/* Shift+Enter hint — only while the user is typing (any composer mode).
               Shares the composer box's width wrapper (CHAT_COLUMN token) so it
               lines up with the input's right edge, not the chat column's (which

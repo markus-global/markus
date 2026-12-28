@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
 import { render, cleanup, waitFor, fireEvent } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   SessionUsageFooter, formatCacheHitPercent, formatTokensPerSecond, formatExactTokens,
 } from './SessionUsageFooter.tsx';
@@ -13,6 +16,23 @@ const h = vi.hoisted(() => ({ cacheMetrics: vi.fn() }));
 vi.mock('../api.ts', () => ({
   api: { sessions: { cacheMetrics: (...args: unknown[]) => h.cacheMetrics(...args) } },
 }));
+
+function stubRect(el: Element, rect: { left: number; width: number; top?: number; height?: number }) {
+  const top = rect.top ?? 300;
+  const height = rect.height ?? 20;
+  (el as HTMLElement).getBoundingClientRect = () => ({
+    left: rect.left, top, right: rect.left + rect.width, bottom: top + height,
+    width: rect.width, height, x: rect.left, y: top, toJSON: () => ({}),
+  }) as DOMRect;
+}
+
+function mountRightPanel(left: number): HTMLDivElement {
+  const panel = document.createElement('div');
+  panel.setAttribute('data-right-panel', '');
+  stubRect(panel, { left, width: 600, top: 0, height: 900 });
+  document.body.appendChild(panel);
+  return panel;
+}
 
 function metrics(over: Partial<SessionCacheMetrics> = {}): SessionCacheMetrics {
   return {
@@ -197,5 +217,61 @@ describe('session usage footer', () => {
     expect(document.querySelector('[data-session-stat-dialog="usage"]')).toBeTruthy();
     fireEvent.click(container.querySelector('[data-session-stat="usage"]')!);
     expect(document.querySelector('[data-session-stat-dialog]')).toBeNull();
+  });
+
+  it('输入框底部统计浮窗被夹在右栏左侧：不伸进原生浏览器，也不隐藏浏览器（零黑屏）', async () => {
+    h.cacheMetrics.mockResolvedValue(metrics());
+    const panel = mountRightPanel(600);
+    try {
+      const { container } = render(<SessionUsageFooter sessionId="cs_1" />);
+      await waitFor(() => expect(container.querySelector('[data-session-stat="usage"]')).toBeTruthy());
+      const trigger = container.querySelector('[data-session-stat="usage"]') as HTMLButtonElement;
+      // 触发器贴着聊天区右缘（锚点中心 600 会伸进右栏）→ 浮窗必须左移收敛。
+      stubRect(trigger, { left: 560, width: 80 });
+      fireEvent.click(trigger);
+      const dialog = document.querySelector('[data-session-stat-dialog="usage"]') as HTMLElement;
+      expect(dialog).toBeTruthy();
+      const left = parseFloat(dialog.style.left);
+      const width = parseFloat(dialog.style.width);
+      expect(left).toBeGreaterThanOrEqual(8);
+      expect(left + width).toBeLessThanOrEqual(600 - 8 + 0.01);
+    } finally {
+      panel.remove();
+    }
+  });
+
+  it('消息气泡底部用量浮窗同样夹在右栏左侧（不伸进原生浏览器 / 不黑屏）', () => {
+    const panel = mountRightPanel(600);
+    try {
+      const { container } = render(<TurnUsageBadge metrics={metrics()} />);
+      const trigger = container.querySelector('[data-turn-usage]') as HTMLButtonElement;
+      stubRect(trigger, { left: 540, width: 80 });
+      fireEvent.click(trigger);
+      const dialog = document.querySelector('[data-turn-usage-dialog]') as HTMLElement;
+      expect(dialog).toBeTruthy();
+      const left = parseFloat(dialog.style.left);
+      const width = parseFloat(dialog.style.width);
+      expect(left).toBeGreaterThanOrEqual(8);
+      expect(left + width).toBeLessThanOrEqual(600 - 8 + 0.01);
+    } finally {
+      panel.remove();
+    }
+  });
+
+  it('浮窗不靠隐藏右栏原生浏览器来露头（黑屏回归守卫）', () => {
+    const self = dirname(fileURLToPath(import.meta.url));
+    const footer = readFileSync(join(self, 'SessionUsageFooter.tsx'), 'utf8');
+    const badge = readFileSync(join(self, 'TurnUsageBadge.tsx'), 'utf8');
+    expect(footer).not.toContain('useNativeBrowserOverlay');
+    expect(badge).not.toContain('useNativeBrowserOverlay');
+  });
+
+  it('Team.tsx 只在 direct 会话挂 SessionUsageFooter（群聊/私聊不得把别的会话数字带进来）', () => {
+    const self = dirname(fileURLToPath(import.meta.url));
+    const src = readFileSync(join(self, '../pages/Team.tsx'), 'utf8');
+    expect(src.split('<SessionUsageFooter').length - 1).toBe(1);
+    const idx = src.indexOf('<SessionUsageFooter');
+    const before = src.slice(Math.max(0, idx - 220), idx);
+    expect(before).toMatch(/chatMode === 'direct' && \(\s*$/);
   });
 });
