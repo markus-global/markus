@@ -29,7 +29,7 @@ import { UpdateNotice, hasDesktopUpdater } from './components/UpdateNotice.tsx';
 import { Onboarding } from './components/Onboarding.tsx';
 import { Login, InviteSetup } from './pages/Login.tsx';
 import { ChangePassword } from './pages/ChangePassword.tsx';
-import { api, hubApi, clearHubAuth, AUTH_EXPIRED_EVENT, resetAuthExpiredNotice, type AuthUser, wsClient } from './api.ts';
+import { api, hubApi, clearHubLocalCache, AUTH_EXPIRED_EVENT, resetAuthExpiredNotice, type AuthUser, wsClient } from './api.ts';
 import { fetchLlmSettings } from './lib/llmSettingsCache.ts';
 import { navBus } from './navBus.ts';
 import { useResizablePanel } from './hooks/useResizablePanel.ts';
@@ -982,7 +982,7 @@ export function App() {
         [PAGE.HOME]: <HomePage authUser={currentUser} />,
         [PAGE.TEAM]: <TeamPage authUser={currentUser} />,
         [PAGE.BUILDER]: <MobileBuilderTabs authUser={currentUser} />,
-        [PAGE.SETTINGS]: <Settings theme={theme.mode} onThemeChange={onThemeChange} authUser={currentUser} onLogout={() => { api.auth.logout().catch(() => {}); clearHubAuth(); setAuthUser(null); }} onUserUpdated={(u) => setAuthUser(u)} />,
+        [PAGE.SETTINGS]: <Settings theme={theme.mode} onThemeChange={onThemeChange} authUser={currentUser} onLogout={() => { api.auth.logout().catch(() => {}); clearHubLocalCache(); setAuthUser(null); }} onUserUpdated={(u) => setAuthUser(u)} />,
         [PAGE.WORK]: <WorkPage authUser={currentUser} />,
         [PAGE.DELIVERABLES]: <DeliverablesPage authUser={currentUser} />,
         [PAGE.SEARCH]: <SearchPage />,
@@ -996,7 +996,7 @@ export function App() {
     return {
       [PAGE.HOME]: <HomePage authUser={currentUser} />,
       [PAGE.TEAM]: <TeamPage authUser={currentUser} />,
-      [PAGE.SETTINGS]: <Settings theme={theme.mode} onThemeChange={onThemeChange} authUser={currentUser} onLogout={() => { api.auth.logout().catch(() => {}); clearHubAuth(); setAuthUser(null); }} onUserUpdated={(u) => setAuthUser(u)} />,
+      [PAGE.SETTINGS]: <Settings theme={theme.mode} onThemeChange={onThemeChange} authUser={currentUser} onLogout={() => { api.auth.logout().catch(() => {}); clearHubLocalCache(); setAuthUser(null); }} onUserUpdated={(u) => setAuthUser(u)} />,
       [PAGE.STORE]: <StorePage authUser={currentUser} />,
       [PAGE.BUILDER]: <AgentBuilder authUser={currentUser} />,
       [PAGE.WORK]: <WorkPage authUser={currentUser} />,
@@ -1125,7 +1125,7 @@ export function App() {
               authUser={authUser}
               collapsed={sidebar.collapsed}
               onToggleCollapse={sidebar.toggle}
-              onLogout={() => { api.auth.logout().catch(() => {}); clearHubAuth(); setAuthUser(null); }}
+              onLogout={() => { api.auth.logout().catch(() => {}); clearHubLocalCache(); setAuthUser(null); }}
               keyboardFocusPageId={l0FocusPageId}
               keyboardPaneActive={keyboardPane === 'l0'}
             />
@@ -1206,7 +1206,7 @@ export function App() {
         <MobileDrawer
           authUser={currentUser}
           onNavigate={navigate}
-          onLogout={() => { api.auth.logout().catch(() => {}); clearHubAuth(); setAuthUser(null); }}
+          onLogout={() => { api.auth.logout().catch(() => {}); clearHubLocalCache(); setAuthUser(null); }}
         />
       )}
 

@@ -3705,6 +3705,20 @@ export function clearHubAuth(): void {
   window.dispatchEvent(new CustomEvent('markus:hub-auth'));
 }
 
+/**
+ * Local account logout is a LOCAL session event — it is not a Hub logout.
+ * The Hub link (per-user token row + owner ~/.markus/hub-token) belongs to the
+ * local account and survives a logout; re-login restores it through
+ * restoreHubTokenFromBackend(). This only drops THIS browser's copy of the
+ * Hub token so the next local account signing in on the same machine cannot
+ * inherit it.
+ */
+export function clearHubLocalCache(): void {
+  localStorage.removeItem(HUB_TOKEN_KEY);
+  localStorage.removeItem(HUB_USER_KEY);
+  window.dispatchEvent(new CustomEvent('markus:hub-auth'));
+}
+
 export function saveHubAuth(token: string, user: HubUser): void {
   const prevToken = localStorage.getItem(HUB_TOKEN_KEY);
   const prevUser = localStorage.getItem(HUB_USER_KEY);
