@@ -60,11 +60,10 @@ export function requestHistoryWindow<T>(
  *
  * `Math.floor(total / block)` only changes at block boundaries, so a session
  * rewrites old messages at most once per block of messages and the only state
- * a caller needs is "what epoch did I last rewrite at". Callers compare with
- * `!==` (NOT `>`): a transcript that SHRANK (compaction) lands in a different
- * epoch and therefore opens a fresh block window too — right after a compaction
- * is the moment for one full cleanup, and `>` would starve it until the
- * session climbed back past the pre-compaction epoch.
+ * a caller needs is the last gate state. Use `historyRewriteAllowed` (below)
+ * rather than comparing epochs directly: an epoch is an ordinal relative to one
+ * block size. A transcript that SHRANK (compaction) must still open a fresh
+ * block window, while a block-size migration must not look like a crossing.
  */
 export function historyRewriteEpoch(
   total: number,
@@ -72,4 +71,46 @@ export function historyRewriteEpoch(
 ): number {
   if (!Number.isFinite(total) || total <= 0) return 0;
   return Math.floor(total / Math.max(1, Math.floor(block)));
+}
+
+/** Per-session state persisted at the last history-rewrite gate decision. */
+export interface HistoryRewriteGateState {
+  epoch: number;
+  /** Quantization block the epoch was computed with (absent in legacy snapshots). */
+  block?: number;
+  /** Raw message count when the gate was last evaluated. */
+  messageCount?: number;
+}
+
+/**
+ * Decide whether this request may rewrite old history.
+ *
+ * The epoch alone is not a stable identifier: it is an ordinal relative to one
+ * block size. The 2026-12-26 move from a fixed 100-message block to a
+ * context-derived block changed every session's epoch and made old snapshots
+ * compare unequal — opening the gate on the first request after an upgrade and
+ * paying a checkpoint-collapse prefix miss (measured on group-chat sessions
+ * 2026-12-28). A *smaller* block made the ordinal larger; an unchanged count
+ * could therefore look like a boundary crossing.
+ *
+ * Rules:
+ *  - no previous gate state → allowed (first request / new session);
+ *  - message count SHRANK → allowed (compaction must open a fresh window);
+ *  - block changed (or legacy snapshot without the block) → do NOT unlock;
+ *  - same block → allowed exactly when the epoch changed.
+ *
+ * Callers must persist the current `{epoch, block, messageCount}` after every
+ * evaluation (even when this returns false) so a block change is a one-request
+ * re-baseline, not a permanently closed gate.
+ */
+export function historyRewriteAllowed(
+  previous: HistoryRewriteGateState | undefined,
+  messageCount: number,
+  block: number,
+): boolean {
+  if (!previous) return true;
+  if (previous.messageCount !== undefined && messageCount < previous.messageCount) return true;
+  if (previous.block === undefined) return false;
+  if (previous.block !== block) return false;
+  return historyRewriteEpoch(messageCount, block) !== previous.epoch;
 }

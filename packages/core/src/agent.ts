@@ -2883,10 +2883,14 @@ export class Agent {
       content: this.humanFacing
         ? `[SYSTEM] You ended your turn with nothing visible to the user. `
           + `The person you are talking to sees ONLY your reply text — an empty reply looks like the agent did nothing. `
-          + `Finish anything you announced with tools now, then write the complete answer.`
+          + `Finish anything you announced with tools now, then write the complete answer. `
+          + `Answer the message you were processing: what you did, the outcome, what is still open. `
+          + `This is a close-out, not a new work session: finish only what you already started and do not start new work.`
         : `[SYSTEM] You ended your turn without calling the end_turn tool and may have unfinished work. `
           + `Do NOT only announce remaining steps — finish them with tools now if anything is still pending. `
-          + `When you are truly done, call the \`end_turn\` tool.`,
+          + `When you are truly done, call the \`end_turn\` tool. `
+          + `Answer the message you were processing: what you did, the outcome, what is still open. `
+          + `This is a close-out, not a new work session: finish only what you already started and do not start new work.`,
     });
 
     try {
@@ -2914,13 +2918,26 @@ export class Agent {
       // out a turn that forgot to end — so it finishes what was already started and then
       // ANSWERS. It must not invite a new work programme: 2026-10-18 a DM turn used the
       // continuation to carry out an entire refactor and never answered the peer.
-      const systemPrompt =
-        'You are continuing a previous response. Finish only the actions you already started, ' +
-        'then ANSWER the message you were processing — what you did, the outcome, what is still open. ' +
-        'Do not start new work: a long-running change belongs in a task, not in this turn. ' +
-        (this.humanFacing
-          ? 'When finished, write the complete answer as reply text.'
-          : 'When finished, call the `end_turn` tool.');
+      //
+      // Do NOT replace the normal system prompt: tools are serialized before
+      // messages, so a tiny continuation-specific system prompt invalidated the
+      // whole cached prefix (measured 2026-12-28: 13.7k system → 75 tokens, two
+      // envelope flips, 68k uncached tokens). Reuse the prior request's exact
+      // system-side envelope; the earlier appended user reminder is already the
+      // new suffix that tells the model to close the turn out.
+      const lastEnvelope = this.contextEngine.getLastRequestEnvelope(sessionId);
+      if (lastEnvelope) llmTools = lastEnvelope.toolDefinitions ?? [];
+      const systemPrompt = lastEnvelope?.systemPrompt
+        ?? (
+          'You are continuing a previous response. Finish only the actions you already started, ' +
+          'then ANSWER the message you were processing — what you did, the outcome, what is still open. ' +
+          'Do not start new work: a long-running change belongs in a task, not in this turn. ' +
+          (this.humanFacing
+            ? 'When finished, write the complete answer as reply text.'
+            : 'When finished, call the `end_turn` tool.')
+        );
+      const systemCacheSegments = lastEnvelope?.systemCacheSegments;
+      const continuationVolatileState = lastEnvelope?.volatileState ?? this.volatileState;
 
       const prepare = async () => this.contextEngine.prepareMessages({
         systemPrompt,
@@ -2934,7 +2951,10 @@ export class Agent {
         agentId: this.id,
         ...this.getPrepareBudgetOpts(this.requestHistory(sessionId)),
         toolDefinitions: llmTools,
-        volatileState: this.volatileState,
+        systemCacheSegments,
+        slotsSegment: lastEnvelope?.slotsSegment,
+        summarySegment: lastEnvelope?.summarySegment,
+        volatileState: continuationVolatileState,
       });
 
       let prepared = await prepare();
@@ -2943,6 +2963,8 @@ export class Agent {
           {
             messages: prepared.messages,
             tools: llmTools.length > 0 ? llmTools : undefined,
+            metadata: this.getLLMMetadata(sessionId),
+            systemCacheSegments,
             ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
           },
           this.getEffectiveProvider(),
@@ -3031,6 +3053,8 @@ export class Agent {
             {
               messages: prepared.messages,
               tools: llmTools.length > 0 ? llmTools : undefined,
+              metadata: this.getLLMMetadata(sessionId),
+              systemCacheSegments,
               ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
             },
             this.getEffectiveProvider(),
@@ -3116,6 +3140,7 @@ export class Agent {
         () => this.llmChat(
           {
             messages: prepared.messages,
+            metadata: this.getLLMMetadata(sessionId),
             ...(this.getEffectiveModel() ? { model: this.getEffectiveModel() } : {}), ...(this.getEffectiveReasoningEffort() ? { reasoningEffort: this.getEffectiveReasoningEffort() } : {}),
           },
           this.getEffectiveProvider(),

@@ -317,6 +317,18 @@ every ~1000 messages.
 messages at the 262k/32k calibration point, 488 at 1M/32k, clamped to
 100–1000. It is a stable model-budget unit, not a per-request reading.
 
+**2026-12-28 update — block migrations are not boundaries.** Persisted snapshots
+now carry `lastRewriteBlock` + `lastRewriteMessageCount` and the gate uses
+`historyRewriteAllowed()`: a changed block is a one-request re-baseline, not a
+boundary crossing; only the same block's epoch change or a compaction shrink
+unlocks old-history rewrites. A new state checkpoint is re-collapsed after it
+is appended, so the writing request already sends the final single checkpoint.
+Reasoning elision now shares the same measured-water-level gate as stale
+tool-result elision (no reading → no pressure → no rewrite). In-session
+`ensureTurnCompleted` reuses the previous request's exact system envelope via
+`getLastRequestEnvelope()` and appends its instruction as a message instead of
+replacing the system prompt.
+
 **Invariant 4 — why it matters.** Only the non-stream chat path used to pass `slotsSegment` /
 `summarySegment` explicitly. The streaming path, every tool-loop continuation, and the
 task/review/session scenarios silently dropped `session_pin` anchors **and** the

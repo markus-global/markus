@@ -68,7 +68,7 @@ import { resolveCompactionPolicy } from './compaction-policy.js';
 import { resolveHistoryRewriteBlock } from './rewrite-block.js';
 import { findCurrentTurnStart, isSyntheticText } from './turn-boundary.js';
 import { isMergedNoopTurnDeltaText, isNoopTurnDeltaText } from './turn-delta.js';
-import { historyRewriteEpoch } from './history-window.js';
+import { historyRewriteAllowed, historyRewriteEpoch, type HistoryRewriteGateState } from './history-window.js';
 import { normalizeHistoryContent } from './llm/message-content.js';
 import { omittedNotice, isPlausibleReported, truncateWithNotice } from './context-budgets.js';
 import type { EnvironmentProfile } from './environment-profile.js';
@@ -371,6 +371,8 @@ export interface CompactionSummarizerFrame {
   cacheHitRate?: number;
   /** The prior durable compaction anchor, replayed for fact-preserving merges. */
   summarySegment?: string;
+  /** Pinned [SLOTS] message retained in the previous request. */
+  slotsSegment?: string;
   /** The exact transformed history sent in the last request (before pinned/live tails). */
   preparedHistory?: LLMMessage[];
   /** Raw session message count that produced `preparedHistory`. */
@@ -423,13 +425,14 @@ export class ContextEngine {
   private lastElisionBySession = new Map<string, { elided: number; freedChars: number }>();
 
   /**
-   * P0-2 / P2-2 (2026-12-15): last history-window block epoch at which this
-   * session was allowed to REWRITE older messages (`collapseStateCheckpoints`,
-   * `elideForRequest`, the durable state-checkpoint append). Between block
-   * boundaries the transcript stays append-only, so the byte prefix a provider
-   * already cached remains valid. One gate, one map, one decision point.
+   * P0-2 / P2-2 (2026-12-15): the last history-rewrite gate state for this
+   * session (epoch + the block it was computed with + raw message count).
+   * Between block boundaries the transcript stays append-only, so the byte
+   * prefix a provider already cached remains valid. The block and count let a
+   * block-size migration be distinguished from a real boundary/compaction.
+   * One gate, one map, one decision point.
    */
-  private lastRewriteEpochBySession = new Map<string, number>();
+  private lastRewriteGateBySession = new Map<string, HistoryRewriteGateState>();
 
   /** Last elision pass for a session (observability only; see the field doc). */
   getLastElisionStats(sessionId: string): { elided: number; freedChars: number } {
@@ -491,6 +494,35 @@ export class ContextEngine {
   constructor(config?: Partial<ContextConfig>) {
     this.config = { ...DEFAULT_CONFIG, ...config };
     this.tokenCounter = config?.tokenCounter ?? getDefaultTokenCounter();
+  }
+
+  /**
+   * The exact system-side inputs of the last request for this session.
+   *
+   * In-session follow-ups (e.g. ensureTurnCompleted) must not build a different
+   * system prompt or a different cache segmentation: tools are serialized
+   * before messages, so any system change invalidates the whole cached prefix.
+   * Return the prior envelope so a continuation can append its instruction as
+   * a message and keep the prefix intact.
+   */
+  getLastRequestEnvelope(sessionId: string): {
+    systemPrompt: string;
+    systemCacheSegments?: SystemPromptSegment[];
+    toolDefinitions?: LLMTool[];
+    volatileState?: string;
+    summarySegment?: string;
+    slotsSegment?: string;
+  } | undefined {
+    const frame = this.lastFrameBySession.get(sessionId);
+    if (!frame?.systemPrompt) return undefined;
+    return {
+      systemPrompt: frame.systemPrompt,
+      systemCacheSegments: frame.systemCacheSegments,
+      toolDefinitions: frame.toolDefinitions,
+      volatileState: frame.volatileState,
+      summarySegment: frame.summarySegment,
+      slotsSegment: frame.slotsSegment,
+    };
   }
 
   /**
@@ -2847,9 +2879,10 @@ export class ContextEngine {
     // scale with the window or message size. A session may rewrite old messages
     // at most once per block boundary, and when it does, the pass is a FULL
     // cleanup (everything eligible — keep the newest window verbatim, elide the
-    // rest) so one rewrite buys a whole block of byte-stable prefix. `!==`
-    // rather than `>`: a transcript that SHRANK
-    // (compaction) starts a fresh block window too.
+    // rest) so one rewrite buys a whole block of byte-stable prefix.
+    // `historyRewriteAllowed` opens a fresh window after a transcript SHRANK
+    // (compaction) but refuses to treat a block-resize epoch change as a
+    // boundary crossing.
     //
     // ONE gate, no second copy: the durable state-checkpoint append below reads
     // THIS boolean (a block may only APPEND a new checkpoint once).
@@ -2865,7 +2898,8 @@ export class ContextEngine {
     // every call — determinism is what keeps the prefix stable; only the durable
     // WRITE (checkpoint append) stays behind the block gate.
     const rewriteBlock = resolveHistoryRewriteBlock(contextWindow, outputReserve);
-    const rewriteEpoch = historyRewriteEpoch(messages.length, rewriteBlock);
+    const rewriteMessageCount = messages.length;
+    const rewriteEpoch = historyRewriteEpoch(rewriteMessageCount, rewriteBlock);
     // The persisted snapshot is the restart-safe half of this state: after a
     // restart the in-memory maps are empty, and without it the first call
     // looked like "every section changed" and appended a checkpoint (prefix
@@ -2873,11 +2907,26 @@ export class ContextEngine {
     const persistedSnapshot = opts.sessionId
       ? opts.memory.getContextSnapshot?.(opts.sessionId)
       : undefined;
-    const prevRewriteEpoch = opts.sessionId
-      ? this.lastRewriteEpochBySession.get(opts.sessionId) ?? persistedSnapshot?.lastRewriteEpoch
+    // `lastRewriteEpoch` is an ordinal relative to a block size. Compare the
+    // full gate state so a block-size migration (100→context-derived) does not
+    // unlock a rewrite; only a real crossing or a compaction does. Legacy
+    // snapshots have no block — re-baseline without rewriting this call.
+    const persistedGate: HistoryRewriteGateState | undefined =
+      persistedSnapshot?.lastRewriteEpoch === undefined
+        ? undefined
+        : {
+            epoch: persistedSnapshot.lastRewriteEpoch,
+            block: persistedSnapshot.lastRewriteBlock,
+            messageCount: persistedSnapshot.lastRewriteMessageCount,
+          };
+    const prevRewriteGate = opts.sessionId
+      ? this.lastRewriteGateBySession.get(opts.sessionId) ?? persistedGate
       : undefined;
-    let rewriteAllowed =
-      !opts.sessionId || prevRewriteEpoch === undefined || rewriteEpoch !== prevRewriteEpoch;
+    let rewriteAllowed = !opts.sessionId || historyRewriteAllowed(
+      prevRewriteGate,
+      rewriteMessageCount,
+      rewriteBlock,
+    );
 
     // Collapse accumulated state checkpoints BEFORE sanitising: they are
     // synthetic messages that pile up one per state change (measured 2026-10-29:
@@ -2892,56 +2941,6 @@ export class ContextEngine {
     // ContextOS v2: transient harness prompts must never stack up in history
     // (see dedupeTransientPrompts).
     messages = this.dedupeTransientPrompts(messages);
-
-    // ── Reasoning replay window (2026-12-19 incident) ─────────────────────
-    //
-    // Only the current context-derived rewrite block (100 messages at the
-    // 262k calibration window) keeps its `reasoningContent`; older
-    // assistant thinking is blanked to the empty placeholder required by
-    // DeepSeek's thinking+tools contract (the field stays present). Like the
-    // tool-result pass below this is a deterministic, request-local view: the
-    // boundary is on the shared block grid, so the payload is byte-stable
-    // within a block and rewrites at most once per block (never per call).
-    // The stored history is untouched and the full text remains in the session
-    // JSON for the UI / debugging.
-    let reasoningBoundary = reasoningElisionBoundary(messages.length, rewriteBlock);
-    if (reasoningBoundary > 0) {
-      // A boundary move invalidates the whole cached prefix once. Do not pay
-      // that for a band whose reasoning is tiny (measured 2026-12-21: the
-      // 300-message move saved 1.2% of the prompt but cost 112,923 cache
-      // misses). Step back until the band being exposed is material.
-      const promptBefore = estimateContextBreakdown({
-        messages,
-        systemPrompt: opts.systemPrompt,
-        toolDefinitions: opts.toolDefinitions,
-        systemCacheSegments: opts.systemCacheSegments,
-        counter: this.tokenCounter,
-      }).total;
-      while (reasoningBoundary > 0) {
-        const bandStart = Math.max(0, reasoningBoundary - rewriteBlock);
-        let bandTokens = 0;
-        for (let i = bandStart; i < reasoningBoundary; i++) {
-          const m = messages[i];
-          if (m?.role === 'assistant' && m.reasoningContent) {
-            bandTokens += this.tokenCounter.countTokens(m.reasoningContent);
-          }
-        }
-        if (bandTokens >= promptBefore * REASONING_ELISION_MIN_BAND_SHARE) break;
-        reasoningBoundary -= rewriteBlock;
-      }
-    }
-    const reasoningElision = elideStaleReasoning(messages, reasoningBoundary);
-    if (reasoningElision.elided > 0) {
-      messages = reasoningElision.messages;
-      log.info('Stale reasoning content elided', {
-        agentId: opts.agentId,
-        sessionId: opts.sessionId,
-        elided: reasoningElision.elided,
-        freedChars: reasoningElision.freedChars,
-        boundary: reasoningBoundary,
-        messageCount: messages.length,
-      });
-    }
 
     // ── Water level (reading) BEFORE Stage 2: the elision gate needs it ──
     // Measured water level only. A reading describes ONE pack, so it carries the
@@ -3006,6 +3005,68 @@ export class ContextEngine {
       this.reportedInputBySession.set(opts.sessionId, { ...remembered, pct: usedPct });
     }
 
+    // Reasoning cleanup is the same class of cache-destructive rewrite as
+    // tool-result elision: only pay a prefix break once the measured prompt is
+    // actually above the compaction pressure threshold. The 2% band check only
+    // says the saving is material; it does not say the window needs it (467 on
+    // 2026-12-28 paid 306k uncached tokens at 283k/1M just because it crossed
+    // the message boundary). No reading → no pressure evidence → skip.
+    const elisionPolicy = resolveCompactionPolicy(contextWindow, outputReserve);
+    const elideAllowed = reportedInputTokens !== undefined
+      && reportedInputTokens >= elisionPolicy.thresholdTokens;
+
+    // ── Reasoning replay window (2026-12-19 incident) ─────────────────────
+    //
+    // Only the current context-derived rewrite block (100 messages at the
+    // 262k calibration window) keeps its `reasoningContent`; older
+    // assistant thinking is blanked to the empty placeholder required by
+    // DeepSeek's thinking+tools contract (the field stays present). Like the
+    // tool-result pass below this is a deterministic, request-local view: the
+    // boundary is on the shared block grid, so the payload is byte-stable
+    // within a block and rewrites at most once per block (never per call).
+    // The stored history is untouched and the full text remains in the session
+    // JSON for the UI / debugging.
+    let reasoningBoundary = elideAllowed
+      ? reasoningElisionBoundary(messages.length, rewriteBlock)
+      : 0;
+    if (reasoningBoundary > 0) {
+      // A boundary move invalidates the whole cached prefix once. Do not pay
+      // that for a band whose reasoning is tiny (measured 2026-12-21: the
+      // 300-message move saved 1.2% of the prompt but cost 112,923 cache
+      // misses). Step back until the band being exposed is material.
+      const promptBefore = estimateContextBreakdown({
+        messages,
+        systemPrompt: opts.systemPrompt,
+        toolDefinitions: opts.toolDefinitions,
+        systemCacheSegments: opts.systemCacheSegments,
+        counter: this.tokenCounter,
+      }).total;
+      while (reasoningBoundary > 0) {
+        const bandStart = Math.max(0, reasoningBoundary - rewriteBlock);
+        let bandTokens = 0;
+        for (let i = bandStart; i < reasoningBoundary; i++) {
+          const m = messages[i];
+          if (m?.role === 'assistant' && m.reasoningContent) {
+            bandTokens += this.tokenCounter.countTokens(m.reasoningContent);
+          }
+        }
+        if (bandTokens >= promptBefore * REASONING_ELISION_MIN_BAND_SHARE) break;
+        reasoningBoundary -= rewriteBlock;
+      }
+    }
+    const reasoningElision = elideStaleReasoning(messages, reasoningBoundary);
+    if (reasoningElision.elided > 0) {
+      messages = reasoningElision.messages;
+      log.info('Stale reasoning content elided', {
+        agentId: opts.agentId,
+        sessionId: opts.sessionId,
+        elided: reasoningElision.elided,
+        freedChars: reasoningElision.freedChars,
+        boundary: reasoningBoundary,
+        messageCount: messages.length,
+      });
+    }
+
     // ── Stage 2: elide STALE tool results (T3 — the cost lever) ──────────
     //
     // Before this, `elideStaleToolResults` had ZERO production callers (design
@@ -3046,9 +3107,6 @@ export class ContextEngine {
     // C2 uses for compaction. Rewriting old messages invalidates the provider
     // prefix, so doing it before the compaction trigger fires is pure cache
     // loss. (DSH's tool-result pruner also runs only once pressure qualifies.)
-    const elisionPolicy = resolveCompactionPolicy(contextWindow, outputReserve);
-    const elideAllowed = reportedInputTokens !== undefined
-      && reportedInputTokens >= elisionPolicy.thresholdTokens;
     const elision = elideAllowed
       ? elideForRequest(messages, elideBoundary, {
           keepRecent: CONTEXT_TOOL_RESULT_KEEP_RECENT,
@@ -3075,8 +3133,14 @@ export class ContextEngine {
     });
     // The gate is spent for this block only AFTER the pass ran, so a throw in
     // the pass cannot silently skip the next block's cleanup.
-    if (opts.sessionId && rewriteAllowed) {
-      this.lastRewriteEpochBySession.set(opts.sessionId, rewriteEpoch);
+    if (opts.sessionId) {
+      // Persist/rebase the gate even when this call was NOT allowed to rewrite:
+      // a block-size change is a one-request re-baseline, not a new boundary.
+      this.lastRewriteGateBySession.set(opts.sessionId, {
+        epoch: rewriteEpoch,
+        block: rewriteBlock,
+        messageCount: rewriteMessageCount,
+      });
     }
 
     // Facts, not estimates. Reasoning is part of the prompt the provider is
@@ -3270,6 +3334,7 @@ export class ContextEngine {
       scenario: opts.scenario,
       cacheHitRate: opts.cacheHitRate,
       summarySegment: summarySegment || undefined,
+      slotsSegment: slotsSegment || undefined,
     });
     while (this.lastFrameBySession.size > 64) {
       const oldest = this.lastFrameBySession.keys().next().value;
@@ -3460,6 +3525,8 @@ export class ContextEngine {
         checkpointedHashes: Object.fromEntries(nextCheckpointed),
         callsSinceFull: nextCallsSinceFull,
         lastRewriteEpoch: rewriteEpoch,
+        lastRewriteBlock: rewriteBlock,
+        lastRewriteMessageCount: rewriteMessageCount,
       });
     }
 
@@ -3524,6 +3591,12 @@ export class ContextEngine {
           messages = [...messages, checkpointMessage];
           retainedCheckpointCount = 1;
           checkpointBodies = new Set(changedBodies);
+          // A prior collapsed checkpoint may still be in `messages` (the
+          // collapse above ran BEFORE this append, and saw only the old copy).
+          // Fold old+new again now, so THIS request already carries the final
+          // combined checkpoint. Otherwise the next request's collapse moves
+          // that old copy and invalidates the cached prefix one call later.
+          messages = this.collapseStateCheckpoints(messages);
         }
       } catch (err) {
         // Best-effort: this call's tail still carries the state verbatim, so the

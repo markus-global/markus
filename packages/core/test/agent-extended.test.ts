@@ -178,6 +178,56 @@ describe('handleMessageStream', () => {
   });
 });
 
+  it('C: ensureTurnCompleted reuses the previous system prompt instead of flipping the envelope', async () => {
+    const chats: Array<Record<string, unknown>> = [];
+    const router = makeMockRouter({
+      chatFn: async (req) => {
+        chats.push(req as Record<string, unknown>);
+        return {
+          content: 'Finishing the report now.',
+          finishReason: 'end_turn',
+          usage: { inputTokens: 30, outputTokens: 10 },
+        };
+      },
+    });
+    const agent = createAgent(router);
+    const inner = agent as unknown as {
+      memory: { createSession: (id: string) => { id: string }; appendMessage: (id: string, m: unknown) => void };
+      contextEngine: {
+        prepareMessages: (opts: Record<string, unknown>) => Promise<unknown>;
+      };
+      ensureTurnCompleted: (r: string, s: string) => Promise<{ text: string; completed: boolean }>;
+      lastTurnEndedViaEndTurn: boolean;
+      endTurnRequested: boolean;
+    };
+    const sessionId = inner.memory.createSession(agent.id).id;
+    inner.memory.appendMessage(sessionId, { role: 'user', content: 'finish the task' });
+    const previousSystem = 'FULL PREVIOUS SYSTEM PROMPT (must stay cached)';
+    await inner.contextEngine.prepareMessages({
+      systemPrompt: previousSystem,
+      sessionMessages: [
+        { role: 'system', content: previousSystem },
+        { role: 'user', content: 'finish the task' },
+      ],
+      memory: inner.memory,
+      sessionId,
+      agentId: agent.id,
+      modelContextWindow: 200_000,
+      modelMaxOutput: 8_000,
+    });
+    inner.lastTurnEndedViaEndTurn = false;
+    inner.endTurnRequested = false;
+
+    await inner.ensureTurnCompleted('partial reply', sessionId);
+
+    expect(chats).toHaveLength(1);
+    const messages = chats[0]!.messages as Array<{ role: string; content: string }>;
+    expect(messages[0]!.role).toBe('system');
+    expect(messages[0]!.content).toBe(previousSystem);
+    expect(messages[0]!.content).not.toContain('You are continuing a previous response');
+    expect(chats[0]!.metadata).toMatchObject({ agentId: agent.id, sessionId });
+  });
+
 describe('generateDailyReport', () => {
   it('generates and logs a daily report via sendMessage path', async () => {
     const router = makeMockRouter({

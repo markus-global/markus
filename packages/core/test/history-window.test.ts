@@ -8,7 +8,7 @@
  * misses on the whole replayed history (~90k tokens re-billed per call).
  */
 import { describe, it, expect } from 'vitest';
-import { requestHistoryStart, requestHistoryWindow } from '../src/history-window.js';
+import { historyRewriteAllowed, requestHistoryStart, requestHistoryWindow } from '../src/history-window.js';
 
 const MIN = 400;
 const BLOCK = 100;
@@ -67,5 +67,34 @@ describe('requestHistoryStart / requestHistoryWindow', () => {
     expect(requestHistoryStart(Number.NaN, MIN, BLOCK)).toBe(0);
     expect(requestHistoryStart(-5, MIN, BLOCK)).toBe(0);
     expect(requestHistoryStart(1000, 0, 0)).toBeGreaterThanOrEqual(0);
+  });
+});
+
+
+describe('historyRewriteAllowed — block migration is not a boundary', () => {
+  it('does not unlock when the same message count gets a new block size', () => {
+    // 2026-12-28 group-chat incident: 315 messages, persisted epoch 3 from the
+    // old 100 grid, then the context-derived 488 grid would produce epoch 0.
+    expect(historyRewriteAllowed({ epoch: 3, block: 100, messageCount: 315 }, 315, 488)).toBe(false);
+    expect(historyRewriteAllowed({ epoch: 4, block: 100, messageCount: 476 }, 476, 488)).toBe(false);
+  });
+
+  it('allows exactly when the same grid crosses into a new epoch', () => {
+    expect(historyRewriteAllowed({ epoch: 0, block: 488, messageCount: 476 }, 476, 488)).toBe(false);
+    expect(historyRewriteAllowed({ epoch: 0, block: 488, messageCount: 476 }, 488, 488)).toBe(true);
+  });
+
+  it('still opens after compaction shrinks the history', () => {
+    expect(historyRewriteAllowed({ epoch: 5, block: 488, messageCount: 600 }, 104, 488)).toBe(true);
+    // Even when the route/block changed at the same time as the shrink.
+    expect(historyRewriteAllowed({ epoch: 5, block: 488, messageCount: 600 }, 104, 100)).toBe(true);
+  });
+
+  it('re-baselines legacy snapshots without treating an unknown block as a crossing', () => {
+    expect(historyRewriteAllowed({ epoch: 3, messageCount: 315 }, 315, 488)).toBe(false);
+  });
+
+  it('allows a fresh session with no previous gate state', () => {
+    expect(historyRewriteAllowed(undefined, 315, 488)).toBe(true);
   });
 });
