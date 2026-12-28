@@ -143,6 +143,21 @@ export function OrgSummarySection({ authUser }: { authUser?: AuthUser }) {
     loadConnected();
   }, [loadConnected]);
 
+  // A cached token that gets cleared mid-flight (any Hub 401 → hubRequest
+  // calls clearHubAuth and emits this event) must land on the connect state:
+  // otherwise a stale token left the page on an empty "ready" view with no
+  // way to sign back in.
+  useEffect(() => {
+    const onHubAuth = () => {
+      if (!getHubToken() && !getHubUser()) {
+        setView('not-connected');
+        setMsg(null);
+      }
+    };
+    window.addEventListener('markus:hub-auth', onHubAuth);
+    return () => window.removeEventListener('markus:hub-auth', onHubAuth);
+  }, []);
+
   /**
    * 「连接 Markus Hub」——唯一一条 Hub 登录通道。
    *

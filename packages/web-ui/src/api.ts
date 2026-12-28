@@ -4029,7 +4029,10 @@ export async function validateHubSession(): Promise<boolean> {
     await hubRequest('/user/plan');
     return true;
   } catch {
-    return false;
+    // hubRequest clears the cached token only on a real 401. Any other failure
+    // (offline, Hub 5xx, local proxy 502) says nothing about the session — treat
+    // it as "still connected" instead of flashing "not connected" on a blip.
+    return getHubToken() !== null;
   }
 }
 

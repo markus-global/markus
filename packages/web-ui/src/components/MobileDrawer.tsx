@@ -71,15 +71,23 @@ export function MobileDrawer({ authUser, onNavigate, onLogout }: MobileDrawerPro
   const handleCredits = () => {
     setOpen(false);
     if (resolveHubCreditsAction(hubConnected) === 'login') {
-      void ensureHubAuth().catch(() => {});
+      void ensureHubAuth({ force: true }).catch(() => {});
       return;
     }
     openExternal(`${hubApi.getUrl().replace(/\/$/, '')}/settings?tab=billing`);
   };
 
-  /** Jump to Settings → Account, where the cap-aware credit breakdown lives. */
+  /**
+   * Signed out: the row reads "Sign in to Markus Hub" — start the sign-in flow
+   * directly. Signed in: jump to Settings → Account, where the cap-aware
+   * credit breakdown lives.
+   */
   const handleHubAccount = () => {
     setOpen(false);
+    if (!hubConnected) {
+      void ensureHubAuth({ force: true }).catch(() => {});
+      return;
+    }
     navBus.navigate(PAGE.SETTINGS, { tab: 'account' });
   };
 

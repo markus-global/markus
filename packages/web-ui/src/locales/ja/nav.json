@@ -21,7 +21,7 @@
     "showAllProjects": "{{count}} 件のプロジェクトをすべて表示...",
     "hubConnected": "Hub に接続済み",
     "hubConnectedAs": "Hub: @{{username}}",
-    "hubDisconnected": "Hub に未接続",
+    "hubDisconnected": "Markus Hub にサインイン",
     "hubAccountMismatch": "ローカルユーザーが Hub アカウントと異なります — クレジットは Hub（@{{username}}）に紐づきます",
     "hubLogin": "サインイン",
     "hubLoginShort": "サインイン",
