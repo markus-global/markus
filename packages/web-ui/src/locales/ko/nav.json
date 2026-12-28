@@ -21,7 +21,7 @@
     "showAllProjects": "프로젝트 {{count}}개 모두 보기...",
     "hubConnected": "Hub 연결됨",
     "hubConnectedAs": "Hub: @{{username}}",
-    "hubDisconnected": "Hub 연결 안 됨",
+    "hubDisconnected": "Markus Hub에 로그인",
     "hubAccountMismatch": "로컬 사용자가 Hub 계정과 다릅니다 — 크레딧은 Hub(@{{username}}) 계정을 따릅니다",
     "hubLogin": "로그인",
     "hubLoginShort": "로그인",

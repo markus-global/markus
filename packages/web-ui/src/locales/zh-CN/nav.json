@@ -21,7 +21,7 @@
     "showAllProjects": "显示全部 {{count}} 个项目...",
     "hubConnected": "Hub 已连接",
     "hubConnectedAs": "Hub：@{{username}}",
-    "hubDisconnected": "Hub 未连接",
+    "hubDisconnected": "登录 Markus Hub",
     "hubAccountMismatch": "本地用户与 Hub 账号不一致 — 积分以 Hub 为准（@{{username}}）",
     "hubLogin": "登录",
     "hubLoginShort": "登录",

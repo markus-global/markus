@@ -21,7 +21,7 @@
     "showAllProjects": "Mostrar todo {{count}} proyectos...",
     "hubConnected": "Hub conectado",
     "hubConnectedAs": "Hub: @{{username}}",
-    "hubDisconnected": "Hub no conectado",
+    "hubDisconnected": "Iniciar sesión en Markus Hub",
     "hubAccountMismatch": "El usuario local difiere de la cuenta de Hub: los créditos siguen el Hub (@{{username}})",
     "hubLogin": "Iniciar sesión",
     "hubLoginShort": "Iniciar sesión",

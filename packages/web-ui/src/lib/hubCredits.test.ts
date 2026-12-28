@@ -164,6 +164,20 @@ describe('drawer i18n keys exist in both locales', () => {
   }
 });
 
+describe('hubDisconnected copy — the row is a sign-in action', () => {
+  // The row used to read "Hub not connected": users do not know what "Hub" or
+  // "not connected" means, and the row does not explain what clicking does.
+  it('zh-CN says 登录 Markus Hub', () => {
+    const sidebar = (zhNav as unknown as { sidebar: Record<string, string> }).sidebar;
+    expect(sidebar.hubDisconnected).toBe('登录 Markus Hub');
+  });
+
+  it('en says Sign in to Markus Hub', () => {
+    const sidebar = (enNav as unknown as { sidebar: Record<string, string> }).sidebar;
+    expect(sidebar.hubDisconnected).toBe('Sign in to Markus Hub');
+  });
+});
+
 describe('resolveCreditSummary — personal limit override', () => {
   it('uses the member cap as both budget and consumed basis when capped', () => {
     const plan: HubPlanLike = {

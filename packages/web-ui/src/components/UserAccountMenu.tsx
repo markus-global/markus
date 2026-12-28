@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { type AuthUser, hubApi } from '../api.ts';
+import { type AuthUser, hubApi, ensureHubAuth } from '../api.ts';
 import { useHubAccount } from '../hooks/useHubAccount.ts';
 import { hasDesktopUpdater, useDesktopUpdateState } from '../hooks/useDesktopUpdateState.ts';
 import { openExternal } from '../hooks/useElectron.ts';
@@ -142,6 +142,13 @@ export function UserAccountMenu({
 
   const goAccountSettings = () => {
     setOpen(false);
+    // Signed out: the row reads "Sign in to Markus Hub" — it must sign in, not
+    // drop the user on a settings page that needs a second click. `force` drops
+    // a stale cached token (expired JWT / orphaned user) before re-authing.
+    if (!hubConnected) {
+      void ensureHubAuth({ force: true }).catch(() => {});
+      return;
+    }
     // Re-validate when the user inspects Hub status — keeps the dot honest.
     refreshHub({ validate: true });
     navBus.navigate(PAGE.SETTINGS, { tab: 'account' });
