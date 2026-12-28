@@ -58,7 +58,8 @@ import { MobileMenuButton } from '../components/MobileMenuButton.tsx';
 import { useLayout } from '../contexts/LayoutContext.tsx';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { setMobileNavDepth } from '../lib/mobileNavDepth.ts';
-import { ROW_GRID_CLS, ROW_GRID_2COL_CLS, ROW_LABEL_CLS, ROW_INPUT_CLS, ROW_ADD_BTN_CLS } from '../lib/dialogStyles.ts';
+import { ROW_GRID_CLS, ROW_GRID_2COL_CLS, ROW_LABEL_CLS, ROW_INPUT_CLS, ROW_ADD_BTN_CLS, DIALOG_PRIMARY_BTN_CLS, DIALOG_GHOST_BTN_CLS } from '../lib/dialogStyles.ts';
+import { FormDialog, RequiredMark } from '../components/FormDialog.tsx';
 import { filterBoardTasks } from '../lib/boardFilters.ts';
 import { agentsFromIds } from '../lib/commentThinking.ts';
 import { blockedReasonOf, type BlockedReasonValue } from '../lib/blockedReason.ts';
@@ -8082,10 +8083,19 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       {/* Portal 到 body + 顶层档位（z-50）：详情内「+ Task」已改为先关详情
           再开本弹窗（实体转移，见 onCreateTask）；portal 是防御——本弹窗也从
           工具栏打开，任何未来路径都不该再与 portal 弹窗同 z 竞争。 */}
-      {showCreateTask && createPortal(
-        <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/60 p-3" onClick={() => { setShowCreateTask(false); setTaskCreateError(''); }}>
-          <div className={`bg-surface-secondary border border-border-default rounded-xl p-6 space-y-4 max-h-[90dvh] overflow-y-auto ${isMobile ? 'w-full' : 'w-[28rem]'}`} onClick={e => e.stopPropagation()}>
-            <h3 className="text-base font-semibold text-fg-primary">{t('work:task.newTask')}</h3>
+      {showCreateTask && (
+        <FormDialog
+          title={t('work:task.newTask')}
+          subtitle={t('work:task.newTaskHint')}
+          onClose={() => { setShowCreateTask(false); setTaskCreateError(''); }}
+          error={taskCreateError}
+          footer={
+            <>
+              <button type="button" onClick={() => { setShowCreateTask(false); setTaskCreateError(''); }} className={DIALOG_GHOST_BTN_CLS}>{t('common:cancel')}</button>
+              <button type="button" onClick={() => void createTask()} disabled={!taskTitle.trim() || !taskAssignTo || !taskReviewer || taskCreating} className={DIALOG_PRIMARY_BTN_CLS}>{taskCreating ? t('common:creating') : t('common:create')}</button>
+            </>
+          }
+        >
             <div className={ROW_GRID_CLS}>
               <label className={ROW_LABEL_CLS}>{t('work:task.taskType')}</label>
               <div className="inline-flex w-full p-0.5 bg-surface-elevated border border-border-default rounded-lg">
@@ -8096,12 +8106,14 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                   </button>
                 ))}
               </div>
-              <label className={ROW_LABEL_CLS}>{t('work:task.titleLabel')}</label>
+              <label className={ROW_LABEL_CLS}>{t('work:task.titleLabel')}<RequiredMark /></label>
               <input autoFocus={!isMobile} value={taskTitle} onChange={e => setTaskTitle(e.target.value)}
+                placeholder={t('work:task.taskTitlePlaceholder')}
                 onKeyDown={e => { if (e.key === 'Enter') void createTask(); }}
                 className={ROW_INPUT_CLS} />
               <label className={ROW_LABEL_CLS}>{t('work:task.descriptionField')}</label>
               <textarea value={taskDesc} onChange={e => setTaskDesc(e.target.value)} rows={2}
+                placeholder={t('work:task.taskDescPlaceholder')}
                 className={`${ROW_INPUT_CLS} resize-none`} />
               <label className={ROW_LABEL_CLS}>{t('work:task.priorityField')}</label>
               <PriorityChips value={taskPriority} onChange={setTaskPriority} />
@@ -8195,26 +8207,25 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
                 )}
               </div>
             </div>
-            {taskCreateError && <div className="px-3 py-2 bg-red-500/15 text-red-500 text-xs rounded-lg">{taskCreateError}</div>}
-            <div className="flex justify-end gap-3 pt-1">
-              <button onClick={() => { setShowCreateTask(false); setTaskCreateError(''); }} className="px-4 py-2 text-sm border border-border-default rounded-lg hover:bg-surface-elevated text-fg-secondary">{t('common:cancel')}</button>
-              <button onClick={() => void createTask()} disabled={!taskTitle.trim() || !taskAssignTo || !taskReviewer || taskCreating} className="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand disabled:opacity-50">{taskCreating ? t('common:creating') : t('common:create')}</button>
-            </div>
-          </div>
-        </div>,
-        document.body,
+        </FormDialog>
       )}
 
       {/* Portal 到 body + 顶层档位（z-[10050]，与 ConfirmModal 同档）：本弹窗也可
           从空详情弹窗（portal, z-50）内打开（empty-detail 的「+ 需求」按钮），
           页内手写 overlay 与 portal 同 z 竞争时恒败（DOM 序在 #root 内）。 */}
-      {showCreateReq && createPortal(
-        <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/60 p-3" onClick={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCriteriaTouched(false); setReqCreateError(''); }}>
-          <div className={`bg-surface-secondary border border-border-default rounded-xl p-6 space-y-4 max-h-[90dvh] overflow-y-auto ${isMobile ? 'w-full' : 'w-[28rem]'}`} onClick={e => e.stopPropagation()}>
-            <div>
-              <h3 className="text-base font-semibold text-fg-primary">{t('work:task.newRequirementModalTitle')}</h3>
-              <p className="text-xs text-fg-tertiary mt-1">{t('work:task.newRequirementModalHint')}</p>
-            </div>
+      {showCreateReq && (
+        <FormDialog
+          title={t('work:task.newRequirementModalTitle')}
+          subtitle={t('work:task.newRequirementModalHint')}
+          onClose={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCriteriaTouched(false); setReqCreateError(''); }}
+          error={reqCreateError}
+          footer={
+            <>
+              <button type="button" onClick={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCriteriaTouched(false); setReqCreateError(''); }} className={DIALOG_GHOST_BTN_CLS}>{t('common:cancel')}</button>
+              <button type="button" onClick={() => void handleCreateReq()} disabled={!reqTitle.trim() || !reqDesc.trim() || !reqCriteria.trim() || !reqProjectId || reqCreating} className={DIALOG_PRIMARY_BTN_CLS}>{reqCreating ? t('common:creating') : t('common:create')}</button>
+            </>
+          }
+        >
             <div className={ROW_GRID_CLS}>
               <label className={ROW_LABEL_CLS}>{t('work:task.projectLabel')}<span className="text-red-500"> *</span></label>
               <div className="flex items-center gap-2 min-w-0">
@@ -8243,14 +8254,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
               <label className={ROW_LABEL_CLS}>{t('work:task.priorityField')}</label>
               <PriorityChips value={reqPriority} onChange={setReqPriority} />
             </div>
-            {reqCreateError && <div className="px-3 py-2 bg-red-500/15 text-red-500 text-xs rounded-lg">{reqCreateError}</div>}
-            <div className="flex justify-end gap-3 pt-1">
-              <button onClick={() => { setShowCreateReq(false); setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCriteriaTouched(false); setReqCreateError(''); }} className="px-4 py-2 text-sm border border-border-default rounded-lg hover:bg-surface-elevated text-fg-secondary">{t('common:cancel')}</button>
-              <button onClick={() => void handleCreateReq()} disabled={!reqTitle.trim() || !reqDesc.trim() || !reqCriteria.trim() || !reqProjectId || reqCreating} className="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand disabled:opacity-40 disabled:cursor-not-allowed">{reqCreating ? t('common:creating') : t('common:create')}</button>
-            </div>
-          </div>
-        </div>,
-        document.body,
+        </FormDialog>
       )}
 
       {/* ── Reject Requirement Modal ── */}

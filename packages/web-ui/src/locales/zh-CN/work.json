@@ -3,7 +3,8 @@
   "project": {
     "allProjects": "全部项目",
     "newProject": "新建项目",
-    "projectName": "项目名称 *",
+    "newProjectHint": "项目用来组织需求与任务，可关联本地目录或 Git 仓库。",
+    "projectName": "项目名称",
     "projectNamePlaceholder": "例如：移动应用、网站改版",
     "projectNameRequired": "项目名称为必填项",
     "description": "描述",
@@ -11,7 +12,7 @@
     "assignTeams": "分配团队",
     "noTeamsAvailable": "暂无可用团队",
     "repositoryUrl": "项目地址或目录",
-    "repositoryPlaceholder": "本地目录（/Users/me/app）或 Git 地址（https://github.com/org/repo）",
+    "repositoryPlaceholder": "本地目录或 Git 地址",
     "createProject": "创建项目",
     "failedToCreate": "创建项目失败",
     "settings": "设置",
@@ -67,6 +68,9 @@
   "task": {
     "tasks": "任务",
     "newTask": "新建任务",
+    "newTaskHint": "把一件明确的事派给一位智能体，并指定由谁验收。",
+    "taskTitlePlaceholder": "例如：修复移动端标题换行",
+    "taskDescPlaceholder": "背景、约束或验收要点（可选）",
     "noTasks": "暂无任务",
     "notFound": "找不到任务 {{id}} —— 它可能已被删除，或引用只写了 id 的前几位",
     "assignee": "负责人",

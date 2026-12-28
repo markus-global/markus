@@ -1,10 +1,16 @@
-import { useState, useEffect, useCallback } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type ProjectInfo } from '../api.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
-import { ROW_GRID_CLS, ROW_LABEL_CLS, ROW_INPUT_CLS } from '../lib/dialogStyles.ts';
+import {
+  ROW_GRID_CLS,
+  ROW_LABEL_CLS,
+  ROW_INPUT_CLS,
+  DIALOG_PRIMARY_BTN_CLS,
+  DIALOG_GHOST_BTN_CLS,
+} from '../lib/dialogStyles.ts';
+import { FormDialog, RequiredMark } from './FormDialog.tsx';
 
 interface Props {
   orgId?: string;
@@ -31,12 +37,6 @@ export function NewProjectModal({ orgId, onCreated, onClose }: Props) {
   const [error, setError] = useState('');
   const [touched, setTouched] = useState(false);
   const isMobile = useIsMobile();
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
 
   const handleSubmit = useCallback(async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -67,63 +67,53 @@ export function NewProjectModal({ orgId, onCreated, onClose }: Props) {
 
   const nameInvalid = touched && !name.trim();
 
-  return createPortal(
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-3" onClick={onClose}>
-      <form
-        className={`bg-surface-secondary border border-border-default rounded-xl p-6 shadow-2xl max-h-[90dvh] overflow-y-auto space-y-4 ${isMobile ? 'w-full' : 'w-[26rem]'}`}
-        onClick={e => e.stopPropagation()}
-        onSubmit={handleSubmit}
-      >
-        <h3 className="text-base font-semibold text-fg-primary">{t('project.newProject')}</h3>
-
-        <div className={ROW_GRID_CLS}>
-          <label className={ROW_LABEL_CLS}>{t('project.projectName')}</label>
-          <div>
-            <input
-              value={name}
-              onChange={e => { setName(e.target.value); setError(''); }}
-              onBlur={() => setTouched(true)}
-              placeholder={t('project.projectNamePlaceholder')}
-              className={`${ROW_INPUT_CLS} ${nameInvalid ? '!border-red-500' : ''}`}
-              autoFocus={!isMobile}
-            />
-            {nameInvalid && <p className="text-[11px] text-red-400 mt-1">{t('project.projectNameRequired')}</p>}
-          </div>
-
-          <label className={ROW_LABEL_CLS}>{t('project.description')}</label>
-          <textarea
-            value={description}
-            onChange={e => setDescription(e.target.value)}
-            placeholder={t('project.descriptionPlaceholder')}
-            className={`${ROW_INPUT_CLS} resize-none`}
-            rows={2}
-          />
-
-          <label className={ROW_LABEL_CLS}>{t('project.repositoryUrl')}</label>
-          <input
-            value={repoUrl}
-            onChange={e => setRepoUrl(e.target.value)}
-            placeholder={t('project.repositoryPlaceholder')}
-            className={`${ROW_INPUT_CLS} placeholder:text-[11px]`}
-          />
-        </div>
-
-        {error && (
-          <div className="text-xs text-red-400 bg-red-500/10 rounded-lg px-3 py-2">{error}</div>
-        )}
-
-        <div className="flex justify-end gap-3 pt-1">
-          <button type="button" onClick={onClose} className="px-4 py-2 text-sm border border-border-default rounded-lg hover:bg-surface-elevated text-fg-secondary">{t('common:cancel')}</button>
-          <button
-            type="submit"
-            disabled={!name.trim() || creating}
-            className="px-4 py-2 text-sm bg-brand-600 hover:bg-brand-500 disabled:opacity-40 rounded-lg text-on-brand"
-          >
+  return (
+    <FormDialog
+      title={t('project.newProject')}
+      subtitle={t('project.newProjectHint')}
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      error={error}
+      footer={
+        <>
+          <button type="button" onClick={onClose} className={DIALOG_GHOST_BTN_CLS}>{t('common:cancel')}</button>
+          <button type="submit" disabled={!name.trim() || creating} className={DIALOG_PRIMARY_BTN_CLS}>
             {creating ? t('common:creating') : t('project.createProject')}
           </button>
+        </>
+      }
+    >
+      <div className={ROW_GRID_CLS}>
+        <label className={ROW_LABEL_CLS}>{t('project.projectName')}<RequiredMark /></label>
+        <div>
+          <input
+            value={name}
+            onChange={e => { setName(e.target.value); setError(''); }}
+            onBlur={() => setTouched(true)}
+            placeholder={t('project.projectNamePlaceholder')}
+            className={`${ROW_INPUT_CLS} ${nameInvalid ? '!border-red-500' : ''}`}
+            autoFocus={!isMobile}
+          />
+          {nameInvalid && <p className="text-[11px] text-red-400 mt-1">{t('project.projectNameRequired')}</p>}
         </div>
-      </form>
-    </div>,
-    document.body,
+
+        <label className={ROW_LABEL_CLS}>{t('project.description')}</label>
+        <textarea
+          value={description}
+          onChange={e => setDescription(e.target.value)}
+          placeholder={t('project.descriptionPlaceholder')}
+          className={`${ROW_INPUT_CLS} resize-none`}
+          rows={2}
+        />
+
+        <label className={ROW_LABEL_CLS}>{t('project.repositoryUrl')}</label>
+        <input
+          value={repoUrl}
+          onChange={e => setRepoUrl(e.target.value)}
+          placeholder={t('project.repositoryPlaceholder')}
+          className={ROW_INPUT_CLS}
+        />
+      </div>
+    </FormDialog>
   );
 }

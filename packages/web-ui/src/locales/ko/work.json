@@ -3,7 +3,8 @@
   "project": {
     "allProjects": "전체 프로젝트",
     "newProject": "새 프로젝트",
-    "projectName": "프로젝트 이름 *",
+    "newProjectHint": "프로젝트는 요구사항과 작업을 정리합니다. 로컬 디렉터리나 Git 저장소를 연결할 수 있습니다.",
+    "projectName": "프로젝트 이름",
     "projectNamePlaceholder": "예: 모바일 앱, 웹사이트 리디자인",
     "projectNameRequired": "프로젝트 이름은 필수입니다",
     "description": "설명",
@@ -11,7 +12,7 @@
     "assignTeams": "팀 지정",
     "noTeamsAvailable": "사용 가능한 팀이 없습니다",
     "repositoryUrl": "위치 또는 디렉터리",
-    "repositoryPlaceholder": "로컬 디렉터리(/Users/me/app) 또는 Git URL(https://github.com/org/repo)",
+    "repositoryPlaceholder": "로컬 디렉터리 또는 Git URL",
     "createProject": "프로젝트 만들기",
     "failedToCreate": "프로젝트를 만들지 못했습니다",
     "settings": "설정",
@@ -67,6 +68,9 @@
   "task": {
     "tasks": "작업",
     "newTask": "새 작업",
+    "newTaskHint": "명확한 작업을 에이전트에게 할당하고 검토자를 지정하세요.",
+    "taskTitlePlaceholder": "예: 모바일 목록 제목 줄바꿈 수정",
+    "taskDescPlaceholder": "배경, 제약 또는 완료 기준 (선택)",
     "noTasks": "아직 작업이 없습니다",
     "notFound": "작업 {{id}}을(를) 찾을 수 없습니다 — 삭제되었거나 참조에 ID 앞부분만 인용되었을 수 있습니다",
     "assignee": "담당자",

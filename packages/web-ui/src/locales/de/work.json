@@ -3,7 +3,8 @@
   "project": {
     "allProjects": "Alle Projekte",
     "newProject": "Neues Projekt",
-    "projectName": "Projektname *",
+    "newProjectHint": "Projekte bündeln Anforderungen und Aufgaben. Verknüpfe bei Bedarf ein lokales Verzeichnis oder ein Git-Repository.",
+    "projectName": "Projektname",
     "projectNamePlaceholder": "z. B. Mobile App, Website-Redesign",
     "projectNameRequired": "Projektname ist erforderlich",
     "description": "Beschreibung",
@@ -11,7 +12,7 @@
     "assignTeams": "Teams zuweisen",
     "noTeamsAvailable": "Keine Teams verfügbar",
     "repositoryUrl": "Ort oder Verzeichnis",
-    "repositoryPlaceholder": "Lokales Verzeichnis (/Users/me/app) oder Git-URL (https://github.com/org/repo)",
+    "repositoryPlaceholder": "Lokales Verzeichnis oder Git-URL",
     "createProject": "Projekt erstellen",
     "failedToCreate": "Projekt konnte nicht erstellt werden",
     "settings": "Einstellungen",
@@ -67,6 +68,9 @@
   "task": {
     "tasks": "Aufgaben",
     "newTask": "Neue Aufgabe",
+    "newTaskHint": "Weise einem Agenten eine konkrete Aufgabe zu und lege fest, wer sie abnimmt.",
+    "taskTitlePlaceholder": "z. B. Titelumbruch in der mobilen Liste beheben",
+    "taskDescPlaceholder": "Kontext, Rahmenbedingungen oder Abnahmekriterien (optional)",
     "noTasks": "Noch keine Aufgaben",
     "notFound": "Aufgabe {{id}} nicht gefunden — sie wurde möglicherweise gelöscht, oder die Referenz enthielt nur die ersten Zeichen der ID",
     "assignee": "Zugewiesen an",

@@ -3,7 +3,8 @@
   "project": {
     "allProjects": "すべてのプロジェクト",
     "newProject": "新しいプロジェクト",
-    "projectName": "プロジェクト名 *",
+    "newProjectHint": "プロジェクトは要件とタスクをまとめます。必要ならローカルディレクトリや Git リポジトリを紐付けられます。",
+    "projectName": "プロジェクト名",
     "projectNamePlaceholder": "例: モバイルアプリ、Web サイトのリニューアル",
     "projectNameRequired": "プロジェクト名は必須です",
     "description": "説明",
@@ -11,7 +12,7 @@
     "assignTeams": "チームを割り当て",
     "noTeamsAvailable": "利用可能なチームはありません",
     "repositoryUrl": "場所またはディレクトリ",
-    "repositoryPlaceholder": "ローカルディレクトリ（/Users/me/app）または Git URL（https://github.com/org/repo）",
+    "repositoryPlaceholder": "ローカルディレクトリまたは Git URL",
     "createProject": "プロジェクトを作成",
     "failedToCreate": "プロジェクトの作成に失敗しました",
     "settings": "設定",
@@ -67,6 +68,9 @@
   "task": {
     "tasks": "タスク",
     "newTask": "新しいタスク",
+    "newTaskHint": "明確な作業をエージェントに割り当て、承認者を指定します。",
+    "taskTitlePlaceholder": "例：モバイル一覧のタイトル折り返しを修正",
+    "taskDescPlaceholder": "背景・制約・受け入れ条件（任意）",
     "noTasks": "タスクはまだありません",
     "notFound": "タスク {{id}} が見つかりません — 削除されたか、参照が ID の最初の数文字だけを引用していた可能性があります",
     "assignee": "担当者",

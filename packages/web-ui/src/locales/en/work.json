@@ -3,7 +3,8 @@
   "project": {
     "allProjects": "All Projects",
     "newProject": "New Project",
-    "projectName": "Project Name *",
+    "newProjectHint": "Projects organize requirements and tasks. Link a local directory or a Git repository if you have one.",
+    "projectName": "Project Name",
     "projectNamePlaceholder": "e.g. Mobile App, Website Redesign",
     "projectNameRequired": "Project name is required",
     "description": "Description",
@@ -11,7 +12,7 @@
     "assignTeams": "Assign Teams",
     "noTeamsAvailable": "No teams available",
     "repositoryUrl": "Location or directory",
-    "repositoryPlaceholder": "Local directory (/Users/me/app) or Git URL (https://github.com/org/repo)",
+    "repositoryPlaceholder": "Local directory or Git URL",
     "createProject": "Create Project",
     "failedToCreate": "Failed to create project",
     "settings": "Settings",
@@ -67,6 +68,9 @@
   "task": {
     "tasks": "Tasks",
     "newTask": "New Task",
+    "newTaskHint": "Assign a concrete piece of work to an agent and pick who signs it off.",
+    "taskTitlePlaceholder": "e.g. Fix title wrapping in the mobile list",
+    "taskDescPlaceholder": "Context, constraints or acceptance notes (optional)",
     "noTasks": "No tasks yet",
     "notFound": "Task {{id}} not found — it may have been deleted, or the reference quoted only the first few id characters",
     "assignee": "Assignee",

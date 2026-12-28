@@ -12,3 +12,11 @@ export const ROW_LABEL_CLS = 'pt-2 text-sm text-fg-secondary whitespace-nowrap';
 export const ROW_INPUT_CLS = 'w-full px-3 py-2 bg-surface-elevated border border-border-default rounded-lg text-sm focus:border-brand-500 outline-none';
 export const ROW_ADD_BTN_CLS = 'shrink-0 whitespace-nowrap text-[11px] font-medium text-brand-500 hover:text-brand-400';
 
+// Shared footer buttons + error strip for the create dialogs (FormDialog).
+// One definition = the three dialogs can never drift apart again.
+export const DIALOG_PRIMARY_BTN_CLS =
+  'px-4 py-2 text-sm font-medium bg-brand-600 hover:bg-brand-500 rounded-lg text-on-brand disabled:opacity-40 disabled:cursor-not-allowed transition-colors';
+export const DIALOG_GHOST_BTN_CLS =
+  'px-4 py-2 text-sm border border-border-default rounded-lg hover:bg-surface-elevated text-fg-secondary transition-colors';
+export const DIALOG_ERROR_CLS = 'px-3 py-2 bg-red-500/10 text-red-500 text-xs rounded-lg';
+

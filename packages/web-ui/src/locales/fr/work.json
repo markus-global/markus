@@ -3,7 +3,8 @@
   "project": {
     "allProjects": "Tous les projets",
     "newProject": "Nouveau projet",
-    "projectName": "Nom du projet *",
+    "newProjectHint": "Un projet regroupe exigences et tâches. Vous pouvez y lier un dossier local ou un dépôt Git.",
+    "projectName": "Nom du projet",
     "projectNamePlaceholder": "ex. Application mobile, refonte de site web",
     "projectNameRequired": "Le nom du projet est requis",
     "description": "Description",
@@ -11,7 +12,7 @@
     "assignTeams": "Équipes affectées",
     "noTeamsAvailable": "Aucune équipe disponible",
     "repositoryUrl": "Emplacement ou répertoire",
-    "repositoryPlaceholder": "Répertoire local (/Users/me/app) ou URL Git (https://github.com/org/repo)",
+    "repositoryPlaceholder": "Dossier local ou URL Git",
     "createProject": "Créer le projet",
     "failedToCreate": "Impossible de créer le projet",
     "settings": "Paramètres",
@@ -67,6 +68,9 @@
   "task": {
     "tasks": "Tâches",
     "newTask": "Nouvelle tâche",
+    "newTaskHint": "Confiez un travail concret à un agent et choisissez qui le valide.",
+    "taskTitlePlaceholder": "ex. Corriger le retour à la ligne des titres sur mobile",
+    "taskDescPlaceholder": "Contexte, contraintes ou critères d'acceptation (facultatif)",
     "noTasks": "Aucune tâche pour l'instant",
     "notFound": "Tâche {{id}} introuvable — elle a peut-être été supprimée, ou la référence ne citait que les premiers caractères de l'id",
     "assignee": "Assigné à",
