@@ -85,4 +85,16 @@ describe('源码形状守卫：另一张视图不得绕过 blocked 判别位', (
     expect((workSrc.match(/blockedChipFor\(t, req\)/g) ?? []).length).toBeGreaterThanOrEqual(2);
     expect(workSrc).toMatch(/blockedChipFor\(t, row\.data\)/);
   });
+
+  it('工作页三处空态都走统一扁平版式（WorkEmptyState + EmptyActionButton），无卡片/阴影套娃', () => {
+    expect((workSrc.match(/<WorkEmptyState/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect(workSrc).toMatch(/<EmptyActionButton tone="primary"/);
+    expect(workSrc).toMatch(/<EmptyActionButton tone="secondary"/);
+    // 扁平纪律（Owner 2026-12-28）：空态组件里不出现阴影 / 外框卡片 / amber 次按钮。
+    const emptyStateSrc = readFileSync(join(here, '..', 'components', 'WorkEmptyState.tsx'), 'utf8');
+    expect(emptyStateSrc).toMatch(/tone === 'primary'/);
+    expect(emptyStateSrc).not.toContain('amber-500');
+    expect(emptyStateSrc).not.toMatch(/className="[^"]*\bshadow-/);
+    expect(emptyStateSrc).not.toMatch(/rounded-2xl.*border border-border-default bg-surface-secondary/);
+  });
 });

@@ -476,6 +476,8 @@
     "emptyNoProjectsTitle": "Get started by creating a project",
     "emptyNoProjectsHint": "Projects organize your work. Create a project first, then add requirements to describe what you need. Agents will break them into tasks automatically.",
     "emptyNoReqsTitle": "Ready to add some work",
+    "emptyActionReqTitle": "Create a requirement",
+    "emptyActionTaskTitle": "Create a task directly",
     "emptyNoReqsHint": "Create a requirement to tell agents what you need.\nOnce approved, tasks will appear here automatically.",
     "emptyFilteredTitle": "No matching work",
     "emptyFilteredHint": "Nothing matches the current assignee filter. Clear filters to see all items in this project.",

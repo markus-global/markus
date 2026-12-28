@@ -476,6 +476,8 @@
     "emptyNoProjectsTitle": "プロジェクトを作成して始めましょう",
     "emptyNoProjectsHint": "プロジェクトは作業を整理します。まずプロジェクトを作成し、次に必要な内容を要件として追加します。エージェントが自動的にタスクへ分解します。",
     "emptyNoReqsTitle": "作業を追加する準備ができました",
+    "emptyActionReqTitle": "要件を作成",
+    "emptyActionTaskTitle": "タスクを直接作成",
     "emptyNoReqsHint": "要件を作成して、エージェントに必要な内容を伝えてください。\n承認されると、タスクがここに自動で表示されます。",
     "emptyFilteredTitle": "該当する作業がありません",
     "emptyFilteredHint": "現在の担当者フィルターに一致するものがありません。フィルターをクリアすると、このプロジェクトのすべての項目が表示されます。",

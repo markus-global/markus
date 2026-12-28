@@ -476,6 +476,8 @@
     "emptyNoProjectsTitle": "Leg los, indem du ein Projekt erstellst",
     "emptyNoProjectsHint": "Projekte organisieren deine Arbeit. Erstelle zuerst ein Projekt und füge dann Anforderungen hinzu, um zu beschreiben, was du brauchst. Agenten zerlegen sie automatisch in Aufgaben.",
     "emptyNoReqsTitle": "Bereit für neue Arbeit",
+    "emptyActionReqTitle": "Anforderung erstellen",
+    "emptyActionTaskTitle": "Aufgabe direkt erstellen",
     "emptyNoReqsHint": "Erstelle eine Anforderung, um Agenten zu sagen, was du brauchst.\nSobald sie genehmigt ist, erscheinen die Aufgaben hier automatisch.",
     "emptyFilteredTitle": "Keine passende Arbeit",
     "emptyFilteredHint": "Nichts entspricht dem aktuellen Filter für die Zuweisung. Setze die Filter zurück, um alle Einträge in diesem Projekt zu sehen.",

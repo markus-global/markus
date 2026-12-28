@@ -458,6 +458,8 @@
     "emptyNoProjectsTitle": "Empecemos creando un proyecto",
     "emptyNoProjectsHint": "Los proyectos organizan su trabajo. Crear un proyecto primero, luego añadir requisitos para describir lo que necesita. Los agentes los romperán en tareas automáticamente.",
     "emptyNoReqsTitle": "Listo para añadir algo de trabajo",
+    "emptyActionReqTitle": "Crear un requisito",
+    "emptyActionTaskTitle": "Crear una tarea directamente",
     "emptyNoReqsHint": "Cree un requisito para decirle a los agentes lo que necesita.\nUna vez aprobado, las tareas aparecerán aquí automáticamente.",
     "emptyFilteredTitle": "No hay trabajo que coincida",
     "emptyFilteredHint": "Nada coincide con el filtro de asignado actual. Limpia los filtros para ver todos los elementos de este proyecto.",

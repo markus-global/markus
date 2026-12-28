@@ -476,6 +476,8 @@
     "emptyNoProjectsTitle": "Commencez par créer un projet",
     "emptyNoProjectsHint": "Les projets organisent votre travail. Créez d'abord un projet, puis ajoutez des exigences pour décrire ce dont vous avez besoin. Les agents les décomposeront automatiquement en tâches.",
     "emptyNoReqsTitle": "Prêt à ajouter du travail",
+    "emptyActionReqTitle": "Créer une exigence",
+    "emptyActionTaskTitle": "Créer une tâche directement",
     "emptyNoReqsHint": "Créez une exigence pour indiquer aux agents ce dont vous avez besoin.\nUne fois approuvée, les tâches apparaîtront ici automatiquement.",
     "emptyFilteredTitle": "Aucun travail correspondant",
     "emptyFilteredHint": "Rien ne correspond au filtre d'assignation actuel. Effacez les filtres pour voir tous les éléments de ce projet.",

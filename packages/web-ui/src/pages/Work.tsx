@@ -35,6 +35,7 @@ import { ContentRenderer } from '../components/ContentRenderer.tsx';
 import { OfficePreviewer } from '../components/OfficePreviewer.tsx';
 import { Avatar } from '../components/Avatar.tsx';
 import { Icon, type IconName } from '../components/Icon.tsx';
+import { WorkEmptyState, EmptyActionButton } from '../components/WorkEmptyState.tsx';
 import { TaskDAG } from '../components/TaskDAG.tsx';
 import { NewProjectModal } from '../components/NewProjectModal.tsx';
 import { CommentInput, type PendingImage } from '../components/CommentInput.tsx';
@@ -7717,59 +7718,45 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         )}
 
         {projects.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center p-8">
-            <div className="max-w-sm w-full text-center space-y-3">
-              <div className="w-12 h-12 mx-auto rounded-xl bg-brand-500/10 flex items-center justify-center">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-brand-500"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>
-              </div>
-              <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyNoProjectsTitle')}</h3>
-              <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyNoProjectsHint')}</p>
-              <button onClick={() => setShowCreateProject(true)} className="inline-flex items-center gap-1.5 px-4 py-2 text-xs bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium transition-colors">
-                {t('work:project.newProject')}
-              </button>
-            </div>
-          </div>
+          <WorkEmptyState
+            icon="folder"
+            title={t('work:task.emptyNoProjectsTitle')}
+            description={t('work:task.emptyNoProjectsHint')}
+            actions={
+              <EmptyActionButton tone="primary" title={t('work:project.newProject')} onClick={() => setShowCreateProject(true)} />
+            }
+          />
         ) : filteredTasksFlat.length === 0 && filteredReqs.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center p-8">
-            <div className="max-w-sm w-full text-center space-y-3">
-              <div className="w-12 h-12 mx-auto rounded-xl bg-brand-500/10 flex items-center justify-center">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-brand-500"><path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
-              </div>
-              {(agentFilter.size > 0 || myTasksOnly) ? (
+          (agentFilter.size > 0 || myTasksOnly) ? (
+            <WorkEmptyState
+              icon="inbox"
+              title={t('work:task.emptyFilteredTitle', { defaultValue: 'No matching work' })}
+              description={t('work:task.emptyFilteredHint', { defaultValue: 'Nothing matches the current assignee filter. Clear filters to see all items in this project.' })}
+              actions={
+                <EmptyActionButton tone="secondary" title={t('work:task.clear')} onClick={() => { setAgentFilter(new Set()); setMyTasksOnly(false); }} />
+              }
+            />
+          ) : (
+            <WorkEmptyState
+              icon="check-square"
+              title={t('work:task.emptyNoReqsTitle')}
+              description={t('work:task.emptyNoReqsHint')}
+              actions={
                 <>
-                  <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyFilteredTitle', { defaultValue: 'No matching work' })}</h3>
-                  <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyFilteredHint', { defaultValue: 'Nothing matches the current assignee filter. Clear filters to see all items in this project.' })}</p>
-                  <button type="button" onClick={() => { setAgentFilter(new Set()); setMyTasksOnly(false); }}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs border border-border-default text-fg-secondary hover:bg-surface-elevated rounded-lg font-medium transition-colors">
-                    {t('work:task.clear')}
+                  <EmptyActionButton tone="primary" title={t('work:task.emptyActionReqTitle')} onClick={openCreateReq} />
+                  <EmptyActionButton tone="secondary" title={t('work:task.emptyActionTaskTitle')} onClick={() => { setTaskProjectId(selectedProjectId ?? ''); setShowCreateTask(true); }} />
+                </>
+              }
+              footnote={viewMode === 'project' ? (
+                <>
+                  {t('work:task.emptyNoReqsUnassignedHint')}{' '}
+                  <button type="button" onClick={() => selectAllProjects()} className="inline text-brand-500 hover:underline font-medium">
+                    {t('work:allProjects')}
                   </button>
                 </>
-              ) : (
-                <>
-                  <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyNoReqsTitle')}</h3>
-                  <p className="text-xs text-fg-tertiary leading-relaxed whitespace-pre-line">{t('work:task.emptyNoReqsHint')}</p>
-                  <div className="flex items-center justify-center gap-2 pt-1">
-                    <button onClick={openCreateReq} className="inline-flex items-center gap-1.5 px-4 py-2 text-xs bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium transition-colors">
-                      {t('work:task.createRequirementCta')}
-                    </button>
-                    <button onClick={() => { setTaskProjectId(selectedProjectId ?? ''); setShowCreateTask(true); }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs border border-amber-500/60 text-amber-600 hover:bg-amber-500/10 rounded-lg font-medium transition-colors">
-                      {t('work:task.newTaskBtn')}
-                    </button>
-                  </div>
-                  {viewMode === 'project' && (
-                    <p className="pt-3 text-[11px] text-fg-tertiary leading-relaxed">
-                      {t('work:task.emptyNoReqsUnassignedHint')}{' '}
-                      <button type="button" onClick={() => selectAllProjects()}
-                        className="inline text-brand-500 hover:text-brand-500 hover:underline">
-                        {t('work:allProjects')}
-                      </button>
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
+              ) : undefined}
+            />
+          )
         ) : boardType === 'backlog' ? (
           <div className="flex-1 min-h-0 flex flex-col">
           <BacklogTable
