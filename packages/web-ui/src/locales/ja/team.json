@@ -182,6 +182,9 @@
     "createGroupChat": {
       "title": "グループチャットを作成",
       "subtitle": "エージェントと人間を追加して一緒にチャット",
+      "ownerLabel": "グループ責任者",
+      "ownerPlaceholder": "グループ責任者を選択...",
+      "ownerHint": "@ のないグループメッセージは責任者に配信されます。",
       "groupNamePlaceholder": "グループ名...",
       "searchPlaceholder": "メンバーを検索...",
       "noMembersFound": "メンバーが見つかりません",
@@ -461,7 +464,7 @@
     "addMemberPlaceholder": "+ メンバーを追加...",
     "ownerLabel": "応答担当",
     "ownerNone": "なし",
-    "noOwner": "このグループに回答する担当者が割り当てられていません。担当者を選ぶまで、グループのメッセージは特定のエージェントにルーティングされません。",
+    "noOwner": "このグループには責任者がいません。@ のないメッセージは最初に作成されたエージェントに届きます。",
     "ownerBadge": "応答担当",
     "threadReplies": "{{count}} 件の返信",
     "threadShow": "返信を表示",

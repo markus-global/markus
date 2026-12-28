@@ -184,7 +184,8 @@ export interface GroupChatInfo {
    *   · 团队群 `group:<teamId>`    → 团队 manager（派生，**不落**群成员表）；
    *   · 无 owner                   → `null`（**绝不兜底成全员**，D4）。
    * 缺失与 `null` 是同一语义（都表示「没有人欠这一回合」），不是第二事实源。
-   * 该字段的**唯一写入口**是后端 `PATCH /group-chats/:id { ownerId }`，前端只读它、不本地推断。
+   * 创建群时由 `POST /group-chats` 的 `ownerId` 写入（必填）；创建后修改走
+   * `PATCH /group-chats/:id { ownerId }`。前端只读它、不本地推断。
    */
   ownerId?: string | null;
   members?: Array<{ id: string; name: string; type: 'human' | 'agent'; role?: 'owner' | 'member' }>;
@@ -3227,7 +3228,7 @@ export const api = {
   },
   groupChats: {
     list: () => request<{ chats: GroupChatInfo[] }>('/group-chats'),
-    create: (data: { name: string; memberIds: string[]; memberTypes?: Record<string, string>; memberNames?: Record<string, string>; creatorId?: string; creatorName?: string }) =>
+    create: (data: { name: string; memberIds: string[]; ownerId: string; memberTypes?: Record<string, string>; memberNames?: Record<string, string>; creatorId?: string; creatorName?: string }) =>
       request<{ chat: GroupChatInfo }>('/group-chats', { method: 'POST', body: JSON.stringify(data) }),
     getById: (id: string) => request<{ chat: GroupChatInfo }>(`/group-chats/${id}`),
     /**

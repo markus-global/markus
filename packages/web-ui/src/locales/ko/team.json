@@ -182,6 +182,9 @@
     "createGroupChat": {
       "title": "그룹 채팅 만들기",
       "subtitle": "에이전트와 사람을 함께 초대해 대화하세요",
+      "ownerLabel": "그룹 담당자",
+      "ownerPlaceholder": "그룹 담당자 선택...",
+      "ownerHint": "@ 멘션이 없는 그룹 메시지는 담당자에게 전달됩니다.",
       "groupNamePlaceholder": "그룹 이름...",
       "searchPlaceholder": "멤버 검색...",
       "noMembersFound": "멤버를 찾을 수 없습니다",
@@ -461,7 +464,7 @@
     "addMemberPlaceholder": "+ 멤버 추가...",
     "ownerLabel": "응답자",
     "ownerNone": "아무도 없음",
-    "noOwner": "이 그룹의 응답자가 지정되지 않았습니다. 선택하기 전까지 그룹 메시지는 어떤 에이전트에게도 전달되지 않습니다.",
+    "noOwner": "이 그룹에는 담당자가 없습니다. @ 멘션이 없는 메시지는 가장 먼저 생성된 에이전트에게 전달됩니다.",
     "ownerBadge": "응답자",
     "threadReplies": "답글 {{count}}개",
     "threadShow": "답글 보기",

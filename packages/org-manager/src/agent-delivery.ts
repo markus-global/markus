@@ -73,6 +73,12 @@ export interface DeliveryRequest {
    */
   ownerTargetIds?: string[];
   /**
+   * 无 owner 的群：由「最早创建的 agent 成员」兜底时，这个 id 会在这里。
+   * 与 ownerTargetIds 分开，因为「你是负责人」和「没有负责人，按创建时间轮到你」
+   * 是两句话；收件人不能读到前提错误的 prompt。
+   */
+  fallbackTargetIds?: string[];
+  /**
    * 消息来源：哪些是「人」而不是同事。
    * 这不是装饰——群聊里一条人类消息如果被当成 A2A 消息处理，agent 会读到
    * “humans do NOT see this conversation”并误判语境；回复也不会被人类看到。
@@ -263,6 +269,7 @@ export class AgentDelivery {
         const isAddressed = req.addressedTargetIds?.includes(targetId) ?? false;
         // D4/T8：owner 兜底与「被点名」是两句话，不能复用同一个标记（见字段注释）。
         const isChannelOwner = req.ownerTargetIds?.includes(targetId) ?? false;
+        const isChannelFallback = req.fallbackTargetIds?.includes(targetId) ?? false;
         // 「还有谁也 @ 了」——收件方据此决定「必须我干」还是「谁先接谁干」。
         //
         // 只给**数量**，不给名单：数量是决策相关的部分；名单会让这行无限变长，
@@ -323,7 +330,9 @@ export class AgentDelivery {
                 // 没人点名，义务来自「这个频道归你」。文案刻意与 [MENTIONED] 分开：
                 // 告诉模型「有人 @ 了你」而实际没人点名，是让模型按错误前提行动。
                 ? `[CHANNEL OWNER] You are the owner of this channel and no one was @mentioned, so this message waits on you. Others also addressed: ${othersAddressed}.\n\n`
-                : '')
+                : isChannelFallback
+                  ? `[CHANNEL FALLBACK] This channel has no owner and no one was @mentioned. You are the earliest-created agent member, so this message waits on you. Others also addressed: ${othersAddressed}.\n\n`
+                  : '')
             + (req.origin === 'human'
               ? `[FROM HUMAN] ${req.fromAgentName} is a human user, not an agent — humans can see this channel.\n\n`
               : '[FROM AGENT] The sender is a fellow agent; no human is waiting on this.\n\n')
@@ -347,6 +356,7 @@ export class AgentDelivery {
             // D4/T8：义务来源「频道 owner 兜底」也落到 extra —— 下游（会话/审计）
             // 要能区分「有人点名」和「没人点名但频道归你」，两者的义务来源不同。
             ...(isChannelOwner ? { channelOwner: true } : {}),
+            ...(isChannelFallback ? { channelFallback: true } : {}),
             ...(req.replyToMsgId ? { replyToMsgId: req.replyToMsgId } : {}),
             ...(req.throttled ? { throttled: true } : {}),
           },

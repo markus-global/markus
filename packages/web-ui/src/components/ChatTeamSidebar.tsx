@@ -125,16 +125,17 @@ function agentInitials(name: string) {
 
 // ─── Create Group Chat Modal ────────────────────────────────────────────────
 
-function CreateGroupChatModal({ agents, humans, authUser, onClose, onCreate }: {
+export function CreateGroupChatModal({ agents, humans, authUser, onClose, onCreate }: {
   agents: AgentInfo[];
   humans: HumanUserInfo[];
   authUser?: AuthUser;
   onClose: () => void;
-  onCreate: (name: string, memberIds: string[], memberTypes: Record<string, string>, memberNames: Record<string, string>) => Promise<void>;
+  onCreate: (name: string, memberIds: string[], memberTypes: Record<string, string>, memberNames: Record<string, string>, ownerId: string) => Promise<void>;
 }) {
   const { t } = useTranslation(['team', 'common']);
   const [name, setName] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [ownerId, setOwnerId] = useState('');
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
 
@@ -157,15 +158,21 @@ function CreateGroupChatModal({ agents, humans, authUser, onClose, onCreate }: {
   }, [allMembers, search]);
 
   const toggleMember = (id: string) => {
+    const wasSelected = selected.has(id);
     setSelected(prev => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
+    // An owner must remain an agent member of the group. Removing them from the
+    // member list clears the picker and disables Create until a new owner is set.
+    if (wasSelected && ownerId === id) setOwnerId('');
   };
 
+  const selectedAgents = allMembers.filter(m => selected.has(m.id) && m.type === 'agent');
+
   const handleCreate = async () => {
-    if (!name.trim() || selected.size === 0) return;
+    if (!name.trim() || selected.size === 0 || !ownerId) return;
     setCreating(true);
     const memberIds = [...selected];
     const memberTypes: Record<string, string> = {};
@@ -174,7 +181,7 @@ function CreateGroupChatModal({ agents, humans, authUser, onClose, onCreate }: {
       const m = allMembers.find(x => x.id === id);
       if (m) { memberTypes[id] = m.type; memberNames[id] = m.name; }
     }
-    await onCreate(name.trim(), memberIds, memberTypes, memberNames);
+    await onCreate(name.trim(), memberIds, memberTypes, memberNames, ownerId);
     setCreating(false);
   };
 
@@ -228,13 +235,32 @@ function CreateGroupChatModal({ agents, humans, authUser, onClose, onCreate }: {
             </button>
           ))}
         </div>
+        <div className="px-5 py-3 border-b border-border-default">
+          <label className="block text-[11px] font-medium text-fg-secondary mb-1" htmlFor="create-group-owner">
+            {t('modals.createGroupChat.ownerLabel')}
+          </label>
+          <select
+            id="create-group-owner"
+            data-testid="create-group-owner-select"
+            value={ownerId}
+            onChange={e => setOwnerId(e.target.value)}
+            className="w-full bg-surface-primary border border-border-default rounded-lg px-3 py-2 text-xs text-fg-primary outline-none focus:ring-1 focus:ring-brand-500/50"
+          >
+            <option value="">{t('modals.createGroupChat.ownerPlaceholder')}</option>
+            {selectedAgents.map(m => (
+              <option key={m.id} value={m.id}>{m.name}</option>
+            ))}
+          </select>
+          <p className="text-[10px] text-fg-tertiary mt-1">{t('modals.createGroupChat.ownerHint')}</p>
+        </div>
         <div className="px-5 py-3 border-t border-border-default flex items-center justify-between">
           <span className="text-[10px] text-fg-tertiary">{t('modals.createGroupChat.selected', { count: selected.size })}</span>
           <div className="flex gap-2">
             <button onClick={onClose} className="px-3 py-1.5 text-xs text-fg-secondary hover:text-fg-primary rounded-lg hover:bg-surface-overlay transition-colors">{t('common:cancel')}</button>
             <button
+              data-testid="create-group-submit"
               onClick={handleCreate}
-              disabled={!name.trim() || selected.size === 0 || creating}
+              disabled={!name.trim() || selected.size === 0 || !ownerId || creating}
               className="px-4 py-1.5 text-xs font-medium text-on-brand bg-brand-600 hover:bg-brand-500 rounded-lg transition-colors disabled:opacity-50 disabled:pointer-events-none"
             >
               {creating ? t('modals.createGroupChat.creating') : t('modals.createGroupChat.create')}
@@ -2186,12 +2212,13 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
           humans={humans}
           authUser={authUser}
           onClose={() => setShowCreateGroupChat(false)}
-          onCreate={async (name, memberIds, memberTypes, memberNames) => {
+          onCreate={async (name, memberIds, memberTypes, memberNames, ownerId) => {
             await api.groupChats.create({
               name,
               memberIds,
               memberTypes,
               memberNames,
+              ownerId,
               creatorId: authUser?.id,
               creatorName: authUser?.name,
             });

@@ -182,6 +182,9 @@
     "createGroupChat": {
       "title": "创建群聊",
       "subtitle": "添加智能体和成员一起聊天",
+      "ownerLabel": "群负责人",
+      "ownerPlaceholder": "选择群负责人…",
+      "ownerHint": "没有 @ 的群消息会投递给群负责人。",
       "groupNamePlaceholder": "群组名称…",
       "searchPlaceholder": "搜索成员…",
       "noMembersFound": "未找到成员",
@@ -461,7 +464,7 @@
     "addMemberPlaceholder": "+ 添加成员...",
     "ownerLabel": "负责人",
     "ownerNone": "无负责人",
-    "noOwner": "本群无负责人。在选定负责人之前，群消息不会默认派给任何单个智能体。",
+    "noOwner": "本群未设置负责人。没有 @ 的群消息会投递给创建时间最早的智能体成员。",
     "ownerBadge": "负责人",
     "threadReplies": "{{count}} 条回复",
     "threadShow": "展开回复",

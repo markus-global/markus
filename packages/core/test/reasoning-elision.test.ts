@@ -33,7 +33,11 @@ function historyWithReasoning(count: number): LLMMessage[] {
   return messages;
 }
 
-async function prep(messages: LLMMessage[], sessionId = 'sess_reasoning') {
+async function prep(
+  messages: LLMMessage[],
+  sessionId = 'sess_reasoning',
+  reportedInputTokens = 200_000,
+) {
   return new ContextEngine().prepareMessages({
     systemPrompt: 'SYS',
     sessionMessages: messages,
@@ -42,6 +46,10 @@ async function prep(messages: LLMMessage[], sessionId = 'sess_reasoning') {
     agentId: 'agt_reasoning',
     modelContextWindow: 262_144,
     modelMaxOutput: 32_768,
+    // A provider reading above the compaction threshold (163_840) is what
+    // unlocks cache-destructive reasoning elision. Keep the historical tests
+    // hot, and add an explicit cool-water regression below.
+    reportedInputTokens,
   });
 }
 
@@ -71,6 +79,16 @@ describe('reasoning-elision boundary', () => {
 });
 
 describe('ContextEngine reasoning replay window', () => {
+  it('does not elide reasoning while the measured prompt is below pressure', async () => {
+    const messages = historyWithReasoning(125); // 250 messages, boundary 200
+    const prepared = await prep(messages, 'sess_reasoning_cool', 60_000);
+    const kept = prepared.messages.filter(
+      (m) => m.role === 'assistant' && m.reasoningContent && m.reasoningContent.length > 0,
+    );
+    expect(kept).toHaveLength(125);
+    expect(prepared.usage.reasoningElided ?? 0).toBe(0);
+  });
+
   it('keeps only the current block of reasoning in the outgoing request', async () => {
     const messages = historyWithReasoning(125);
     const prepared = await prep(messages);
@@ -121,6 +139,7 @@ describe('ContextEngine reasoning replay window', () => {
         agentId: 'agt_reasoning',
         modelContextWindow: 262_144,
         modelMaxOutput: 32_768,
+        reportedInputTokens: 200_000,
       });
       const cur = view(prepared.messages);
       if (prev !== undefined) {

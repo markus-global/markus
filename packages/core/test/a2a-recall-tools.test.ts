@@ -69,6 +69,7 @@ describe('createA2ATools', () => {
     const created = JSON.parse(await findA2ATool(ctx, 'agent_create_group_chat').execute({
       name: 'Sprint Chat',
       member_ids: ['agt_peer'],
+      owner_id: 'agt_peer',
     }));
     expect(created.status).toBe('created');
 
@@ -83,6 +84,7 @@ describe('createA2ATools', () => {
     const err = JSON.parse(await findA2ATool(ctx, 'agent_create_group_chat').execute({
       title: 'Sprint Chat',
       member_ids: ['agt_peer'],
+      owner_id: 'agt_peer',
     }));
     expect(err.status).toBe('error');
     expect(err.error).toContain('name');
@@ -93,9 +95,22 @@ describe('createA2ATools', () => {
     // Missing entirely: same one-line diagnosis, no hint.
     const missing = JSON.parse(await findA2ATool(ctx, 'agent_create_group_chat').execute({
       member_ids: ['agt_peer'],
+      owner_id: 'agt_peer',
     }));
     expect(missing.status).toBe('error');
     expect(missing.missing).toEqual(['name']);
+    expect(ctx.createGroupChat).not.toHaveBeenCalled();
+  });
+
+  it('agent_create_group_chat requires owner_id before touching the DB', async () => {
+    const ctx = makeA2AContext();
+    const err = JSON.parse(await findA2ATool(ctx, 'agent_create_group_chat').execute({
+      name: 'No Owner Chat',
+      member_ids: ['agt_peer'],
+    }));
+    expect(err.status).toBe('error');
+    expect(err.missing).toEqual(['owner_id']);
+    expect(err.error).toContain('owner_id');
     expect(ctx.createGroupChat).not.toHaveBeenCalled();
   });
 

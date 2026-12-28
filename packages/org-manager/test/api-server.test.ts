@@ -1916,9 +1916,9 @@ describe('APIServer route handlers', () => {
         expect(Array.isArray(res.json.chats)).toBe(true);
       });
 
-      it('POST /api/group-chats', async () => {
+      it('POST /api/group-chats requires an agent owner', async () => {
         const res = await request(ctx.server, 'POST', '/api/group-chats', {
-          name: 'Dev Chat', creatorId: 'anonymous', creatorName: 'Anon', memberIds: [AGENT_A],
+          name: 'Dev Chat', creatorId: 'anonymous', creatorName: 'Anon', memberIds: [AGENT_A], ownerId: AGENT_A,
         });
         expect(res.status).toBe(201);
       });
@@ -1926,6 +1926,23 @@ describe('APIServer route handlers', () => {
       it('POST /api/group-chats missing name', async () => {
         const res = await request(ctx.server, 'POST', '/api/group-chats', { creatorId: 'x' });
         expect(res.status).toBe(400);
+      });
+
+      it('POST /api/group-chats rejects a missing owner', async () => {
+        const res = await request(ctx.server, 'POST', '/api/group-chats', {
+          name: 'Ownerless Chat', creatorId: 'anonymous', creatorName: 'Anon', memberIds: [AGENT_A],
+        });
+        expect(res.status).toBe(400);
+        expect(res.json.error).toContain('ownerId is required');
+      });
+
+      it('POST /api/group-chats rejects a non-agent owner', async () => {
+        const res = await request(ctx.server, 'POST', '/api/group-chats', {
+          name: 'Wrong Owner Chat', creatorId: 'anonymous', creatorName: 'Anon',
+          memberIds: [AGENT_A], ownerId: 'anonymous',
+        });
+        expect(res.status).toBe(400);
+        expect(res.json.error).toContain('agent member');
       });
 
       it('GET /api/group-chats/:id', async () => {

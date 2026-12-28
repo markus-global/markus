@@ -616,7 +616,8 @@ export class AgentManager {
       name: string,
       creatorId: string,
       creatorName: string,
-      memberIds: string[]
+      memberIds: string[],
+      ownerId: string
     ) => Promise<{ id: string; name: string }>;
     listGroupChats: () => Promise<
       Array<{ id: string; name: string; type: string; channelKey: string }>
@@ -1772,8 +1773,8 @@ export class AgentManager {
       ...(this.groupChatHandlers
         ? {
             sendGroupMessage: this.groupChatHandlers.sendGroupMessage,
-            createGroupChat: (name: string, memberIds: string[]) =>
-              this.groupChatHandlers!.createGroupChat(name, id, config.name, memberIds),
+            createGroupChat: (name: string, memberIds: string[], ownerId: string) =>
+              this.groupChatHandlers!.createGroupChat(name, id, config.name, memberIds, ownerId),
             listGroupChats: this.groupChatHandlers.listGroupChats,
             getChannelMessages: this.groupChatHandlers.getChannelMessages,
             getChatSessionMessages: this.groupChatHandlers.getChatSessionMessages
@@ -2706,8 +2707,8 @@ export class AgentManager {
       ...(this.groupChatHandlers
         ? {
             sendGroupMessage: this.groupChatHandlers.sendGroupMessage,
-            createGroupChat: (name: string, memberIds: string[]) =>
-              this.groupChatHandlers!.createGroupChat(name, id, config.name, memberIds),
+            createGroupChat: (name: string, memberIds: string[], ownerId: string) =>
+              this.groupChatHandlers!.createGroupChat(name, id, config.name, memberIds, ownerId),
             listGroupChats: this.groupChatHandlers.listGroupChats,
             getChannelMessages: this.groupChatHandlers.getChannelMessages,
             getChatSessionMessages: this.groupChatHandlers.getChatSessionMessages
@@ -4269,7 +4270,8 @@ export class AgentManager {
       name: string,
       creatorId: string,
       creatorName: string,
-      memberIds: string[]
+      memberIds: string[],
+      ownerId: string
     ) => Promise<{ id: string; name: string }>;
     listGroupChats: () => Promise<
       Array<{ id: string; name: string; type: string; channelKey: string }>

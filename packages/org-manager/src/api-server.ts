@@ -57,7 +57,7 @@ import type { OrganizationService } from './org-service.js';
 import { DeletionJobService, defaultDeletionRoots } from './deletion-job-service.js';
 import { resolveChannelOwner, createChannelOwnerLookup } from './channel-owner.js';
 import { previewCandidates } from './sidebar-preview.js';
-import { planGroupDelivery } from './group-delivery.js';
+import { planGroupDelivery, pickEarliestCreatedAgent } from './group-delivery.js';
 import { resolveMentions, type ChannelRosterMember } from './channel-membership.js';
 import type { ExternalSourceService } from './external-source-service.js';
 import { persistChatImages } from './chat-attachments.js';
@@ -1695,15 +1695,37 @@ export class APIServer {
               depth: chainDepth,
             });
           } else {
-            // No @mentions: 投递为 a2a_message（同 channelKey 由 mailbox 合并），不延伸链
-            this.delivery.deliver({
-              orgId, channelKey,
-              fromAgentId: senderId, fromAgentName: senderName,
-              content: `[Group chat message from ${senderName}]:\n${cleanText}`,
-              targetAgentIds: peerAgentIds,
-              chainId,
-              depth: chainDepth,
+            // 无 @：不再广播全员。与人类群消息同一口径 —— 只投 owner；
+            // 没有 owner 时投最早创建的 agent 成员（由 agents.created_at 派生）。
+            // 无 @ 的「open message」仍留在频道历史里，其他成员下次读历史可见。
+            const roster = this.buildChannelRoster(channelKey);
+            const roleById = new Map(roster.map(m => [m.id, m.role] as const));
+            const ownerAgentId = this.resolveChannelOwner(channelKey);
+            const earliestAgentId = ownerAgentId === null
+              ? this.pickEarliestCreatedGroupAgent(channelKey, roster)
+              : null;
+            const plan = planGroupDelivery({
+              mentionAgentIds: [],
+              ownerAgentId,
+              earliestAgentId,
+              senderId,
+              roleOf: (id) => roleById.get(id) ?? (id === ownerAgentId ? 'owner' : null),
+              isAgent: (id) => {
+                try { return Boolean(this.orgService.getAgentManager().getAgent(id)); } catch { return false; }
+              },
             });
+            if (plan.targetAgentIds.length > 0) {
+              this.delivery.deliver({
+                orgId, channelKey,
+                fromAgentId: senderId, fromAgentName: senderName,
+                content: `[Group chat message from ${senderName}]:\n${cleanText}`,
+                targetAgentIds: plan.targetAgentIds,
+                ...(plan.ownerTargetIds.length > 0 ? { ownerTargetIds: plan.ownerTargetIds } : {}),
+                ...(plan.fallbackTargetIds.length > 0 ? { fallbackTargetIds: plan.fallbackTargetIds } : {}),
+                chainId,
+                depth: chainDepth,
+              });
+            }
           }
         }
 
@@ -1713,8 +1735,13 @@ export class APIServer {
         name: string,
         creatorId: string,
         creatorName: string,
-        memberIds: string[]
+        memberIds: string[],
+        ownerId: string
       ) => {
+        const normalizedOwnerId = typeof ownerId === 'string' ? ownerId.trim() : '';
+        if (!normalizedOwnerId) {
+          throw new Error('ownerId is required: choose an agent member as the group owner');
+        }
         if (this.storage?.groupChatRepo) {
           const members = memberIds.map(id => {
             try {
@@ -1725,8 +1752,11 @@ export class APIServer {
           if (creatorId && !members.some(m => m.id === creatorId)) {
             members.unshift({ id: creatorId, type: 'agent' as const, name: creatorName });
           }
+          if (!members.some(m => m.id === normalizedOwnerId && m.type === 'agent')) {
+            throw new Error('ownerId must be an agent member of this group');
+          }
           const gc = this.storage.groupChatRepo.create({
-            orgId: 'default', name, creatorId, creatorName, members,
+            orgId: 'default', name, creatorId, creatorName, members, ownerId: normalizedOwnerId,
           });
           this.ws.broadcast({
             type: 'chat:group_created',
@@ -3384,6 +3414,39 @@ export class APIServer {
       try { map.set(agentManager.getAgent(id).config.name, id); } catch { /* skip */ }
     }
     return map;
+  }
+
+  /**
+   * No-owner → earliest-created agent fallback (2026-12-28 requirement).
+   *
+   * "Created" uses the persistent `agents.created_at`; `Agent.config.createdAt`
+   * is reset whenever the runtime object is rebuilt, so it cannot decide who is
+   * oldest. Tie-break: group membership `added_at`, then agent id. Guests and
+   * already-deleted agents are not eligible recipients.
+   */
+  private pickEarliestCreatedGroupAgent(channel: string, roster: readonly ChannelRosterMember[]): string | null {
+    const addedAtById = new Map<string, Date | string>();
+    if (channel.startsWith('group:custom:')) {
+      for (const m of this.storage?.groupChatRepo?.getByChannelKey(channel)?.members ?? []) {
+        addedAtById.set(m.memberId, m.addedAt);
+      }
+    }
+    const manager = this.orgService.getAgentManager();
+    const candidates = [];
+    for (const m of roster) {
+      if (m.type !== 'agent' || m.role === 'guest') continue;
+      try {
+        if (!manager.getAgent(m.id)) continue;
+      } catch {
+        continue;
+      }
+      candidates.push({
+        id: m.id,
+        createdAt: this.storage?.agentRepo?.findById(m.id)?.createdAt ?? null,
+        addedAt: addedAtById.get(m.id) ?? null,
+      });
+    }
+    return pickEarliestCreatedAgent(candidates);
   }
 
   /**
@@ -5836,11 +5899,12 @@ export class APIServer {
       // 一条人类群消息**最多唤醒一个 agent**：
       //   · 有（解析成功的）@   → 只投被点名的人                        （'mentions'）
       //   · 没有 @、频道有 owner → 只投那个 owner（一个，不按团队数乘）   （'channel_owner'）
-      //   · 都没有               → 谁也不投，只落频道历史 + 未读          （'no_recipient'）
+      //   · 没有 @、也没有 owner → 投创建时间最早的 agent 成员一个       （'earliest_agent'）
+      //   · 没有任何可投递 agent → 只落频道历史 + 未读                  （'no_recipient'）
       //
       // 未命中的人**没有丢消息**：用户消息在上面已经落 channel_messages 并广播未读，
-      // 他们在频道里看得见，只是不欠这一回合。「谁欠回合」的判定只有两个来源 ——
-      // 这里解析出的 @ 结果，与 `channel-owner.ts` 的 owner；不再有第三个（成员表不是名单）。
+      // 他们在频道里看得见，只是不欠这一回合。「谁欠回合」的来源 ——
+      // 解析出的 @、`channel-owner.ts` 的 owner、无 owner 的最早 agent 兜底。
       //
       // 刻意**不传 `collectReply`、也不再有逐目标 `postReply` 回写**：群聊里「回不回、
       // 回什么」是 agent 自己的决定（`postReply` 是唯一写点，由 agent 主动调用）。
@@ -5855,10 +5919,16 @@ export class APIServer {
         const resolution = resolveMentions(mentions, roster);
         const roleById = new Map(roster.map(m => [m.id, m.role] as const));
         const ownerAgentId = this.resolveChannelOwner(channel);
+        // 只有真的没有 owner 才换最早创建的 agent；owner 存在时即使它不可投
+        // （例如发送者自己），也不能偷偷改投别人。
+        const earliestAgentId = ownerAgentId === null
+          ? this.pickEarliestCreatedGroupAgent(channel, roster)
+          : null;
 
         const plan = planGroupDelivery({
           mentionAgentIds: resolution.deliverableAgentIds,
           ownerAgentId,
+          earliestAgentId,
           senderId,
           // 投递也读结构角色：guest / 非成员 ⇒ 不投；owner 由 roster 标出（团队群 owner 派生自
           // team.manager_id，不在成员表时按 ownerAgentId 兜底成 'owner'）。
@@ -5878,9 +5948,11 @@ export class APIServer {
             origin: 'human',
             targetAgentIds: plan.targetAgentIds,
             ...(mentions.length > 0 ? { mentions } : {}),
-            // 两个标记位互斥且都由 plan 给出：被点名 ⇒ [MENTIONED]；owner 兜底 ⇒ [CHANNEL OWNER]。
+            // 标记位互斥且都由 plan 给出：点名 ⇒ [MENTIONED]；owner ⇒ [CHANNEL OWNER]；
+            // 无 owner 的最早 agent ⇒ [CHANNEL FALLBACK]。
             ...(plan.addressedTargetIds.length > 0 ? { addressedTargetIds: plan.addressedTargetIds } : {}),
             ...(plan.ownerTargetIds.length > 0 ? { ownerTargetIds: plan.ownerTargetIds } : {}),
+            ...(plan.fallbackTargetIds.length > 0 ? { fallbackTargetIds: plan.fallbackTargetIds } : {}),
             chainId: newChainId(),
             depth: 1,
           });
@@ -6787,11 +6859,14 @@ export class APIServer {
       if (creatorId && !members.some(m => m.id === creatorId)) {
         members.unshift({ id: creatorId, type: 'human', name: creatorName ?? 'Unknown' });
       }
-      // D4：owner 可在建群时指定；不指定 = 没人兜底（不猜、不默认 creator）。
-      const ownerId = typeof body['ownerId'] === 'string' && (body['ownerId'] as string).length > 0
-        ? (body['ownerId'] as string)
-        : undefined;
-      if (ownerId && !members.some(m => m.id === ownerId && m.type === 'agent')) {
+      // D4 + 2026-12-28：建群必须选负责人，不能留空等全员兜底。
+      const rawOwnerId = body['ownerId'];
+      const ownerId = typeof rawOwnerId === 'string' ? rawOwnerId.trim() : '';
+      if (!ownerId) {
+        this.json(res, 400, { error: 'ownerId is required: choose an agent member as the group owner' });
+        return;
+      }
+      if (!members.some(m => m.id === ownerId && m.type === 'agent')) {
         this.json(res, 400, { error: 'ownerId must be an agent member of this group' });
         return;
       }

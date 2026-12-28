@@ -182,6 +182,9 @@
     "createGroupChat": {
       "title": "Créer un chat de groupe",
       "subtitle": "Ajoutez des agents et des humains pour discuter ensemble",
+      "ownerLabel": "Responsable du groupe",
+      "ownerPlaceholder": "Choisissez le responsable du groupe…",
+      "ownerHint": "Les messages de groupe sans @ sont envoyés au responsable du groupe.",
       "groupNamePlaceholder": "Nom du groupe...",
       "searchPlaceholder": "Rechercher des membres...",
       "noMembersFound": "Aucun membre trouvé",
@@ -461,7 +464,7 @@
     "addMemberPlaceholder": "+ Ajouter un membre...",
     "ownerLabel": "Répondant",
     "ownerNone": "Personne",
-    "noOwner": "Personne n'est chargé de répondre dans ce groupe. Les messages du groupe ne seront acheminés vers aucun agent en particulier tant que vous n'en aurez pas choisi un.",
+    "noOwner": "Ce groupe n’a pas de responsable. Les messages sans @ sont envoyés au premier agent membre créé.",
     "ownerBadge": "Répondant",
     "threadReplies": "{{count}} réponses",
     "threadShow": "Afficher les réponses",

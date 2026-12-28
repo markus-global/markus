@@ -182,6 +182,9 @@
     "createGroupChat": {
       "title": "Create Group Chat",
       "subtitle": "Add agents and humans to chat together",
+      "ownerLabel": "Group owner",
+      "ownerPlaceholder": "Select the group owner...",
+      "ownerHint": "Messages without an @mention are delivered to the group owner.",
       "groupNamePlaceholder": "Group name...",
       "searchPlaceholder": "Search members...",
       "noMembersFound": "No members found",
@@ -461,7 +464,7 @@
     "addMemberPlaceholder": "+ Add member...",
     "ownerLabel": "Responder",
     "ownerNone": "No one",
-    "noOwner": "No one is assigned to answer this group. Group messages won't be routed to any single agent until you pick one.",
+    "noOwner": "This group has no owner. Messages without an @mention go to the earliest-created agent member.",
     "ownerBadge": "Responder",
     "threadReplies": "{{count}} replies",
     "threadShow": "Show replies",

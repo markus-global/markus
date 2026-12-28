@@ -201,8 +201,15 @@ export interface SessionContextSnapshot {
   checkpointedHashes: Record<string, string>;
   /** consecutive calls served from the "unchanged" fast path. */
   callsSinceFull: number;
-  /** block epoch (`historyRewriteEpoch`) of the last durable rewrite. */
+  /**
+   * History-rewrite gate state. `lastRewriteEpoch` alone is an ordinal relative
+   * to one block size; `lastRewriteBlock` distinguishes a real new boundary
+   * from a block-size upgrade, and `lastRewriteMessageCount` distinguishes
+   * compaction (shrink → open a fresh window) from append-only growth.
+   */
   lastRewriteEpoch?: number;
+  lastRewriteBlock?: number;
+  lastRewriteMessageCount?: number;
 }
 
 /**

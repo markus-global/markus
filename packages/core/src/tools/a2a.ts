@@ -15,7 +15,7 @@ export interface A2AContext {
     chain?: { chainId?: string; depth?: number },
     crossChannelReason?: string,
   ) => Promise<string>;
-  createGroupChat?: (name: string, memberIds: string[]) => Promise<{ id: string; name: string }>;
+  createGroupChat?: (name: string, memberIds: string[], ownerId: string) => Promise<{ id: string; name: string }>;
   listGroupChats?: () => Promise<Array<{ id: string; name: string; type: string; channelKey: string }>>;
   getChannelMessages?: (channelKey: string, limit: number, before?: string) => Promise<{ messages: Array<{ id?: string; senderName: string; senderType: string; text: string; replyToId?: string; replyToSender?: string; replyToText?: string; createdAt: string }>; hasMore: boolean }>;
   /** Personal DM chat_sessions history (LEARNING-LOOP §9.3). Authz: own agent only. */
@@ -64,7 +64,7 @@ export function createA2ATools(ctx: A2AContext): AgentToolHandler[] {
     },
     ...(ctx.sendGroupMessage ? [{
       name: 'agent_send_group_message',
-      description: 'Send a message to a group chat channel. Use @Name or @[Full Name] in the message text to notify specific agents (this controls routing — without @, the message is just a broadcast). Use reply_to_message_id to create a visual reply link.',
+      description: 'Send a message to a group chat channel. Use @Name or @[Full Name] in the message text to notify specific agents. Without @, the message goes only to the group owner (or the earliest-created agent member when the group has no owner); it is not a broadcast. Use reply_to_message_id to create a visual reply link.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -115,35 +115,40 @@ export function createA2ATools(ctx: A2AContext): AgentToolHandler[] {
     } as AgentToolHandler] : []),
     ...(ctx.createGroupChat ? [{
       name: 'agent_create_group_chat',
-      description: 'Create a new group chat with specific team members for focused discussion.',
+      description: 'Create a new group chat with specific team members for focused discussion. An owner is required: it is the single fallback recipient for messages that do not @ anyone.',
       inputSchema: {
         type: 'object',
         properties: {
           name: { type: 'string', description: 'Name of the group chat' },
           member_ids: { type: 'array', items: { type: 'string' }, description: 'IDs of agents/users to include' },
+          owner_id: { type: 'string', description: 'Required. Agent member who owns this group; receives messages without an @mention. Must be an agent in member_ids (or yourself).' },
         },
-        required: ['name'],
+        required: ['name', 'member_ids', 'owner_id'],
       },
       async execute(args: Record<string, unknown>): Promise<string> {
         const name = typeof args['name'] === 'string' ? args['name'] : undefined;
         const memberIds = (args['member_ids'] as string[] | undefined) ?? [];
+        const ownerId = typeof args['owner_id'] === 'string' ? args['owner_id'].trim() : '';
         // Validate before touching the DB: a missing/misnamed "name" used to
         // surface as a raw SQLite bind error ("cannot be bound to parameter 3"),
         // which says nothing about the field that is actually wrong.
-        if (!name) {
-          const hint = typeof args['title'] === 'string'
+        if (!name || !ownerId) {
+          const missing: string[] = [];
+          if (!name) missing.push('name');
+          if (!ownerId) missing.push('owner_id');
+          const hint = !name && typeof args['title'] === 'string'
             ? 'You passed "title"; this tool expects the parameter named "name".'
             : undefined;
           return JSON.stringify({
             status: 'error',
-            error: 'Missing or invalid required parameter(s): name. Required: name (non-empty string).',
-            missing: ['name'],
+            error: `Missing or invalid required parameter(s): ${missing.join(', ')}. Required: name (non-empty string), member_ids (array), owner_id (agent member id).`,
+            missing,
             provided: Object.keys(args),
             ...(hint ? { hint } : {}),
           });
         }
         try {
-          const chat = await ctx.createGroupChat!(name, memberIds);
+          const chat = await ctx.createGroupChat!(name, memberIds, ownerId);
           return JSON.stringify({ status: 'created', chat });
         } catch (err) {
           return JSON.stringify({ status: 'error', error: String(err) });
