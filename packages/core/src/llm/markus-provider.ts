@@ -187,6 +187,20 @@ export function stripMarkusNamespace(modelId: string | undefined | null): string
 const DEFAULT_OR_BASE_URL = 'https://openrouter.ai/api/v1';
 /** Placeholder until Hub catalog is fetched; never a real OpenRouter id. */
 const DEFAULT_MODEL = '';
+
+/** `exp` claim of a Hub JWT in epoch-ms; 0 when absent / undecodable. */
+function hubTokenExpMs(token: string): number {
+  try {
+    const part = token.split('.')[1];
+    if (!part) return 0;
+    const payload = JSON.parse(
+      Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf-8'),
+    ) as { exp?: unknown };
+    return typeof payload.exp === 'number' ? payload.exp * 1000 : 0;
+  } catch {
+    return 0;
+  }
+}
 const CLIENT_ID = 'markus-desktop/1.0';
 const CHAT_TIMEOUT_MS = 90_000;
 /** Max idle gap between stream chunks (also covers TTFT). Reset on every chunk. */
@@ -762,14 +776,28 @@ export class MarkusProvider implements MultiModalProviderInterface {
   }
 
   public resolveHubToken(): string {
-    if (this.hubToken) return this.hubToken;
+    // Hub JWTs live 7 days and are renewed in the background (web-ui posts the
+    // refreshed token to /api/settings/hub-token, which updates the env var and
+    // ~/.markus/hub-token). A token captured at construction time would go stale
+    // mid-process, so read the live sources and keep whichever lasts longest —
+    // a renewed token always carries a later `exp`.
     const env = process.env['MARKUS_HUB_TOKEN'] || '';
-    if (env) return env;
+    let fileToken = '';
     try {
       const tokenPath = markusPath('hub-token');
-      if (existsSync(tokenPath)) return readFileSync(tokenPath, 'utf-8').trim();
+      if (existsSync(tokenPath)) fileToken = readFileSync(tokenPath, 'utf-8').trim();
     } catch { /* ignore */ }
-    return '';
+    let best = '';
+    let bestExp = 0;
+    for (const candidate of [env, fileToken, this.hubToken]) {
+      if (!candidate) continue;
+      const exp = hubTokenExpMs(candidate);
+      if (!best || exp > bestExp) {
+        best = candidate;
+        bestExp = exp;
+      }
+    }
+    return best;
   }
 
   /**
