@@ -102,12 +102,14 @@ describe('P1-4 Workflows 跨 tab SWR 缓存', () => {
 });
 
 describe('P2 轮询收口', () => {
-  it('单一防抖刷新入口：data-changed 的 requirements 走 debouncedRefreshReqs', () => {
+  it('单一防抖刷新入口：data-changed 的 requirements 走 refreshReqsIfActive → debouncedRefreshReqs', () => {
     const idx = workSrc.indexOf('const onDataChanged = () => {');
     expect(idx).toBeGreaterThan(-1);
     const body = workSrc.slice(idx, idx + 700);
-    expect(body).toContain('debouncedRefreshReqs()');
+    expect(body).toContain('refreshReqsIfActive()');
     expect(body).not.toMatch(/\n\s+refreshRequirements\(\);/);
+    // 可见时才真的走防抖刷新；不可见只标脏（回到页面由激活 effect 补拉）
+    expect(workSrc).toMatch(/const refreshReqsIfActive = \(\) => \{\s+if \(isActiveRef\.current\) debouncedRefreshReqs\(\);\s+else staleRef\.current\.reqs = true;\s+\};/);
   });
 
   it('动态轮询间隔：schedulePoll + nextPollMs（无活跃 run → 120s），无旧 setInterval', () => {
@@ -133,8 +135,57 @@ describe('P2 轮询收口', () => {
     expect(workSrc).not.toMatch(/patchBoardTask/);
   });
 
-  it('WS 重连 ⇒ 整板重拉（契约 §5：断线期间的 delta 已丢）', () => {
-    expect(workSrc).toMatch(/wsClient\.onStateChange\(\(connected\) => \{\s+if \(connected\) \{ invalidateApiCache\('\/taskboard'\); refreshBoard\(\); \}\s+\}\)/);
+  it('WS 重连 ⇒ 整板重拉（契约 §5：断线期间的 delta 已丢；不可见时只标脏）', () => {
+    expect(workSrc).toMatch(/wsClient\.onStateChange\(\(connected\) => \{\s+if \(connected\) refreshBoardIfActive\(\);/);
+  });
+});
+
+describe('切页 / 改状态不再无条件全量重拉（2026-12-28 体感卡顿）', () => {
+  it('WS 订阅 effect 只随 previewMode 重装（不再依赖 isActive / refreshBoard / selectedProjectId / milestoneFilter）', () => {
+    expect(workSrc).not.toMatch(/\}, \[previewMode, isActive, refreshBoard/);
+    expect(workSrc).toMatch(/return \(\) => \{ unsub\(\); unsubTaskCreate\(\); unsubDelta\(\);[\s\S]{0,500}\}, \[previewMode\]\);/);
+  });
+
+  it('切回任务页按新鲜度刷新（staleRef / FRESH_MS），不再无条件三连重拉', () => {
+    expect(workSrc).toContain('const refreshStaleOnActivate = useCallback(() => {');
+    expect(workSrc).toMatch(/if \(staleRef\.current\.board \|\| now - lastSyncRef\.current\.board > FRESH_MS\) void refreshBoard\(\);/);
+    expect(workSrc).toMatch(/if \(staleRef\.current\.agents \|\| now - lastSyncRef\.current\.agents > FRESH_MS\) void refreshAgents\(\);/);
+    expect(workSrc).toMatch(/if \(staleRef\.current\.reqs \|\| now - lastSyncRef\.current\.reqs > FRESH_MS\) void refreshRequirements\(\);/);
+    // 旧形状：激活即三连（那是本卡要治的卡顿源）
+    expect(workSrc).not.toContain('refreshBoard(); refreshAgents(); refreshRequirements();');
+  });
+
+  it('挂载预取只跑一次（不随 refresh 身份变化在切项目时再拉 6 个接口）', () => {
+    expect(workSrc).toMatch(/useEffect\(\(\) => \{ if \(previewMode\) return; void refreshRef\.current\(\); \}, \[previewMode\]\);/);
+  });
+
+  it('状态更新后不再全量重拉 board/requirements（走 delta / 事件行替换）', () => {
+    expect(workSrc).toContain('const afterWorkItemMutation = useCallback((kind');
+    expect(workSrc).not.toContain('onRefresh={() => { refreshBoard(); refreshRequirements(); }}');
+    expect(workSrc).toMatch(/const patched = patchRequirementInList\(allRequirementsRef\.current, p\);/);
+    expect(workSrc).toMatch(/if \(patched\) setAllRequirements\(patched\);\s+else refreshReqsIfActive\(\);/);
+  });
+
+  it('切换项目 / 视图只重拉 board（作用域相关的那一份）', () => {
+    expect(workSrc).toContain('const boardScopeKey = `${viewMode}|${selectedProjectId ?? \'\'}`;');
+    expect(workSrc).toMatch(/prevBoardScopeKeyRef\.current = boardScopeKey;\s+staleRef\.current\.board = true;/);
+  });
+
+  it('BacklogRowView = memo 且传参稳定（行回调 useCallback / 点击 handler 稳定身份）', () => {
+    expect(workSrc).toMatch(/const BacklogRowView = memo\(function BacklogRowView\(/);
+    expect(workSrc).toMatch(/const handleStatusChange = useCallback\(async \(row: BacklogRow, newStatus: string\) => \{/);
+    expect(workSrc).toMatch(/const onRowDragStart = useCallback\(\(e: React\.DragEvent, idx: number\) => \{/);
+    expect(workSrc).toMatch(/const onRowDragEnd = useCallback\(\(e: React\.DragEvent\) => \{/);
+    expect(workSrc).toMatch(/const onBacklogTaskClick = useCallback\(/);
+    expect(workSrc).toMatch(/const onBacklogReqClick = useCallback\(/);
+    // 旧形状：内联箭头每次渲染换身份 ⇒ memo 白做
+    expect(workSrc).not.toContain('onTaskClick={task => handleSelectTask(task)}');
+    expect(workSrc).not.toContain('onReqClick={req => handleSelectReq(req)}');
+  });
+
+  it('需求创建 / 审批不再叠加一条全量刷新（WS 事件已覆盖，断线才兜底）', () => {
+    expect(workSrc).not.toMatch(/handleReqRefresh\(\); refreshBoard\(\);/);
+    expect(workSrc).not.toMatch(/\n\s+refreshRequirements\(\);\n\s+if \(requirement\)/);
   });
 });
 
