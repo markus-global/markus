@@ -4025,7 +4025,7 @@ function QuickAddRow({
   );
 }
 
-function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onReqClick, onRowDragStart, onRowDragEnd, handleStatusChange, showProject, selected, isMobile, blockedReason }: {
+const BacklogRowView = memo(function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onReqClick, onRowDragStart, onRowDragEnd, handleStatusChange, showProject, selected, isMobile, blockedReason }: {
   row: BacklogRow; idx: number; dragIdx: number | null;
   agentMap: Map<string, AgentInfo>; projMap: Map<string, ProjectInfo>;
   onTaskClick: (t: TaskInfo) => void; onReqClick: (r: RequirementInfo) => void;
@@ -4141,7 +4141,7 @@ function BacklogRowView({ row, idx, dragIdx, agentMap, projMap, onTaskClick, onR
       </div>
     </div>
   );
-}
+});
 
 function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn, onTaskClick, onReqClick, onRefresh, selectedTaskId, selectedReqId, onQuickCreateReq, onQuickCreateTask, onLoadMore, hasMore, loadingMore }: {
   tasks: TaskInfo[];
@@ -4201,7 +4201,7 @@ function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn
     return result;
   }, [tasks, requirements]);
 
-  const handleStatusChange = async (row: BacklogRow, newStatus: string) => {
+  const handleStatusChange = useCallback(async (row: BacklogRow, newStatus: string) => {
     try {
       if (row.kind === 'task') {
         await api.tasks.updateStatus(row.data.id, newStatus);
@@ -4210,19 +4210,19 @@ function BacklogTable({ tasks, requirements, agents, projects, hideProjectColumn
       }
       onRefresh(row.kind);
     } catch { /* */ }
-  };
+  }, [onRefresh]);
 
-  const onRowDragStart = (e: React.DragEvent, idx: number) => {
+  const onRowDragStart = useCallback((e: React.DragEvent, idx: number) => {
     setDragIdx(idx);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', String(idx));
     (e.currentTarget as HTMLElement).style.opacity = '0.4';
-  };
-  const onRowDragEnd = (e: React.DragEvent) => {
+  }, []);
+  const onRowDragEnd = useCallback((e: React.DragEvent) => {
     (e.currentTarget as HTMLElement).style.opacity = '1';
     setDragIdx(null);
     setDragOverGroup(null);
-  };
+  }, []);
   const onGroupDragOver = (e: DragEvent<HTMLDivElement>, groupId: string) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
@@ -5715,7 +5715,9 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         milestoneId: milestoneFilter !== MILESTONE_ALL && milestoneFilter !== MILESTONE_NONE ? milestoneFilter : undefined,
       });
       msg(t('work:task.quickAddReqDone', { title }));
-      refreshRequirements();
+      // 新需求会由 WS `requirement:created` 触发一次全表刷新（新行不在本地列表里 ⇒
+      // 就地替换不命中）。只有 WS 断开时才在这里主动补拉。
+      if (!wsClient.isConnected()) void refreshRequirements();
       if (requirement) forceOpenReq(requirement);
     } catch (e) {
       msg(t('work:task.errorGeneric', { message: String(e) }));
@@ -6801,7 +6803,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         reviewerIsHuman ? 'human' : 'agent',
       );
       setTaskTitle(''); setTaskDesc(''); setTaskBlockedBy([]); setTaskRequirementId(''); setTaskType('standard'); setTaskScheduleDraft(defaultScheduleDraft()); setShowCreateTask(false);
-      refreshBoard();
+      afterWorkItemMutation('task');
       if (task) forceOpenTask(task);
     } catch (e) {
       const code = e instanceof ApiError ? e.code : undefined;
@@ -6827,7 +6829,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       });
       setInlineReqTitle(''); setShowInlineReq(false);
       msg(t('work:task.requirementCreated'));
-      refreshRequirements();
+      if (!wsClient.isConnected()) void refreshRequirements();
       if (requirement) setTaskRequirementId(requirement.id);
     } catch (e) {
       setTaskCreateError(e instanceof Error ? e.message : String(e));
@@ -6856,6 +6858,10 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     }
     if (!wsClient.isConnected()) void refreshRequirements();
   }, [refreshBoard, refreshRequirements]);
+
+  // BacklogRowView 是 memo 组件 ⇒ 传进去的回调必须是稳定身份，否则 memo 白做。
+  const onBacklogTaskClick = useCallback((task: TaskInfo) => { handleSelectTask(task); }, [handleSelectTask]);
+  const onBacklogReqClick = useCallback((req: RequirementInfo) => { handleSelectReq(req); }, [handleSelectReq]);
 
   const handleTaskRefresh = () => {
     invalidateApiCache('/taskboard');
@@ -6895,15 +6901,15 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       const { requirement } = await api.requirements.create({ title: reqTitle.trim(), description: reqDesc.trim(), completionCriteria: reqCriteria.trim(), priority: reqPriority, projectId: reqProjectId, milestoneId: reqMilestoneId || undefined });
       msg(t('work:task.requirementCreated'));
       setReqTitle(''); setReqDesc(''); setReqCriteria(''); setReqCriteriaTouched(false); setShowCreateReq(false);
-      refreshRequirements();
+      if (!wsClient.isConnected()) void refreshRequirements();
       if (requirement) forceOpenReq(requirement);
     } catch (e) { setReqCreateError(e instanceof Error ? e.message : String(e)); }
     finally { setReqCreating(false); }
   };
 
   const handleApproveReq = useCallback(async (id: string) => {
-    try { await api.requirements.approve(id); msg(t('work:task.requirementApproved')); markNotifRead({ requirementId: id }); handleReqRefresh(); refreshBoard(); } catch (e) { msg(t('work:task.errorGeneric', { message: String(e) })); }
-  }, [msg, t, markNotifRead, handleReqRefresh, refreshBoard]);
+    try { await api.requirements.approve(id); msg(t('work:task.requirementApproved')); markNotifRead({ requirementId: id }); handleReqRefresh(); } catch (e) { msg(t('work:task.errorGeneric', { message: String(e) })); }
+  }, [msg, t, markNotifRead, handleReqRefresh]);
 
   const handleRejectReq = async () => {
     if (!rejectReqId) return;
@@ -7755,8 +7761,8 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
             agents={agents}
             projects={projects}
             hideProjectColumn={!!selectedProjectId}
-            onTaskClick={task => handleSelectTask(task)}
-            onReqClick={req => handleSelectReq(req)}
+            onTaskClick={onBacklogTaskClick}
+            onReqClick={onBacklogReqClick}
             onRefresh={afterWorkItemMutation}
             selectedTaskId={selectedTask?.id}
             selectedReqId={selectedReq?.id}

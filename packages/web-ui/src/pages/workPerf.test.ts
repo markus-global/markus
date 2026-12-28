@@ -170,6 +170,23 @@ describe('切页 / 改状态不再无条件全量重拉（2026-12-28 体感卡�
     expect(workSrc).toContain('const boardScopeKey = `${viewMode}|${selectedProjectId ?? \'\'}`;');
     expect(workSrc).toMatch(/prevBoardScopeKeyRef\.current = boardScopeKey;\s+staleRef\.current\.board = true;/);
   });
+
+  it('BacklogRowView = memo 且传参稳定（行回调 useCallback / 点击 handler 稳定身份）', () => {
+    expect(workSrc).toMatch(/const BacklogRowView = memo\(function BacklogRowView\(/);
+    expect(workSrc).toMatch(/const handleStatusChange = useCallback\(async \(row: BacklogRow, newStatus: string\) => \{/);
+    expect(workSrc).toMatch(/const onRowDragStart = useCallback\(\(e: React\.DragEvent, idx: number\) => \{/);
+    expect(workSrc).toMatch(/const onRowDragEnd = useCallback\(\(e: React\.DragEvent\) => \{/);
+    expect(workSrc).toMatch(/const onBacklogTaskClick = useCallback\(/);
+    expect(workSrc).toMatch(/const onBacklogReqClick = useCallback\(/);
+    // 旧形状：内联箭头每次渲染换身份 ⇒ memo 白做
+    expect(workSrc).not.toContain('onTaskClick={task => handleSelectTask(task)}');
+    expect(workSrc).not.toContain('onReqClick={req => handleSelectReq(req)}');
+  });
+
+  it('需求创建 / 审批不再叠加一条全量刷新（WS 事件已覆盖，断线才兜底）', () => {
+    expect(workSrc).not.toMatch(/handleReqRefresh\(\); refreshBoard\(\);/);
+    expect(workSrc).not.toMatch(/\n\s+refreshRequirements\(\);\n\s+if \(requirement\)/);
+  });
 });
 
 describe('P1-4 Workflows 聚合读口接线', () => {
