@@ -28,7 +28,7 @@
     "createSkillPrompt": "我需要一个你帮我创建一个skill： "
   },
   "myCreations": {
-    "title": "我的创作",
+    "title": "我的资产",
     "subtitle": "已保存的构建产物 — 安装即可部署，或分享到 Markus Hub。",
     "filterAll": "全部",
     "filterAgents": "智能体",

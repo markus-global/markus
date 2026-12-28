@@ -28,7 +28,7 @@
     "createSkillPrompt": "I need you to help me create a skill: "
   },
   "myCreations": {
-    "title": "My Creations",
+    "title": "My Assets",
     "subtitle": "Saved builder artifacts — install to deploy, or share to Markus Hub.",
     "filterAll": "All",
     "filterAgents": "Agents",

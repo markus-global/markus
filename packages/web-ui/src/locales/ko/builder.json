@@ -28,7 +28,7 @@
     "createSkillPrompt": "스킬을 만드는 데 도움이 필요합니다: "
   },
   "myCreations": {
-    "title": "내 제작물",
+    "title": "내 자산",
     "subtitle": "저장된 빌더 결과물 — 설치해서 배포하거나 Markus Hub에 공유하세요.",
     "filterAll": "전체",
     "filterAgents": "에이전트",

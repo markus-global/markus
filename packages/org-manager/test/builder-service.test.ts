@@ -95,7 +95,7 @@ describe('BuilderService', () => {
       expect(existsSync(join(artifactsRoot, 'skills'))).toBe(true);
     });
 
-    it('lists builtin team templates alongside local ones', () => {
+    it('builtin team templates are installable but not part of the user-asset list', () => {
       const builtinRoot = join(tmpHome, 'builtin-teams');
       const builtinTeam = join(builtinRoot, 'content-team');
       mkdirSync(builtinTeam, { recursive: true });
@@ -108,8 +108,11 @@ describe('BuilderService', () => {
       }));
       service.setBuiltinTeamTemplatesDir(builtinRoot);
 
-      const teams = service.listArtifacts('team');
-      expect(teams.some(t => t.name === 'content-team' && t.source === 'builtin')).toBe(true);
+      // Default answer = the user's own assets (what the asset page renders).
+      expect(service.listArtifacts('team').some(t => t.name === 'content-team')).toBe(false);
+      // package_list opts in explicitly — builtin templates stay installable by name.
+      const installable = service.listArtifacts('team', { includeBuiltin: true });
+      expect(installable.some(t => t.name === 'content-team' && t.source === 'builtin')).toBe(true);
     });
 
     it('ensureArtifactDirs creates agents/teams/skills under builder-artifacts', () => {

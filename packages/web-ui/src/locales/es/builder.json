@@ -28,7 +28,7 @@
     "createSkillPrompt": "Necesito que me ayudes a crear una habilidad: "
   },
   "myCreations": {
-    "title": "Mis creaciones",
+    "title": "Mis activos",
     "subtitle": "Fabricación guardada artefactos — instalar para desplegar, o compartir en Markus Hub.",
     "filterAll": "Todos",
     "filterAgents": "Agentes",

@@ -28,7 +28,7 @@
     "createSkillPrompt": "J'ai besoin de votre aide pour créer une compétence : "
   },
   "myCreations": {
-    "title": "Mes créations",
+    "title": "Mes ressources",
     "subtitle": "Ressources du builder enregistrées — installez pour déployer, ou partagez sur Markus Hub.",
     "filterAll": "Tout",
     "filterAgents": "Agents",

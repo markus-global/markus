@@ -117,7 +117,17 @@ export class BuilderService {
     }
   }
 
-  listArtifacts(type?: 'agent' | 'team' | 'skill'): ArtifactInfo[] {
+  /**
+   * The user's builder artifacts — everything under ~/.markus/builder-artifacts.
+   * Built-in team templates (shipped in templates/teams) are NOT user assets and
+   * are excluded by default; only package_list-style installable-package discovery
+   * opts in via `{ includeBuiltin: true }`. The asset page
+   * (GET /api/builder/artifacts) must use the default.
+   */
+  listArtifacts(
+    type?: 'agent' | 'team' | 'skill',
+    opts?: { includeBuiltin?: boolean },
+  ): ArtifactInfo[] {
     this.ensureArtifactDirs();
     const types = type
       ? [type === 'agent' ? 'agents' : type === 'team' ? 'teams' : 'skills'] as const
@@ -150,7 +160,7 @@ export class BuilderService {
     }
 
     // Mirror package_install's builtin-team fallback so package_list can discover them.
-    if ((!type || type === 'team') && this.builtinTeamTemplatesDir && existsSync(this.builtinTeamTemplatesDir)) {
+    if (opts?.includeBuiltin && (!type || type === 'team') && this.builtinTeamTemplatesDir && existsSync(this.builtinTeamTemplatesDir)) {
       try {
         for (const entry of readdirSync(this.builtinTeamTemplatesDir, { withFileTypes: true })) {
           if (!entry.isDirectory() || seenTeamNames.has(entry.name)) continue;
