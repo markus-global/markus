@@ -19,7 +19,7 @@ import i18n from '../i18n/index.ts';
 import { api, type SessionCacheMetrics } from '../api.ts';
 import { formatCompactTokens } from './SessionCacheBadge.tsx';
 import { CHAT_COLUMN } from '../lib/chatColumn.ts';
-import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
+import { floatingPaneBounds, placeFloatingDialog } from '../lib/floatingPaneBounds.ts';
 
 function formatLocaleNumber(value: number, options?: Intl.NumberFormatOptions): string {
   try {
@@ -91,6 +91,7 @@ interface OpenDialog {
   kind: StatDialogKind;
   left: number;
   bottom: number;
+  width: number;
 }
 
 const DIALOG_WIDTH = 300;
@@ -148,10 +149,6 @@ export function SessionUsageFooter({
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  // Electron 的右栏浏览器是原生 WebContentsView，永远画在 HTML 之上——CSS
-  // z-index 再高也挡不住。浮窗打开期间拿平台 overlay 锁把原生视图隐藏，
-  // 关闭即释放并 resync（与模态框 / 地址栏历史菜单同一机制）。
-  useNativeBrowserOverlay(dialog !== null);
 
   useEffect(() => {
     if (!sessionId || (placeholderId && sessionId === placeholderId)) {
@@ -196,12 +193,17 @@ export function SessionUsageFooter({
 
   const openStat = (kind: StatDialogKind, e: React.MouseEvent<HTMLButtonElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const width = Math.min(DIALOG_WIDTH, Math.max(200, window.innerWidth - 16));
-    const left = Math.max(8, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 8));
+    // 夹在聊天区里：右栏浏览器是原生 WebContentsView，伸进去就会被它盖住；
+    // 隐藏浏览器又会黑屏 —— 见 lib/floatingPaneBounds.ts。
+    const { left, width } = placeFloatingDialog(
+      rect.left + rect.width / 2,
+      DIALOG_WIDTH,
+      floatingPaneBounds(),
+    );
     // Anchor above the pill; fall back below if there is no room above.
     const above = window.innerHeight - rect.top + 8;
     const bottom = above < window.innerHeight - 80 ? above : Math.max(8, window.innerHeight - rect.bottom - 8);
-    setDialog(prev => (prev?.kind === kind ? null : { kind, left, bottom }));
+    setDialog(prev => (prev?.kind === kind ? null : { kind, left, bottom, width }));
   };
 
   if (!metrics || metrics.llmCalls <= 0) return null;
@@ -434,7 +436,7 @@ export function SessionUsageFooter({
             position: 'fixed',
             left: dialog.left,
             bottom: dialog.bottom,
-            width: Math.min(DIALOG_WIDTH, Math.max(200, window.innerWidth - 16)),
+            width: dialog.width,
             zIndex: 80,
           }}
           className="overflow-hidden rounded-xl border border-border-default bg-surface-elevated text-fg-secondary shadow-2xl shadow-black/25"

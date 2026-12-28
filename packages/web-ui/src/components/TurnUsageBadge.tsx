@@ -11,7 +11,7 @@ import i18n from '../i18n/index.ts';
 import type { SessionCacheMetrics } from '../api.ts';
 import { formatCompactTokens } from './SessionCacheBadge.tsx';
 import { formatCacheHitPercent, formatExactTokens } from './SessionUsageFooter.tsx';
-import { useNativeBrowserOverlay } from '../hooks/useNativeBrowserOverlay.ts';
+import { floatingPaneBounds, placeFloatingDialog } from '../lib/floatingPaneBounds.ts';
 
 const DIALOG_WIDTH = 380;
 // 标签列固定宽、数值列吃掉剩余空间：`auto` 数值列在「提供方 / 模型」这类长文本
@@ -41,12 +41,9 @@ export function turnTotalTokens(m: SessionCacheMetrics): number {
 
 export function TurnUsageBadge({ metrics }: { metrics: SessionCacheMetrics | null | undefined }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState({ left: 8, bottom: 8 });
+  const [pos, setPos] = useState({ left: 8, bottom: 8, width: 220 });
   const rootRef = useRef<HTMLSpanElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  // 同 SessionUsageFooter：Electron 右栏的原生 WebContentsView 在 HTML 之上，
-  // 浮窗开着的时候必须拿 overlay 锁把它隐藏，否则浮窗会被浏览器盖住。
-  useNativeBrowserOverlay(open);
 
   useEffect(() => {
     if (!metrics || metrics.llmCalls <= 0) setOpen(false);
@@ -99,11 +96,16 @@ export function TurnUsageBadge({ metrics }: { metrics: SessionCacheMetrics | nul
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
-    const width = Math.min(DIALOG_WIDTH, Math.max(220, window.innerWidth - 16));
-    const left = Math.max(8, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 8));
+    // 夹在聊天区里：右栏浏览器是原生 WebContentsView，伸进去就会被它盖住；
+    // 隐藏浏览器又会黑屏 —— 见 lib/floatingPaneBounds.ts。
+    const { left, width } = placeFloatingDialog(
+      rect.left + rect.width / 2,
+      DIALOG_WIDTH,
+      floatingPaneBounds(),
+    );
     const above = window.innerHeight - rect.top + 8;
     const bottom = above < window.innerHeight - 80 ? above : Math.max(8, window.innerHeight - rect.bottom - 8);
-    setPos({ left, bottom });
+    setPos({ left, bottom, width });
     setOpen(true);
   };
 
@@ -134,7 +136,7 @@ export function TurnUsageBadge({ metrics }: { metrics: SessionCacheMetrics | nul
             position: 'fixed',
             left: pos.left,
             bottom: pos.bottom,
-            width: Math.min(DIALOG_WIDTH, Math.max(220, window.innerWidth - 16)),
+            width: pos.width,
             zIndex: 80,
           }}
           className="overflow-hidden rounded-xl border border-border-default bg-surface-elevated text-fg-secondary shadow-2xl shadow-black/25"

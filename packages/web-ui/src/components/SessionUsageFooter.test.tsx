@@ -17,15 +17,22 @@ vi.mock('../api.ts', () => ({
   api: { sessions: { cacheMetrics: (...args: unknown[]) => h.cacheMetrics(...args) } },
 }));
 
-// 原生浏览器 overlay 锁：Electron 的右栏 WebContentsView 永远画在 HTML 之上，
-// 浮窗打开期间必须通过该锁隐藏它（与模态框同一机制）。
-const overlay = vi.hoisted(() => ({ acquire: vi.fn(), release: vi.fn() }));
-vi.mock('../lib/nativeBrowserOverlay.ts', () => ({
-  acquireNativeBrowserOverlay: () => {
-    overlay.acquire();
-    return overlay.release;
-  },
-}));
+function stubRect(el: Element, rect: { left: number; width: number; top?: number; height?: number }) {
+  const top = rect.top ?? 300;
+  const height = rect.height ?? 20;
+  (el as HTMLElement).getBoundingClientRect = () => ({
+    left: rect.left, top, right: rect.left + rect.width, bottom: top + height,
+    width: rect.width, height, x: rect.left, y: top, toJSON: () => ({}),
+  }) as DOMRect;
+}
+
+function mountRightPanel(left: number): HTMLDivElement {
+  const panel = document.createElement('div');
+  panel.setAttribute('data-right-panel', '');
+  stubRect(panel, { left, width: 600, top: 0, height: 900 });
+  document.body.appendChild(panel);
+  return panel;
+}
 
 function metrics(over: Partial<SessionCacheMetrics> = {}): SessionCacheMetrics {
   return {
@@ -56,8 +63,6 @@ describe('session usage footer', () => {
   afterEach(() => {
     cleanup();
     h.cacheMetrics.mockReset();
-    overlay.acquire.mockReset();
-    overlay.release.mockReset();
   });
 
   it('renders turn/step, tok/s, session total, cache hit and context %', async () => {
@@ -214,28 +219,51 @@ describe('session usage footer', () => {
     expect(document.querySelector('[data-session-stat-dialog]')).toBeNull();
   });
 
-  it('输入框底部统计浮窗打开时拿原生浏览器 overlay 锁，关闭释放（不被右栏浏览器盖住）', async () => {
+  it('输入框底部统计浮窗被夹在右栏左侧：不伸进原生浏览器，也不隐藏浏览器（零黑屏）', async () => {
     h.cacheMetrics.mockResolvedValue(metrics());
-    const { container } = render(<SessionUsageFooter sessionId="cs_1" />);
-    await waitFor(() => expect(container.querySelector('[data-session-stat="usage"]')).toBeTruthy());
-    fireEvent.click(container.querySelector('[data-session-stat="usage"]')!);
-    expect(document.querySelector('[data-session-stat-dialog="usage"]')).toBeTruthy();
-    expect(overlay.acquire).toHaveBeenCalledTimes(1);
-    expect(overlay.release).not.toHaveBeenCalled();
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(document.querySelector('[data-session-stat-dialog]')).toBeNull();
-    expect(overlay.release).toHaveBeenCalledTimes(1);
+    const panel = mountRightPanel(600);
+    try {
+      const { container } = render(<SessionUsageFooter sessionId="cs_1" />);
+      await waitFor(() => expect(container.querySelector('[data-session-stat="usage"]')).toBeTruthy());
+      const trigger = container.querySelector('[data-session-stat="usage"]') as HTMLButtonElement;
+      // 触发器贴着聊天区右缘（锚点中心 600 会伸进右栏）→ 浮窗必须左移收敛。
+      stubRect(trigger, { left: 560, width: 80 });
+      fireEvent.click(trigger);
+      const dialog = document.querySelector('[data-session-stat-dialog="usage"]') as HTMLElement;
+      expect(dialog).toBeTruthy();
+      const left = parseFloat(dialog.style.left);
+      const width = parseFloat(dialog.style.width);
+      expect(left).toBeGreaterThanOrEqual(8);
+      expect(left + width).toBeLessThanOrEqual(600 - 8 + 0.01);
+    } finally {
+      panel.remove();
+    }
   });
 
-  it('消息气泡底部用量浮窗打开时拿原生浏览器 overlay 锁，关闭释放（不被右栏浏览器盖住）', () => {
-    const { container } = render(<TurnUsageBadge metrics={metrics()} />);
-    fireEvent.click(container.querySelector('[data-turn-usage]')!);
-    expect(document.querySelector('[data-turn-usage-dialog]')).toBeTruthy();
-    expect(overlay.acquire).toHaveBeenCalledTimes(1);
-    expect(overlay.release).not.toHaveBeenCalled();
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(document.querySelector('[data-turn-usage-dialog]')).toBeNull();
-    expect(overlay.release).toHaveBeenCalledTimes(1);
+  it('消息气泡底部用量浮窗同样夹在右栏左侧（不伸进原生浏览器 / 不黑屏）', () => {
+    const panel = mountRightPanel(600);
+    try {
+      const { container } = render(<TurnUsageBadge metrics={metrics()} />);
+      const trigger = container.querySelector('[data-turn-usage]') as HTMLButtonElement;
+      stubRect(trigger, { left: 540, width: 80 });
+      fireEvent.click(trigger);
+      const dialog = document.querySelector('[data-turn-usage-dialog]') as HTMLElement;
+      expect(dialog).toBeTruthy();
+      const left = parseFloat(dialog.style.left);
+      const width = parseFloat(dialog.style.width);
+      expect(left).toBeGreaterThanOrEqual(8);
+      expect(left + width).toBeLessThanOrEqual(600 - 8 + 0.01);
+    } finally {
+      panel.remove();
+    }
+  });
+
+  it('浮窗不靠隐藏右栏原生浏览器来露头（黑屏回归守卫）', () => {
+    const self = dirname(fileURLToPath(import.meta.url));
+    const footer = readFileSync(join(self, 'SessionUsageFooter.tsx'), 'utf8');
+    const badge = readFileSync(join(self, 'TurnUsageBadge.tsx'), 'utf8');
+    expect(footer).not.toContain('useNativeBrowserOverlay');
+    expect(badge).not.toContain('useNativeBrowserOverlay');
   });
 
   it('Team.tsx 只在 direct 会话挂 SessionUsageFooter（群聊/私聊不得把别的会话数字带进来）', () => {
