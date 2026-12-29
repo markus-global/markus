@@ -160,6 +160,12 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
     description: 'Resize the browser window',
     inputSchema: { type: 'object', properties: { width: { type: 'number' }, height: { type: 'number' } }, required: ['width', 'height'] },
   },
+  // Presentation (non-blocking): ask the user to show a page in their viewer.
+  {
+    name: 'present_page',
+    description: 'Ask the user to show one of your pages in their browser viewer. Non-blocking: the user decides whether to look and may never look — it does NOT mean the page has been shown to the user, and it never opens, focuses or replaces anything on their screen by itself. Only supported by the Markus desktop app\'s built-in browser. Omit pageId to present your session\'s current page.',
+    inputSchema: { type: 'object', properties: { pageId: { type: 'number', description: 'Page ID to present. Omit to present your session\'s current page (the runtime-injected _pageId).' }, reason: { type: 'string', description: 'Short reason shown to the user' } } },
+  },
 ];
 
 /**
@@ -223,4 +229,57 @@ export function createBridgeToolHandlers(
  */
 export function getBridgeToolDescriptors(): MCPToolDescriptor[] {
   return TOOL_DESCRIPTORS;
+}
+
+/**
+ * Tools that ONLY the Markus desktop embedded browser implements.
+ *
+ * `TOOL_DESCRIPTORS` is one shared advertisement list: the same list feeds the
+ * extension bridge, the embedded host AND npx chrome-devtools-mcp
+ * (`mcpManager.registerLazyScoped`), and `browser-test.ts` reads it too. So an
+ * embedded-only tool IS advertised on every backend. The "not supported here"
+ * answer must therefore be decided ONCE, in core (`chooseChromeDevtoolsBackend`)
+ * — never by each backend's own error text (desktop / extension / npx would each
+ * word it differently; three drifting strings is an R1 variant).
+ */
+export const EMBEDDED_ONLY_TOOLS: ReadonlySet<string> = new Set(['present_page']);
+
+/** The single "this backend cannot do it" text for embedded-only tools. */
+export function embeddedOnlyUnsupportedMessage(toolName: string): string {
+  return `${toolName} is only supported by the Markus desktop app's built-in browser. `
+    + 'The current browser backend (Chrome extension / npx chrome-devtools-mcp) cannot show a page in the user\'s viewer '
+    + '— use take_screenshot (or describe the page) instead.';
+}
+
+export type ChromeDevtoolsBackendChoice =
+  | { kind: 'embedded' }
+  | { kind: 'bridge' }
+  | { kind: 'npx' }
+  | { kind: 'unavailable'; message: string };
+
+/**
+ * Call-time backend selection for chrome-devtools tools (single decision point).
+ *
+ * Order: embedded-only gate → (system-chrome: extension only) → embedded →
+ * extension bridge → npx. Pure function so tests exercise the real routing
+ * instead of a hand-written simulation of it.
+ */
+export function chooseChromeDevtoolsBackend(
+  toolName: string,
+  ctx: { browserMode: 'embedded' | 'system-chrome'; embeddedAvailable: boolean; bridgeConnected: boolean },
+): ChromeDevtoolsBackendChoice {
+  if (EMBEDDED_ONLY_TOOLS.has(toolName) && !ctx.embeddedAvailable) {
+    return { kind: 'unavailable', message: embeddedOnlyUnsupportedMessage(toolName) };
+  }
+  if (ctx.browserMode === 'system-chrome') {
+    return ctx.bridgeConnected
+      ? { kind: 'bridge' }
+      : {
+          kind: 'unavailable',
+          message: `Browser backend unavailable: browser.mode is set to "system-chrome" but the Chrome extension is not connected. Open Settings → Browser Automation → switch to "内置浏览器", or install & connect the Chrome extension (tool: ${toolName}).`,
+        };
+  }
+  if (ctx.embeddedAvailable) return { kind: 'embedded' };
+  if (ctx.bridgeConnected) return { kind: 'bridge' };
+  return { kind: 'npx' };
 }

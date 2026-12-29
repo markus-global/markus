@@ -17,10 +17,12 @@ import {
   getEmbeddedBrowserState,
   listEmbeddedBrowserPages,
   navigateEmbeddedBrowser,
+  presentEmbeddedBrowser,
   resolveEmbeddedBrowserId,
   saveEmbeddedBrowserScreenshot,
   selectEmbeddedBrowserPage,
 } from './embedded-browser.js';
+import { resolveToolPageId } from './embedded-browser-args.js';
 
 export interface EmbeddedBrowserToolResult {
   content: string;
@@ -32,16 +34,31 @@ export interface EmbeddedBrowserHost {
   callTool(name: string, args: Record<string, unknown>): Promise<EmbeddedBrowserToolResult>;
 }
 
-function formatPageList(): string {
+/**
+ * Render the page list. `selectedPageId` overrides the process-global
+ * "last selected" page: BrowserSessionManager injects the caller's own page as
+ * `_pageId`, so two concurrent agent sessions never see each other's selection
+ * as `[selected]` (the MarkBus that used to make `select_page` a global side
+ * effect).
+ */
+function formatPageList(selectedPageId?: number): string {
   const pages = listEmbeddedBrowserPages();
   if (pages.length === 0) return 'No open pages';
   return pages
-    .map(p => `${p.pageId}: ${p.url}${p.selected ? ' [selected]' : ''}`)
+    .map(p => {
+      const selected = selectedPageId !== undefined ? p.pageId === selectedPageId : p.selected;
+      return `${p.pageId}: ${p.url}${selected ? ' [selected]' : ''}`;
+    })
     .join('\n');
 }
 
+/** Session-scoped page id injected by BrowserSessionManager (`_pageId`). */
+function callersPageId(args: Record<string, unknown>): number | undefined {
+  return resolveToolPageId(args);
+}
+
 function resolvePageArgs(args: Record<string, unknown>): string {
-  const pageId = (args.pageId ?? args._pageId) as number | undefined;
+  const pageId = resolveToolPageId(args);
   const id = resolveEmbeddedBrowserId(pageId);
   if (!id) {
     throw new Error(pageId !== undefined ? `Page ${pageId} not found` : 'No embedded browser page selected');
@@ -113,7 +130,7 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
       if (url !== 'about:blank') {
         await waitForLoad(browserId, timeout);
       }
-      return formatPageList();
+      return formatPageList(created.pageId);
     }
 
     case 'close_page': {
@@ -126,14 +143,23 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
     }
 
     case 'list_pages':
-      return formatPageList();
+      return formatPageList(callersPageId(args));
 
     case 'select_page': {
       const pageId = args.pageId as number;
       if (pageId === undefined) throw new Error('pageId is required');
       const res = selectEmbeddedBrowserPage(pageId);
       if (!res.ok) throw new Error(res.error || `Page ${pageId} not found`);
-      return formatPageList();
+      return formatPageList(pageId);
+    }
+
+    case 'present_page': {
+      const id = resolvePageArgs(args);
+      const reason = typeof args.reason === 'string' ? args.reason : undefined;
+      const res = presentEmbeddedBrowser(id, reason);
+      if (!res.ok) throw new Error(res.error || 'Failed to present page');
+      const state = getEmbeddedBrowserState(id);
+      return `Presentation requested for ${state.url || 'the current page'}`;
     }
 
     case 'navigate_page': {

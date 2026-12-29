@@ -1,36 +1,52 @@
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { EmbeddedBrowserHost } from '../src/tools/embedded-browser-host.js';
-import { getBridgeToolDescriptors } from '../src/tools/markus-browser-mcp.js';
+import {
+  EMBEDDED_ONLY_TOOLS,
+  chooseChromeDevtoolsBackend,
+  embeddedOnlyUnsupportedMessage,
+  getBridgeToolDescriptors,
+} from '../src/tools/markus-browser-mcp.js';
+
+type BackendCtx = Parameters<typeof chooseChromeDevtoolsBackend>[1];
 
 /**
- * Simulates AgentManager's call-time backend selection for chrome-devtools tools.
+ * Runs a tool call through the REAL core routing decision
+ * (`chooseChromeDevtoolsBackend`) the same way `registerChromeDevtoolsLazy` does.
+ * (No hand-written simulation — a copy of the routing logic is exactly what let
+ * the descriptor list and the backend drift apart before.)
  */
-async function selectBackend(
+async function callThroughRouting(
   toolName: string,
   args: Record<string, unknown>,
   opts: {
+    browserMode?: BackendCtx['browserMode'];
     bridgeConnected: boolean;
     bridgeCall?: (name: string, args: Record<string, unknown>) => Promise<{ content: string; error?: string }>;
     embedded?: EmbeddedBrowserHost | null;
     npxCall?: (name: string, args: Record<string, unknown>) => Promise<string>;
   },
 ): Promise<string> {
-  if (opts.bridgeConnected && opts.bridgeCall) {
-    const result = await opts.bridgeCall(toolName, args);
+  const choice = chooseChromeDevtoolsBackend(toolName, {
+    browserMode: opts.browserMode ?? 'embedded',
+    embeddedAvailable: !!opts.embedded?.available(),
+    bridgeConnected: opts.bridgeConnected,
+  });
+  if (choice.kind === 'unavailable') return choice.message;
+  if (choice.kind === 'embedded') {
+    const result = await opts.embedded!.callTool(toolName, args);
     if (result.error) return `Error: ${result.error}`;
     return result.content;
   }
-  if (opts.embedded?.available()) {
-    const result = await opts.embedded.callTool(toolName, args);
+  if (choice.kind === 'bridge') {
+    const result = await (opts.bridgeCall ?? (async () => ({ content: 'bridge-ok' })))(toolName, args);
     if (result.error) return `Error: ${result.error}`;
     return result.content;
   }
-  if (opts.npxCall) {
-    const { _pageId, ...cleanArgs } = args;
-    void _pageId;
-    return opts.npxCall(toolName, cleanArgs);
-  }
-  return 'Error: no browser backend';
+  const { _pageId, ...cleanArgs } = args;
+  void _pageId;
+  return (opts.npxCall ?? (async () => 'npx-ok'))(toolName, cleanArgs);
 }
 
 describe('embedded browser host routing', () => {
@@ -40,23 +56,46 @@ describe('embedded browser host routing', () => {
     expect(names).toContain('take_snapshot');
     expect(names).toContain('navigate_page');
     expect(names).toContain('evaluate_script');
+    expect(names).toContain('present_page');
   });
 
-  it('prefers extension bridge when connected', async () => {
+  it('embedded 模式下两者都在 → 内置浏览器优先（与 agent-manager 实际顺序一致，不是 bridge 优先）', async () => {
     const bridgeCall = vi.fn(async () => ({ content: 'bridge-ok' }));
     const embedded: EmbeddedBrowserHost = {
       available: () => true,
       callTool: vi.fn(async () => ({ content: 'embedded-ok' })),
     };
-    const out = await selectBackend('list_pages', {}, {
+    const out = await callThroughRouting('list_pages', {}, {
       bridgeConnected: true,
       bridgeCall,
       embedded,
       npxCall: async () => 'npx-ok',
     });
+    expect(out).toBe('embedded-ok');
+    expect(embedded.callTool).toHaveBeenCalled();
+    expect(bridgeCall).not.toHaveBeenCalled();
+  });
+
+  it('embedded 宿主不可用且 extension 连着 → 走 bridge', async () => {
+    const bridgeCall = vi.fn(async () => ({ content: 'bridge-ok' }));
+    const out = await callThroughRouting('list_pages', {}, {
+      bridgeConnected: true,
+      bridgeCall,
+      embedded: { available: () => false, callTool: async () => ({ content: 'nope' }) },
+    });
     expect(out).toBe('bridge-ok');
     expect(bridgeCall).toHaveBeenCalled();
-    expect(embedded.callTool).not.toHaveBeenCalled();
+  });
+
+  it('system-chrome 模式 + extension 连着 → bridge（忽略 embedded）', async () => {
+    const bridgeCall = vi.fn(async () => ({ content: 'bridge-ok' }));
+    const out = await callThroughRouting('list_pages', {}, {
+      browserMode: 'system-chrome',
+      bridgeConnected: true,
+      bridgeCall,
+      embedded: { available: () => true, callTool: async () => ({ content: 'embedded-should-not-run' }) },
+    });
+    expect(out).toBe('bridge-ok');
   });
 
   it('uses embedded host when bridge is down', async () => {
@@ -65,7 +104,7 @@ describe('embedded browser host routing', () => {
       callTool: vi.fn(async () => ({ content: '1: https://example.com [selected]' })),
     };
     const npxCall = vi.fn(async () => 'npx-ok');
-    const out = await selectBackend('list_pages', {}, {
+    const out = await callThroughRouting('list_pages', {}, {
       bridgeConnected: false,
       embedded,
       npxCall,
@@ -77,12 +116,100 @@ describe('embedded browser host routing', () => {
 
   it('falls back to npx when neither bridge nor embedded is available', async () => {
     const npxCall = vi.fn(async () => 'npx-ok');
-    const out = await selectBackend('list_pages', { _pageId: 3 }, {
+    const out = await callThroughRouting('list_pages', { _pageId: 3 }, {
       bridgeConnected: false,
       embedded: { available: () => false, callTool: async () => ({ content: '' }) },
       npxCall,
     });
     expect(out).toBe('npx-ok');
     expect(npxCall).toHaveBeenCalledWith('list_pages', {});
+  });
+
+  it('system-chrome mode without extension: single "backend unavailable" text (embedded ignored)', async () => {
+    const out = await callThroughRouting('list_pages', {}, {
+      browserMode: 'system-chrome',
+      bridgeConnected: false,
+      embedded: { available: () => true, callTool: async () => ({ content: 'embedded-ok' }) },
+      npxCall: async () => 'npx-ok',
+    });
+    expect(out).toContain('browser.mode is set to "system-chrome"');
+    expect(out).toContain('(tool: list_pages)');
+  });
+});
+
+describe('embedded-only tools (present_page) — 一处给 unsupported', () => {
+  const unsupportedText = embeddedOnlyUnsupportedMessage('present_page');
+
+  it('present_page 在 embedded-only 闭集里，其他 descriptor 不在', () => {
+    expect(EMBEDDED_ONLY_TOOLS.has('present_page')).toBe(true);
+    expect(EMBEDDED_ONLY_TOOLS.has('new_page')).toBe(false);
+    expect(EMBEDDED_ONLY_TOOLS.has('take_screenshot')).toBe(false);
+  });
+
+  it('② extension 连着（默认 embedded 模式、桌面宿主不可用）→ 不是 bridge 的错误文本，而是 core 的那一句', async () => {
+    const bridgeCall = vi.fn(async () => ({ content: 'bridge-should-not-be-called' }));
+    const out = await callThroughRouting('present_page', { _pageId: 5 }, {
+      bridgeConnected: true,
+      bridgeCall,
+      embedded: null,
+      npxCall: async () => 'npx-should-not-be-called',
+    });
+    expect(out).toBe(unsupportedText);
+    expect(bridgeCall).not.toHaveBeenCalled();
+  });
+
+  it('③ npx 路径（extension 未连接）→ 同一句 core 文案，不进 npx', async () => {
+    const npxCall = vi.fn(async () => 'npx-should-not-be-called');
+    const out = await callThroughRouting('present_page', {}, {
+      bridgeConnected: false,
+      embedded: { available: () => false, callTool: async () => ({ content: '' }) },
+      npxCall,
+    });
+    expect(out).toBe(unsupportedText);
+    expect(npxCall).not.toHaveBeenCalled();
+  });
+
+  it('① 桌面 embedding 可用 → 真的落到 embedded 宿主，且带上注入的 _pageId', async () => {
+    const callTool = vi.fn(async () => ({ content: 'Presentation requested for https://example.com' }));
+    const out = await callThroughRouting('present_page', { _pageId: 5, reason: 'see the chart' }, {
+      bridgeConnected: true, // bridge 连着也必须走 embedded：present_page 只有 embedded 实现
+      embedded: { available: () => true, callTool },
+    });
+    expect(out).toContain('Presentation requested');
+    expect(callTool).toHaveBeenCalledWith('present_page', { _pageId: 5, reason: 'see the chart' });
+  });
+
+  it('system-chrome 模式下 present_page 也是那一句（不落回 extension 文案）', async () => {
+    const out = await callThroughRouting('present_page', {}, {
+      browserMode: 'system-chrome',
+      bridgeConnected: true,
+      bridgeCall: async () => ({ content: 'nope' }),
+    });
+    expect(out).toBe(unsupportedText);
+  });
+
+  it('文案职责写清：非阻塞、用户可能不看、不等于已展示', () => {
+    const desc = getBridgeToolDescriptors().find(d => d.name === 'present_page')!.description;
+    expect(desc).toMatch(/Non-blocking/i);
+    expect(desc).toMatch(/may never look|does NOT mean/);
+    expect(desc).toMatch(/built-in browser/);
+  });
+});
+
+describe('descriptor 全集 ↔ desktop embedded backend（防假绿：加描述符不实现也能过）', () => {
+  const backendSrc = readFileSync(
+    fileURLToPath(new URL('../../desktop/src/embedded-browser-backend.ts', import.meta.url)),
+    'utf8',
+  );
+
+  it('每个 descriptor 名都在 desktop backend 的 dispatch 里有 case（唯一例外：明确登记为 embedded-only 且 backend 另有实现时也必须有 case）', () => {
+    const missing = getBridgeToolDescriptors()
+      .map(d => d.name)
+      .filter(name => !backendSrc.includes(`case '${name}':`));
+    expect(missing).toEqual([]);
+  });
+
+  it('未实现的名字仍落到那一条通用 unsupported（不是每个 backend 各写文案）', () => {
+    expect(backendSrc).toMatch(/Unsupported embedded browser tool: \$\{name\}/);
   });
 });
