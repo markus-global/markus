@@ -119,6 +119,21 @@
   "attention": {
     "title": "Needs Your Attention",
     "newCount": "{{count}} new",
+    "queueCount": "{{count}} items",
+    "viewAll": "View all {{count}}",
+    "tab": {
+      "all": "All",
+      "actionable": "Needs you",
+      "issues": "Problems",
+      "messages": "Unread messages"
+    },
+    "center": {
+      "todo": "To-do"
+    },
+    "queueModal": {
+      "title": "All items",
+      "empty": "Nothing in this category."
+    },
     "more": "{{count}} more",
     "kind": {
       "agent_question": "Waiting for your answer",
@@ -258,6 +273,17 @@
       "efficiency": "Efficiency",
       "total": "Total ({{count}} agents)",
       "mixedProviders": "Mixed providers — CU only tracks Cloud AI",
+      "mixedProvidersShort": "Mixed providers",
+      "tasks7d": "Tasks · 7d",
+      "tokensToday": "Tokens today",
+      "tokensTotal": "Tokens · total",
+      "summaryAgents": "{{count}} agents",
+      "summaryTasks": "Tasks (7d) {{count}}",
+      "summaryToday": "Tokens today {{value}}",
+      "summaryTotal": "Tokens total {{value}}",
+      "allTeams": "All teams",
+      "searchPlaceholder": "Search agents",
+      "noMatch": "No matching agents",
       "showAll": "Show all {{count}}",
       "showLess": "Show less"
     },

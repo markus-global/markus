@@ -434,7 +434,11 @@ describe('purity', () => {
     for (const item of result.items) expect(item.waitingSince).toBe(at);
   });
 
-  it('`isNew` follows lastSeenAt, except for messages (server owns that flag)', () => {
+  it('`isNew` follows lastSeenAt for actionable rows; unread messages are never "new"', () => {
+    // ① 旧口径把未读消息写成永远 isNew（alwaysNew）→ 标题永远「N 条新的」而可见行全无标记。
+    // ② 现在：「新」只属于要你动手/异常的行；未读消息（need = 'read'）靠服务端未读标记
+    //    决定它还在不在队列里，不标「新」也不置顶（Owner 2026-12-29：任务完成消息、
+    //    非人类的待评审消息优先级不应该很高）。
     const lastSeenAt = '2026-11-02T12:00:00.000Z';
     const result = deriveInbox(
       emptySnapshot({
@@ -444,6 +448,7 @@ describe('purity', () => {
         ],
         notifications: [
           notice({ id: 'n1', createdAt: '2026-11-01T00:00:00.000Z', metadata: { agentId: 'ag1' } }),
+          notice({ id: 'n2', createdAt: '2026-11-03T00:00:00.000Z', metadata: { agentId: 'ag1' } }),
         ],
       }),
       ports(),
@@ -452,7 +457,50 @@ describe('purity', () => {
 
     expect(result.items.find(i => i.subjectId === 't1')!.isNew).toBe(false);
     expect(result.items.find(i => i.subjectId === 't2')!.isNew).toBe(true);
-    expect(result.items.find(i => i.needKind === 'read')!.isNew).toBe(true);
+    expect(result.items.find(i => i.subjectKind === 'notification' && i.subjectId === 'n1')!.isNew).toBe(false);
+    expect(result.items.find(i => i.subjectKind === 'notification' && i.subjectId === 'n2')!.isNew).toBe(false);
+  });
+
+  it('new unread messages stay behind old actionable rows (task-completed / non-human review notices)', () => {
+    const lastSeenAt = '2026-11-02T12:00:00.000Z';
+    const result = deriveInbox(
+      emptySnapshot({
+        approvals: [
+          approval({ id: 'old', details: { taskId: 't1' }, requestedAt: '2026-10-01T00:00:00.000Z' }),
+        ],
+        // 「Task completed: …」/「Task ready for review: …」（reviewer 是 agent）都落在 unread_message
+        notifications: [
+          notice({ id: 'done', type: 'task_completed', createdAt: '2026-11-03T00:00:00.000Z', metadata: { taskId: 'tDone', agentId: 'ag1' } }),
+          notice({ id: 'rev', type: 'task_review', createdAt: '2026-11-03T00:00:00.000Z', metadata: { taskId: 'tAgentReview', agentId: 'ag1' } }),
+        ],
+        tasks: [task({ id: 'tAgentReview', status: 'review', reviewerType: 'agent' })],
+      }),
+      ports(),
+      { lastSeenAt },
+    );
+
+    // 旧（10-01）审批仍在最前；两条今天到的未读消息排在最后，且不标「新」。
+    expect(result.items[0]!.subjectId).toBe('t1');
+    const tail = result.items.slice(1);
+    expect(tail.map(i => i.needKind)).toEqual(['read', 'read']);
+    expect(tail.every(i => i.isNew === false)).toBe(true);
+  });
+
+  it('new rows are pinned first; the rest keep longest-wait order', () => {
+    const lastSeenAt = '2026-11-02T12:00:00.000Z';
+    const result = deriveInbox(
+      emptySnapshot({
+        approvals: [
+          approval({ id: 'a-old', details: { taskId: 'tOld' }, requestedAt: '2026-10-01T00:00:00.000Z' }),
+          approval({ id: 'a-new', details: { taskId: 'tNew' }, requestedAt: '2026-11-03T00:00:00.000Z' }),
+          approval({ id: 'a-mid', details: { taskId: 'tMid' }, requestedAt: '2026-10-15T00:00:00.000Z' }),
+        ],
+      }),
+      ports(),
+      { lastSeenAt },
+    );
+    expect(result.items.map(i => i.subjectId)).toEqual(['tNew', 'tOld', 'tMid']);
+    expect(result.items[0]!.isNew).toBe(true);
   });
 
   it('first use (no lastSeenAt) claims nothing is new', () => {

@@ -12,7 +12,8 @@ import { formatWaiting, isAgentQuestion } from '../lib/attentionQueue.ts';
 import type { SourceState } from '../lib/resourceState.ts';
 
 /**
- * 概览「历史」弹窗 —— 自己设计，不套用通知页的面板。
+ * 概览「历史」tab 的面板 —— 自己设计，不套用通知页的面板。
+ * （统一的弹窗壳、顶部分段与关闭在 `AttentionCenterModal`；这里只管历史内容。）
  *
  * 为什么不直接嵌 NotificationBell（Owner 2026-11-02：太突兀、不友好）：
  *  - 它有自己的一套导航（审批/通知/任务 三个 tab）和密集列表排版，是为整页/popover 设计的，
@@ -84,45 +85,6 @@ function writeHistoryUi(ui: StoredUi): void {
  */
 const MAX_ROWS = 200;
 
-/**
- * 弹窗打开时锁住**所有**可能的滚动源。
- *
- * Owner 2026-11-02 第二次反馈：在内容少的 tab（如「未读」）一滚，背后 Overview 就动。
- *
- * 为什么上一版只锁 [data-app-scroll] 不够：
- *  · 列表内容少时（scrollHeight === clientHeight）它**不再是滚动容器**，
- *    `overscroll-contain` 对一个不可滚动的元素不生效 → 滚轮直接奔父级；
- *  · 根文档也可能是滚动源（移动端骨架就是让 PageSlot 走根文档滚动），
- *    只锁页面里的那个 div 漏掉了它。
- *
- * 所以：把 html / body / 应用滚动容器全部上锁，一个不留。
- */
-function useBackgroundScrollLock(active: boolean) {
-  useEffect(() => {
-    if (!active) return;
-    const targets = [
-      document.documentElement,
-      document.body,
-      document.querySelector<HTMLElement>('[data-app-scroll]'),
-    ].filter((el): el is HTMLElement => !!el);
-    const prev = targets.map(el => el.style.overflow);
-    const prevPadding = targets.map(el => el.style.paddingRight);
-    // 去掉滚动条会宽出一截，补上内边距避免整页横向跳动
-    const barWidth = window.innerWidth - document.documentElement.clientWidth;
-    targets.forEach((el, i) => {
-      el.style.overflow = 'hidden';
-      if (i === 0 && barWidth > 0) el.style.paddingRight = `${barWidth}px`;
-      void prevPadding[i];
-    });
-    return () => {
-      targets.forEach((el, i) => {
-        el.style.overflow = prev[i] ?? '';
-        el.style.paddingRight = prevPadding[i] ?? '';
-      });
-    };
-  }, [active]);
-}
-
 
 
 /** 通知 → 跳转：统一走 lib/notifyNavigate（与铃铛同一套按类型分派）。 */
@@ -137,12 +99,19 @@ type Row =
   | { kind: 'approval'; at: string; approval: ApprovalInfo }
   | { kind: 'notice'; at: string; notice: NotificationInfo };
 
-export function HistoryModal({
-  open,
+/**
+ * 「历史」tab 的面板本体 —— 外层的弹窗壳（遮罩、标题、关闭、ESC、滚动锁）
+ * 由 `AttentionCenterModal` 提供；这里只渲染分段器 + 未读/批量动作 + 列表。
+ *
+ * `active` = 弹窗开着且当前停在「历史」tab：取数、事件监听、滚动恢复都在激活时
+ * 才发生（默认从「待办」入口进来时，历史不发请求）。
+ */
+export function HistoryPanel({
+  active,
   onClose,
   userId,
 }: {
-  open: boolean;
+  active: boolean;
   onClose: () => void;
   userId?: string;
 }) {
@@ -151,7 +120,6 @@ export function HistoryModal({
   const restoreScrollRef = useRef<number>(readHistoryUi().scrollTop);
   const [notices, setNotices] = useState<NotificationInfo[]>([]);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const overlayRef = useRef<HTMLDivElement | null>(null);
   const [total, setTotal] = useState(0);
   /** 未读数取**服务端**口径（与铃铛、概览一致）。本地数分页列表必然偏小。 */
   const [unreadTotal, setUnreadTotal] = useState<number | null>(null);
@@ -224,7 +192,7 @@ export function HistoryModal({
   // 别处（铃铛 / 概览）标了已读 → 弹窗里的未读点与计数必须跟着变，
   // 否则弹窗开着时永远看不到自己刚点掉的那条变灰。
   useEffect(() => {
-    if (!open || !userId) return;
+    if (!active || !userId) return;
     const onChanged = () => {
       void loadPage(0);
       api.approvals
@@ -242,7 +210,7 @@ export function HistoryModal({
       window.removeEventListener('markus:notifications-changed', onChanged);
       window.removeEventListener('markus:data-changed', onChanged);
     };
-  }, [open, userId, loadPage]);
+  }, [active, userId, loadPage]);
 
   /** 失败不是死路：重试把两个来源都重新读一遍（`retryTick` 驱动下面的 effect）。 */
   const retry = useCallback(() => {
@@ -275,9 +243,9 @@ export function HistoryModal({
     }
   }, [userId, markingAll]);
 
-  // 打开时重置并拉第一页（每次都重取，避免看到过期数据）
+  // 激活（弹窗打开且停在历史 tab）时重置并拉第一页（每次都重取，避免看到过期数据）
   useEffect(() => {
-    if (!open || !userId) return;
+    if (!active || !userId) return;
     setNotices([]);
     setTotal(0);
     setDone(false);
@@ -293,11 +261,11 @@ export function HistoryModal({
         setApprovalsState('ok');
       })
       .catch(() => setApprovalsState('error'));
-  }, [open, userId, loadPage, retryTick]);
+  }, [active, userId, loadPage, retryTick]);
 
   // 底部哨兵：进入视口即加载更早的通知
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const el = sentinelRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver(
@@ -310,7 +278,7 @@ export function HistoryModal({
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [open, loadPage, notices.length]);
+  }, [active, loadPage, notices.length]);
 
   /**
    * 滞回路保险已删除（Owner 2026-11-02 第三次反馈）。
@@ -351,112 +319,90 @@ export function HistoryModal({
   const noUnreadButHistory = unreadOnly && unreadState === 'ok' && unread === 0
     && (total > 0 || notices.length > 0);
 
-  // 弹窗开着时锁住背后的滚动容器（否则滚轮会滚到 Overview 上）
-  useBackgroundScrollLock(open);
+  // 弹窗壳（AttentionCenterModal）负责锁背后的滚动容器；这里只管列表自身。
 
   // 打开（或切 tab）时回到上次那一屏。延迟一拍：列表刚渲染时 scrollHeight 还是 0。
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const id = window.setTimeout(() => {
       const el = scrollerRef.current;
       if (el) el.scrollTop = restoreScrollRef.current;
     }, 60);
     return () => window.clearTimeout(id);
-  }, [open, tab]);
+  }, [active, tab]);
 
-  if (!open) return null;
   return (
-    <div
-      ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 sm:p-6 overflow-hidden overscroll-none"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-lg h-[78vh] bg-surface-elevated rounded-2xl shadow-xl overflow-hidden flex flex-col mt-4"
-        onClick={e => e.stopPropagation()}
-      >
-        {/* 头 */}
-        <div className="flex items-center justify-between px-4 pt-3.5 pb-2 shrink-0">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-fg-primary">{t('home:attention.history')}</h3>
-            {unreadState === 'error' && (
-              // 不显示数字 = 不陈述一个不知道的事实。可操作的出口在下面的「重试」。
-              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-500/10 text-rose-600">
-                {t('team:history.unreadUnknown')}
-              </span>
-            )}
-            {unreadState === 'loading' && (
-              <span className="text-[10px] text-fg-muted">{t('team:history.unreadLoading')}</span>
-            )}
-            {unread !== null && unread > 0 && (
-              <button
-                onClick={() => setUnreadOnly(v => !v)}
-                aria-pressed={unreadOnly}
-                title={unreadOnly ? t('team:history.showAll') : t('team:history.onlyUnread')}
-                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums transition-colors ${
-                  unreadOnly
-                    ? 'bg-brand-500 text-on-brand'
-                    : 'text-brand-400 bg-brand-500/10 hover:bg-brand-500/20'
-                }`}
-              >
-                {t('team:history.unreadCount', { count: unread })}
-              </button>
-            )}
-            {unread !== null && unreadOnly && unread === 0 && (
-              <button
-                onClick={() => setUnreadOnly(false)}
-                className="text-[10px] font-semibold text-fg-tertiary bg-surface-overlay px-1.5 py-0.5 rounded-full"
-              >
-                {t('team:history.allReadShowAll')}
-              </button>
-            )}
-            {/*「全部标为已读」：只在**读到了**未读且 > 0 时出现。
-               读失败时不给它 —— 那时我们并不知道有没有未读，点了也只是在猜。 */}
-            {unread !== null && unread > 0 && (
-              <button
-                onClick={() => { void handleMarkAllRead(); }}
-                disabled={markingAll}
-                data-mark-all-read
-                className="text-[10px] font-medium text-fg-tertiary hover:text-fg-primary px-1.5 py-0.5 rounded-full hover:bg-surface-overlay transition-colors disabled:opacity-50"
-              >
-                {markingAll ? '…' : t('team:notifications.markAllRead')}
-              </button>
-            )}
-          </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-surface-overlay text-fg-tertiary" aria-label={t('common:close')}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+    <div data-history-panel className={`flex-1 min-h-0 flex-col ${active ? 'flex' : 'hidden'}`}>
+      {/* 分段器 + 未读/批量动作：标题、关闭按钮在统一的弹窗壳上（AttentionCenterModal） */}
+      <div className="px-4 pb-2.5 shrink-0 flex items-center gap-1 overflow-x-auto">
+        {([
+          { id: 'all' as Tab, label: t('common:all'), count: resolvedCount + notices.length },
+          { id: 'approvals' as Tab, label: t('team:history.tabApprovals'), count: resolvedCount },
+          { id: 'notices' as Tab, label: t('team:notifications.notifications'), count: notices.length },
+        ]).map(seg => {
+          const isCurrent = tab === seg.id;
+          return (
+            <button
+              key={seg.id}
+              onClick={() => setTab(seg.id)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors flex items-center gap-1 shrink-0 ${
+                isCurrent ? 'bg-surface-overlay text-fg-primary' : 'text-fg-tertiary hover:text-fg-secondary'
+              }`}
+            >
+              {seg.label}
+              {seg.count > 0 && (
+                <span className="tabular-nums text-fg-muted">{seg.count}</span>
+              )}
+            </button>
+          );
+        })}
+        <span className="flex-1" />
+        {unreadState === 'error' && (
+          // 不显示数字 = 不陈述一个不知道的事实。可操作的出口在下面的「重试」。
+          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-500/10 text-rose-600 shrink-0">
+            {t('team:history.unreadUnknown')}
+          </span>
+        )}
+        {unreadState === 'loading' && (
+          <span className="text-[10px] text-fg-muted shrink-0">{t('team:history.unreadLoading')}</span>
+        )}
+        {unread !== null && unread > 0 && (
+          <button
+            onClick={() => setUnreadOnly(v => !v)}
+            aria-pressed={unreadOnly}
+            title={unreadOnly ? t('team:history.showAll') : t('team:history.onlyUnread')}
+            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums transition-colors shrink-0 ${
+              unreadOnly
+                ? 'bg-brand-500 text-on-brand'
+                : 'text-brand-400 bg-brand-500/10 hover:bg-brand-500/20'
+            }`}
+          >
+            {t('team:history.unreadCount', { count: unread })}
           </button>
-        </div>
+        )}
+        {unread !== null && unreadOnly && unread === 0 && (
+          <button
+            onClick={() => setUnreadOnly(false)}
+            className="text-[10px] font-semibold text-fg-tertiary bg-surface-overlay px-1.5 py-0.5 rounded-full shrink-0"
+          >
+            {t('team:history.allReadShowAll')}
+          </button>
+        )}
+        {/*「全部标为已读」：只在**读到了**未读且 > 0 时出现。
+           读失败时不给它 —— 那时我们并不知道有没有未读，点了也只是在猜。 */}
+        {unread !== null && unread > 0 && (
+          <button
+            onClick={() => { void handleMarkAllRead(); }}
+            disabled={markingAll}
+            data-mark-all-read
+            className="text-[10px] font-medium text-fg-tertiary hover:text-fg-primary px-1.5 py-0.5 rounded-full hover:bg-surface-overlay transition-colors disabled:opacity-50 shrink-0"
+          >
+            {markingAll ? '…' : t('team:notifications.markAllRead')}
+          </button>
+        )}
+      </div>
 
-        {/* 分段器：自己的样式（胶囊），不是通知页的下划线 tab */}
-        <div className="px-4 pb-2.5 shrink-0 flex items-center gap-1">
-          {([
-            { id: 'all' as Tab, label: t('common:all'), count: resolvedCount + notices.length },
-            { id: 'approvals' as Tab, label: t('team:history.tabApprovals'), count: resolvedCount },
-            { id: 'notices' as Tab, label: t('team:notifications.notifications'), count: notices.length },
-          ]).map(seg => {
-            const active = tab === seg.id;
-            return (
-              <button
-                key={seg.id}
-                onClick={() => setTab(seg.id)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors flex items-center gap-1 ${
-                  active ? 'bg-surface-overlay text-fg-primary' : 'text-fg-tertiary hover:text-fg-secondary'
-                }`}
-              >
-                {seg.label}
-                {seg.count > 0 && (
-                  <span className="tabular-nums text-fg-muted">{seg.count}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* 列表 */}
+      {/* 列表 */}
         <div
           ref={scrollerRef}
           onScroll={e => writeHistoryUi({ tab, scrollTop: (e.currentTarget as HTMLDivElement).scrollTop })}
@@ -606,7 +552,6 @@ export function HistoryModal({
             )}
           </div>
         </div>
-      </div>
     </div>
   );
 }

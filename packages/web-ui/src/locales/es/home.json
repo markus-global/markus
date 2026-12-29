@@ -119,6 +119,21 @@
   "attention": {
     "title": "Necesita tu atención",
     "newCount": "{{count}} nuevas",
+    "queueCount": "{{count}} pendientes",
+    "viewAll": "Ver todo ({{count}})",
+    "tab": {
+      "all": "Todo",
+      "actionable": "Para ti",
+      "issues": "Problemas",
+      "messages": "Mensajes sin leer"
+    },
+    "center": {
+      "todo": "Pendientes"
+    },
+    "queueModal": {
+      "title": "Todos los pendientes",
+      "empty": "No hay nada en esta categoría."
+    },
     "more": "{{count}} más",
     "kind": {
       "agent_question": "Esperando tu respuesta",
@@ -258,6 +273,17 @@
       "efficiency": "Eficiencia",
       "total": "Total ({{count}} agentes)",
       "mixedProviders": "Proveedores mixtos — CU sólo rastrea Cloud AI",
+      "mixedProvidersShort": "Proveedores mixtos",
+      "tasks7d": "Tareas · 7 días",
+      "tokensToday": "Tokens hoy",
+      "tokensTotal": "Tokens · total",
+      "summaryAgents": "{{count}} agentes",
+      "summaryTasks": "Tareas (7d) {{count}}",
+      "summaryToday": "Tokens hoy {{value}}",
+      "summaryTotal": "Tokens total {{value}}",
+      "allTeams": "Todos los equipos",
+      "searchPlaceholder": "Buscar agentes",
+      "noMatch": "Ningún agente coincide",
       "showAll": "Mostrar todo {{count}}",
       "showLess": "Mostrar menos"
     },

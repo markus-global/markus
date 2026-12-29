@@ -250,7 +250,10 @@ export function formatWaiting(item: Pick<AttentionItem, 'waitingSince' | 'waitin
     core = hours % 24 > 0
       ? i18n.t('common:duration.daysHours', { days, hours: hours % 24 })
       : i18n.t('common:duration.days', { count: days });
-  } else core = i18n.t('common:duration.moreThan30Days');
+  }
+  // 超过 30 天不再统一折叠成「>30 天」：一条 31 天、一条 72 天排队时，读者分不出
+  // 谁是真正压了很久的那条。按实际天数说（2026-12-29 概览「需要你的关注」）。
+  else core = i18n.t('common:duration.days', { count: days });
   return item.waitingBasis === 'approximate'
     ? i18n.t('common:duration.approximate', { duration: core })
     : core;

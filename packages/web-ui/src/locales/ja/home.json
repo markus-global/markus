@@ -119,6 +119,21 @@
   "attention": {
     "title": "対応が必要な項目",
     "newCount": "新規 {{count}} 件",
+    "queueCount": "{{count}} 件",
+    "viewAll": "すべて表示（{{count}} 件）",
+    "tab": {
+      "all": "すべて",
+      "actionable": "要対応",
+      "issues": "異常",
+      "messages": "未読メッセージ"
+    },
+    "center": {
+      "todo": "対応待ち"
+    },
+    "queueModal": {
+      "title": "すべての項目",
+      "empty": "この分類に項目はありません。"
+    },
     "more": "他 {{count}} 件",
     "kind": {
       "agent_question": "回答待ち",
@@ -258,6 +273,17 @@
       "efficiency": "効率",
       "total": "合計（{{count}} エージェント）",
       "mixedProviders": "複数のプロバイダーが混在 — CU は Cloud AI のみを計測します",
+      "mixedProvidersShort": "混合プロバイダー",
+      "tasks7d": "タスク · 過去7日",
+      "tokensToday": "今日の Tokens",
+      "tokensTotal": "Tokens · 累計",
+      "summaryAgents": "{{count}} エージェント",
+      "summaryTasks": "過去7日タスク {{count}}",
+      "summaryToday": "今日の Tokens {{value}}",
+      "summaryTotal": "累計 Tokens {{value}}",
+      "allTeams": "すべてのチーム",
+      "searchPlaceholder": "エージェントを検索",
+      "noMatch": "一致するエージェントなし",
       "showAll": "{{count}} 件をすべて表示",
       "showLess": "折りたたむ"
     },

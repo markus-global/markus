@@ -119,6 +119,21 @@
   "attention": {
     "title": "Nécessite votre attention",
     "newCount": "{{count}} nouveau(x)",
+    "queueCount": "{{count}} éléments",
+    "viewAll": "Tout voir ({{count}})",
+    "tab": {
+      "all": "Tout",
+      "actionable": "À traiter",
+      "issues": "Problèmes",
+      "messages": "Messages non lus"
+    },
+    "center": {
+      "todo": "À faire"
+    },
+    "queueModal": {
+      "title": "Tous les éléments",
+      "empty": "Rien dans cette catégorie."
+    },
     "more": "{{count}} de plus",
     "kind": {
       "agent_question": "En attente de votre réponse",
@@ -258,6 +273,17 @@
       "efficiency": "Efficacité",
       "total": "Total ({{count}} agents)",
       "mixedProviders": "Fournisseurs mixtes — les CU ne suivent que Cloud AI",
+      "mixedProvidersShort": "Fournisseurs mixtes",
+      "tasks7d": "Tâches · 7 j",
+      "tokensToday": "Tokens aujourd'hui",
+      "tokensTotal": "Tokens · total",
+      "summaryAgents": "{{count}} agents",
+      "summaryTasks": "Tâches (7 j) {{count}}",
+      "summaryToday": "Tokens aujourd'hui {{value}}",
+      "summaryTotal": "Tokens total {{value}}",
+      "allTeams": "Toutes les équipes",
+      "searchPlaceholder": "Rechercher un agent",
+      "noMatch": "Aucun agent correspondant",
       "showAll": "Afficher les {{count}}",
       "showLess": "Afficher moins"
     },
