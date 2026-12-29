@@ -778,7 +778,9 @@ export class HITLService {
       type: opts.type,
       title: opts.title,
       description: opts.description,
-      details: opts.details ?? {},
+      // `askKind` is persisted with the entity (not only in the notification
+      // metadata) so a consumer can tell a question from a gate after a restart.
+      details: { ...(opts.details ?? {}), ...(opts.askKind ? { askKind: opts.askKind } : {}) },
       status: 'pending',
       requestedAt: now,
       expiresAt: opts.expiresInMs ? new Date(Date.now() + opts.expiresInMs).toISOString() : undefined,
@@ -846,10 +848,22 @@ export class HITLService {
     i18n?: NotificationI18n;
     /** @see requestApproval — who the ask is for: a human question or a gate decision. */
     askKind?: 'input' | 'approval';
+    /**
+     * Aborts when the requester (an agent turn) is stopped while waiting.
+     * Cancels the pending approval (card disappears as cancelled) and resolves
+     * the waiter — without it, a turn that stopped waiting would leave a
+     * clickable card whose answer nobody consumes.
+     */
+    signal?: AbortSignal;
   }): Promise<ApprovalDecision> {
     const approval = this.requestApproval(opts);
     return new Promise<ApprovalDecision>((resolve) => {
       this.pendingResolvers.set(approval.id, resolve);
+      if (opts.signal) {
+        const onAbort = () => { this.cancelApproval(approval.id, 'system', 'Cancelled — the requester stopped while waiting'); };
+        if (opts.signal.aborted) onAbort();
+        else opts.signal.addEventListener('abort', onAbort, { once: true });
+      }
       if (opts.expiresInMs) {
         setTimeout(() => {
           if (this.pendingResolvers.has(approval.id)) {
@@ -868,6 +882,11 @@ export class HITLService {
         }, opts.expiresInMs);
       }
     });
+  }
+
+  /** True when an in-memory waiter (an awaiting turn) is attached to this approval. */
+  hasPendingWaiter(id: string): boolean {
+    return this.pendingResolvers.has(id);
   }
 
   respondToApproval(id: string, approved: boolean, respondedBy: string, comment?: string, selectedOption?: string, answers?: UserInputAnswer[]): ApprovalResponse | undefined {

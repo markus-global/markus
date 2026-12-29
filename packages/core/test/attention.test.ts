@@ -704,11 +704,14 @@ describe('preemption signals', () => {
   });
 });
 
-describe('setWaitingForApproval pauses the loop', () => {
-  it('setWaitingForApproval toggles approval gate', () => {
+describe('human-wait is registered per worker (replaces the old global waitingForHumanApproval flag)', () => {
+  it('begin / end human wait toggles only the worker it names', () => {
     const { controller } = makeController();
-    controller.setWaitingForApproval(true);
-    controller.setWaitingForApproval(false);
+    controller.beginHumanWait(1, () => {});
+    expect(controller.isAwaitingHuman(1)).toBe(true);
+    expect(controller.isAwaitingHuman(2)).toBe(false); // per-worker, not one agent-wide flag
+    controller.endHumanWait(1);
+    expect(controller.isAwaitingHuman(1)).toBe(false);
     expect(controller.getState()).toBe('idle');
   });
 });

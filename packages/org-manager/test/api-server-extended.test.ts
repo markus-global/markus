@@ -401,6 +401,59 @@ describe('APIServer extended route coverage', () => {
       expect(res.status).toBe(404);
     });
 
+    it('POST /api/approvals/:id (input question, no live waiter) routes the answer back to the agent as a human_chat', async () => {
+      // Restart fallback: the awaiting turn died with the process, so the answer
+      // used to be recorded and silently ignored. It must reach the employee.
+      const agent = ctx.agentManager.getAgent(AGENT_A) as unknown as { sendMessage: ReturnType<typeof vi.fn> };
+      agent.sendMessage.mockClear();
+      ctx.server.setHITLService(createMockHITLService({
+        getApproval: vi.fn(() => ({
+          id: 'appr-input', status: 'pending', title: 'Which strategy?', agentId: AGENT_A,
+          details: { askKind: 'input', dbSessionId: 'cs_abc' },
+        })),
+        respondToApproval: vi.fn((id: string) => ({
+          approval: {
+            id, status: 'approved', title: 'Which strategy?', agentId: AGENT_A,
+            details: { askKind: 'input', dbSessionId: 'cs_abc' },
+          },
+          decision: { intent: 'approve' },
+        })),
+        hasPendingWaiter: vi.fn(() => false),
+      }));
+
+      const res = await request(ctx.server, 'POST', '/api/approvals/appr-input', {
+        approved: true,
+        comment: 'go with B',
+      });
+      expect(res.status).toBe(200);
+      expect(agent.sendMessage).toHaveBeenCalledTimes(1);
+      const [text, , , options] = agent.sendMessage.mock.calls[0] as
+        [string, string, unknown, { dbSessionId?: string }];
+      expect(text).toContain('go with B');
+      expect(text).toContain('Which strategy?');
+      expect(options?.dbSessionId).toBe('cs_abc');
+    });
+
+    it('POST /api/approvals/:id (input question, live waiter attached) does not double-deliver', async () => {
+      const agent = ctx.agentManager.getAgent(AGENT_A) as unknown as { sendMessage: ReturnType<typeof vi.fn> };
+      agent.sendMessage.mockClear();
+      ctx.server.setHITLService(createMockHITLService({
+        getApproval: vi.fn(() => ({
+          id: 'appr-live', status: 'pending', title: 'Which strategy?', agentId: AGENT_A,
+          details: { askKind: 'input' },
+        })),
+        respondToApproval: vi.fn((id: string) => ({
+          approval: { id, status: 'approved', title: 'Which strategy?', agentId: AGENT_A, details: { askKind: 'input' } },
+          decision: { intent: 'approve' },
+        })),
+        hasPendingWaiter: vi.fn(() => true),
+      }));
+
+      const res = await request(ctx.server, 'POST', '/api/approvals/appr-live', { approved: true, comment: 'ok' });
+      expect(res.status).toBe(200);
+      expect(agent.sendMessage).not.toHaveBeenCalled(); // the live waiter already received it
+    });
+
     it('POST /api/notifications/:id/read', async () => {
       const res = await request(ctx.server, 'POST', '/api/notifications/notif-1/read');
       expect(res.status).toBe(200);

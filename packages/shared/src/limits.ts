@@ -784,15 +784,18 @@ export const SUBAGENT_MAX_PARALLEL = 10;
  * (10 of them ending `paused_budget`), while children that finished on their own
  * (n=49, budget>=20) used a median of 35 iterations. A default of 10 therefore made
  * the median-sized task die at the ceiling — the budget was scheduling, and it was
- * scheduling too small. 30 covers the band below the median and leaves the larger
- * jobs to explicit `iteration_budget`; it is a product decision, not a derivation.
+ * scheduling too small. **Raised to 2000 (2026-12-29)**: an iteration count is the
+ * wrong yardstick for "is the child stuck" — the inactivity backstop (45 min of
+ * silence) and the parent's Stop already judge that. A child that keeps making
+ * progress may legitimately run for hours; the budget is only a spend ceiling and
+ * must not act as the schedule.
  *
  * Budgeting is a *spend ceiling*, never the expected work: a child that finishes
  * early costs what it used. What a stop now costs is bounded separately — see
  * `SUBAGENT_FINAL_REPORT_MAX_TOKENS` (one no-tool wrap-up turn), so a truncated
  * child always hands back a report instead of a bare stop notice.
  */
-export const SUBAGENT_DEFAULT_ITERATION_BUDGET = 30;
+export const SUBAGENT_DEFAULT_ITERATION_BUDGET = 2000;
 
 /**
  * C7-B — **circuit breaker, not a schedule** — and, since D3, derived FROM the
@@ -897,12 +900,16 @@ export const UPLOAD_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const UPLOAD_FILES_PER_REQUEST_MAX = 10;
 
 // ─── Human-Approval Wait ─────────────────────────────────────────────────────
-
-/** Backstop timeout (ms) for mailbox items that are blocking on human approval.
- *  Normal processing uses MAILBOX_PROCESSING_TIMEOUT_MS (45 min), but
- *  request_user_approval can wait indefinitely for the user. 24 hours is a
- *  generous safety net while allowing realistic human response times. */
-export const APPROVAL_WAIT_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+//
+// There is NO timeout for a turn that is blocked waiting for a human answer.
+//
+// Waiting for a person is a working state, not a hang: the boss can reply hours
+// or days later. The inactivity backstop reads the per-worker `awaitingHuman`
+// record (AttentionController.isAwaitingHuman) at check time and skips such a
+// worker entirely; the only exits are the human's answer, an explicit Stop, or
+// a process restart. Do not re-introduce a second deadline constant here — it
+// would be a second judge of the same fact (and the old 24h constant was dead
+// code because its window was sampled before the wait began).
 
 // ─── Heartbeat Startup ──────────────────────────────────────────────────────
 

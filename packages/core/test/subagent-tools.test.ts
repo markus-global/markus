@@ -283,8 +283,11 @@ describe('subagent tool wrappers', () => {
     const tool = createParallelSubagentTool(makeCtx(router, new Map([['echo', echoTool]])));
     const parsed = JSON.parse(await tool.execute({
       tasks: [
-        { id: 'a', task: 'loop A', max_iterations: 1000 },
-        { id: 'b', task: 'loop B', max_iterations: 1000 },
+        // Explicit per-child budget: the default was raised to 2000 (no cap by
+        // default), so a 1000 hard cap would now bind first and report
+        // `max_iterations` — this test pins the OWN-BUDGET semantics.
+        { id: 'a', task: 'loop A', max_iterations: 1000, iteration_budget: 30 },
+        { id: 'b', task: 'loop B', max_iterations: 1000, iteration_budget: 30 },
       ],
     }));
     expect(parsed.status).toBe('completed');

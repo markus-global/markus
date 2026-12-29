@@ -2201,6 +2201,19 @@ describe('APIServer route handlers', () => {
           .toBe(ctx.taskService.getGovernancePolicy().maxPendingTasksPerAgent);
       });
 
+      it('GET/POST /api/settings/agent 把 Infinity 回显为 0（0 = 不限），绝不回 null', async () => {
+        // JSON 不能表达 Infinity：直接回 am.maxToolIterations 会序列化成 null，
+        // 前端 typeof 'number' 判不过 → 静默显示回默认 200（2026-12-29 实测）。
+        ctx.agentManager.maxToolIterations = Infinity as never;
+        const get = await request(ctx.server, 'GET', '/api/settings/agent');
+        expect(get.status).toBe(200);
+        expect(get.json.maxToolIterations).toBe(0);
+
+        const post = await request(ctx.server, 'POST', '/api/settings/agent', { maxToolIterations: 0 });
+        expect(post.status).toBe(200);
+        expect(post.json.maxToolIterations).toBe(0); // 不是 null
+      });
+
       it('POST /api/settings/network', async () => {
         const res = await request(ctx.server, 'POST', '/api/settings/network', { proxy: '', proxyEnabled: false });
         expect(res.status).toBe(200);
