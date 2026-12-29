@@ -16130,18 +16130,23 @@ EXPLANATION_END`;
         // acceptor 投一条带判据与接受/驳回指令的 action_required 信箱，并记录 reason。
         // 若直接 POST status:'review'，需求会静默进 review、受理人毫不知情。
         const requestedStatus = body['status'] as string;
+        const bodyReason = typeof body['reason'] === 'string' ? (body['reason'] as string) : undefined;
         const requirement =
           requestedStatus === 'proposed_completion'
             ? this.requirementService.proposeCompletion(
                 reqId,
                 authUser.userId,
-                typeof body['reason'] === 'string' ? (body['reason'] as string) : undefined,
+                bodyReason,
               )
-            : this.requirementService.updateRequirementStatus(
-                reqId,
-                requestedStatus as RequirementStatus,
-                authUser.userId
-              );
+            : requestedStatus === 'cancelled'
+              // 取消的唯一写者是 cancelRequirement（带 actor/reason + audit_logs）。
+              // 看板拖到 closed 列走的就是这条路径（REQ_DROP_STATUS.closed = 'cancelled'）。
+              ? this.requirementService.cancelRequirement(reqId, authUser.userId, 'human', bodyReason)
+              : this.requirementService.updateRequirementStatus(
+                  reqId,
+                  requestedStatus as RequirementStatus,
+                  authUser.userId
+                );
         this.json(res, 200, { requirement });
       } catch (e) {
         this.json(res, 400, { error: String(e).replace(/^Error: /, '') });
@@ -16263,7 +16268,17 @@ EXPLANATION_END`;
         return;
       }
       try {
-        const requirement = this.requirementService.cancelRequirement(reqId);
+        // 归因不可省：这条端点永远把已认证用户作为 actor 交给唯一写者
+        // cancelRequirement —— 之前漏传 actor 被默认成 system（事故 req_971408ba…）。
+        // body.reason 可选且向后兼容（现有 web-ui 不带 body）；有就落 reason。
+        const body = await this.readBody(req).catch(() => ({} as Record<string, unknown>));
+        const reason = typeof body['reason'] === 'string' ? (body['reason'] as string) : undefined;
+        const requirement = this.requirementService.cancelRequirement(
+          reqId,
+          authUser.userId,
+          'human',
+          reason,
+        );
         this.json(res, 200, { requirement });
       } catch (e) {
         this.json(res, 404, { error: String(e) });
@@ -16280,7 +16295,14 @@ EXPLANATION_END`;
         return;
       }
       try {
-        const requirement = this.requirementService.cancelRequirement(reqId);
+        const body = await this.readBody(req).catch(() => ({} as Record<string, unknown>));
+        const reason = typeof body['reason'] === 'string' ? (body['reason'] as string) : undefined;
+        const requirement = this.requirementService.cancelRequirement(
+          reqId,
+          authUser.userId,
+          'human',
+          reason,
+        );
         this.json(res, 200, { requirement });
       } catch (e) {
         this.json(res, 404, { error: String(e) });

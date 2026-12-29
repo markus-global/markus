@@ -14,6 +14,7 @@ import type { WSBroadcaster } from './ws-server.js';
 import { assertValidProjectReference, type ProjectLookupBridge } from './project-reference.js';
 import { backfillLegacyBlockedReason, type StatusHistoryRowLike } from './status-history-reason.js';
 import type { HITLService, ApprovalIntent } from './hitl-service.js';
+import type { AuditService } from './audit-service.js';
 import type {
   ApprovalApplier,
   ApprovalApplyInput,
@@ -83,6 +84,11 @@ export class RequirementService implements ApprovalTargetPort {
   private approvalApplier?: ApprovalApplier;
   /** Existing requirement-comment channel — see {@link RequirementCommentPoster}. */
   private requirementCommentPoster?: RequirementCommentPoster;
+  /**
+   * 取消留痕的写入点（`requirement_cancelled`）。同 `TaskService.setAuditService` 的模式：
+   * 取消的归因属于服务层语义，必须跟随唯一写者 `cancelRequirement`，而不是散在每个 HTTP 端点。
+   */
+  private auditService?: AuditService;
 
   private static readonly VALID_STATUSES: ReadonlySet<string> = new Set([
     'pending', 'in_progress', 'blocked', 'review', 'completed', 'failed', 'rejected', 'cancelled', 'archived',
@@ -236,6 +242,10 @@ export class RequirementService implements ApprovalTargetPort {
 
   setHITLService(svc: HITLService): void {
     this.hitlService = svc;
+  }
+
+  setAuditService(audit: AuditService): void {
+    this.auditService = audit;
   }
 
   /**
@@ -757,6 +767,16 @@ export class RequirementService implements ApprovalTargetPort {
     if (!isValidRequirementTransition(req.status, newStatus)) {
       throw new Error(`Illegal requirement state transition ${req.status} -> ${newStatus}`);
     }
+    // One writer for `→ cancelled`: funnel every path through cancelRequirement (actor +
+    // reason + audit_logs are recorded there, nowhere else). 保持矩阵校验先于委派。
+    if (newStatus === 'cancelled') {
+      return this.cancelRequirement(
+        id,
+        userId ?? null,
+        actorType ?? (userId ? 'human' : 'system'),
+        null,
+      );
+    }
     // D2 的唯一执行点：谁能把需求判成 completed。在任何变更之前拦。
     if (newStatus === 'completed') {
       this.assertCanCompleteRequirement(req, userId, actorType ?? (userId ? 'human' : 'system'));
@@ -997,14 +1017,45 @@ export class RequirementService implements ApprovalTargetPort {
 
   /**
    * Cancel a requirement and all its associations.
+   *
+   * **这是 `→ cancelled` 的唯一写者**（state-machines.md §8 的取消动作都是
+   * `cancelRequirement()`）。每个入口（HTTP cancel / DELETE、status 端点、agent 工具桥）
+   * 都汇聚到这里，归因也只在这里记录一次：
+   *
+   * - `cancelledByType` 必须显式给出；**省略不再默认 `'system'`**——2026-12-24 的
+   *   `in_progress → cancelled`（`req_971408ba33399b0d9fa5c256`，status_transitions
+   *   id 12656，`changed_by_id` 空 / `changed_by_type=system`）就是端点漏传 actor
+   *   被默认值吞成 system，事后无法判断是谁点的。
+   * - `human` / `agent` 必须给出非空 actor id；只有显式 `'system'` 可以不带 id
+   *   （系统内部路径，HTTP 面永不可达——HTTP 一律带认证用户 + `'human'`）。
+   * - `reason` 有就记 free-text，没有就 null（不写死英文注解，见 recordTransition 注释）。
    */
-  cancelRequirement(id: string, cancelledBy?: string, cancelledByType?: 'human' | 'agent' | 'system'): Requirement {
+  cancelRequirement(
+    id: string,
+    cancelledBy: string | null | undefined,
+    cancelledByType: 'human' | 'agent' | 'system',
+    reason?: string | null,
+  ): Requirement {
     const req = this.requirements.get(id);
     if (!req) throw new Error(`Requirement ${id} not found`);
 
+    if (!cancelledByType) {
+      throw new Error(
+        `Requirement ${id}: cancel must state the actor type ('human' | 'agent' | 'system'). ` +
+          `An omitted actor is NOT defaulted to 'system' — that is how a human cancel was misattributed.`,
+      );
+    }
+    const actorId = typeof cancelledBy === 'string' && cancelledBy.trim() ? cancelledBy.trim() : null;
+    if (cancelledByType !== 'system' && !actorId) {
+      throw new Error(
+        `Requirement ${id}: a ${cancelledByType} cancel must name the actor (userId / agentId).`,
+      );
+    }
+    const normalizedReason = typeof reason === 'string' && reason.trim() ? reason.trim() : null;
+
     if (this.hitlService) {
       this.hitlService.cancelApprovalsByDetail(
-        'requirementId', id, cancelledBy ?? 'system', 'Requirement cancelled',
+        'requirementId', id, actorId ?? 'system', normalizedReason ?? 'Requirement cancelled',
       );
     }
 
@@ -1018,9 +1069,32 @@ export class RequirementService implements ApprovalTargetPort {
       );
     }
 
-    this.recordTransition(id, oldStatus, 'cancelled', cancelledBy, cancelledByType ?? 'system');
+    this.recordTransition(id, oldStatus, 'cancelled', actorId, cancelledByType, normalizedReason);
+    this.auditService?.record({
+      orgId: req.orgId,
+      type: 'requirement_cancelled',
+      action: 'cancel_requirement',
+      detail: `Requirement "${req.title}" cancelled`,
+      userId: cancelledByType === 'human' ? (actorId ?? undefined) : undefined,
+      agentId: cancelledByType === 'agent' ? (actorId ?? undefined) : undefined,
+      success: true,
+      metadata: {
+        requirementId: id,
+        projectId: req.projectId,
+        fromStatus: oldStatus,
+        actorId,
+        actorType: cancelledByType,
+        reason: normalizedReason,
+      },
+    });
     this.broadcast('requirement:cancelled', req);
-    log.info('Requirement cancelled', { id });
+    log.info('Requirement cancelled', {
+      id,
+      from: oldStatus,
+      actorId,
+      actorType: cancelledByType,
+      reason: normalizedReason,
+    });
 
     return req;
   }

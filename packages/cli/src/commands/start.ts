@@ -1233,6 +1233,8 @@ async function startServerCore(
   }
   taskService.setTrustService(trustService);
   const requirementService = new RequirementService();
+  // 取消留痕：RequirementService.cancelRequirement 是 requirement_cancelled 的唯一写者。
+  requirementService.setAuditService(auditService);
   if (storage?.requirementRepo) {
     requirementService.setRequirementRepo(storage.requirementRepo);
   }

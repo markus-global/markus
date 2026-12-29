@@ -45,7 +45,9 @@ export type AuditEventType =
   | 'user_deleted'
   | 'settings_changed'
   | 'requirement_approved'
-  | 'requirement_rejected';
+  | 'requirement_rejected'
+  // 整个取消动作（谁取消、为什么、原状态）—— RequirementService.cancelRequirement 唯一写者。
+  | 'requirement_cancelled';
 
 export interface AuditEntry {
   id: string;
