@@ -65,6 +65,7 @@ import {
   distanceFromBottom,
   gestureTakesOver,
   isAtBottom,
+  isScrollbarPointer,
   isScrollable,
   keyDirection,
   shouldShowScrollAffordance,
@@ -79,6 +80,7 @@ import {
   bottomIntentYields,
   INTENT_RETRY_MS,
   gotoAnchor,
+  intentYieldsToUser,
   mayChangeViewportOwner,
   planIntentPass,
   readRenderedRowOffsets,
@@ -2132,6 +2134,25 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   const gestureUntilRef = useRef(0);
   /** Direction of the most recent gesture; a downward drag re-arms follow. */
   const gestureDirectionRef = useRef<GestureDirection>('none');
+  /**
+   * 接管是谁置起的：'user' = 用户手势（sticky，意图链必须让位）；
+   * 'intent' = 跳转 / 位置意图自己 pin 住（允许意图链继续驱动视口）。
+   * 没有这个来源，`applyScrollRestore` 就无法区分「用户把视口拿走了」和
+   * 「它自己刚刚 pin 住视口」——两者以前都只是 `userTakeoverRef = true`。
+   */
+  const takeoverSourceRef = useRef<'none' | 'user' | 'intent'>('none');
+  /**
+   * 按住期间不算「手势结束」：拖滚动条 thumb 按住不动、触屏手指停住时没有任何
+   * 输入事件，只靠「最后事件 + 400ms」的窗口会到期 → 跟随趁机 snap 到底 → 再拖 →
+   * 再停 → 抖动。按住本身 = 手势仍在进行。
+   */
+  const pointerHeldRef = useRef(false);
+  const touchHeldRef = useRef(false);
+  /**
+   * 本次手势开始那一刻的 scrollTop。慢拖滚动条 / 斜向触控板滑动每帧只走 1~3px，
+   * 单事件 delta 永远够不到 -4 的兜底阈值；用「相对起点的累计位移」判定才拦得住。
+   */
+  const gestureStartScrollTopRef = useRef(0);
   const lastChatScrollTopRef = useRef(0);
   /** Bumped to cancel the in-flight follow rAF chain. */
   const scrollFollowGenRef = useRef(0);
@@ -2160,7 +2181,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     setShowScrollBtn(el ? shouldShowScrollAffordance(el) : false);
   }, []);
 
-  const gestureActive = useCallback(() => performance.now() < gestureUntilRef.current, []);
+  const gestureActive = useCallback(
+    () => performance.now() < gestureUntilRef.current || pointerHeldRef.current || touchHeldRef.current,
+    [],
+  );
   const mayFollow = useCallback(
     () => canFollow({ takeover: userTakeoverRef.current, gestureActive: gestureActive() }),
     [gestureActive],
@@ -2169,6 +2193,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   /** Take the viewport back: send / session switch / the jump button. */
   const resumeChatScrollFollow = useCallback(() => {
     userTakeoverRef.current = false;
+    takeoverSourceRef.current = 'none';
     gestureUntilRef.current = 0;
     gestureDirectionRef.current = 'none';
     smoothUntilRef.current = 0;
@@ -2180,8 +2205,11 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     setNewMsgCount(0);
   }, []);
 
-  /** Hand the viewport over to the user. */
-  const pinChatScrollAway = useCallback(() => {
+  /** Hand the viewport over — a user gesture ('user') or a scroll intent ('intent'). */
+  const pinChatScrollAway = useCallback((source: 'user' | 'intent' = 'user') => {
+    // 来源要**总是**更新：用户手势发生在意图 pin 之后时，意图链下一趟要能看到
+    // 是用户把视口拿走了（否则 refine 继续把视口拽回锚点）。
+    takeoverSourceRef.current = source;
     if (userTakeoverRef.current) return;
     userTakeoverRef.current = true;
     scrollFollowGenRef.current += 1;
@@ -2195,18 +2223,28 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   /** Record a user gesture; an upward one is an immediate, unconditional takeover. */
   const noteScrollGesture = useCallback((direction: GestureDirection) => {
+    const el = chatScrollRef.current;
+    // 手势起点：只有「上一段手势已结束」时才重新锚定，持续手势内保持第一次的位置。
+    // 方向也随新手势清零：残留的 'up' 会让一次**向下**的新手势被误判成 hold
+    // （例如上滑翻历史后用滚动条拖回底部，旧方向还会压住 resume）。
+    const wasActive = gestureActive();
+    if (!wasActive) {
+      gestureStartScrollTopRef.current = el?.scrollTop ?? 0;
+      gestureDirectionRef.current = 'none';
+    }
     gestureUntilRef.current = performance.now() + GESTURE_WINDOW_MS;
     if (direction !== 'none') gestureDirectionRef.current = direction;
-    const el = chatScrollRef.current;
-    if (gestureTakesOver(direction, !!el && isScrollable(el))) pinChatScrollAway();
-  }, [pinChatScrollAway]);
+    if (gestureTakesOver(direction, !!el && isScrollable(el))) pinChatScrollAway('user');
+  }, [gestureActive, pinChatScrollAway]);
 
   /** The single place follow state changes — one scroll event on the container. */
-  const syncChatBottomState = useCallback((opts?: { programmatic?: boolean }) => {
+  const syncChatBottomState = useCallback((opts?: { programmatic?: boolean; source?: 'scroll' | 'resize' }) => {
     const el = chatScrollRef.current;
     if (!el) return;
     const deltaScrollTop = el.scrollTop - lastChatScrollTopRef.current;
     lastChatScrollTopRef.current = el.scrollTop;
+    const gestureDelta = el.scrollTop - gestureStartScrollTopRef.current;
+    const source = opts?.source ?? 'scroll';
     const decision = decideScrollFollow({
       takeover: userTakeoverRef.current,
       gestureActive: gestureActive(),
@@ -2214,6 +2252,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       scrollable: isScrollable(el),
       distance: distanceFromBottom(el),
       deltaScrollTop,
+      gestureDelta,
+      source,
       programmatic: opts?.programmatic ?? isProgrammaticScrollRef.current,
       // 在途滚动意图（跳转落位 / 翻页补偿 / 位置记忆）正驱动视口：它产生的滚动事件
       // 不是用户行为，不得据此把视口交还给贴底 —— 否则跳转落位过程中任何一次瞬时贴底
@@ -2223,15 +2263,18 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     scrollDebug('follow:decision', {
       decision,
       takeover: userTakeoverRef.current,
+      takeoverSource: takeoverSourceRef.current,
       gestureActive: gestureActive(),
       gestureDirection: gestureDirectionRef.current,
       distance: Math.round(distanceFromBottom(el)),
       deltaScrollTop: Math.round(deltaScrollTop),
+      gestureDelta: Math.round(gestureDelta),
+      source,
       programmatic: opts?.programmatic ?? isProgrammaticScrollRef.current,
       intentPending: pendingRestoreRef.current !== null,
     });
     if (decision === 'handover') {
-      pinChatScrollAway();
+      pinChatScrollAway('user');
     } else if (decision === 'resume') {
       resumeChatScrollFollow();
     } else if (decision === 'follow') {
@@ -2252,10 +2295,19 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     const el = chatScrollRef.current;
     if (!el) return;
     let touchLastY: number | null = null;
+    /** 一段新手势开始：只有上一段已结束才把起点锚定到当前 scrollTop、方向清零。 */
+    const armGestureWindow = () => {
+      if (!gestureActive()) {
+        gestureStartScrollTopRef.current = el.scrollTop;
+        gestureDirectionRef.current = 'none';
+      }
+      gestureUntilRef.current = performance.now() + GESTURE_WINDOW_MS;
+    };
     const onWheel = (e: WheelEvent) => { noteScrollGesture(wheelDirection(e.deltaX, e.deltaY)); };
     const onTouchStart = (e: TouchEvent) => {
       touchLastY = e.touches[0]?.clientY ?? null;
-      gestureUntilRef.current = performance.now() + GESTURE_WINDOW_MS;
+      armGestureWindow();
+      touchHeldRef.current = true;
     };
     const onTouchMove = (e: TouchEvent) => {
       const y = e.touches[0]?.clientY;
@@ -2264,7 +2316,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       touchLastY = y;
       noteScrollGesture(dir);
     };
-    const onTouchEnd = () => { touchLastY = null; };
+    // 手指抬起/被取消才算手势结束；按住不动期间 touchHeldRef 让 follow 保持冻结。
+    const onTouchEnd = () => {
+      touchLastY = null;
+      touchHeldRef.current = false;
+      gestureUntilRef.current = performance.now() + GESTURE_WINDOW_MS;
+    };
     // Bound on document: the scroll container itself is not focusable, so a
     // container-level keydown would never fire — PageUp/Home are exactly the
     // keys a keyboard user scrolls the transcript with.
@@ -2274,34 +2331,61 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     };
     const onPointerDown = (e: PointerEvent) => {
       const rect = el.getBoundingClientRect();
-      if (e.clientX - rect.left < el.clientWidth) return; // content, not the gutter
+      // 滚动条（含 macOS 浮层滚动条，画在内容区右缘内侧）→ 按住期间 follow 冻结；
+      // 判据见 lib/chatScrollFollow#isScrollbarPointer（旧 clientWidth 判法漏掉浮层滚动条）。
+      if (!isScrollbarPointer({
+        clientX: e.clientX,
+        rectLeft: rect.left,
+        rectWidth: rect.width,
+        clientWidth: el.clientWidth,
+        offsetWidth: el.offsetWidth,
+      })) return;
+      armGestureWindow();
+      pointerHeldRef.current = true;
+    };
+    // 指针在容器外抬起（或丢失捕获）也要释放「按住」状态。
+    const onPointerRelease = () => {
+      if (!pointerHeldRef.current) return;
+      pointerHeldRef.current = false;
       gestureUntilRef.current = performance.now() + GESTURE_WINDOW_MS;
     };
-    const onScroll = () => { syncChatBottomState(); };
+    const onScroll = () => { syncChatBottomState({ source: 'scroll' }); };
     el.addEventListener('wheel', onWheel, { passive: true });
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchmove', onTouchMove, { passive: true });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
     el.addEventListener('pointerdown', onPointerDown, { passive: true });
     el.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pointerup', onPointerRelease, { passive: true });
+    window.addEventListener('pointercancel', onPointerRelease, { passive: true });
     document.addEventListener('keydown', onKeyDown);
-    // The container's own box changes when the jump-button row appears/disappears
-    // or the right panel resizes the column — re-evaluate state rather than assume.
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => syncChatBottomState()) : null;
+    // The container's own box changes when the jump-button row appears/disappears,
+    // the composer grows/shrinks or the right panel resizes the column — re-evaluate
+    // state rather than assume. `source: 'resize'` marks this as a layout change, so
+    // an instant "distance <= 12" here can never be mistaken for the user returning
+    // to the bottom (see decideScrollFollow).
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => syncChatBottomState({ source: 'resize' })) : null;
     ro?.observe(el);
     lastChatScrollTopRef.current = el.scrollTop;
-    syncChatBottomState();
+    gestureStartScrollTopRef.current = el.scrollTop;
+    syncChatBottomState({ source: 'resize' });
     return () => {
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
       el.removeEventListener('pointerdown', onPointerDown);
       el.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pointerup', onPointerRelease);
+      window.removeEventListener('pointercancel', onPointerRelease);
       document.removeEventListener('keydown', onKeyDown);
       ro?.disconnect();
+      pointerHeldRef.current = false;
+      touchHeldRef.current = false;
     };
-  }, [mobileLayer, syncChatBottomState, noteScrollGesture]);
+  }, [mobileLayer, syncChatBottomState, noteScrollGesture, gestureActive]);
 
   // visibleMessages + virtualizer must be declared before scrollChatToBottom.
   // Unread notify_user items are shown as bottom cards — suppress the duplicate bubble
@@ -2589,7 +2673,18 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // 用户手势取消的是**位置**意图（视图记忆 / 跳转）—— 视口已交给他。
     // `prepend` 不同：向上翻页正是由这个手势触发的（滑到顶部→加载更早），
     // 因此必须照做，否则插入的历史会在手指底下把内容抽走。
-    if (pending.priority !== 'prepend' && gestureActive()) {
+    //
+    // 不能只看 gestureActive（400ms 窗口）：用户滑上去之后窗口就过期了，而意图链
+    // 还在每 300ms 重试（TTL 10s）。这期间 refine / keep / release-bottom 继续写
+    // scrollTop，就会和已经接管视口的手势互相抢 —— 页面抖动。判定见
+    // chatScrollRestore#intentYieldsToUser（sticky 的用户接管也算，但只认 'user' 来源）。
+    if (intentYieldsToUser({
+      priority: pending.priority,
+      gestureActive: gestureActive(),
+      takeover: userTakeoverRef.current,
+      takeoverSource: takeoverSourceRef.current,
+    })) {
+      scrollDebug('intent:yield-user', { priority: pending.priority });
       pendingRestoreRef.current = null;
       return true;
     }
@@ -2660,7 +2755,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // 停在某个具体位置 = 用户没有在跟最新输出：把视口 pin 住，贴底循环与流式气泡的高度
     // 变化都拽不走它（`prepend` 例外：布局补偿不是导航，不该改变视口归属）。
     if (mayChangeViewportOwner(pending.priority) && action !== 'release-bottom' && action !== 'release-hold') {
-      pinChatScrollAway();
+      pinChatScrollAway('intent');
     }
 
     switch (action) {
@@ -2793,9 +2888,18 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       priority,
       prevSettled: null,
     };
+    // 排意图 = 这个视图的定位拥有视口：
+    //   • 底锚点 → 交还贴底跟随（清掉上一个视图残留的用户接管，否则底意图会被
+    //     bottomIntentYields 当场让位、谁也不动）；
+    //   • 行锚点 → pin 住视口，来源 'intent'（意图链保有写入权；用户手势仍可把它
+    //     改成 'user' 并让意图链下一趟让位）。
+    if (priority !== 'prepend' && key === activeScrollKeyRef.current) {
+      if (anchor.kind === 'bottom') resumeChatScrollFollow();
+      else pinChatScrollAway('intent');
+    }
     kickScrollRestore();
     return true;
-  }, [activeBufferId, kickScrollRestore]);
+  }, [activeBufferId, kickScrollRestore, resumeChatScrollFollow, pinChatScrollAway]);
 
   const scheduleScrollRestore = useCallback((key: string) => {
     if (!key) return;
@@ -2874,7 +2978,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // process has never visited the target view) keeps re-scrolling to the bottom
     // while we page history in — it even re-arms the follow loop — and the jump loses.
     clearPendingScrollRestore();
-    pinChatScrollAway();
+    pinChatScrollAway('intent');
 
     const key = activeScrollKeyRef.current;
     const convKey = currentConvKeyRef.current;
@@ -2976,7 +3080,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     // 与 gotoAnchor 同口径：行顶落在视口内缩 inset 处。
     const targetTop = Math.max(0, off[0] + gotoAnchor(turn.anchorMessageId).delta);
     clearPendingScrollRestore();
-    pinChatScrollAway();
+    pinChatScrollAway('intent');
     const startTop = el.scrollTop;
     const dist = targetTop - startTop;
     if (Math.abs(dist) < 4) { void jumpToMessage(turn.anchorMessageId); return; }
@@ -3064,7 +3168,13 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         const delta = el ? el.scrollHeight - pp.scrollHeight : 0;
         if (el && delta > 0) {
           el.scrollTop += delta;
+          // 这是一次**布局补偿**产生的写入，不是用户行为：标 programmatic 让
+          // decideScrollFollow 不把它当成「用户向下滑到底」的证据（否则在「刚
+          // 好可滚」的短列表里，一次翻页补偿就可能把接管态误 resume 回贴底）。
+          const prevProgrammatic = isProgrammaticScrollRef.current;
+          isProgrammaticScrollRef.current = true;
           el.dispatchEvent(new Event('scroll'));
+          isProgrammaticScrollRef.current = prevProgrammatic;
         }
       }
     }
