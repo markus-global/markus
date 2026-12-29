@@ -2260,17 +2260,18 @@ export const api = {
       request<{ requirement: RequirementInfo }>(`/requirements/${id}/approve`, { method: 'POST' }),
     /**
      * 批量批准需求下的待批任务。`dryRun` 只做预检（零副作用），用于确认弹窗；
-     * 真实调用会逐条走既有 approveTask（批准即开始执行）。
+     * 真实调用会逐条走既有 approveTask —— 标准任务立即开始，定时任务等原定
+     * `nextRunAt` 触发（与单条批准同一默认）。每条 item 的 `timing` 就是这条事实。
      */
-    approveTasksBulk: (id: string, opts?: { dryRun?: boolean; runNow?: boolean }) =>
+    approveTasksBulk: (id: string, opts?: { dryRun?: boolean }) =>
       request<{
-        approved: Array<{ id: string; title: string }>;
+        approved: Array<{ id: string; title: string; timing: 'now' | 'scheduled'; nextRunAt?: string }>;
         skipped: Array<{ id: string; title: string; reason: string }>;
         failed: Array<{ id: string; title: string; error: string }>;
         dryRun: boolean;
       }>(`/requirements/${id}/tasks/approve-bulk`, {
         method: 'POST',
-        body: JSON.stringify({ dryRun: opts?.dryRun === true, runNow: opts?.runNow !== false }),
+        body: JSON.stringify({ dryRun: opts?.dryRun === true }),
       }),
     reject: (id: string, reason: string) =>
       request<{ requirement: RequirementInfo }>(`/requirements/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
