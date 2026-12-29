@@ -119,6 +119,18 @@
   "attention": {
     "title": "확인이 필요한 항목",
     "newCount": "새 항목 {{count}}개",
+    "queueCount": "{{count}}개",
+    "viewAll": "전체 {{count}}개 보기",
+    "tab": {
+      "all": "전체",
+      "actionable": "내가 처리",
+      "issues": "문제",
+      "messages": "읽지 않은 메시지"
+    },
+    "queueModal": {
+      "title": "전체 할 일",
+      "empty": "이 분류에 항목이 없습니다."
+    },
     "more": "{{count}}개 더",
     "kind": {
       "agent_question": "답변 대기 중",

@@ -119,6 +119,18 @@
   "attention": {
     "title": "Nécessite votre attention",
     "newCount": "{{count}} nouveau(x)",
+    "queueCount": "{{count}} éléments",
+    "viewAll": "Tout voir ({{count}})",
+    "tab": {
+      "all": "Tout",
+      "actionable": "À traiter",
+      "issues": "Problèmes",
+      "messages": "Messages non lus"
+    },
+    "queueModal": {
+      "title": "Tous les éléments",
+      "empty": "Rien dans cette catégorie."
+    },
     "more": "{{count}} de plus",
     "kind": {
       "agent_question": "En attente de votre réponse",

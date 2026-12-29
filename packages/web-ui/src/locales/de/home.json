@@ -119,6 +119,18 @@
   "attention": {
     "title": "Erfordert deine Aufmerksamkeit",
     "newCount": "{{count}} neu",
+    "queueCount": "{{count}} Einträge",
+    "viewAll": "Alle anzeigen ({{count}})",
+    "tab": {
+      "all": "Alle",
+      "actionable": "Für dich",
+      "issues": "Probleme",
+      "messages": "Ungelesene Nachrichten"
+    },
+    "queueModal": {
+      "title": "Alle Einträge",
+      "empty": "Nichts in dieser Kategorie."
+    },
     "more": "{{count}} weitere",
     "kind": {
       "agent_question": "Wartet auf deine Antwort",

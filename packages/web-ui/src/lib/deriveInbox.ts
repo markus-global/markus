@@ -120,6 +120,7 @@ export interface InboxItem {
   anchor: InboxSourceRef;
   /** Unread notification ids folded in, in input order (one click marks them read). */
   noticeIds: readonly string[];
+  /** 自 `lastSeenAt` 之后才到（所有行同一口径；见 ⑧ 排序里它置顶）。 */
   isNew: boolean;
   meta?: string;
 }
@@ -268,8 +269,6 @@ interface Candidate {
   source: InboxSourceRef;
   noticeId?: string;
   meta?: string;
-  /** Messages are "new" by the server's read flag, not by a local timestamp. */
-  alwaysNew?: boolean;
 }
 
 /**
@@ -446,7 +445,6 @@ export function deriveInbox(
         action,
         source: { kind: 'notification', ref: n.id },
         noticeId: n.id,
-        alwaysNew: true,
       });
     }
   }
@@ -508,16 +506,20 @@ export function deriveInbox(
       sources,
       anchor: dominant.source,
       noticeIds,
-      // Messages are new by the server's read flag; everything else by lastSeenAt.
-      isNew: dominant.alwaysNew === true
-        ? true
-        : lastSeenAt !== null && dominant.waitingSince > lastSeenAt,
+      // 「新」= 自上次看过概览之后才到的 —— 一个口径，消息也不例外。
+      // 未读消息的「未读」由服务端 read 标记决定它还在不在队列里，不能再把「未读」
+      // 冒充成「新」（2026-12-29 Owner 现场：标题写着「3 条新的」，5 行可见项
+      // 全是旧的 —— 那 3 条就是 3 条永远 alwaysNew 的未读消息，被排在队列后面）。
+      isNew: lastSeenAt !== null && dominant.waitingSince > lastSeenAt,
       ...(meta ? { meta } : {}),
     });
   }
 
-  // ⑧ total order over data: longest wait → priority → need → key
+  // ⑧ total order over data: new first → longest wait → priority → need → key
+  // 「新到的」置顶（Owner 2026-12-29：标题里写着「N 条新的」，就必须看得见它们）；
+  // 其余保持「等得最久优先」的口径不变，同一批数据仍然不会重排。
   items.sort((a, b) => {
+    if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
     if (a.waitingSince !== b.waitingSince) return a.waitingSince < b.waitingSince ? -1 : 1;
     const pr = priorityRank(a.priority) - priorityRank(b.priority);
     if (pr !== 0) return pr;

@@ -119,6 +119,18 @@
   "attention": {
     "title": "需要你的关注",
     "newCount": "{{count}} 条新的",
+    "queueCount": "{{count}} 项",
+    "viewAll": "查看全部 {{count}} 条",
+    "tab": {
+      "all": "全部",
+      "actionable": "待你处理",
+      "issues": "异常",
+      "messages": "未读消息"
+    },
+    "queueModal": {
+      "title": "全部待办",
+      "empty": "这一类里没有待办"
+    },
     "more": "还有 {{count}} 条",
     "kind": {
       "agent_question": "等你回答",

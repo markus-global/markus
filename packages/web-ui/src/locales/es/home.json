@@ -119,6 +119,18 @@
   "attention": {
     "title": "Necesita tu atención",
     "newCount": "{{count}} nuevas",
+    "queueCount": "{{count}} pendientes",
+    "viewAll": "Ver todo ({{count}})",
+    "tab": {
+      "all": "Todo",
+      "actionable": "Para ti",
+      "issues": "Problemas",
+      "messages": "Mensajes sin leer"
+    },
+    "queueModal": {
+      "title": "Todos los pendientes",
+      "empty": "No hay nada en esta categoría."
+    },
     "more": "{{count}} más",
     "kind": {
       "agent_question": "Esperando tu respuesta",

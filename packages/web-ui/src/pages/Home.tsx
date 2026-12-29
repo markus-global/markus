@@ -11,12 +11,13 @@ import { MobileMenuButton } from '../components/MobileMenuButton.tsx';
 import { ClaimFreeCreditsModal } from '../components/ClaimFreeCreditsModal.tsx';
 import { ShortcutLessonModal } from '../components/ShortcutLessonModal.tsx';
 import { HistoryModal } from '../components/HistoryModal.tsx';
+import { AttentionRow } from '../components/AttentionRow.tsx';
+import { AttentionQueueModal } from '../components/AttentionQueueModal.tsx';
 import { readAttentionLastSeen, writeAttentionLastSeen } from '../lib/attentionCount.ts';
-import { buildAttentionQueue, formatWaiting, type AttentionItem, type AttentionKind } from '../lib/attentionQueue.ts';
+import { buildAttentionQueue, type AttentionItem } from '../lib/attentionQueue.ts';
 import { notifTitle } from '../lib/notifyText.ts';
 import { markNotificationThreadRead } from '../lib/notifyRead.ts';
-import { NamedIcon } from '../lib/namedIcons.tsx';
-import { TONE, taskTone, type Tone } from '../lib/tone.ts';
+import { TONE, taskTone } from '../lib/tone.ts';
 import { subscribeHistoryModal } from '../lib/historyModal.ts';
 import { taskStatusLabel } from '../lib/stateVocabulary.ts';
 import {
@@ -53,43 +54,6 @@ const DONUT_COLORS: Record<string, string> = Object.fromEntries(
 const statusDot = (status: string): string => TONE[taskTone(status)].dot;
 const STATUS_ORDER = ['completed', 'in_progress', 'review', 'pending', 'failed', 'blocked', 'rejected', 'cancelled'];
 
-/**
- * 「需要你的关注」每一行的视觉：图标底色 + 主行动按钮 + 一个字符图标。
- *
- * 颜色跟着**类型**走，不跟优先级走：紧急程度已经由那颗优先级 chip 和排序表达了，
- * 再给整行染红只会让所有行看起来一样急。
- */
-/**
- * 关注行的色板 + 图标。
- *
- * `iconName` 指向 `lib/namedIcons.tsx` 里**画出来**的描边图标（Owner 2026-11-08）。
- * 之前用的是 ✓ ⏸ ✕ 📌 ✉ 这类字体符号：字号、行高、平台字体一变，大小和基线
- * 就跟着漂，而且和侧边栏那套描边图标不是同一个视觉语言。
- */
-const ATTENTION_VIEW: Record<AttentionKind, { tone: Tone; iconName: string }> = {
-  // 四类「在等你」全用 attention 紫：颜色只回答「需不需要我」，具体是什么事由图标 + 文案说。
-  agent_question: { tone: 'attention', iconName: 'help-circle' },
-  approval_request: { tone: 'attention', iconName: 'check-circle' },
-  requirement_approval: { tone: 'attention', iconName: 'file-check' },
-  task_review: { tone: 'attention', iconName: 'clipboard-check' },
-  // 卡住（等外部/依赖）与出错各有自己的含义，不能和「等你」混成一个颜色。
-  blocked_hold: { tone: 'blocked', iconName: 'circle-pause' },
-  task_failed: { tone: 'danger', iconName: 'circle-x' },
-  // 未读消息：只是消息，不要求你动手 → 中性灰。
-  unread_message: { tone: 'neutral', iconName: 'message-square' },
-};
-
-/**
- * 优先级 chip：**只有 urgent 占色**（红 = 真紧急），其余一律中性。
- * 优先级与状态是两个轴；两边都上色就会出现「橙色阻塞 + 橙色高优」这种只能猜的组合。
- */
-const PRIORITY_CHIP: Record<string, string> = {
-  urgent: TONE.danger.chip,
-  high: 'bg-surface-overlay text-fg-secondary font-semibold',
-  medium: 'bg-surface-overlay text-fg-secondary',
-  low: 'bg-surface-overlay text-fg-tertiary',
-  none: 'bg-surface-overlay text-fg-tertiary',
-};
 const ACTIVITY_ICON_BG: Record<string, string> = Object.fromEntries(
   ['completed', 'in_progress', 'review', 'pending', 'failed', 'blocked', 'rejected', 'cancelled']
     .map(s => [s, TONE[taskTone(s)].chip]),
@@ -143,6 +107,8 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
   const isActive = usePageActive(PAGE.HOME);
   /** 概览「历史」弹窗 —— 已结束的审批与全部通知的唯一入口（铃铛与通知页已移除）。 */
   const [showHistory, setShowHistory] = useState(false);
+  /** 「查看全部」弹窗：把队列第 6..N 条原样列出来（不是「历史」）。 */
+  const [showAttentionQueue, setShowAttentionQueue] = useState(false);
   // 桌端系统通知被点击 → 打开历史弹窗。请求可能先于本页挂载（点击常伴随导航），
   // 由 lib/historyModal 暂存，这里订阅即消费。
   useEffect(() => subscribeHistoryModal(() => setShowHistory(true)), []);
@@ -661,15 +627,32 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
         </div>
 
         {/* ── Needs Your Attention ── */}
-        {!previewMode && (
-          <div className="bg-gradient-to-r from-amber-500/5 via-surface-elevated to-surface-elevated border border-amber-500/20 rounded-2xl overflow-hidden">
+        {!previewMode && attentionQueue.length === 0 && (
+          // 空态：不为「一切正常」占一张琥珀大卡 —— 一行轻量状态 + 历史入口即可。
+          <div className="bg-surface-elevated border border-border-default rounded-xl px-5 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span aria-hidden className="w-2 h-2 rounded-full bg-green-500 shrink-0" />
+              <h3 className="text-sm font-semibold text-fg-primary shrink-0">{t('attention.title')}</h3>
+              <span className="text-xs text-fg-tertiary truncate">{t('attention.allClear')}</span>
+            </div>
+            <button
+              onClick={() => setShowHistory(true)}
+              className="text-[11px] font-medium text-fg-tertiary hover:text-fg-primary transition-colors shrink-0"
+            >
+              {t('attention.history')}
+            </button>
+          </div>
+        )}
+        {!previewMode && attentionQueue.length > 0 && (
+          // 卡片色 = attention 紫（与行内「在等你」同一色调；amber 在 tone.ts 里是「阻塞」的语义）。
+          <div className="bg-surface-elevated border border-violet-500/20 rounded-2xl overflow-hidden">
             <div className="flex items-center justify-between px-5 pt-4 pb-2">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                <span aria-hidden className="w-2 h-2 rounded-full bg-violet-500 shrink-0" />
                 <h3 className="text-sm font-semibold text-fg-primary">{t('attention.title')}</h3>
-                {attentionQueue.length > 0 && (
-                  <span className="text-[11px] text-fg-tertiary tabular-nums">{attentionQueue.length}</span>
-                )}
+                <span className="text-[11px] text-fg-tertiary tabular-nums shrink-0">
+                  {t('attention.queueCount', { count: attentionQueue.length })}
+                </span>
                 {newCount > 0 && (
                   <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-brand-500/15 text-brand-500 shrink-0">
                     {t('attention.newCount', { count: newCount })}
@@ -683,57 +666,33 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
                 {t('attention.history')}
               </button>
             </div>
-            {attentionQueue.length === 0 ? (
-              <div className="px-5 pb-4 text-xs text-fg-tertiary">{t('attention.allClear')}</div>
-            ) : (
             <div className="px-3 pb-2 space-y-1">
               {attentionQueue.slice(0, 5).map(item => (
-                <button
-                  key={item.id}
-                  onClick={() => openAttention(item)}
-                  className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-surface-overlay/40 transition-colors text-left"
-                >
-                  {/* 行首竖条 = 「比上次访问新」。不是动画：动画会一直抢注意力。 */}
-                  <span className={`w-1 self-stretch rounded-full shrink-0 ${item.isNew ? 'bg-brand-500' : 'bg-transparent'}`} />
-                  <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${TONE[ATTENTION_VIEW[item.kind].tone].chip}`}>
-                    <NamedIcon name={ATTENTION_VIEW[item.kind].iconName} size={15} />
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="flex items-center gap-2">
-                      <span className="text-xs font-medium text-fg-primary truncate">{item.title}</span>
-                      {item.priority !== 'none' && (
-                        <span className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold ${PRIORITY_CHIP[item.priority] ?? PRIORITY_CHIP.none}`}>
-                          {item.priority}
-                        </span>
-                      )}
-                    </span>
-                    <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-fg-tertiary">
-                      <span className="shrink-0">{t(`attention.kind.${item.kind}`)}</span>
-                      <span>·</span>
-                      <span className="tabular-nums shrink-0">{formatWaiting(item, waitTick)}</span>
-                      {item.meta && (<><span>·</span><span className="truncate">{item.meta}</span></>)}
-                    </span>
-                  </span>
-                  <span className={`shrink-0 text-[11px] font-medium px-2.5 py-1 rounded-lg transition-colors ${TONE[ATTENTION_VIEW[item.kind].tone].btn}`}>
-                    {t(`attention.act.${item.kind}`)}
-                  </span>
-                </button>
+                <AttentionRow key={item.id} item={item} now={waitTick} onOpen={openAttention} />
               ))}
               {attentionQueue.length > 5 && (
                 <button
-                  onClick={() => setShowHistory(true)}
-                  className="w-full text-[11px] text-fg-tertiary hover:text-fg-primary px-3 py-2 text-left"
+                  onClick={() => setShowAttentionQueue(true)}
+                  className="w-full text-[11px] font-medium text-violet-400 hover:text-violet-300 px-3 py-2 text-left transition-colors"
                 >
-                  {t('attention.more', { count: attentionQueue.length - 5 })}
+                  {t('attention.viewAll', { count: attentionQueue.length })}
                 </button>
               )}
             </div>
-            )}
           </div>
         )}
 
         {!previewMode && (
           <HistoryModal open={showHistory} onClose={() => setShowHistory(false)} userId={authUser?.id} />
+        )}
+        {!previewMode && (
+          <AttentionQueueModal
+            open={showAttentionQueue}
+            onClose={() => setShowAttentionQueue(false)}
+            items={attentionQueue}
+            now={waitTick}
+            onOpenItem={openAttention}
+          />
         )}
 
         {/* ── Recent Deliverables (full-width, high priority) ── */}

@@ -160,12 +160,33 @@ describe('「新」标记：比上次访问新，且首次使用不谎报', () =
     expect(items.find(i => i.id === 'approval:old')!.isNew).toBe(false);
   });
 
-  it('未读消息的「新」只看服务端 read 标记', () => {
-    const items = buildAttentionQueue(base({
+  it('未读消息的「新」与其他行同一口径（看 createdAt 是否晚于 lastSeen，不再永远为真）', () => {
+    // 旧口径 alwaysNew：未读消息永远算新 → 标题永远显示「N 条新的」，
+    // 可见行里却没有一条带标记（2026-12-29 Owner 现场）。「未读」管的是
+    // 「这行还在不在队列里」，不是「新不新」。
+    const old = buildAttentionQueue(base({
       lastSeenAt: '2026-11-09T00:00:00.000Z', // 比 createdAt 还晚
       notifications: [notice({ createdAt: '2026-11-01T00:00:00.000Z' })],
     }));
-    expect(items[0]!.isNew).toBe(true);
+    expect(old[0]!.isNew).toBe(false);
+
+    const fresh = buildAttentionQueue(base({
+      lastSeenAt: '2026-10-01T00:00:00.000Z', // 早于 createdAt
+      notifications: [notice({ createdAt: '2026-11-01T00:00:00.000Z' })],
+    }));
+    expect(fresh[0]!.isNew).toBe(true);
+  });
+
+  it('新到的行排在最前，其余保持「等得最久优先」', () => {
+    const items = buildAttentionQueue(base({
+      lastSeenAt: '2026-11-05T00:00:00.000Z',
+      approvals: [
+        approval({ id: 'old', requestedAt: '2026-11-01T00:00:00.000Z' }),
+        approval({ id: 'fresh', requestedAt: '2026-11-07T00:00:00.000Z' }),
+        approval({ id: 'mid', requestedAt: '2026-11-03T00:00:00.000Z' }),
+      ],
+    }));
+    expect(items.map(i => i.id)).toEqual(['approval:fresh', 'approval:old', 'approval:mid']);
   });
 });
 

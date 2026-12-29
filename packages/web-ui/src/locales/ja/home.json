@@ -119,6 +119,18 @@
   "attention": {
     "title": "対応が必要な項目",
     "newCount": "新規 {{count}} 件",
+    "queueCount": "{{count}} 件",
+    "viewAll": "すべて表示（{{count}} 件）",
+    "tab": {
+      "all": "すべて",
+      "actionable": "要対応",
+      "issues": "異常",
+      "messages": "未読メッセージ"
+    },
+    "queueModal": {
+      "title": "すべての項目",
+      "empty": "この分類に項目はありません。"
+    },
     "more": "他 {{count}} 件",
     "kind": {
       "agent_question": "回答待ち",

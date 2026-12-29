@@ -434,7 +434,10 @@ describe('purity', () => {
     for (const item of result.items) expect(item.waitingSince).toBe(at);
   });
 
-  it('`isNew` follows lastSeenAt, except for messages (server owns that flag)', () => {
+  it('`isNew` follows lastSeenAt for every row — messages included', () => {
+    // 旧口径把「未读消息」写成永远 isNew（alwaysNew）：于是标题永远显示「N 条新的」，
+    // 而可见行里一条都不带标记（2026-12-29 Owner 现场）。「未读」由服务端 read 标记
+    // 决定它还在不在队列里；「新」只看是不是 lastSeenAt 之后才到的。
     const lastSeenAt = '2026-11-02T12:00:00.000Z';
     const result = deriveInbox(
       emptySnapshot({
@@ -444,6 +447,7 @@ describe('purity', () => {
         ],
         notifications: [
           notice({ id: 'n1', createdAt: '2026-11-01T00:00:00.000Z', metadata: { agentId: 'ag1' } }),
+          notice({ id: 'n2', createdAt: '2026-11-03T00:00:00.000Z', metadata: { agentId: 'ag1' } }),
         ],
       }),
       ports(),
@@ -452,7 +456,25 @@ describe('purity', () => {
 
     expect(result.items.find(i => i.subjectId === 't1')!.isNew).toBe(false);
     expect(result.items.find(i => i.subjectId === 't2')!.isNew).toBe(true);
-    expect(result.items.find(i => i.needKind === 'read')!.isNew).toBe(true);
+    expect(result.items.find(i => i.subjectKind === 'notification' && i.subjectId === 'n1')!.isNew).toBe(false);
+    expect(result.items.find(i => i.subjectKind === 'notification' && i.subjectId === 'n2')!.isNew).toBe(true);
+  });
+
+  it('new rows are pinned first; the rest keep longest-wait order', () => {
+    const lastSeenAt = '2026-11-02T12:00:00.000Z';
+    const result = deriveInbox(
+      emptySnapshot({
+        approvals: [
+          approval({ id: 'a-old', details: { taskId: 'tOld' }, requestedAt: '2026-10-01T00:00:00.000Z' }),
+          approval({ id: 'a-new', details: { taskId: 'tNew' }, requestedAt: '2026-11-03T00:00:00.000Z' }),
+          approval({ id: 'a-mid', details: { taskId: 'tMid' }, requestedAt: '2026-10-15T00:00:00.000Z' }),
+        ],
+      }),
+      ports(),
+      { lastSeenAt },
+    );
+    expect(result.items.map(i => i.subjectId)).toEqual(['tNew', 'tOld', 'tMid']);
+    expect(result.items[0]!.isNew).toBe(true);
   });
 
   it('first use (no lastSeenAt) claims nothing is new', () => {

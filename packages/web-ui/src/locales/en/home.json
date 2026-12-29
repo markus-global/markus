@@ -119,6 +119,18 @@
   "attention": {
     "title": "Needs Your Attention",
     "newCount": "{{count}} new",
+    "queueCount": "{{count}} items",
+    "viewAll": "View all {{count}}",
+    "tab": {
+      "all": "All",
+      "actionable": "Needs you",
+      "issues": "Problems",
+      "messages": "Unread messages"
+    },
+    "queueModal": {
+      "title": "All items",
+      "empty": "Nothing in this category."
+    },
     "more": "{{count}} more",
     "kind": {
       "agent_question": "Waiting for your answer",
