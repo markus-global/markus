@@ -131,6 +131,18 @@ function notificationAction(
     const a = approvalId ? approvals?.find(x => x.id === approvalId) : undefined;
     const details = (a?.details ?? {}) as Record<string, unknown>;
     const taskId = asStr(details['taskId']);
+    // 请求用户输入（带 questions 的提问类审批）：落点必须是 **Agent 聊天页**（Team 的输入
+    // 横幅 + UserInputModal），任务页没有输入横幅。`openTask` 仍留在 params 里，只为让
+    // `noticeSubject` 把它和 ① 的审批行折成同一个 subject（task:…）——Team 页不消费它。
+    if (a && isAgentQuestion(a)) {
+      const qp: Record<string, string> = {};
+      if (taskId) qp.openTask = taskId;
+      const qAgent = a.agentId ?? asStr(details['agentId']);
+      if (qAgent) qp.agentId = qAgent;
+      const qSid = asStr(details['sessionId']);
+      if (qSid) qp.sessionId = qSid;
+      if (qAgent || qSid) return { page: 'TEAM', params: qp };
+    }
     if (taskId) return { page: 'WORK', params: { openTask: taskId } };
     const reqId = asStr(details['requirementId']);
     if (reqId) return { page: 'WORK', params: { openRequirement: reqId } };

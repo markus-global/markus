@@ -273,6 +273,29 @@ describe('提问 ≠ 审批（Owner 2026-11-08：「agent 提的问题属于未�
     expect(item!.kind).toBe('approval_request');
   });
 
+  it('task session 里发出的提问也落到 Agent 聊天页（任务页没有输入横幅/弹窗）', () => {
+    // Owner 2026-12-29 实测：task session 的 request_user_input 点进去落到任务页 → 处理不了。
+    const items = buildAttentionQueue(base({
+      approvals: [question({ id: 'q-task', details: { taskId: 't-1', sessionId: 'sess-1' } })],
+    }));
+    expect(items[0]!.kind).toBe('agent_question');
+    expect(items[0]!.target).toEqual({ page: 'TEAM', params: { agentId: 'ag1', sessionId: 'sess-1' } });
+  });
+
+  it('提问类审批的通知镜像仍折进同一行，行落点仍是 Agent 聊天页', () => {
+    const items = buildAttentionQueue(base({
+      approvals: [question({ id: 'q-mirror', details: { taskId: 't-q' } })],
+      notifications: [notice({
+        id: 'n-q', type: 'approval_request', title: '要用哪个口径？',
+        metadata: { approvalId: 'q-mirror', agentId: 'ag1' },
+      })],
+    }));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.kind).toBe('agent_question');
+    expect(items[0]!.target).toEqual({ page: 'TEAM', params: { agentId: 'ag1' } });
+    expect(items[0]!.notices?.map(n => n.id)).toEqual(['n-q']);
+  });
+
   it('同一时刻提问排在审批前面（它阻塞 Agent 整个回合）', () => {
     const items = buildAttentionQueue(base({
       approvals: [approval({ id: 'a1', requestedAt: '2026-11-08T00:00:00.000Z' }), question({ requestedAt: '2026-11-08T00:00:00.000Z' })],
