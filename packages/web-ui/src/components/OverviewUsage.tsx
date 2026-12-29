@@ -1,6 +1,10 @@
 import { useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, hubApi, getHubUser, type AgentUsageInfo, type OpsDashboard, type TeamInfo } from '../api.ts';
+import {
+  readUsageSort, writeUsageSort, rankUsageContributors, filterUsageContributors, usageSummary,
+  type UsageSortState, type UsageSortCol,
+} from '../lib/usageRanking.ts';
 import { openExternal } from '../hooks/useElectron.ts';
 import { navBus } from '../navBus.ts';
 import { PAGE } from '../routes.ts';
@@ -33,7 +37,6 @@ export interface Contributor {
   requestCount: number;
   toolCalls: number;
   healthScore: number;
-  efficiency: number;
   provider?: string;
   avatarUrl?: string;
 }
@@ -113,8 +116,9 @@ export function useOverviewUsageData(active: boolean, ops: OpsDashboard | null, 
       const eff = effMap.get(a.agentId);
       const cu = a.cuUsed ?? 0;
       const tokens = a.totalTokens;
+      // 注意口径：tasksCompleted 是 ops 的 **7 天**窗口（`agent.getMetrics('7d')`），
+      // totalTokens 是**累计**计数器 —— 两者不混算（旧「效率」列正是跨窗口比例，已删）。
       const tasksCompleted = eff?.taskMetrics.completed ?? 0;
-      const efficiency = tokens > 0 ? (tasksCompleted / tokens) * 1000 : (tasksCompleted > 0 ? Infinity : 0);
       result.push({
         id: a.agentId,
         name: a.agentName,
@@ -131,7 +135,6 @@ export function useOverviewUsageData(active: boolean, ops: OpsDashboard | null, 
         requestCount: a.requestCount,
         toolCalls: a.toolCalls,
         healthScore: eff?.healthScore ?? 0,
-        efficiency,
         provider: a.provider,
       });
     }
@@ -293,34 +296,39 @@ export function CloudQuotaBar({ hubConnected, hubPlan, hubOrgMeta }: {
 }
 
 export function ContributorRankings({ contributors }: { contributors: Contributor[] }) {
-  const { t } = useTranslation('home');
-  const [sortBy, setSortBy] = useState<'cuUsed' | 'tasksCompleted' | 'totalTokens' | 'efficiency'>('totalTokens');
-  const [sortDesc, setSortDesc] = useState(true);
+  const { t } = useTranslation(['home', 'common']);
+  const [sort, setSort] = useState<UsageSortState>(() => readUsageSort());
   const [expanded, setExpanded] = useState(false);
+  const [teamFilter, setTeamFilter] = useState('');
+  const [query, setQuery] = useState('');
   const COLLAPSED_COUNT = 10;
 
-  const handleSort = (col: typeof sortBy) => {
-    if (sortBy === col) setSortDesc(!sortDesc);
-    else { setSortBy(col); setSortDesc(true); }
+  const handleSort = (col: UsageSortCol) => {
+    setSort(prev => {
+      const next: UsageSortState = prev.col === col ? { col, desc: !prev.desc } : { col, desc: true };
+      writeUsageSort(next);
+      return next;
+    });
   };
 
-  const sorted = useMemo(() => {
-    return [...contributors].sort((a, b) => {
-      const aVal = a[sortBy] === Infinity ? 999999 : (a[sortBy] as number);
-      const bVal = b[sortBy] === Infinity ? 999999 : (b[sortBy] as number);
-      return sortDesc ? bVal - aVal : aVal - bVal;
-    });
-  }, [contributors, sortBy, sortDesc]);
+  const ranked = useMemo(() => rankUsageContributors(contributors, sort), [contributors, sort]);
+  const filtered = useMemo(() => filterUsageContributors(ranked, { team: teamFilter, query }), [ranked, teamFilter, query]);
+  const teams = useMemo(
+    () => [...new Set(contributors.map(c => c.teamName).filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b)),
+    [contributors],
+  );
+  const summary = useMemo(() => usageSummary(contributors), [contributors]);
 
-  const visible = expanded ? sorted : sorted.slice(0, COLLAPSED_COUNT);
+  const visible = expanded ? filtered : filtered.slice(0, COLLAPSED_COUNT);
   const maxTokens = Math.max(1, ...contributors.map(c => c.totalTokens));
   const hasAnyCu = contributors.some(c => c.cuUsed > 0);
   const providers = new Set(contributors.filter(c => c.provider).map(c => c.provider));
   const isMixedProvider = providers.size > 1 || (providers.size === 1 && !providers.has('markus'));
 
+  // 长说明收进 tooltip，标题行只留短标签（移动端标题不再被挤）。
   const mixedBadge = isMixedProvider ? (
-    <span className="text-[10px] text-fg-tertiary bg-surface-overlay px-2 py-0.5 rounded shrink-0">
-      {t('usage.agents.mixedProviders')}
+    <span title={t('usage.agents.mixedProviders')} className="text-[10px] text-fg-tertiary bg-surface-overlay px-2 py-0.5 rounded shrink-0 cursor-help">
+      {t('usage.agents.mixedProvidersShort')}
     </span>
   ) : undefined;
 
@@ -336,85 +344,144 @@ export function ContributorRankings({ contributors }: { contributors: Contributo
 
   return (
     <CollapsibleUsageCard title={t('usage.agents.title')} badge={mixedBadge}>
-      <div className="overflow-x-auto scrollbar-thin border-t border-border-default">
-        <table className="w-full min-w-[520px]">
-          <thead>
-            <tr className="border-b border-border-default text-xs text-fg-tertiary uppercase tracking-wider">
-              <th className="px-3 sm:px-4 py-3 text-left font-medium w-8">#</th>
-              <th className="px-3 sm:px-4 py-3 text-left font-medium">{t('usage.agents.name')}</th>
-              <th className="px-3 sm:px-4 py-3 text-left font-medium hidden sm:table-cell">{t('usage.agents.team')}</th>
-              <SortTH label={t('usage.agents.tasks')} col="tasksCompleted" current={sortBy} desc={sortDesc} onSort={handleSort} />
-              <SortTH label={t('usage.agents.tokens')} col="totalTokens" current={sortBy} desc={sortDesc} onSort={handleSort} />
-              {hasAnyCu && <SortTH label={t('usage.agents.cuUsed')} col="cuUsed" current={sortBy} desc={sortDesc} onSort={handleSort} />}
-              <SortTH label={t('usage.agents.efficiency')} col="efficiency" current={sortBy} desc={sortDesc} onSort={handleSort} align="right" />
-            </tr>
-          </thead>
-          <tbody>
-            {visible.map((c, i) => (
-              <ContributorRow key={c.id} contributor={c} rank={i + 1} maxTokens={maxTokens} showCu={hasAnyCu} />
+      {/* 摘要 + 筛选：口径写明白（任务=近7天、Tokens=累计/今日），并且可筛可搜 */}
+      <div className="border-t border-border-default px-4 sm:px-5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-fg-tertiary min-w-0">
+          <span>{t('usage.agents.summaryAgents', { count: summary.agents })}</span>
+          <span>·</span>
+          <span>{t('usage.agents.summaryTasks', { count: summary.tasks7d })}</span>
+          <span>·</span>
+          <span>{t('usage.agents.summaryToday', { value: formatNumber(summary.tokensToday) })}</span>
+          <span>·</span>
+          <span>{t('usage.agents.summaryTotal', { value: formatNumber(summary.tokensTotal) })}</span>
+        </div>
+        <div className="flex items-center gap-2 ml-auto">
+          <input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder={t('usage.agents.searchPlaceholder')}
+            aria-label={t('usage.agents.searchPlaceholder')}
+            className="w-28 sm:w-40 h-7 px-2 rounded-lg bg-surface-overlay/60 text-[11px] text-fg-primary placeholder:text-fg-muted outline-none focus:ring-1 focus:ring-brand-500/40"
+          />
+          <select
+            value={teamFilter}
+            onChange={e => setTeamFilter(e.target.value)}
+            aria-label={t('usage.agents.team')}
+            className="h-7 px-2 rounded-lg bg-surface-overlay/60 text-[11px] text-fg-secondary outline-none focus:ring-1 focus:ring-brand-500/40 max-w-[140px]"
+          >
+            <option value="">{t('usage.agents.allTeams')}</option>
+            {teams.map(tm => (
+              <option key={tm} value={tm}>{tm}</option>
             ))}
-          </tbody>
-          <tfoot>
-            <tr className="border-t border-border-default bg-surface-elevated/30">
-              <td colSpan={2} className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary sm:hidden">
-                {t('usage.agents.total', { count: contributors.length })}
-              </td>
-              <td colSpan={3} className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary hidden sm:table-cell">
-                {t('usage.agents.total', { count: contributors.length })}
-              </td>
-              <td className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary tabular-nums">
-                {contributors.reduce((s, c) => s + c.tasksCompleted, 0)}
-              </td>
-              <td className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary tabular-nums">
-                {formatNumber(contributors.reduce((s, c) => s + c.totalTokens, 0))}
-              </td>
-              {hasAnyCu && (
-                <td className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary tabular-nums">
-                  {formatCu(contributors.reduce((s, c) => s + c.cuUsed, 0))}
-                </td>
-              )}
-              <td />
-            </tr>
-          </tfoot>
-        </table>
+          </select>
+        </div>
       </div>
-      {sorted.length > COLLAPSED_COUNT && (
+
+      {/* 桌面：表格（列口径写明：任务·近7天 / 今日 Tokens / Tokens·累计；跨窗口的「效率」列已删） */}
+      <div className="hidden sm:block overflow-x-auto scrollbar-thin">
+        <div className={`overflow-y-auto scrollbar-thin ${expanded ? 'max-h-[70vh]' : ''}`}>
+          <table className="w-full min-w-[560px]">
+            <thead className="sticky top-0 z-10 bg-surface-elevated">
+              <tr className="border-b border-border-default text-xs text-fg-tertiary uppercase tracking-wider">
+                <th className="px-3 sm:px-4 py-3 text-left font-medium w-8">#</th>
+                <th className="px-3 sm:px-4 py-3 text-left font-medium">{t('usage.agents.name')}</th>
+                <th className="px-3 sm:px-4 py-3 text-left font-medium">{t('usage.agents.team')}</th>
+                <SortTH label={t('usage.agents.tasks7d')} col="tasksCompleted" sort={sort} onSort={handleSort} />
+                <SortTH label={t('usage.agents.tokensToday')} col="tokensToday" sort={sort} onSort={handleSort} />
+                <SortTH label={t('usage.agents.tokensTotal')} col="totalTokens" sort={sort} onSort={handleSort} />
+                {hasAnyCu && (
+                  <th className="px-3 sm:px-4 py-3 text-left font-medium">{t('usage.agents.cuUsed')}</th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {visible.length === 0 ? (
+                <tr>
+                  <td colSpan={hasAnyCu ? 7 : 6} className="px-4 py-8 text-center text-xs text-fg-tertiary">
+                    {t('usage.agents.noMatch')}
+                  </td>
+                </tr>
+              ) : visible.map(({ contributor: c, rank }) => (
+                <ContributorRow key={c.id} contributor={c} rank={rank} maxTokens={maxTokens} showCu={hasAnyCu} />
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t border-border-default bg-surface-elevated/30">
+                <td colSpan={3} className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary">
+                  {t('usage.agents.total', { count: contributors.length })}
+                </td>
+                <td className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary tabular-nums">
+                  {summary.tasks7d}
+                </td>
+                <td className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary tabular-nums">
+                  {formatNumber(summary.tokensToday)}
+                </td>
+                <td className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary tabular-nums">
+                  {formatNumber(summary.tokensTotal)}
+                </td>
+                {hasAnyCu && (
+                  <td className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary tabular-nums">
+                    {formatCu(contributors.reduce((s, c) => s + c.cuUsed, 0))}
+                  </td>
+                )}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+
+      {/* 移动端：卡片行（不再横滑 520px 表格） */}
+      <div className="sm:hidden px-2 py-1 space-y-0.5 border-t border-border-default">
+        {visible.length === 0 ? (
+          <div className="px-3 py-8 text-center text-xs text-fg-tertiary">{t('usage.agents.noMatch')}</div>
+        ) : visible.map(({ contributor: c, rank }) => (
+          <ContributorCard key={c.id} contributor={c} rank={rank} />
+        ))}
+      </div>
+
+      {filtered.length > COLLAPSED_COUNT && (
         <button
           type="button"
           onClick={() => setExpanded(v => !v)}
           className="w-full px-4 py-2.5 text-xs font-medium text-brand-500 hover:bg-surface-overlay/40 border-t border-border-default transition-colors"
         >
-          {expanded ? t('usage.agents.showLess') : t('usage.agents.showAll', { count: sorted.length })}
+          {expanded ? t('usage.agents.showLess') : t('usage.agents.showAll', { count: filtered.length })}
         </button>
       )}
     </CollapsibleUsageCard>
   );
 }
 
+function rankClass(rank: number): string {
+  return rank <= 3
+    ? `${rank === 1 ? 'text-amber-500' : rank === 2 ? 'text-gray-400' : 'text-amber-700'} font-bold`
+    : 'text-fg-tertiary';
+}
+
+function statusDotClass(status?: string): string {
+  return status === 'working' ? 'bg-blue-500' :
+    status === 'idle' ? 'bg-green-500' :
+    status === 'error' ? 'bg-red-500' : 'bg-gray-500';
+}
+
 function ContributorRow({ contributor: c, rank, maxTokens, showCu }: {
   contributor: Contributor; rank: number; maxTokens: number; showCu: boolean;
 }) {
+  const { t } = useTranslation(['home', 'common']);
   const barWidth = maxTokens > 0 ? Math.min(100, (c.totalTokens / maxTokens) * 100) : 0;
-  const statusColor = c.status === 'working' ? 'bg-blue-500' :
-    c.status === 'idle' ? 'bg-green-500' :
-    c.status === 'error' ? 'bg-red-500' : 'bg-gray-500';
-  const effLabel = c.tasksCompleted === 0
-    ? '—'
-    : c.totalTokens > 0 ? `${c.efficiency.toFixed(1)}` : '∞';
-  const rankBadge = rank <= 3
-    ? `${rank === 1 ? 'text-amber-500' : rank === 2 ? 'text-gray-400' : 'text-amber-700'} font-bold`
-    : 'text-fg-tertiary';
   const providerLabel = c.provider === 'markus' ? '' : c.provider ?? '';
+  const statusTitle = t(`common:processStatus.${c.status ?? 'offline'}`, { defaultValue: c.status ?? 'offline' });
 
   return (
     <tr
+      data-usage-row={c.id}
       className="border-b border-border-default/50 hover:bg-surface-elevated/30 transition-colors cursor-pointer"
       onClick={() => navBus.navigate(PAGE.TEAM, { selectAgent: c.id })}
     >
-      <td className={`px-3 sm:px-4 py-3 text-sm tabular-nums ${rankBadge}`}>{rank}</td>
+      <td className={`px-3 sm:px-4 py-3 text-sm tabular-nums ${rankClass(rank)}`}>{rank}</td>
       <td className="px-3 sm:px-4 py-3">
         <div className="flex items-center gap-2.5">
-          <div className={`w-2 h-2 rounded-full ${statusColor} shrink-0`} />
+          <div className={`w-2 h-2 rounded-full ${statusDotClass(c.status)} shrink-0`} title={statusTitle} />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-sm font-medium text-fg-primary truncate">{c.name}</span>
@@ -422,14 +489,11 @@ function ContributorRow({ contributor: c, rank, maxTokens, showCu }: {
                 <span className="px-1 py-0.5 rounded text-[8px] font-medium bg-surface-overlay text-fg-tertiary shrink-0">{providerLabel}</span>
               )}
             </div>
-            <div className="text-[10px] text-fg-tertiary truncate">
-              {c.role}
-              <span className="sm:hidden">{c.teamName ? ` · ${c.teamName}` : ''}</span>
-            </div>
+            <div className="text-[10px] text-fg-tertiary truncate">{c.role}</div>
           </div>
         </div>
       </td>
-      <td className="px-3 sm:px-4 py-3 text-xs text-fg-tertiary hidden sm:table-cell">{c.teamName || '—'}</td>
+      <td className="px-3 sm:px-4 py-3 text-xs text-fg-tertiary">{c.teamName || '—'}</td>
       <td className="px-3 sm:px-4 py-3">
         <div className="flex items-center gap-1.5">
           <span className="text-sm text-fg-secondary tabular-nums">{c.tasksCompleted}</span>
@@ -437,6 +501,9 @@ function ContributorRow({ contributor: c, rank, maxTokens, showCu }: {
             <span className="text-[10px] text-red-500 tabular-nums">({c.tasksFailed})</span>
           )}
         </div>
+      </td>
+      <td className="px-3 sm:px-4 py-3 text-sm text-fg-secondary tabular-nums">
+        {c.tokensToday > 0 ? formatNumber(c.tokensToday) : <span className="text-fg-tertiary">—</span>}
       </td>
       <td className="px-3 sm:px-4 py-3">
         <div className="flex items-center gap-2">
@@ -451,26 +518,57 @@ function ContributorRow({ contributor: c, rank, maxTokens, showCu }: {
           {c.cuUsed > 0 ? formatCu(c.cuUsed) : <span className="text-fg-tertiary">—</span>}
         </td>
       )}
-      <td className="px-3 sm:px-4 py-3 text-right">
-        <span className={`text-sm font-medium tabular-nums ${
-          c.tasksCompleted === 0 ? 'text-fg-tertiary'
-          : c.efficiency > 5 ? 'text-green-500' : c.efficiency > 1 ? 'text-fg-secondary' : 'text-amber-500'
-        }`}>{effLabel}</span>
-      </td>
     </tr>
   );
 }
 
-type SortCol = 'cuUsed' | 'tasksCompleted' | 'totalTokens' | 'efficiency';
-
-function SortTH({ label, col, current, desc, onSort, align }: {
-  label: string; col: SortCol; current: SortCol; desc: boolean; onSort: (c: SortCol) => void; align?: string;
-}) {
-  const arrow = current === col ? (desc ? '↓' : '↑') : '↕';
-  const arrowColor = current === col ? 'text-brand-500' : 'text-fg-muted';
+/** 移动端（<sm）的一行：不用横滑表格，名字 + 三个指标都在一屏里。 */
+function ContributorCard({ contributor: c, rank }: { contributor: Contributor; rank: number }) {
+  const { t } = useTranslation(['home', 'common']);
+  const providerLabel = c.provider === 'markus' ? '' : c.provider ?? '';
+  const statusTitle = t(`common:processStatus.${c.status ?? 'offline'}`, { defaultValue: c.status ?? 'offline' });
   return (
-    <th className={`px-3 sm:px-4 py-3 ${align === 'right' ? 'text-right' : 'text-left'} font-medium cursor-pointer select-none hover:text-fg-secondary`}
-      onClick={() => onSort(col)}>
+    <button
+      type="button"
+      data-usage-card={c.id}
+      onClick={() => navBus.navigate(PAGE.TEAM, { selectAgent: c.id })}
+      className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-surface-overlay/40 transition-colors flex items-start gap-2.5"
+    >
+      <span className={`w-5 text-center text-xs tabular-nums shrink-0 ${rankClass(rank)}`}>{rank}</span>
+      <span className="flex-1 min-w-0">
+        <span className="flex items-center gap-1.5">
+          <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass(c.status)}`} title={statusTitle} />
+          <span className="text-sm font-medium text-fg-primary truncate">{c.name}</span>
+          {providerLabel && (
+            <span className="px-1 py-0.5 rounded text-[8px] font-medium bg-surface-overlay text-fg-tertiary shrink-0">{providerLabel}</span>
+          )}
+        </span>
+        <span className="block text-[10px] text-fg-tertiary truncate">
+          {c.role}{c.teamName ? ` · ${c.teamName}` : ''}
+        </span>
+        <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-fg-secondary tabular-nums">
+          <span>{t('usage.agents.tasks7d')} <b className="font-semibold text-fg-primary">{c.tasksCompleted}</b></span>
+          <span>{t('usage.agents.tokensToday')} {formatNumber(c.tokensToday)}</span>
+          <span>{t('usage.agents.tokensTotal')} {formatNumber(c.totalTokens)}</span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function SortTH({ label, col, sort, onSort }: {
+  label: string; col: UsageSortCol; sort: UsageSortState; onSort: (c: UsageSortCol) => void;
+}) {
+  const active = sort.col === col;
+  const arrow = active ? (sort.desc ? '↓' : '↑') : '↕';
+  const arrowColor = active ? 'text-brand-500' : 'text-fg-muted';
+  return (
+    <th
+      data-usage-sort={col}
+      className="px-3 sm:px-4 py-3 text-left font-medium cursor-pointer select-none hover:text-fg-secondary"
+      aria-sort={active ? (sort.desc ? 'descending' : 'ascending') : 'none'}
+      onClick={() => onSort(col)}
+    >
       {label}<span className={`ml-1 ${arrowColor}`}>{arrow}</span>
     </th>
   );
@@ -500,11 +598,26 @@ export function OverviewUsageTier({
     <div className="space-y-3">
       <h3 className="text-sm font-semibold text-fg-tertiary px-0.5">{t('usage.sectionTitle')}</h3>
 
-      {showMarkusUsage && (
+      {showMarkusUsage && (hubConnected ? (
         <CollapsibleUsageCard title={t('usage.creditsTitle')}>
           <CloudQuotaBar hubConnected={hubConnected} hubPlan={hubPlan} hubOrgMeta={hubOrgMeta} />
         </CollapsibleUsageCard>
-      )}
+      ) : (
+        // 未连接 Hub：不占一张折叠大卡（展开只有一行状态 + 连接按钮）→ 一行轻量提示。
+        <div className="bg-surface-elevated shadow-sm rounded-2xl px-4 sm:px-5 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span aria-hidden className="w-2 h-2 rounded-full bg-gray-500 shrink-0" />
+            <h3 className="text-sm font-semibold text-fg-primary shrink-0">{t('usage.creditsTitle')}</h3>
+            <span className="text-xs text-fg-tertiary truncate">{t('usage.quota.notConnected')}</span>
+          </div>
+          <button
+            onClick={() => { hubApi.ensureAuth().catch(() => {}); }}
+            className="px-3 py-1.5 text-xs font-medium bg-brand-600 text-on-brand rounded-lg hover:bg-brand-500 transition-colors shrink-0"
+          >
+            {t('usage.quota.connect')}
+          </button>
+        </div>
+      ))}
 
       <ContributorRankings contributors={contributors} />
     </div>
