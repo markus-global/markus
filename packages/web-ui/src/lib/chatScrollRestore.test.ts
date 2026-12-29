@@ -6,6 +6,7 @@ import {
   bottomIntentYields,
   captureChatScrollAnchor,
   gotoAnchor,
+  intentYieldsToUser,
   mayChangeViewportOwner,
   pickAnchorRow,
   planIntentPass,
@@ -495,5 +496,42 @@ describe('bottomIntentYields —— 贴底意图在用户接管后让位', () =>
 
   it('用户未接管 → 不让位：进入视图仍应贴底展示最新输出', () => {
     expect(bottomIntentYields({ takeover: false })).toBe(false);
+  });
+});
+
+/**
+ * 位置意图（restore / jump）向用户让位 —— 不能只认 400ms 的手势窗口。
+ *
+ * 现场：用户滑上去 400ms 后窗口过期，意图链还在每 300ms 重试（TTL 10s）：refine 写
+ * `scrollTop += correction`、keep 写估算偏移、release-bottom 直接回底 + resume ——
+ * 和已经接管视口的手势互抢 = 页面抖动。sticky 的用户接管（来源 'user'）必须也算数，
+ * 但意图自己 pin 的 'intent' 不能让它提前作废。
+ */
+describe('intentYieldsToUser —— 位置意图何时必须向用户让位', () => {
+  const base = { gestureActive: false, takeover: false, takeoverSource: 'none' as const };
+
+  it('手势窗口内：任何非 prepend 意图都让位（原有行为）', () => {
+    expect(intentYieldsToUser({ ...base, priority: 'restore', gestureActive: true })).toBe(true);
+    expect(intentYieldsToUser({ ...base, priority: 'jump', gestureActive: true })).toBe(true);
+  });
+
+  it('手势窗口已过期、但用户 sticky 接管（来源 user）→ 仍让位（修复「意图链继续写 scrollTop」）', () => {
+    expect(intentYieldsToUser({ ...base, priority: 'restore', takeover: true, takeoverSource: 'user' })).toBe(true);
+    expect(intentYieldsToUser({ ...base, priority: 'jump', takeover: true, takeoverSource: 'user' })).toBe(true);
+  });
+
+  it('意图自己 pin 起的接管（来源 intent）不算用户接管：意图链照常落位', () => {
+    expect(intentYieldsToUser({ ...base, priority: 'jump', takeover: true, takeoverSource: 'intent' })).toBe(false);
+    expect(intentYieldsToUser({ ...base, priority: 'restore', takeover: true, takeoverSource: 'intent' })).toBe(false);
+  });
+
+  it('prepend 永远不让位：向上翻页正由该手势触发，插入的历史必须做布局补偿', () => {
+    expect(intentYieldsToUser({ ...base, priority: 'prepend', gestureActive: true })).toBe(false);
+    expect(intentYieldsToUser({ ...base, priority: 'prepend', takeover: true, takeoverSource: 'user' })).toBe(false);
+  });
+
+  it('无手势、未接管 → 不让位', () => {
+    expect(intentYieldsToUser({ ...base, priority: 'restore' })).toBe(false);
+    expect(intentYieldsToUser({ ...base, priority: 'jump' })).toBe(false);
   });
 });

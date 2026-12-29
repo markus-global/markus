@@ -421,3 +421,32 @@ export function mayChangeViewportOwner(priority: ScrollIntentPriority): boolean 
 export function bottomIntentYields(i: { takeover: boolean }): boolean {
   return i.takeover;
 }
+
+/**
+ * 视口的接管是谁置起的：用户手势（sticky，意图必须让位），还是滚动意图自己
+ * pin 住的（意图链保有驱动权）。见 `intentYieldsToUser`。
+ */
+export type ViewportOwnerSource = 'none' | 'user' | 'intent';
+
+/**
+ * 位置意图（restore / jump）该不该向用户让位。
+ *
+ * 旧判据只看 `gestureActive`（最后事件 + 400ms 窗口）：用户滑上去 400ms 后窗口就过期，
+ * 而意图链还在每 300ms 重试直到 TTL 10s —— 期间 `refine` 写 `scrollTop += correction`、
+ * `keep` 写估算偏移、`release-bottom` 直接回底并 `resume`，和已经接管视口的手势互相抢，
+ * 用户看到「自动滚动与手势冲突 → 页面抖动」。
+ *
+ * 新判据把 sticky 的用户接管也算进来，但**只认来源是 'user' 的接管**：意图自己
+ * `pinChatScrollAway('intent')` 置起的接管不能让意图提前作废。
+ * `prepend` 永远不让位：向上翻页正由该手势触发，插入的历史必须做布局补偿。
+ */
+export function intentYieldsToUser(i: {
+  priority: ScrollIntentPriority;
+  gestureActive: boolean;
+  takeover: boolean;
+  takeoverSource: ViewportOwnerSource;
+}): boolean {
+  if (i.priority === 'prepend') return false;
+  if (i.gestureActive) return true;
+  return i.takeover && i.takeoverSource === 'user';
+}

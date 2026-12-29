@@ -140,6 +140,30 @@ export function touchDirection(prevClientY: number | null, clientY: number): Ges
   return 'none';
 }
 
+/**
+ * 指针是不是按在**滚动条**上（而不是内容区）。
+ *
+ * 旧判据是 `e.clientX - rect.left < el.clientWidth → 算内容`。它只在 classic 滚动条
+ * （占布局宽度，clientWidth 不含它）时成立；macOS 默认的浮层滚动条画在内容区右缘**内侧**
+ * （clientWidth == offsetWidth），于是拖 thumb 被当成点内容 → 不 arm 手势窗、不接管，
+ * 流式输出时跟随继续把视口写回底部。
+ *
+ * 判据：有布局占位（offsetWidth - clientWidth > 1）→ gutter 在 clientWidth 右侧；
+ * 浮层滚动条 → 内容区右缘 16px 视为 gutter。
+ */
+export function isScrollbarPointer(g: {
+  clientX: number;
+  rectLeft: number;
+  rectWidth: number;
+  clientWidth: number;
+  offsetWidth: number;
+}): boolean {
+  const x = g.clientX - g.rectLeft;
+  if (x < 0 || x > g.rectWidth) return false;
+  if (g.offsetWidth - g.clientWidth > 1) return x >= g.clientWidth;
+  return x >= g.rectWidth - 16;
+}
+
 // ─── Decisions ───────────────────────────────────────────────────────────────
 
 export interface ScrollFollowInput {
@@ -155,6 +179,24 @@ export interface ScrollFollowInput {
   distance: number;
   /** scrollTop delta since the previous scroll event. */
   deltaScrollTop: number;
+  /**
+   * scrollTop 相对**本次手势起点**的累计位移（负 = 用户把内容往上推）。
+   *
+   * 为什么需要它：兜底判定曾经只看「单个 scroll 事件」的 delta（< -4px）。浏览器按帧合并
+   * scroll 事件，慢拖滚动条 / 斜向触控板滑动每帧只走 1~3px → 永远够不到阈值 → 不接管；
+   * 手势窗一过，下一条流式 chunk 就把视口写回底部。累计位移从手势第一下算起，慢拖也能
+   * 攒过阈值。缺省回退到 `deltaScrollTop`（兼容旧输入）。
+   */
+  gestureDelta?: number;
+  /**
+   * 这次判定是谁触发的：用户自己的 scroll 事件（'scroll'），还是布局/容器尺寸变化
+   * （ResizeObserver 等，'resize'）。缺省 'scroll'。
+   *
+   * 为什么必须区分：接管态下「离底 ≤ 12px」不等于「用户回来了」——容器变高（输入框折叠、
+   * 右栏开关、窗口放大、移动端地址栏收起）或内容收缩被浏览器 clamp 到底，都会让
+   * `distance` 归零，但用户一下都没滑。这时 resume 会把下一帧的流式输出重新贴回底部。
+   */
+  source?: 'scroll' | 'resize';
   /** This scroll event was produced by our own follow loop. */
   programmatic: boolean;
   /**
@@ -202,9 +244,12 @@ export function decideScrollFollow(i: ScrollFollowInput): ScrollFollowDecision {
     // scroll event lands (the wheel listener fires first, and waiting for the
     // event means losing a frame to a snap).
     if (i.gestureDirection === 'up' && i.gestureActive) return 'handover';
-    // Fallback for gestures whose direction we cannot read (scrollbar drag): a
-    // real upward movement that we did not produce ourselves.
-    if (!i.programmatic && i.deltaScrollTop < -4) return 'handover';
+    // Fallback for gestures whose direction we cannot read (scrollbar drag /
+    // diagonal trackpad swipe): a real upward movement that we did not produce
+    // ourselves. Uses the displacement accumulated since the gesture started,
+    // so a slow drag (1–3px per scroll event) still trips the threshold.
+    const gestureDelta = i.gestureDelta ?? i.deltaScrollTop;
+    if (i.gestureActive && !i.programmatic && gestureDelta < -4) return 'handover';
     return 'follow';
   }
 
@@ -216,7 +261,19 @@ export function decideScrollFollow(i: ScrollFollowInput): ScrollFollowDecision {
   // 在途滚动意图（跳转 / 翻页补偿 / 位置记忆）正驱动视口：它产生的滚动事件不是用户行为，
   // 不得据此把视口交还给贴底。见 ScrollFollowInput.intentPending。
   if (i.intentPending) return 'hold';
-  return i.distance <= AT_BOTTOM_EPSILON ? 'resume' : 'hold';
+  if (i.distance > AT_BOTTOM_EPSILON) return 'hold';
+  // ——「现在离底 0px」不等于「用户回来了」——
+  // 下面三种都可能是**布局**把底送到用户脚下，而不是用户自己滑下来的：
+  //   • 容器变高（输入框折叠 / 右栏开关 / 窗口放大 / 移动端地址栏收起）→ ResizeObserver；
+  //   • 内容收缩（流式消息重排、虚拟表行高收敛、工具行折叠）→ 浏览器 clamp 到底 → scroll；
+  //   • 我们自己的写入（programmatic）。
+  // 据此 resume 会把下一帧流式输出重新贴回底部（用户报障的「又弹回去了」）。
+  // 判据：必须拿得到**用户向下的动作**作证据 —— down 手势，或用户自己把 scrollTop 往大了滑。
+  if ((i.source ?? 'scroll') === 'resize') return 'hold';
+  if (i.programmatic) return 'hold';
+  if (activeGestureDirection(i.gestureDirection, i.gestureActive) === 'down') return 'resume';
+  if (i.deltaScrollTop > 0) return 'resume';
+  return 'hold';
 }
 
 /**
