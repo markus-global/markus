@@ -120,7 +120,7 @@ export interface InboxItem {
   anchor: InboxSourceRef;
   /** Unread notification ids folded in, in input order (one click marks them read). */
   noticeIds: readonly string[];
-  /** 自 `lastSeenAt` 之后才到（所有行同一口径；见 ⑧ 排序里它置顶）。 */
+  /** 自 `lastSeenAt` 之后才到、且需要动手（未读消息恒为 false；见 ⑧ 排序里它置顶）。 */
   isNew: boolean;
   meta?: string;
 }
@@ -506,19 +506,26 @@ export function deriveInbox(
       sources,
       anchor: dominant.source,
       noticeIds,
-      // 「新」= 自上次看过概览之后才到的 —— 一个口径，消息也不例外。
-      // 未读消息的「未读」由服务端 read 标记决定它还在不在队列里，不能再把「未读」
-      // 冒充成「新」（2026-12-29 Owner 现场：标题写着「3 条新的」，5 行可见项
-      // 全是旧的 —— 那 3 条就是 3 条永远 alwaysNew 的未读消息，被排在队列后面）。
-      isNew: lastSeenAt !== null && dominant.waitingSince > lastSeenAt,
+      // 「新」= 自上次看过概览之后才到、且**要你动手**（或异常）的事项。
+      // 未读消息（need = 'read'）不标「新」：它们是不是该处理由服务端的未读标记负责，
+      // 「未读消息」这个 kind 本身已经是提示；把「任务已完成」这类通知标成「新」并置顶，
+      // 会把真正的待审批压下去（2026-12-29 Owner：任务完成消息 / 非人类的待评审消息
+      // 优先级不应该很高）。
+      isNew: dominant.need !== 'read' && lastSeenAt !== null && dominant.waitingSince > lastSeenAt,
       ...(meta ? { meta } : {}),
     });
   }
 
-  // ⑧ total order over data: new first → longest wait → priority → need → key
-  // 「新到的」置顶（Owner 2026-12-29：标题里写着「N 条新的」，就必须看得见它们）；
-  // 其余保持「等得最久优先」的口径不变，同一批数据仍然不会重排。
+  // ⑧ total order over data:
+  //    要你动手 / 异常（new first → longest wait）→ 未读消息（longest wait）
+  //    → priority → need → key
+  // 「新到的」置顶（Owner 2026-12-29：标题里写着「N 条新的」，就必须看得见它们），
+  // 但**未读消息整类排在最后**：任务完成 / 非人类评审这类通知不是待办，不能占掉
+  // 待审批的位置（同一 Owner 口径：未读消息排在审批/验收之后；任务完成消息优先级不高）。
   items.sort((a, b) => {
+    const am = a.needKind === 'read' ? 1 : 0;
+    const bm = b.needKind === 'read' ? 1 : 0;
+    if (am !== bm) return am - bm;
     if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
     if (a.waitingSince !== b.waitingSince) return a.waitingSince < b.waitingSince ? -1 : 1;
     const pr = priorityRank(a.priority) - priorityRank(b.priority);
