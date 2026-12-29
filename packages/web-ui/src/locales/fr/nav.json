@@ -21,7 +21,7 @@
     "showAllProjects": "Afficher les {{count}} projets...",
     "hubConnected": "Hub connecté",
     "hubConnectedAs": "Hub : @{{username}}",
-    "hubDisconnected": "Hub non connecté",
+    "hubDisconnected": "Connecter Markus Hub",
     "hubAccountMismatch": "L'utilisateur local diffère du compte Hub — les crédits suivent Hub (@{{username}})",
     "hubLogin": "Se connecter",
     "hubLoginShort": "Se connecter",
