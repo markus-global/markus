@@ -16138,15 +16138,18 @@ EXPLANATION_END`;
                 authUser.userId,
                 bodyReason,
               )
-            : requestedStatus === 'cancelled'
-              // 取消的唯一写者是 cancelRequirement（带 actor/reason + audit_logs）。
-              // 看板拖到 closed 列走的就是这条路径（REQ_DROP_STATUS.closed = 'cancelled'）。
-              ? this.requirementService.cancelRequirement(reqId, authUser.userId, 'human', bodyReason)
-              : this.requirementService.updateRequirementStatus(
-                  reqId,
-                  requestedStatus as RequirementStatus,
-                  authUser.userId
-                );
+            // 所有状态走同一个入口：updateRequirementStatus 先用 FSM 矩阵 + no-op 守卫
+            // 校验，再把 `→ cancelled` 委派给唯一写者 cancelRequirement（actor + reason +
+            // audit_logs 在那里记一次）。直接跳去 cancelRequirement 会把矩阵守卫拿掉
+            // （评审 round 1 打回 #1）。看板拖到 closed 列就是 status='cancelled' 这条路。
+            : this.requirementService.updateRequirementStatus(
+                reqId,
+                requestedStatus as RequirementStatus,
+                authUser.userId,
+                'human',
+                null,
+                bodyReason,
+              );
         this.json(res, 200, { requirement });
       } catch (e) {
         this.json(res, 400, { error: String(e).replace(/^Error: /, '') });

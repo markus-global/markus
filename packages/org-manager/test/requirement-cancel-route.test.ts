@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createTestServer, request, REQ_1 } from './api-server-test-helpers.js';
 import { requiredApiRole, roleSatisfies } from '../src/api-server.js';
+import { RequirementService } from '../src/requirement-service.js';
 
 /**
  * 取消归因的 HTTP 面（事故 req_971408ba33399b0d9fa5c256）：
@@ -68,7 +69,10 @@ describe('requirement cancel HTTP routes — actor + reason reach cancelRequirem
     expect(reqService.cancelRequirement).toHaveBeenCalledWith(REQ_1, 'anonymous', 'human', 'duplicate');
   });
 
-  it('POST /api/requirements/:id/status with status=cancelled delegates to cancelRequirement (single writer, with reason)', async () => {
+  // 评审 round 1 打回 #1：/status 一律先走 updateRequirementStatus（FSM 矩阵 + no-op
+  // 守卫在委派之前），由它在 service 内把 `→ cancelled` 委派给唯一写者 cancelRequirement。
+  // 端点直接跳去 cancelRequirement 会把矩阵守卫拿掉（completed → cancelled 从 400 变 200）。
+  it('POST /api/requirements/:id/status forwards status + reason to updateRequirementStatus (guard runs before delegation)', async () => {
     const { server } = createTestServer();
     const reqService = requirementServiceSpy();
     server.setRequirementService(reqService as never);
@@ -79,8 +83,10 @@ describe('requirement cancel HTTP routes — actor + reason reach cancelRequirem
     });
 
     expect(res.status).toBe(200);
-    expect(reqService.cancelRequirement).toHaveBeenCalledWith(REQ_1, 'anonymous', 'human', 'scope dropped');
-    expect(reqService.updateRequirementStatus).not.toHaveBeenCalled();
+    expect(reqService.updateRequirementStatus).toHaveBeenCalledWith(
+      REQ_1, 'cancelled', 'anonymous', 'human', null, 'scope dropped',
+    );
+    expect(reqService.cancelRequirement).not.toHaveBeenCalled();
   });
 
   it('POST /status with a non-cancelled status still uses updateRequirementStatus (no behaviour change)', async () => {
@@ -91,8 +97,119 @@ describe('requirement cancel HTTP routes — actor + reason reach cancelRequirem
     const res = await request(server, 'POST', `/api/requirements/${REQ_1}/status`, { status: 'review' });
 
     expect(res.status).toBe(200);
-    expect(reqService.updateRequirementStatus).toHaveBeenCalledWith(REQ_1, 'review', 'anonymous');
+    expect(reqService.updateRequirementStatus).toHaveBeenCalledWith(
+      REQ_1, 'review', 'anonymous', 'human', null, undefined,
+    );
     expect(reqService.cancelRequirement).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 评审 round 1 打回 #1 的验收（真实 RequirementService 接到端点上，不是 spy）：
+ * ①  completed 的 requirement 走 POST /status {status:'cancelled'} → 400，cancelRequirement 未被调用；
+ * ②  已 cancelled 的 requirement 再 POST /status {status:'cancelled'} → 200，transition/audit 计数不增。
+ */
+describe('POST /api/requirements/:id/status cancelled — FSM guard + no-op (real service)', () => {
+  const buildRealService = () => {
+    const transitionRecord = vi.fn();
+    const auditRecord = vi.fn();
+    const svc = new RequirementService();
+    svc.setStatusTransitionRepo({ record: transitionRecord, getByEntity: vi.fn(() => []) } as never);
+    svc.setAuditService({ record: auditRecord } as never);
+    svc.setUserNameLookup((id) => (id === 'user-1' ? 'Alice' : null));
+    const req = svc.createRequirement({
+      orgId: 'default', title: 'R', description: 'D', priority: 'high', projectId: 'proj-1',
+      source: 'user', createdBy: 'user-1', completionCriteria: 'observable in the linked cards',
+    } as never);
+    return { svc, req, transitionRecord, auditRecord };
+  };
+
+  beforeEach(() => {
+    process.env['AUTH_ENABLED'] = 'false';
+  });
+  afterEach(() => {
+    delete process.env['AUTH_ENABLED'];
+  });
+
+  it('completed → cancelled via /status is 400 and never reaches cancelRequirement', async () => {
+    const { server } = createTestServer();
+    const { svc, req, transitionRecord, auditRecord } = buildRealService();
+    svc.updateRequirementStatus(req.id, 'completed', 'user-1', 'human');
+    transitionRecord.mockClear();
+    const cancelSpy = vi.spyOn(svc, 'cancelRequirement');
+    server.setRequirementService(svc as never);
+
+    const res = await request(server, 'POST', `/api/requirements/${req.id}/status`, { status: 'cancelled' });
+
+    expect(res.status).toBe(400);
+    expect(String(res.json['error'])).toMatch(/Illegal requirement state transition completed -> cancelled/);
+    expect(cancelSpy).not.toHaveBeenCalled();
+    expect(svc.getRequirement(req.id)?.status).toBe('completed');
+    expect(transitionRecord).not.toHaveBeenCalled();
+    expect(auditRecord).not.toHaveBeenCalled();
+  });
+
+  it('cancelling an already-cancelled requirement via /status is 200 and writes no second transition or audit', async () => {
+    const { server } = createTestServer();
+    const { svc, req, transitionRecord, auditRecord } = buildRealService();
+    server.setRequirementService(svc as never);
+
+    const first = await request(server, 'POST', `/api/requirements/${req.id}/status`, {
+      status: 'cancelled', reason: 'scope dropped',
+    });
+    expect(first.status).toBe(200);
+    expect(svc.getRequirement(req.id)?.status).toBe('cancelled');
+    expect(transitionRecord).toHaveBeenCalledTimes(1);
+    expect(auditRecord).toHaveBeenCalledTimes(1);
+    expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'requirement_cancelled',
+      userId: 'anonymous',
+      metadata: expect.objectContaining({
+        fromStatus: 'in_progress', actorType: 'human', reason: 'scope dropped',
+      }),
+    }));
+
+    const second = await request(server, 'POST', `/api/requirements/${req.id}/status`, {
+      status: 'cancelled', reason: 'clicked twice',
+    });
+    expect(second.status).toBe(200);
+    expect(transitionRecord).toHaveBeenCalledTimes(1);
+    expect(auditRecord).toHaveBeenCalledTimes(1);
+  });
+
+  it('POST /cancel twice is idempotent too — one transition, one audit (no duplicate on double click)', async () => {
+    const { server } = createTestServer();
+    const { svc, req, transitionRecord, auditRecord } = buildRealService();
+    server.setRequirementService(svc as never);
+
+    const a = await request(server, 'POST', `/api/requirements/${req.id}/cancel`, { reason: '误点，撤回' });
+    const b = await request(server, 'POST', `/api/requirements/${req.id}/cancel`, { reason: '误点，撤回' });
+
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(transitionRecord).toHaveBeenCalledTimes(1);
+    expect(auditRecord).toHaveBeenCalledTimes(1);
+  });
+
+  it('completed → cancel via POST /cancel or DELETE is rejected by the same FSM guard', async () => {
+    const { server } = createTestServer();
+    const { svc, req, transitionRecord, auditRecord } = buildRealService();
+    svc.updateRequirementStatus(req.id, 'completed', 'user-1', 'human');
+    transitionRecord.mockClear();
+    auditRecord.mockClear();
+    server.setRequirementService(svc as never);
+
+    const viaCancel = await request(server, 'POST', `/api/requirements/${req.id}/cancel`);
+    expect(viaCancel.status).toBe(404); // route maps thrown error → 404 (existing contract)
+    expect(svc.getRequirement(req.id)?.status).toBe('completed');
+    expect(transitionRecord).not.toHaveBeenCalled();
+    expect(auditRecord).not.toHaveBeenCalled();
+
+    const viaDelete = await request(server, 'DELETE', `/api/requirements/${req.id}`);
+    expect(viaDelete.status).toBe(404);
+    expect(svc.getRequirement(req.id)?.status).toBe('completed');
+    expect(transitionRecord).not.toHaveBeenCalled();
+    expect(auditRecord).not.toHaveBeenCalled();
   });
 });
 

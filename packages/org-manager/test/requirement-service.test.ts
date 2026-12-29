@@ -560,4 +560,78 @@ describe('RequirementService cancel attribution', () => {
     expect(transitionRecord).toHaveBeenCalledTimes(1); // only the in_progress → completed row
     expect(auditRecord).not.toHaveBeenCalled();
   });
+
+  // ── 评审 round 1 打回 #1：/status cancelled 曾绕过 FSM 守卫（completed → cancelled 200）──
+  it('updateRequirementStatus(..., cancelled, reason) passes the reason through to transition + audit', () => {
+    const { svc, req, transitionRecord, auditRecord } = build();
+    svc.updateRequirementStatus(req.id, 'cancelled', 'user-1', 'human', null, '误点，撤回');
+    expect(transitionRecord).toHaveBeenCalledWith(expect.objectContaining({
+      toStatus: 'cancelled', changedById: 'user-1', changedByType: 'human', reason: '误点，撤回',
+    }));
+    expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'requirement_cancelled',
+      metadata: expect.objectContaining({ reason: '误点，撤回' }),
+    }));
+  });
+
+  it('cancelRequirement enforces the FSM matrix itself: completed → cancelled is refused, state untouched', () => {
+    const { svc, req, transitionRecord, auditRecord } = build();
+    svc.updateRequirementStatus(req.id, 'completed', 'user-1', 'human');
+    transitionRecord.mockClear();
+    auditRecord.mockClear();
+
+    expect(() => svc.cancelRequirement(req.id, 'user-1', 'human', 'too late'))
+      .toThrow(/Illegal requirement state transition completed -> cancelled/);
+    expect(svc.getRequirement(req.id)?.status).toBe('completed');
+    expect(transitionRecord).not.toHaveBeenCalled();
+    expect(auditRecord).not.toHaveBeenCalled();
+  });
+
+  it('cancelling an already-cancelled requirement is a no-op (no second transition or audit)', () => {
+    const { svc, req, transitionRecord, auditRecord } = build();
+    svc.cancelRequirement(req.id, 'user-1', 'human', 'x');
+    expect(() => svc.cancelRequirement(req.id, 'user-1', 'human', 'y')).not.toThrow();
+    expect(svc.getRequirement(req.id)?.status).toBe('cancelled');
+    expect(transitionRecord).toHaveBeenCalledTimes(1);
+    expect(auditRecord).toHaveBeenCalledTimes(1);
+  });
+
+  // ── 评审 round 1 打回 #2：委派到 cancelRequirement 后丢了 creator agent 通知 ──
+  it('creator agent is notified on cancel by someone else — and never on its own cancel', () => {
+    const enqueue = vi.fn();
+    const svc = new RequirementService();
+    svc.setStatusTransitionRepo({ record: vi.fn(), getByEntity: vi.fn(() => []) } as never);
+    svc.setAgentManager({
+      hasAgent: vi.fn(() => true),
+      getAgent: vi.fn(() => ({ enqueueToMailbox: enqueue, turnWorkUnitRef: () => null })),
+    } as never);
+
+    const req = svc.createRequirement({
+      orgId: 'org-1', title: 'R', description: 'D', priority: 'high', projectId: 'proj-1',
+      source: 'agent', createdBy: 'agent-1', completionCriteria: 'observable in the linked cards',
+    } as never);
+    svc.approveRequirement(req.id, 'user-1');
+    enqueue.mockClear();
+
+    // 别人（人类）取消 → creator 必须收到一条 requirement_update
+    svc.cancelRequirement(req.id, 'user-1', 'human', '误点，撤回');
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue).toHaveBeenCalledWith(
+      'requirement_update',
+      expect.objectContaining({
+        summary: expect.stringContaining('in_progress → cancelled'),
+        requirementId: req.id,
+      }),
+      expect.objectContaining({ workUnitRef: `requirement:${req.id}` }),
+    );
+
+    enqueue.mockClear();
+    // 创建者 agent 自己取消自己的需求 → 不得自我唤醒
+    const own = svc.createRequirement({
+      orgId: 'org-1', title: 'R2', description: 'D', priority: 'high', projectId: 'proj-1',
+      source: 'agent', createdBy: 'agent-1', completionCriteria: 'observable in the linked cards',
+    } as never);
+    svc.cancelRequirement(own.id, 'agent-1', 'agent');
+    expect(enqueue).not.toHaveBeenCalled();
+  });
 });
