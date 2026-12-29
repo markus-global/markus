@@ -434,6 +434,38 @@ describe('purity', () => {
     for (const item of result.items) expect(item.waitingSince).toBe(at);
   });
 
+  it('within a class: last hour is newest-first, older rows are oldest-first (now = presentation clock)', () => {
+    // Owner 2026-12-29：1 小时之内的倒序（最新在上），1 小时之后的升序（最旧在上）。
+    const now = '2026-11-02T12:00:00.000Z';
+    const result = deriveInbox(
+      emptySnapshot({
+        approvals: [
+          approval({ id: 'a30m', details: { taskId: 't30m' }, requestedAt: '2026-11-02T11:30:00.000Z' }),
+          approval({ id: 'a5m', details: { taskId: 't5m' }, requestedAt: '2026-11-02T11:55:00.000Z' }),
+          approval({ id: 'a2h', details: { taskId: 't2h' }, requestedAt: '2026-11-02T10:00:00.000Z' }),
+          approval({ id: 'a1d', details: { taskId: 't1d' }, requestedAt: '2026-11-01T12:00:00.000Z' }),
+        ],
+      }),
+      ports(),
+      { now },
+    );
+    // 最近 1 小时：5 分钟前的在 30 分钟前的上面；更早：1 天前的在 2 小时前的上面。
+    expect(result.items.map(i => i.subjectId)).toEqual(['t5m', 't30m', 't1d', 't2h']);
+  });
+
+  it('without `now` the time order stays plain oldest-first (backward compatible)', () => {
+    const result = deriveInbox(
+      emptySnapshot({
+        approvals: [
+          approval({ id: 'a5m', details: { taskId: 't5m' }, requestedAt: '2026-11-02T11:55:00.000Z' }),
+          approval({ id: 'a1d', details: { taskId: 't1d' }, requestedAt: '2026-11-01T12:00:00.000Z' }),
+        ],
+      }),
+      ports(),
+    );
+    expect(result.items.map(i => i.subjectId)).toEqual(['t1d', 't5m']);
+  });
+
   it('`isNew` follows lastSeenAt for actionable rows; unread messages are never "new"', () => {
     // ① 旧口径把未读消息写成永远 isNew（alwaysNew）→ 标题永远「N 条新的」而可见行全无标记。
     // ② 现在：「新」只属于要你动手/异常的行；未读消息（need = 'read'）靠服务端未读标记

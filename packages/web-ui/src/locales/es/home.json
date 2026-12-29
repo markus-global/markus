@@ -130,6 +130,12 @@
     "center": {
       "todo": "Pendientes"
     },
+    "messages": {
+      "groupAgent": "Mensajes de agentes",
+      "groupTask": "Notificaciones de tareas",
+      "markTaskRead": "Marcar todo como leído",
+      "markFailed": "No se pudo marcar como leído. Inténtalo de nuevo."
+    },
     "queueModal": {
       "title": "Todos los pendientes",
       "empty": "No hay nada en esta categoría."

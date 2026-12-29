@@ -30,7 +30,7 @@ import i18n from '../i18n/index.ts';
 import type { ApprovalInfo, NotificationInfo, RequirementInfo, TaskInfo } from '../api.ts';
 import { blockedReasonOf } from './blockedReason.ts';
 import { notificationTarget } from './notifyNavigate.ts';
-import { deriveInbox, type InboxItem as DerivedRow, type InboxPorts, type InboxSnapshot } from './deriveInbox.ts';
+import { deriveInbox, isAgentMessageTypes, type InboxItem as DerivedRow, type InboxPorts, type InboxSnapshot } from './deriveInbox.ts';
 
 export type AttentionKind =
   | 'agent_question'
@@ -78,6 +78,8 @@ export interface AttentionItem {
   meta?: string;
   /** 这一行折进来的未读通知（可能多于一）。点击时逐个标已读。 */
   notices?: NotificationInfo[];
+  /** 仅未读消息行有：`agent` = agent 单独发的消息（agent_report）；`task` = 任务待评审/完成等通知。 */
+  messageClass?: 'agent' | 'task';
 }
 
 export interface AttentionInput {
@@ -95,6 +97,8 @@ export interface AttentionInput {
   notifyTitle?: (n: NotificationInfo) => string;
   /** 未读消息是否进队列（Owner 2026-11-08：放进来，排在审批/验收之后） */
   includeUnread?: boolean;
+  /** 呈现时钟（毫秒）：同类内「最近 1 小时倒序 → 更早升序」的边界；缺省 = 全部升序。 */
+  now?: number;
 }
 
 function asStr(v: unknown): string | undefined {
@@ -188,7 +192,7 @@ function idOf(row: DerivedRow): string {
 export function buildAttentionQueue(input: AttentionInput): AttentionItem[] {
   const {
     tasks, requirements, approvals, notifications,
-    taskById, lastSeenAt = null, includeUnread = true, notifyTitle,
+    taskById, lastSeenAt = null, includeUnread = true, notifyTitle, now,
   } = input;
 
   const snapshot: InboxSnapshot = {
@@ -206,7 +210,11 @@ export function buildAttentionQueue(input: AttentionInput): AttentionItem[] {
       : {}),
   };
 
-  const { items } = deriveInbox(snapshot, ports, { lastSeenAt, includeUnread });
+  const { items } = deriveInbox(snapshot, ports, {
+    lastSeenAt,
+    includeUnread,
+    now: typeof now === 'number' && Number.isFinite(now) ? new Date(now).toISOString() : null,
+  });
   const noticeById = new Map(notifications.map(n => [n.id, n]));
 
   return items.map(row => {
@@ -222,6 +230,7 @@ export function buildAttentionQueue(input: AttentionInput): AttentionItem[] {
       isNew: row.isNew,
       ...(row.meta ? { meta: row.meta } : {}),
       ...(notices.length > 0 ? { notices } : {}),
+      ...(row.needKind === 'read' ? { messageClass: isAgentMessageTypes(row.noticeTypes) ? 'agent' : 'task' } : {}),
     };
   });
 }
