@@ -46,11 +46,14 @@ function createMockContext(overrides?: Partial<AgentTaskContext>): AgentTaskCont
     listRequirements: vi.fn(async () => [
       { id: 'req_001', title: 'Req 1', description: 'Desc', status: 'approved', priority: 'high', source: 'agent', taskIds: ['tsk_001'] },
     ]),
+    // NOTE: real `requirements.status` enum has no `approved` — an approved, active
+    // requirement is `in_progress` (RequirementService.approveRequirement: pending → in_progress).
+    // The fixture used to say 'approved', a status the store can never hold.
     getRequirement: vi.fn(async () => ({
       id: 'req_001',
       title: 'Req 1',
       description: 'A requirement',
-      status: 'approved',
+      status: 'in_progress',
       priority: 'high',
       source: 'agent',
       taskIds: ['tsk_001'],
@@ -173,6 +176,91 @@ describe('task_create', () => {
     }));
     expect(result.status).toBe('error');
     expect(result.error).toContain('schedule');
+  });
+});
+
+// ─── requirement gate（事故 req_971408ba：requirement 取消后仍建出孤儿卡）────────
+//
+// 规则：requirement 只有处于 active（in_progress，即人批准后的状态）才允许在其下建卡；
+// 其余任何状态（cancelled / rejected / completed / archived / pending / review / …）
+// 一律拒绝，且拒绝发生在写入之前 —— ctx.createTask（唯一落库写点）不得被调用。
+
+describe('task_create requirement gate — only an active requirement may get tasks', () => {
+  const baseArgs = {
+    title: 'Child card',
+    description: 'Work under a requirement',
+    assigned_agent_id: 'agt_worker',
+    reviewer_id: 'agt_reviewer',
+  };
+
+  function reqWithStatus(status: string) {
+    return vi.fn(async (id: string) => ({
+      id,
+      title: 'Req',
+      description: 'A requirement',
+      status,
+      priority: 'high',
+      source: 'agent',
+      taskIds: [],
+      tags: [],
+      createdAt: '2024-01-01',
+      updatedAt: '2024-01-01',
+      comments: [],
+    }));
+  }
+
+  it('refuses task_create under a cancelled requirement and creates nothing (incident regression)', async () => {
+    const ctx = createMockContext({ getRequirement: reqWithStatus('cancelled') });
+    const tool = findTool(ctx, 'task_create');
+    const result = JSON.parse(await tool.execute({ ...baseArgs, requirement_id: 'req_cancelled' }));
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('req_cancelled');
+    expect(result.error).toContain('cancelled');
+    expect(ctx.createTask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'pending',
+    'review',
+    'completed',
+    'rejected',
+    'archived',
+    'blocked',
+    'failed',
+  ])('refuses task_create when the requirement status is %s', async (status) => {
+    const ctx = createMockContext({ getRequirement: reqWithStatus(status) });
+    const tool = findTool(ctx, 'task_create');
+    const result = JSON.parse(await tool.execute({ ...baseArgs, requirement_id: 'req_x' }));
+    expect(result.status).toBe('error');
+    expect(result.error).toContain(status);
+    expect(ctx.createTask).not.toHaveBeenCalled();
+  });
+
+  it('allows task_create when the requirement is in_progress (approved/active)', async () => {
+    const ctx = createMockContext({ getRequirement: reqWithStatus('in_progress') });
+    const tool = findTool(ctx, 'task_create');
+    const result = JSON.parse(await tool.execute({ ...baseArgs, requirement_id: 'req_active' }));
+    expect(result.status).toBe('pending');
+    expect(ctx.createTask).toHaveBeenCalledOnce();
+  });
+
+  it('refuses task_create when the requirement does not exist (no orphan attach)', async () => {
+    const ctx = createMockContext({ getRequirement: vi.fn(async () => null) });
+    const tool = findTool(ctx, 'task_create');
+    const result = JSON.parse(await tool.execute({ ...baseArgs, requirement_id: 'req_missing' }));
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('req_missing');
+    expect(ctx.createTask).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the requirement status cannot be verified (no lookup bridge)', async () => {
+    const ctx = createMockContext();
+    delete (ctx as { getRequirement?: unknown }).getRequirement;
+    const tool = findTool(ctx, 'task_create');
+    const result = JSON.parse(await tool.execute({ ...baseArgs, requirement_id: 'req_unverifiable' }));
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('req_unverifiable');
+    expect(ctx.createTask).not.toHaveBeenCalled();
   });
 });
 
