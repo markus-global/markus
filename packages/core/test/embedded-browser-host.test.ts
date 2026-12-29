@@ -179,11 +179,25 @@ describe('embedded-only tools (present_page) — 一处给 unsupported', () => {
     expect(callTool).toHaveBeenCalledWith('present_page', { _pageId: 5, reason: 'see the chart' });
   });
 
-  it('system-chrome 模式下 present_page 也是那一句（不落回 extension 文案）', async () => {
+  it('system-chrome 模式下 present_page 也是那一句 —— 即使桌面宿主报告 available（生产形状）', async () => {
+    // 生产里 desktop 的 available() 是常量 true（main.ts 启动即 setEmbeddedBrowserHost），
+    // 所以 system-chrome 模式下 embeddedAvailable 也是 true ⇒ 只能按「可用」而不是「可广告」闸门。
+    const bridgeCall = vi.fn(async () => ({ content: 'extension-should-not-be-called' }));
     const out = await callThroughRouting('present_page', {}, {
       browserMode: 'system-chrome',
       bridgeConnected: true,
-      bridgeCall: async () => ({ content: 'nope' }),
+      bridgeCall,
+      embedded: { available: () => true, callTool: async () => ({ content: 'embedded-should-not-run' }) },
+    });
+    expect(out).toBe(unsupportedText);
+    expect(bridgeCall).not.toHaveBeenCalled();
+  });
+
+  it('system-chrome 模式 + 宿主不可用 + extension 未连接：仍是那一句，不是 "backend unavailable" 文案', async () => {
+    const out = await callThroughRouting('present_page', {}, {
+      browserMode: 'system-chrome',
+      bridgeConnected: false,
+      embedded: { available: () => false, callTool: async () => ({ content: '' }) },
     });
     expect(out).toBe(unsupportedText);
   });
@@ -197,19 +211,23 @@ describe('embedded-only tools (present_page) — 一处给 unsupported', () => {
 });
 
 describe('descriptor 全集 ↔ desktop embedded backend（防假绿：加描述符不实现也能过）', () => {
+  // 刻意耦合：这里读 desktop 源码。descriptor 全集在 core、实现分派在 desktop，
+  // 这条门禁是两者之间的契约；任一侧改路径/改名都该把这条测试改醒（不是无声通过）。
   const backendSrc = readFileSync(
     fileURLToPath(new URL('../../desktop/src/embedded-browser-backend.ts', import.meta.url)),
     'utf8',
   );
+  // 先剔掉注释：「被注释掉的 case」不算实现。
+  const backendCode = backendSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 
-  it('每个 descriptor 名都在 desktop backend 的 dispatch 里有 case（唯一例外：明确登记为 embedded-only 且 backend 另有实现时也必须有 case）', () => {
+  it('每个 descriptor 名都在 desktop backend 的 dispatch 里有一个活着的 case（注释里的不算）', () => {
     const missing = getBridgeToolDescriptors()
       .map(d => d.name)
-      .filter(name => !backendSrc.includes(`case '${name}':`));
+      .filter(name => !backendCode.includes(`case '${name}':`));
     expect(missing).toEqual([]);
   });
 
   it('未实现的名字仍落到那一条通用 unsupported（不是每个 backend 各写文案）', () => {
-    expect(backendSrc).toMatch(/Unsupported embedded browser tool: \$\{name\}/);
+    expect(backendCode).toMatch(/Unsupported embedded browser tool: \$\{name\}/);
   });
 });

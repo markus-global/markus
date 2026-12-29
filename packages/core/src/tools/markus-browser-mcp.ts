@@ -263,12 +263,22 @@ export type ChromeDevtoolsBackendChoice =
  * Order: embedded-only gate → (system-chrome: extension only) → embedded →
  * extension bridge → npx. Pure function so tests exercise the real routing
  * instead of a hand-written simulation of it.
+ *
+ * NOTE on the embedded-only gate: it keys on **usable**, not on advertised
+ * availability. The desktop host's `available()` is a constant `true`
+ * (`embedded-browser-backend.ts`), and `main.ts` installs it at boot — so with
+ * the desktop app open `embeddedAvailable` is ALWAYS true, even in
+ * `system-chrome` mode (`setBrowserMode` is reachable from Settings / config).
+ * Checking availability alone would let `system-chrome + extension connected`
+ * route `present_page` to the extension, which reports the extension's own
+ * error text — the exact three-string drift this gate exists to prevent.
  */
 export function chooseChromeDevtoolsBackend(
   toolName: string,
   ctx: { browserMode: 'embedded' | 'system-chrome'; embeddedAvailable: boolean; bridgeConnected: boolean },
 ): ChromeDevtoolsBackendChoice {
-  if (EMBEDDED_ONLY_TOOLS.has(toolName) && !ctx.embeddedAvailable) {
+  const embeddedUsable = ctx.browserMode !== 'system-chrome' && ctx.embeddedAvailable;
+  if (EMBEDDED_ONLY_TOOLS.has(toolName) && !embeddedUsable) {
     return { kind: 'unavailable', message: embeddedOnlyUnsupportedMessage(toolName) };
   }
   if (ctx.browserMode === 'system-chrome') {
@@ -279,7 +289,7 @@ export function chooseChromeDevtoolsBackend(
           message: `Browser backend unavailable: browser.mode is set to "system-chrome" but the Chrome extension is not connected. Open Settings → Browser Automation → switch to "内置浏览器", or install & connect the Chrome extension (tool: ${toolName}).`,
         };
   }
-  if (ctx.embeddedAvailable) return { kind: 'embedded' };
+  if (embeddedUsable) return { kind: 'embedded' };
   if (ctx.bridgeConnected) return { kind: 'bridge' };
   return { kind: 'npx' };
 }
