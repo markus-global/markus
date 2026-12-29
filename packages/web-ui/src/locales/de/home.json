@@ -127,6 +127,9 @@
       "issues": "Probleme",
       "messages": "Ungelesene Nachrichten"
     },
+    "center": {
+      "todo": "Offen"
+    },
     "queueModal": {
       "title": "Alle Einträge",
       "empty": "Nichts in dieser Kategorie."

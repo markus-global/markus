@@ -127,6 +127,9 @@
       "issues": "異常",
       "messages": "未読メッセージ"
     },
+    "center": {
+      "todo": "対応待ち"
+    },
     "queueModal": {
       "title": "すべての項目",
       "empty": "この分類に項目はありません。"

@@ -127,6 +127,9 @@
       "issues": "Problèmes",
       "messages": "Messages non lus"
     },
+    "center": {
+      "todo": "À faire"
+    },
     "queueModal": {
       "title": "Tous les éléments",
       "empty": "Rien dans cette catégorie."

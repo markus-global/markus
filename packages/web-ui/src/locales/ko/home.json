@@ -127,6 +127,9 @@
       "issues": "문제",
       "messages": "읽지 않은 메시지"
     },
+    "center": {
+      "todo": "할 일"
+    },
     "queueModal": {
       "title": "전체 할 일",
       "empty": "이 분류에 항목이 없습니다."

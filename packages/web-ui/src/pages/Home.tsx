@@ -10,9 +10,8 @@ import { isConcreteWait, waitLabel, waitPresentation } from '../lib/agentWait.ts
 import { MobileMenuButton } from '../components/MobileMenuButton.tsx';
 import { ClaimFreeCreditsModal } from '../components/ClaimFreeCreditsModal.tsx';
 import { ShortcutLessonModal } from '../components/ShortcutLessonModal.tsx';
-import { HistoryModal } from '../components/HistoryModal.tsx';
 import { AttentionRow } from '../components/AttentionRow.tsx';
-import { AttentionQueueModal } from '../components/AttentionQueueModal.tsx';
+import { AttentionCenterModal, type AttentionCenterSection } from '../components/AttentionCenterModal.tsx';
 import { readAttentionLastSeen, writeAttentionLastSeen } from '../lib/attentionCount.ts';
 import { buildAttentionQueue, type AttentionItem } from '../lib/attentionQueue.ts';
 import { notifTitle } from '../lib/notifyText.ts';
@@ -106,12 +105,14 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
   const isMobile = useIsMobile();
   const isActive = usePageActive(PAGE.HOME);
   /** 概览「历史」弹窗 —— 已结束的审批与全部通知的唯一入口（铃铛与通知页已移除）。 */
-  const [showHistory, setShowHistory] = useState(false);
-  /** 「查看全部」弹窗：把队列第 6..N 条原样列出来（不是「历史」）。 */
-  const [showAttentionQueue, setShowAttentionQueue] = useState(false);
+  /**
+   * 关注弹窗（待办 / 历史 同一个壳）：null = 关；`todo` = 卡内「查看全部」入口；
+   * `history` = 卡内「历史」按钮 / 桌面通知点击。入口决定默认 tab。
+   */
+  const [centerModal, setCenterModal] = useState<AttentionCenterSection | null>(null);
   // 桌端系统通知被点击 → 打开历史弹窗。请求可能先于本页挂载（点击常伴随导航），
   // 由 lib/historyModal 暂存，这里订阅即消费。
-  useEffect(() => subscribeHistoryModal(() => setShowHistory(true)), []);
+  useEffect(() => subscribeHistoryModal(() => setCenterModal('history')), []);
   const [agents, setAgents] = useState<AgentInfo[]>(previewData?.agents ?? []);
   const [teams, setTeams] = useState<TeamInfo[]>(previewData?.teams ?? []);
   const [board, setBoard] = useState<Record<string, TaskInfo[]>>(previewData?.board ?? {});
@@ -636,7 +637,7 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
               <span className="text-xs text-fg-tertiary truncate">{t('attention.allClear')}</span>
             </div>
             <button
-              onClick={() => setShowHistory(true)}
+              onClick={() => setCenterModal('history')}
               className="text-[11px] font-medium text-fg-tertiary hover:text-fg-primary transition-colors shrink-0"
             >
               {t('attention.history')}
@@ -660,7 +661,7 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
                 )}
               </div>
               <button
-                onClick={() => setShowHistory(true)}
+                onClick={() => setCenterModal('history')}
                 className="text-[11px] font-medium text-fg-tertiary hover:text-fg-primary transition-colors shrink-0"
               >
                 {t('attention.history')}
@@ -672,7 +673,7 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
               ))}
               {attentionQueue.length > 5 && (
                 <button
-                  onClick={() => setShowAttentionQueue(true)}
+                  onClick={() => setCenterModal('todo')}
                   className="w-full text-[11px] font-medium text-violet-400 hover:text-violet-300 px-3 py-2 text-left transition-colors"
                 >
                   {t('attention.viewAll', { count: attentionQueue.length })}
@@ -683,15 +684,14 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
         )}
 
         {!previewMode && (
-          <HistoryModal open={showHistory} onClose={() => setShowHistory(false)} userId={authUser?.id} />
-        )}
-        {!previewMode && (
-          <AttentionQueueModal
-            open={showAttentionQueue}
-            onClose={() => setShowAttentionQueue(false)}
+          <AttentionCenterModal
+            open={centerModal !== null}
+            initialTab={centerModal ?? 'todo'}
+            onClose={() => setCenterModal(null)}
             items={attentionQueue}
             now={waitTick}
             onOpenItem={openAttention}
+            userId={authUser?.id}
           />
         )}
 

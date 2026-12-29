@@ -127,6 +127,9 @@
       "issues": "Problemas",
       "messages": "Mensajes sin leer"
     },
+    "center": {
+      "todo": "Pendientes"
+    },
     "queueModal": {
       "title": "Todos los pendientes",
       "empty": "No hay nada en esta categoría."
