@@ -209,7 +209,12 @@ export interface RequirementServiceBridge {
     userId: string,
     reason: string
   ): { id: string; title: string; status: string };
-  cancelRequirement(id: string, cancelledBy?: string, cancelledByType?: 'human' | 'agent' | 'system'): { id: string; title: string; status: string };
+  cancelRequirement(
+    id: string,
+    cancelledBy?: string,
+    cancelledByType?: 'human' | 'agent' | 'system',
+    reason?: string | null,
+  ): { id: string; title: string; status: string };
   updateRequirement(
     id: string,
     data: { title?: string; description?: string; priority?: string; tags?: string[]; projectId?: string | null; milestoneId?: string | null }
@@ -2048,7 +2053,7 @@ export class AgentManager {
                 return this.requirementService!.rejectRequirement(reqId, id, reason ?? '');
               }
               if (status === 'cancelled') {
-                return this.requirementService!.cancelRequirement(reqId, id, 'agent');
+                return this.requirementService!.cancelRequirement(reqId, id, 'agent', reason ?? undefined);
               }
               return this.requirementService!.updateRequirementStatus(reqId, status, id, 'agent');
             }
@@ -2951,7 +2956,7 @@ export class AgentManager {
                 return this.requirementService!.rejectRequirement(reqId, id, reason ?? '');
               }
               if (status === 'cancelled') {
-                return this.requirementService!.cancelRequirement(reqId, id, 'agent');
+                return this.requirementService!.cancelRequirement(reqId, id, 'agent', reason ?? undefined);
               }
               return this.requirementService!.updateRequirementStatus(reqId, status, id, 'agent');
             }
