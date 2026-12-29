@@ -172,6 +172,14 @@ export class SSEHandler {
               this.forceStopTimer = null;
               return;
             }
+            // A turn parked on a human answer is not "silent": it is waiting for
+            // the boss, and the answer arrives through the approval API (not this
+            // SSE connection). Closing/refreshing the tab must not kill it —
+            // there is no deadline for a human reply (same rule as the attention
+            // inactivity backstop).
+            if (this.options.agent.isTurnAwaitingHuman?.(this.enqueuedItemId)) {
+              return;
+            }
             const silentFor = Date.now() - this.lastProgressMs();
             if (silentFor >= disconnectWindowMs) {
               if (this.forceStopTimer) clearInterval(this.forceStopTimer);

@@ -487,6 +487,7 @@ export function createMockHITLService(overrides: Record<string, unknown> = {}): 
     requestApproval: vi.fn(() => ({ id: 'appr-1', status: 'pending', title: 'Test' })),
     getApproval: vi.fn(() => null),
     respondToApproval: vi.fn(() => null),
+    hasPendingWaiter: vi.fn(() => false),
     claimApply: vi.fn(() => true),
     listNotifications: vi.fn(() => []),
     countNotifications: vi.fn(() => ({ total: 0, unread: 0 })),

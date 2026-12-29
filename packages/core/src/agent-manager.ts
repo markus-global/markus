@@ -525,6 +525,8 @@ export class AgentManager {
     options?: Array<{ id: string; label: string; description?: string }>;
     questions?: UserInputQuestion[];
     allowFreeform?: boolean; priority?: string; relatedTaskId?: string;
+    signal?: AbortSignal;
+    sessionAnchor?: { dbSessionId?: string; memorySessionId?: string };
   }) => Promise<{ approved: boolean; comment?: string; selectedOption?: string; answers?: UserInputAnswer[] }>;
   private userNotifier?: (opts: { type: string; title: string; body: string; priority?: string; actionType?: string; actionTarget?: string; metadata?: Record<string, unknown> }) => void;
   private runtimeViewerContext?: { locale?: string; timezone?: string };
@@ -551,7 +553,7 @@ export class AgentManager {
   private escalationHandler?: (agentId: string, reason: string) => void;
   private approvalHandler?: (
     agentId: string,
-    request: { toolName: string; toolArgs: Record<string, unknown>; reason: string; taskId?: string; sessionId?: string; chatSessionId?: string }
+    request: { toolName: string; toolArgs: Record<string, unknown>; reason: string; taskId?: string; sessionId?: string; chatSessionId?: string; signal?: AbortSignal }
   ) => Promise<{ approved: boolean; comment?: string }>;
   private stateChangeHandler?: (
     agentId: string,
@@ -1378,6 +1380,8 @@ export class AgentManager {
     options?: Array<{ id: string; label: string; description?: string }>;
     questions?: UserInputQuestion[];
     allowFreeform?: boolean; priority?: string; relatedTaskId?: string;
+    signal?: AbortSignal;
+    sessionAnchor?: { dbSessionId?: string; memorySessionId?: string };
   }) => Promise<{ approved: boolean; comment?: string; selectedOption?: string; answers?: UserInputAnswer[] }>): void {
     this.userApprovalRequester = cb;
     for (const info of this.listAgents()) {
@@ -3527,7 +3531,7 @@ export class AgentManager {
   setApprovalHandler(
     handler: (
       agentId: string,
-      request: { toolName: string; toolArgs: Record<string, unknown>; reason: string; taskId?: string; sessionId?: string; chatSessionId?: string }
+      request: { toolName: string; toolArgs: Record<string, unknown>; reason: string; taskId?: string; sessionId?: string; chatSessionId?: string; signal?: AbortSignal }
     ) => Promise<{ approved: boolean; comment?: string }>
   ): void {
     this.approvalHandler = handler;

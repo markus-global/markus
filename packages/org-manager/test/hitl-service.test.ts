@@ -399,4 +399,38 @@ describe('HITLService', () => {
       expect(fresh.getApproval('apr-restored')?.title).toBe('Restored');
     });
   });
+
+  describe('cancelApproval + abort signal (Stop unblocks a waiting turn)', () => {
+    it('an aborted signal cancels the pending approval and resolves the waiter with a cancelled decision', async () => {
+      const controller = new AbortController();
+      const p = service.requestApprovalAndWait({
+        agentId: 'agent-1', agentName: 'Bot', type: 'custom', title: 'Q?', description: 'd',
+        askKind: 'input', signal: controller.signal,
+      });
+      const pending = service.listApprovals('pending')[0];
+      expect(pending).toBeDefined();
+      expect(service.hasPendingWaiter(pending!.id)).toBe(true);
+
+      controller.abort();
+      const decision = await p;
+      expect(decision.approved).toBe(false);
+      expect(decision.intent).toBe('reject');
+      expect(service.getApproval(pending!.id)?.status).toBe('cancelled');
+      expect(service.hasPendingWaiter(pending!.id)).toBe(false);
+    });
+
+    it('askKind is persisted in details (so a restart can still tell a question from a gate)', () => {
+      const a = service.requestApproval({
+        agentId: 'a', agentName: 'Bot', type: 'custom', title: 'Q', description: 'd', askKind: 'input',
+      });
+      expect(a.details['askKind']).toBe('input');
+    });
+
+    it('cancelApproval is a no-op for an already-answered approval', () => {
+      const a = service.requestApproval({ agentId: 'a', agentName: 'Bot', type: 'custom', title: 'Q', description: 'd' });
+      service.respondToApproval(a.id, true, 'user-1');
+      expect(service.cancelApproval(a.id, 'late')).toBeUndefined();
+      expect(service.getApproval(a.id)?.status).toBe('approved');
+    });
+  });
 });

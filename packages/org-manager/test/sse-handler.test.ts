@@ -246,4 +246,37 @@ describe('SSEHandler', () => {
     expect(capturedToken?.userStopped).toBe(true);
     expect(capturedToken?.cancelled).toBe(true);
   });
+
+  it('a turn parked waiting for a human answer is NOT force-stopped after the disconnect window', async () => {
+    // Waiting for the boss is not silence: the answer comes through the approval
+    // API, not this SSE connection — closing the tab must not kill the turn.
+    let capturedToken: { cancelled: boolean; userStopped?: boolean } | undefined;
+    const isTurnAwaitingHuman = vi.fn(() => true);
+    const agent = createAgent({
+      sendMessageStream: vi.fn(async (_text, onEvent, _senderId, _info, token) => {
+        capturedToken = token as { cancelled: boolean; userStopped?: boolean };
+        onEvent({ type: 'text_delta', content: 'asking the boss...' });
+        return new Promise<string>(() => { /* waiting for the human */ });
+      }),
+      getState: vi.fn(() => ({
+        tokensUsedToday: 0,
+        status: 'working',
+        lastProgressAt: new Date().toISOString(),
+      })),
+      isTurnAwaitingHuman,
+    });
+    const handler = new SSEHandler({ agentId: 'a', agent: agent as never, userText: 'go' });
+    const res = new MockResponse();
+    void handler.handle(res as unknown as ServerResponse);
+    await vi.advanceTimersByTimeAsync(0);
+
+    res.emit('close');
+    expect(capturedToken).toBeDefined();
+
+    // Two hours of "silence" — far past the 45-min window — while awaiting a human.
+    await vi.advanceTimersByTimeAsync(120 * 60_000);
+    expect(capturedToken?.userStopped).toBeFalsy();
+    expect(capturedToken?.cancelled).toBeFalsy();
+    expect(isTurnAwaitingHuman).toHaveBeenCalled();
+  });
 });

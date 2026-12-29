@@ -564,6 +564,8 @@ export type ApprovalCallback = (request: {
    * "this id looks foreign, so hide the approval".
    */
   chatSessionId?: string;
+  /** Aborts when the human presses Stop (or the agent stops) while this approval is pending. */
+  signal?: AbortSignal;
 }) => Promise<{ approved: boolean; comment?: string }>;
 
 export interface TaskProjectContext {
@@ -1007,6 +1009,10 @@ export class Agent {
     options?: Array<{ id: string; label: string; description?: string }>;
     questions?: UserInputQuestion[];
     allowFreeform?: boolean; priority?: string; relatedTaskId?: string;
+    /** Aborts when the human presses Stop (or the agent stops) while this ask is pending. */
+    signal?: AbortSignal;
+    /** Where this ask came from — lets an answer that outlives a restart be routed back to the same conversation. */
+    sessionAnchor?: { dbSessionId?: string; memorySessionId?: string };
   }) => Promise<{ approved: boolean; comment?: string; selectedOption?: string; answers?: UserInputAnswer[] }>;
   private userNotifier?: (opts: { type: string; title: string; body: string; priority?: string; actionType?: string; actionTarget?: string; metadata?: Record<string, unknown> }) => void;
   /** Locale/timezone used for autonomous runs (no interactive sender), typically the org owner's preferences. */
@@ -1457,8 +1463,16 @@ export class Agent {
   private static readonly MAX_CONCURRENT_DREAMS = 3;
   private static dreamSemaphore = 0;
   private static dreamQueue: Array<() => void> = [];
-  private static readonly DEFAULT_MAX_TOOL_ITERATIONS = 200;
-  private static readonly HEARTBEAT_MAX_TOOL_ITERATIONS = 30;
+  /**
+   * Default cap on tool iterations per turn = **none** (Infinity).
+   *
+   * A digital employee may work for hours — an iteration count is the wrong
+   * yardstick for "is it stuck" (the 45-min inactivity backstop and an explicit
+   * Stop judge that). `set maxToolIterations(v)` still maps `<= 0` to Infinity,
+   * so a number in Settings is a spend knob, not a default wall.
+   */
+  private static readonly DEFAULT_MAX_TOOL_ITERATIONS = Number.POSITIVE_INFINITY;
+  private static readonly HEARTBEAT_MAX_TOOL_ITERATIONS = Number.POSITIVE_INFINITY;
   // Background-session lineage (origin session / scenario / work-unit identity)
   // lives in ONE durable store: `pendingCallbackRegistry` (persisted rows).
   // The old parallel in-memory maps lost every lineage on restart and drifted
@@ -5048,6 +5062,19 @@ export class Agent {
   }
 
   /**
+   * True when the turn identified by `itemId` (the mailbox item it was enqueued
+   * as) is parked waiting for a human answer (request_user_input / tool approval).
+   *
+   * The single reader of "waiting for a human is not silence": the SSE
+   * disconnect force-stop consults it so closing the tab does not kill a turn
+   * that is waiting for the boss. `itemId` absent → conservatively true when any
+   * worker of this agent is waiting.
+   */
+  isTurnAwaitingHuman(itemId?: string | null): boolean {
+    return this.attentionController.isAwaitingHumanByItem(itemId);
+  }
+
+  /**
    * 解析定向取消目标所属的 workerId。
    * 并发模式下按 workerId（权威）→ itemId → sessionId 依次尝试；
    * 串行模式统一返回 undefined（走 ALS/rootWorkspace 兼容路径）。
@@ -5578,6 +5605,10 @@ export class Agent {
     options?: Array<{ id: string; label: string; description?: string }>;
     questions?: UserInputQuestion[];
     allowFreeform?: boolean; priority?: string; relatedTaskId?: string;
+    /** Aborts when the human presses Stop (or the agent stops) while this ask is pending. */
+    signal?: AbortSignal;
+    /** Where this ask came from — lets an answer that outlives a restart be routed back to the same conversation. */
+    sessionAnchor?: { dbSessionId?: string; memorySessionId?: string };
   }) => Promise<{ approved: boolean; comment?: string; selectedOption?: string; answers?: UserInputAnswer[] }>): void {
     this.userApprovalRequester = cb;
   }
@@ -11786,19 +11817,39 @@ export class Agent {
         const relatedTaskId = toolCall.arguments.related_task_id as string | undefined;
         const allowFreeform = (toolCall.arguments.allow_freeform as boolean) ?? false;
 
-        this.attentionController.setWaitingForApproval(true);
+        // 等人类是**这个回合（worker）**的状态，而且没有时限：登记到 attention
+        // controller，让 inactivity backstop / SSE 断连宽限在检查那一刻跳过该 worker。
+        // 唯一退出路径 = 人类回答 / Stop（abort → 取消审批卡）/ 进程重启。
+        const waitWorkerId = this.attentionController.getCurrentWorkerId();
+        const waitAbort = new AbortController();
+        this.attentionController.beginHumanWait(waitWorkerId, () => waitAbort.abort());
         try {
-          const result = await this.userApprovalRequester({
-            agentId: this.id,
-            agentName: this.config.name,
-            title,
-            description,
-            options: normalizeOptions(rawOptions),
-            questions,
-            allowFreeform,
-            priority,
-            relatedTaskId,
+          const abortAnswer = new Promise<{
+            approved: boolean; comment?: string; selectedOption?: string; answers?: UserInputAnswer[];
+          }>((resolve) => {
+            waitAbort.signal.addEventListener('abort', () => {
+              resolve({ approved: false, comment: '等待被取消（用户停止）——这个问题未得到回答。' });
+            }, { once: true });
           });
+          const result = await Promise.race([
+            this.userApprovalRequester({
+              agentId: this.id,
+              agentName: this.config.name,
+              title,
+              description,
+              options: normalizeOptions(rawOptions),
+              questions,
+              allowFreeform,
+              priority,
+              relatedTaskId,
+              signal: waitAbort.signal,
+              sessionAnchor: {
+                dbSessionId: this.getDbSessionId() ?? undefined,
+                memorySessionId: this.currentSessionId ?? undefined,
+              },
+            }),
+            abortAnswer,
+          ]);
 
           log.info('User input response received', { agentId: this.id, title, approved: result.approved, selectedOption: result.selectedOption, answerCount: result.answers?.length ?? 0 });
           const resp: Record<string, unknown> = {
@@ -11813,7 +11864,7 @@ export class Agent {
           if (result.answers && result.answers.length > 0) resp.answers = result.answers;
           return JSON.stringify(resp);
         } finally {
-          this.attentionController.setWaitingForApproval(false);
+          this.attentionController.endHumanWait(waitWorkerId);
         }
       } catch (err) {
         return JSON.stringify({ status: 'error', message: `Failed to get user input: ${String(err)}` });
@@ -11844,20 +11895,38 @@ export class Agent {
     if (needsApproval) {
       if (this.approvalCallback) {
         log.info(`Tool ${toolCall.name} requires approval, requesting...`, { agentId: this.id });
-        const result = await this.approvalCallback({
-          agentId: this.id,
-          agentName: this.config.name,
-          toolName: toolCall.name,
-          toolArgs: toolCall.arguments,
-          reason: `Agent wants to execute '${toolCall.name}'`,
-          taskId: this.getCurrentTaskId(),
-          // Prefer the explicit session of THIS call: a gateway callback carries
-          // the token's sessionId (which may be an external session with no
-          // captured turn workspace), so attributing the approval to
-          // `currentSessionId` alone would route it to a stale session.
-          sessionId: sessionId ?? this.currentSessionId,
-          chatSessionId: this.getDbSessionId() ?? undefined,
-        });
+        // Same human-wait contract as request_user_input: per-worker, no deadline,
+        // Stop aborts it (see the comment there).
+        const waitWorkerId = this.attentionController.getCurrentWorkerId();
+        const waitAbort = new AbortController();
+        this.attentionController.beginHumanWait(waitWorkerId, () => waitAbort.abort());
+        let result: { approved: boolean; comment?: string };
+        try {
+          result = await Promise.race([
+            this.approvalCallback({
+              agentId: this.id,
+              agentName: this.config.name,
+              toolName: toolCall.name,
+              toolArgs: toolCall.arguments,
+              reason: `Agent wants to execute '${toolCall.name}'`,
+              taskId: this.getCurrentTaskId(),
+              // Prefer the explicit session of THIS call: a gateway callback carries
+              // the token's sessionId (which may be an external session with no
+              // captured turn workspace), so attributing the approval to
+              // `currentSessionId` alone would route it to a stale session.
+              sessionId: sessionId ?? this.currentSessionId,
+              chatSessionId: this.getDbSessionId() ?? undefined,
+              signal: waitAbort.signal,
+            }),
+            new Promise<{ approved: boolean; comment?: string }>((resolve) => {
+              waitAbort.signal.addEventListener('abort', () => {
+                resolve({ approved: false, comment: '等待用户批复被取消（用户停止）' });
+              }, { once: true });
+            }),
+          ]);
+        } finally {
+          this.attentionController.endHumanWait(waitWorkerId);
+        }
         if (!result.approved) {
           const reason = result.comment ? `: ${result.comment}` : '';
           log.info(`Tool ${toolCall.name} execution denied by human`, { agentId: this.id });

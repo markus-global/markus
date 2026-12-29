@@ -16,7 +16,6 @@ import {
   MAILBOX_INACTIVITY_POLL_MS,
   BACKSTOP_CANCEL_GRACE_MS,
   MAILBOX_COALESCE_WINDOW_MS,
-  APPROVAL_WAIT_TIMEOUT_MS,
   WATCHDOG_INTERVAL_MS,
   WATCHDOG_DRIFT_THRESHOLD_MS,
   isStrictStateItem,
@@ -262,7 +261,20 @@ export class AttentionController {
   private watchdogLastTick = Date.now();
   /** 串行模式处理起始时间存储（并发模式走 workerStates）。 */
   private processingStartedAtStorage?: number;
-  private waitingForHumanApproval = false;
+  /**
+   * 正在阻塞等待人类回答的 **worker**（per-worker，唯一写者是 agent 在进入
+   * `request_user_input` / 工具审批的 await 之前调用的 `beginHumanWait`）。
+   *
+   * 为什么是 per-worker 而不是一个 agent 级布尔：5 个并行 worker 里一个在等
+   * 老板，另外 4 个照常跑 —— 等人类是**这个回合**的状态。旧实现是 agent 级
+   * 一个 `waitingForHumanApproval` 布尔，且只在回合开始时采样一次（永远
+   * false ⇒ 24h 窗口是死代码），于是等人类 45 分钟就被判「卡死」。
+   *
+   * 读点（都在检查的那一刻判）：
+   *  - backstop poll：`isAwaitingHuman(workerId)` 为真 → 不判超时（等人类没有时限）
+   *  - SSE force-stop：`isAwaitingHumanByItem(itemId)`（不把等人类当静默）
+   */
+  private humanWaits = new Map<number, { cancel: (reason?: string) => void }>();
   /** Backstop window override (test/config); defaults to MAILBOX_PROCESSING_TIMEOUT_MS. */
   private processingTimeoutMs?: number;
   /**
@@ -389,8 +401,68 @@ export class AttentionController {
     this.recordDecision('cancel', item, reasoning, outcome);
   }
 
-  setWaitingForApproval(waiting: boolean): void {
-    this.waitingForHumanApproval = waiting;
+  /** 当前 workerId（供 Agent 在工具执行处登记「等人类」用）。 */
+  getCurrentWorkerId(): number {
+    return this.currentWorkerId();
+  }
+
+  /**
+   * 登记「该 worker 的当前回合正在等人类回答」。
+   *
+   * `cancel` 是唯一的取消出口：Stop / 全局 stop 时由 `cancelHumanWait(s)` /
+   * `cancelAllHumanWaits` 调用它，把等待中的 promise 解开（否则去掉超时后
+   * worker 会被永久占住）。
+   */
+  beginHumanWait(workerId: number, cancel: (reason?: string) => void): void {
+    const prev = this.humanWaits.get(workerId);
+    if (prev) prev.cancel('superseded');
+    this.humanWaits.set(workerId, { cancel });
+  }
+
+  /** 等人类结束（收到回答 / 被取消 / 异常）——清记录，并从此刻重新计算 inactivity 窗口。 */
+  endHumanWait(workerId: number): void {
+    if (this.humanWaits.delete(workerId)) {
+      this.progressAt.set(workerId, Date.now());
+    }
+  }
+
+  /** 该 worker 是否正在等人类。backstop poll 的唯一判据。 */
+  isAwaitingHuman(workerId: number): boolean {
+    return this.humanWaits.has(workerId);
+  }
+
+  /** 是否有任何 worker 在等人类。 */
+  hasAnyHumanWait(): boolean {
+    return this.humanWaits.size > 0;
+  }
+
+  /**
+   * 按 mailbox item 身份判断「这个回合是否在等人类」（SSE 断连宽限用）。
+   * itemId 缺省（入口没拿到 item 身份）时保守地回退到「有任一 worker 在等」。
+   */
+  isAwaitingHumanByItem(itemId?: string | null): boolean {
+    if (!itemId) return this.humanWaits.size > 0;
+    const wid = this.findWorkerByItemId(itemId);
+    return wid !== undefined && this.humanWaits.has(wid);
+  }
+
+  /** 解开该 worker 的等待（Stop / 全局 stop）。返回是否确实有等待被解开。 */
+  cancelHumanWait(workerId: number, reason?: string): boolean {
+    const w = this.humanWaits.get(workerId);
+    if (!w) return false;
+    this.humanWaits.delete(workerId);
+    w.cancel(reason ?? 'cancelled');
+    return true;
+  }
+
+  /** 解开所有正在等待人类的 worker（agent 级 stop）。 */
+  cancelAllHumanWaits(reason?: string): number {
+    const entries = [...this.humanWaits.entries()];
+    this.humanWaits.clear();
+    for (const [, w] of entries) {
+      try { w.cancel(reason ?? 'cancelled'); } catch { /* ignore */ }
+    }
+    return entries.length;
   }
 
   /** Override the processing backstop window (ms). Primarily for tests/config. */
@@ -532,6 +604,10 @@ export class AttentionController {
     this.unsubscribeNewItem = undefined;
     this.stopWatchdog();
     this.mailbox.cancelWait();
+    // A stopped agent must not leave a turn parked forever on a human answer:
+    // unblock every waiting worker (the pending approval is cancelled by the
+    // owning waiter's abort handler).
+    this.cancelAllHumanWaits('agent_stopped');
     log.info('Attention controller stopped', { agentId: this.agentId });
   }
 
@@ -983,9 +1059,12 @@ export class AttentionController {
       // surely completed or failed, so requeuing is safe.
       const processing = this.delegate?.processMailboxItem(item);
       if (processing) this.inFlightProcessing.set(workerId, processing);
-      const backstopMs = this.waitingForHumanApproval
-        ? APPROVAL_WAIT_TIMEOUT_MS
-        : (this.processingTimeoutMs ?? MAILBOX_PROCESSING_TIMEOUT_MS);
+      // One inactivity window for every turn. A turn blocked on a human answer
+      // is exempt per-poll below (isAwaitingHuman) — waiting for a person has NO
+      // deadline, so there is no second "approval window" constant that could be
+      // sampled at the wrong moment (the old one was sampled at turn start and
+      // therefore never applied).
+      const backstopMs = this.processingTimeoutMs ?? MAILBOX_PROCESSING_TIMEOUT_MS;
       // Inactivity backstop (was: total-duration cap). A turn that keeps reporting
       // progress via noteProgress() is never interrupted, however long it runs;
       // only a turn silent for `backstopMs` is treated as hung. Adaptive poll keeps
@@ -995,6 +1074,11 @@ export class AttentionController {
       const pollMs = Math.max(10, Math.min(MAILBOX_INACTIVITY_POLL_MS, Math.floor(backstopMs / 4)));
       const backstop = new Promise<undefined>(resolve => {
         backstopTimer = setInterval(() => {
+          // Waiting for a human is a working state, not silence: a worker blocked
+          // on request_user_input (or a tool-approval ask) is never judged hung,
+          // however long the answer takes. Only a human answer, an explicit Stop
+          // or a process restart ends it — no deadline of our own.
+          if (this.isAwaitingHuman(workerId)) return;
           const last = this.progressAt.get(workerId) ?? backstopStartedAt;
           if (Date.now() - last >= backstopMs) {
             if (backstopTimer) clearInterval(backstopTimer);
@@ -1271,6 +1355,11 @@ export class AttentionController {
    * (heartbeat / handleMessage) actually stops — not only SSE streams.
    */
   requestUserCancelCurrent(): void {
+    // If this turn is parked on a human answer, Stop must unblock it — a wait
+    // with no deadline needs an explicit cancel exit (otherwise the worker is
+    // parked forever). Do this before the focus check: a wait can exist even
+    // when the focus pointer is momentarily absent.
+    this.cancelHumanWait(this.currentWorkerId(), 'user_stop');
     if (!this.currentFocus) return;
     this.userCancelCurrent = true;
     this.interruptSignal = true;
@@ -1389,6 +1478,8 @@ export class AttentionController {
    * 返回是否命中（worker 存在且正在处理 focus）。
    */
   requestUserCancelForWorker(workerId: number): boolean {
+    // Stop must unblock a turn parked on a human answer (see requestUserCancelCurrent).
+    this.cancelHumanWait(workerId, 'user_stop');
     const ws = this.workerCount > 1 ? this.workerStates.get(workerId) : undefined;
     const focus = ws?.focus;
     if (!focus) return false;

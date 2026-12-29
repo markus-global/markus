@@ -2223,6 +2223,54 @@ export class APIServer {
     return applier;
   }
 
+  /**
+   * Deliver a human answer to an approval question whose awaiting turn is gone
+   * (the process restarted while the agent was parked on `request_user_input`).
+   *
+   * Before this, the answer was recorded and then silently ignored
+   * (`approval-apply: no routable gate — ignoring`), so the boss's reply never
+   * reached the employee. The answer is re-enqueued as a normal `human_chat`
+   * turn — the one mailbox entry point every chat message already uses — in the
+   * conversation anchored on the approval (the agent's default session when no
+   * anchor was captured).
+   */
+  private deliverApprovalAnswerToAgent(
+    approval: { id: string; agentId: string; title: string; details?: Record<string, unknown> },
+    answer: { comment?: string; selectedOption?: string; answers?: UserInputAnswer[]; respondedBy?: string },
+  ): void {
+    try {
+      const agent = this.orgService.getAgentManager().getAgent(approval.agentId);
+      const parts: string[] = [];
+      if (answer.comment) parts.push(answer.comment);
+      if (answer.selectedOption) parts.push(answer.selectedOption);
+      for (const a of answer.answers ?? []) {
+        if (a.text) parts.push(a.text);
+        if (a.selectedOptionIds?.length) parts.push(a.selectedOptionIds.join(', '));
+      }
+      const reply = parts.filter(Boolean).join('\n');
+      const text = [
+        '【用户回答了你之前提出的问题】',
+        `问题：${approval.title}`,
+        `回答：${reply || '（未填写文字）'}`,
+        '',
+        '（你之前那次提问所在的回合因服务重启已中断；请基于此回答继续。若问题已不适用，简短说明即可。）',
+      ].join('\n');
+      const anchor = approval.details ?? {};
+      const dbSessionId = typeof anchor['dbSessionId'] === 'string' ? anchor['dbSessionId'] : undefined;
+      const memorySessionId = typeof anchor['memorySessionId'] === 'string' ? anchor['memorySessionId'] : undefined;
+      void agent.sendMessage(text, answer.respondedBy, { name: 'owner', role: 'owner' }, {
+        sourceType: 'human_chat',
+        scenario: 'chat',
+        ...(dbSessionId ? { dbSessionId } : {}),
+        ...(memorySessionId ? { sessionId: memorySessionId } : {}),
+      }).catch((err: unknown) => {
+        log.warn('Failed to deliver approval answer to agent', { approvalId: approval.id, agentId: approval.agentId, error: String(err) });
+      });
+    } catch (err) {
+      log.warn('Could not route approval answer to agent', { approvalId: approval.id, agentId: approval.agentId, error: String(err) });
+    }
+  }
+
   setHITLService(service: HITLService): void {
     this.hitlService = service;
     service.onNotification(n => {
@@ -9805,6 +9853,9 @@ EXPLANATION_END`;
         });
         return;
       }
+      // Did a live waiter (the awaiting turn) receive this answer? Lost on restart —
+      // that is the only case where an input question's answer has no consumer.
+      const hadLiveWaiter = this.hitlService.hasPendingWaiter(approvalId);
       const response = this.hitlService.respondToApproval(
         approvalId, approved, respondedBy, comment, selectedOption, answers,
       );
@@ -9856,6 +9907,14 @@ EXPLANATION_END`;
           applyReason: outcome?.reason ?? 'unrouted',
         },
       });
+
+      // Restart fallback: an `input` question whose awaiting turn died with the
+      // process (no live waiter) just recorded the answer — nobody consumed it.
+      // Route the answer back as a human_chat so the employee actually gets the
+      // boss's reply instead of it vanishing into the ledger.
+      if (details?.['askKind'] === 'input' && !hadLiveWaiter) {
+        this.deliverApprovalAnswerToAgent(result, { comment, selectedOption, answers, respondedBy });
+      }
 
       this.json(res, 200, {
         approval: result,
