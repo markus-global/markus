@@ -1,6 +1,13 @@
 import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, memo, lazy, Suspense, useSyncExternalStore } from 'react';
 import { type PageId, PAGE, resolvePageId, getPageFromHash, hashPath, pageToHash, MOBILE_REDIRECTS, L0_NAV_PAGES, PAGES_WITH_L1, PAGE_TITLES } from './routes.ts';
 import { setNativeBrowserPagePaintAllowed } from './lib/nativeBrowserOverlay.ts';
+import {
+  handleAgentBrowserPageEvent,
+  hydrateAgentBrowserPages,
+  isAgentBrowserEvent,
+  requestAgentBrowserPresentation,
+  useAgentBrowserState,
+} from './lib/agentBrowser.ts';
 // W10(MB-1)：resolveForViewport 与 useIsMobile 共用同一断点查询串（token 单点，见 lib/breakpoints.ts）。
 import { MOBILE_MQL } from './lib/breakpoints.ts';
 import { isEphemeralAuthBrowserUrl } from './lib/browserAuthUrl.ts';
@@ -354,10 +361,33 @@ export function App() {
   const updateRightPanelTerminalTab = layout?.updateRightPanelTerminalTab;
   const rightPanelTabsRef = useRef(layout?.rightPanelTabs);
   rightPanelTabsRef.current = layout?.rightPanelTabs;
+  // Agent-owned pages (agent_page_*) never touch the right panel: they feed the
+  // Agent browser lane + non-blocking invitations (lib/agentBrowser). One
+  // listener for page events + `present_page` requests; also hydrates live agent
+  // pages after a renderer reload.
+  useEffect(() => {
+    const api = window.markusDesktop?.browser;
+    const onPageEvent = api?.onPageEvent;
+    if (!onPageEvent) return;
+    const offPage = onPageEvent((event) => {
+      if (isAgentBrowserEvent(event)) handleAgentBrowserPageEvent(event);
+    });
+    const offPresent = api?.onPresentationRequest?.((request) => {
+      requestAgentBrowserPresentation(request);
+    });
+    let cancelled = false;
+    void api?.listPages?.().then((res) => {
+      if (!cancelled && res?.ok) hydrateAgentBrowserPages(res.pages ?? []);
+    }).catch(() => { /* IPC unavailable */ });
+    return () => { cancelled = true; offPage(); offPresent?.(); };
+  }, []);
+
   useEffect(() => {
     const onPageEvent = window.markusDesktop?.browser?.onPageEvent;
     if (!onPageEvent || !openRightPanel) return;
     return onPageEvent((event) => {
+      // Agent pages belong to the Agent browser lane, never to the user's panel.
+      if (isAgentBrowserEvent(event)) return;
       if (event.type === 'closed') {
         const tab = rightPanelTabsRef.current?.find(
           t => t.payload.kind === 'url' && t.payload.browserId === event.browserId,
@@ -454,10 +484,13 @@ export function App() {
   // Native WebContentsViews paint above HTML. Gate them synchronously in
   // useLayoutEffect (before paint) so leaving Team / closing the panel does
   // not leave a ghost browser over Overview/Settings for multiple frames.
+  const agentViewing = useAgentBrowserState().viewingId !== null;
   useLayoutEffect(() => {
-    const allow = page === PAGE.TEAM && rightPanelOpen && layout?.rightPanelMode === 'browser';
+    // Native views may paint on Team when either the panel shows a browser tab
+    // OR the standalone agent viewer pane is open.
+    const allow = page === PAGE.TEAM && ((rightPanelOpen && layout?.rightPanelMode === 'browser') || agentViewing);
     setNativeBrowserPagePaintAllowed(allow);
-  }, [page, rightPanelOpen, layout?.rightPanelMode]);
+  }, [page, rightPanelOpen, layout?.rightPanelMode, agentViewing]);
 
   // Fresh renderer load: never inherit a stuck native view from a prior session.
   useEffect(() => {

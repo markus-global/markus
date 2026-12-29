@@ -114,6 +114,8 @@ import { PAGE, resolvePageId, hashPath, parseTeamHash, buildTeamChatHash } from 
 import { renderMentionText } from '../components/CommentInput.tsx';
 import { ChatTeamSidebar } from '../components/ChatTeamSidebar.tsx';
 import { RightPanel } from '../components/RightPanel.tsx';
+import { AgentBrowserLane } from '../components/AgentBrowserLane.tsx';
+import { AgentBrowserViewer } from '../components/AgentBrowserViewer.tsx';
 import { GroupMemberPanel, type PanelCandidate } from './teamPanels.tsx';
 import { SessionHistoryPanel } from '../components/SessionHistoryPanel.tsx';
 import { sessionTabTitle, sessionTabTooltip } from '../lib/sessionTitles.ts';
@@ -796,21 +798,9 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   // 右侧栏当前 tab 的「自动上下文」（Owner 2026-12-14 口径）：从 layout 派生，不往 chatContext
   // 里存一份——切 tab / 关面板后消息自然跟着变，不残留旧路径。用户可对当前这份点「不附带」。
-  const panelCtxOpen = layout?.rightPanelOpen ?? false;
-  const panelCtxPayload = layout?.rightPanel ?? null;
-  const panelCtxMode = layout?.rightPanelMode ?? 'browser';
-  const panelChatContext = useMemo(
-    () => (panelCtxOpen ? buildPanelChatContext(panelCtxPayload, panelCtxMode) : null),
-    [panelCtxOpen, panelCtxPayload, panelCtxMode],
-  );
-  const [dismissedPanelContextKey, setDismissedPanelContextKey] = useState<string | null>(null);
-  // 面板关掉就清掉免打扰标记：下次再打开同一 tab 应该重新带上。
-  useEffect(() => {
-    if (!panelCtxOpen) setDismissedPanelContextKey(null);
-  }, [panelCtxOpen]);
-  const activePanelContext = panelChatContext && panelChatContext.key !== dismissedPanelContextKey
-    ? panelChatContext
-    : null;
+  // P3：右栏不再是消息上下文的来源（原来「右栏当前 tab 自动进下一条消息」已删除）。
+  // 上下文只来自用户显式动作（右栏/查看窗里的「加入对话」、选中文本），
+  // 以普通 chip 进入当前视图的草稿，因此天然按对话隔离、可删除。
   // Mirror of the composer draft for callbacks declared BEFORE the input state
   // (right-panel / navigation writers). Assigned during render, same pattern as
   // `activeScrollKeyRef` — a ref, not a second source of truth.
@@ -3278,7 +3268,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     activeDmUserId, authUser, activeChannel,
     groupChats, agents, humans, sending,
     chatReplyTo: null,
-    extraContext: [],
   });
   streamVolatileRef.current = {
     chatContext, input, pendingImages,
@@ -3286,7 +3275,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     activeDmUserId, authUser, activeChannel,
     groupChats, agents, humans, sending,
     chatReplyTo,
-    extraContext: activePanelContext ? [activePanelContext.chip] : [],
   };
   const chatStream = useChatStream({
     stateRef: streamVolatileRef,
@@ -5782,6 +5770,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
                       右栏自己的右上角（同一个面板图标，见 RightPanel 关闭按钮）。
                       Owner 2026-12-22 (round 2)：开关两态都不带主题色，灰色 +
                       与 L1 开关同尺寸（见按钮内注释）。 */}
+                  {!isMobile && <AgentBrowserLane />}
                   {!isMobile && layout && !rightPanelPayload && (
                     <button
                       onClick={() => layout.toggleRightPanel()}
@@ -6607,22 +6596,8 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
               ))}
             </div>
           )}
-          {(chatContext.length > 0 || activePanelContext) && (
+          {chatContext.length > 0 && (
             <div className="flex items-center gap-1.5 mb-2 flex-wrap" data-chip-strip>
-              {activePanelContext && (
-                <>
-                  <ChatChipPill
-                    kind={activePanelContext.chip.kind}
-                    label={activePanelContext.chip.label}
-                    title={activePanelContext.chip.content}
-                    removeLabel={t('common:panelContextDismiss', { defaultValue: '本次不附带右栏内容' })}
-                    onRemove={() => setDismissedPanelContextKey(activePanelContext.key)}
-                  />
-                  <span className="text-[10px] text-fg-tertiary" data-panel-context-hint>
-                    {t('common:panelContextAuto', { defaultValue: '自动附带右栏' })}
-                  </span>
-                </>
-              )}
               {chatContext.map(chip => (
                 <ChatChipPill
                   key={chip.id}
@@ -6878,6 +6853,21 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         )}
         </div>
       </div>
+      )}
+
+      {!isMobile && (
+        <AgentBrowserViewer
+          onPinPage={(page) => {
+            const ctx = buildPanelChatContext({ kind: 'url', url: page.url, title: page.title }, 'browser');
+            if (!ctx) return;
+            const normalized = normalizeChip(
+              { kind: ctx.chip.kind, label: ctx.chip.label, content: ctx.chip.content },
+              () => `ctx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              t('chatChip.defaultLabel'),
+            );
+            if (normalized) addChatContext(normalized);
+          }}
+        />
       )}
 
       {/* ── Right-side resource panel (preview / selection-to-agent) ── */}

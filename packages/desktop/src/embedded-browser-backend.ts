@@ -38,7 +38,7 @@ export interface EmbeddedBrowserHost {
  * Render the page list. `selectedPageId` overrides the process-global
  * "last selected" page: BrowserSessionManager injects the caller's own page as
  * `_pageId`, so two concurrent agent sessions never see each other's selection
- * as `[selected]` (the MarkBus that used to make `select_page` a global side
+ * as `[selected]` (the old process-global state that made `select_page` a global side
  * effect).
  */
 function formatPageList(selectedPageId?: number): string {
