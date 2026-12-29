@@ -130,6 +130,12 @@
     "center": {
       "todo": "À faire"
     },
+    "messages": {
+      "groupAgent": "Messages d'agents",
+      "groupTask": "Notifications de tâches",
+      "markTaskRead": "Tout marquer comme lu",
+      "markFailed": "Échec du marquage. Réessayez."
+    },
     "queueModal": {
       "title": "Tous les éléments",
       "empty": "Rien dans cette catégorie."

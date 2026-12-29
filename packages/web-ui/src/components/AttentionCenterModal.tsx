@@ -23,6 +23,7 @@ import {
   type AttentionTab,
 } from '../lib/attentionGroups.ts';
 import { useBackgroundScrollLock } from '../lib/useBackgroundScrollLock.ts';
+import { markNotificationsRead, shouldDeferReadForChatAck } from '../lib/notifyRead.ts';
 import { AttentionRow } from './AttentionRow.tsx';
 import { HistoryPanel } from './HistoryPanel.tsx';
 
@@ -76,6 +77,35 @@ export function AttentionCenterModal({
   const counts = useMemo(() => attentionTabCounts(items), [items]);
   const visible = useMemo(() => filterAttention(items, tab), [items, tab]);
   const newCount = useMemo(() => items.filter(i => i.isNew).length, [items]);
+
+  // ── 未读消息 tab 的**分类**（Owner 2026-12-29）：agent 单独发的消息 / 任务通知（可一键已读）──
+  const msgAgent = useMemo(
+    () => (tab === 'messages' ? visible.filter(i => i.messageClass === 'agent') : []),
+    [visible, tab],
+  );
+  const msgTask = useMemo(
+    () => (tab === 'messages' ? visible.filter(i => i.messageClass !== 'agent') : []),
+    [visible, tab],
+  );
+  const [marking, setMarking] = useState(false);
+  const [markError, setMarkError] = useState<string | null>(null);
+
+  /** 任务通知「全部标为已读」：只标这一组折进去的通知 id（不碰 agent 消息）。 */
+  const markTaskRead = async () => {
+    const ids = msgTask.flatMap(i =>
+      (i.notices ?? []).filter(n => !n.read && !shouldDeferReadForChatAck(n)).map(n => n.id),
+    );
+    if (ids.length === 0) return;
+    setMarking(true);
+    setMarkError(null);
+    try {
+      await markNotificationsRead(ids);
+    } catch (e) {
+      setMarkError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMarking(false);
+    }
+  };
 
   if (!open) return null;
 
@@ -160,6 +190,81 @@ export function AttentionCenterModal({
             {visible.length === 0 ? (
               <div className="px-3 py-10 text-center text-xs text-fg-tertiary">
                 {t('attention.queueModal.empty')}
+              </div>
+            ) : tab === 'messages' ? (
+              /* 未读消息分成两组：agent 单独发的消息 ｜ 任务通知（任务待评审/完成等，可一键已读） */
+              <div className="space-y-3">
+                {msgAgent.length > 0 && (
+                  <div data-msg-group="agent">
+                    <div className="px-3 pb-1 text-[11px] font-semibold text-fg-tertiary flex items-center gap-1.5">
+                      <span>{t('attention.messages.groupAgent')}</span>
+                      <span className="tabular-nums opacity-70">{msgAgent.length}</span>
+                    </div>
+                    <div className="space-y-1">
+                      {msgAgent.map(item => (
+                        <AttentionRow
+                          key={item.id}
+                          item={item}
+                          now={now}
+                          fullTitle
+                          onOpen={it => {
+                            onClose();
+                            onOpenItem(it);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {msgTask.length > 0 && (
+                  <div data-msg-group="task">
+                    <div className="px-3 pb-1 flex items-center justify-between gap-2">
+                      <div className="text-[11px] font-semibold text-fg-tertiary flex items-center gap-1.5">
+                        <span>{t('attention.messages.groupTask')}</span>
+                        <span className="tabular-nums opacity-70">{msgTask.length}</span>
+                      </div>
+                      <button
+                        type="button"
+                        data-mark-task-read
+                        onClick={() => { void markTaskRead(); }}
+                        disabled={marking}
+                        className="text-[11px] font-medium text-brand-400 hover:text-brand-300 px-2 py-0.5 rounded-lg hover:bg-surface-overlay/60 transition-colors disabled:opacity-50 shrink-0"
+                      >
+                        {marking ? '…' : t('attention.messages.markTaskRead')}
+                      </button>
+                    </div>
+                    {markError && (
+                      <div
+                        data-mark-task-read-error
+                        className="mx-2 mb-1 rounded-lg bg-rose-500/10 text-rose-600 text-[11px] px-3 py-1.5 flex items-center gap-2"
+                      >
+                        <span className="flex-1">{t('attention.messages.markFailed')}</span>
+                        <button
+                          type="button"
+                          onClick={() => { void markTaskRead(); }}
+                          disabled={marking}
+                          className="shrink-0 rounded bg-rose-500/15 px-2 py-0.5 font-semibold hover:bg-rose-500/25 disabled:opacity-50"
+                        >
+                          {t('common:retry')}
+                        </button>
+                      </div>
+                    )}
+                    <div className="space-y-1">
+                      {msgTask.map(item => (
+                        <AttentionRow
+                          key={item.id}
+                          item={item}
+                          now={now}
+                          fullTitle
+                          onOpen={it => {
+                            onClose();
+                            onOpenItem(it);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-1">

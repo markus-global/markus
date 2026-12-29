@@ -178,12 +178,35 @@ describe('「新」标记：比上次访问新，且首次使用不谎报', () =
     expect(fresh[0]!.isNew).toBe(false);
 
     const mixed = buildAttentionQueue(base({
-      lastSeenAt: '2026-10-01T00:00:00.000Z',
+      lastSeenAt: '2026-10-20T00:00:00.000Z', // 晚于审批（10-15）→ 旧待办
       approvals: [approval({ id: 'old', requestedAt: '2026-10-15T00:00:00.000Z' })],
-      notifications: [notice({ id: 'n1', createdAt: '2026-11-01T00:00:00.000Z' })],
+      notifications: [
+        notice({ id: 'n-agent', type: 'agent_report', createdAt: '2026-11-01T00:00:00.000Z' }),
+        notice({ id: 'n-done', type: 'task_completed', createdAt: '2026-11-01T00:00:00.000Z', metadata: { taskId: 't-some' } }),
+      ],
     }));
-    // 今天到的未读消息排在旧审批之后。
-    expect(mixed.map(i => i.kind)).toEqual(['approval_request', 'unread_message']);
+    // agent 单独发的消息排在旧待办之前；任务完成通知最后（Owner 2026-12-29）。
+    expect(mixed.map(i => i.kind)).toEqual(['unread_message', 'approval_request', 'unread_message']);
+    expect(mixed[0]!.id).toBe('notice:n-agent');
+    expect(mixed[2]!.id).toBe('notice:n-done');
+    // 未读消息行带上呈现层分类：agent 单独发的消息 vs 任务通知（弹窗分组/一键已读用）。
+    expect(mixed[0]!.messageClass).toBe('agent');
+    expect(mixed[2]!.messageClass).toBe('task');
+    expect(mixed[1]!.messageClass).toBeUndefined();
+  });
+
+  it('同类内：最近 1 小时倒序（最新在上），更早升序（最旧在上）', () => {
+    const now = Date.parse('2026-11-02T12:00:00.000Z');
+    const items = buildAttentionQueue(base({
+      now,
+      approvals: [
+        approval({ id: 'a30m', requestedAt: '2026-11-02T11:30:00.000Z' }),
+        approval({ id: 'a5m', requestedAt: '2026-11-02T11:55:00.000Z' }),
+        approval({ id: 'a2h', requestedAt: '2026-11-02T10:00:00.000Z' }),
+        approval({ id: 'a1d', requestedAt: '2026-11-01T12:00:00.000Z' }),
+      ],
+    }));
+    expect(items.map(i => i.id)).toEqual(['approval:a5m', 'approval:a30m', 'approval:a1d', 'approval:a2h']);
   });
 
   it('新到的行排在最前，其余保持「等得最久优先」', () => {

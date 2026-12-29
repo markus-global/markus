@@ -130,6 +130,12 @@
     "center": {
       "todo": "To-do"
     },
+    "messages": {
+      "groupAgent": "Agent messages",
+      "groupTask": "Task notifications",
+      "markTaskRead": "Mark all read",
+      "markFailed": "Failed to mark as read. Try again."
+    },
     "queueModal": {
       "title": "All items",
       "empty": "Nothing in this category."

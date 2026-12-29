@@ -130,6 +130,12 @@
     "center": {
       "todo": "Offen"
     },
+    "messages": {
+      "groupAgent": "Agent-Nachrichten",
+      "groupTask": "Aufgaben-Benachrichtigungen",
+      "markTaskRead": "Alle als gelesen markieren",
+      "markFailed": "Konnte nicht als gelesen markiert werden. Erneut versuchen."
+    },
     "queueModal": {
       "title": "Alle Einträge",
       "empty": "Nichts in dieser Kategorie."

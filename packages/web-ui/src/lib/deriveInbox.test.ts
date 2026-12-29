@@ -434,6 +434,38 @@ describe('purity', () => {
     for (const item of result.items) expect(item.waitingSince).toBe(at);
   });
 
+  it('within a class: last hour is newest-first, older rows are oldest-first (now = presentation clock)', () => {
+    // Owner 2026-12-29：1 小时之内的倒序（最新在上），1 小时之后的升序（最旧在上）。
+    const now = '2026-11-02T12:00:00.000Z';
+    const result = deriveInbox(
+      emptySnapshot({
+        approvals: [
+          approval({ id: 'a30m', details: { taskId: 't30m' }, requestedAt: '2026-11-02T11:30:00.000Z' }),
+          approval({ id: 'a5m', details: { taskId: 't5m' }, requestedAt: '2026-11-02T11:55:00.000Z' }),
+          approval({ id: 'a2h', details: { taskId: 't2h' }, requestedAt: '2026-11-02T10:00:00.000Z' }),
+          approval({ id: 'a1d', details: { taskId: 't1d' }, requestedAt: '2026-11-01T12:00:00.000Z' }),
+        ],
+      }),
+      ports(),
+      { now },
+    );
+    // 最近 1 小时：5 分钟前的在 30 分钟前的上面；更早：1 天前的在 2 小时前的上面。
+    expect(result.items.map(i => i.subjectId)).toEqual(['t5m', 't30m', 't1d', 't2h']);
+  });
+
+  it('without `now` the time order stays plain oldest-first (backward compatible)', () => {
+    const result = deriveInbox(
+      emptySnapshot({
+        approvals: [
+          approval({ id: 'a5m', details: { taskId: 't5m' }, requestedAt: '2026-11-02T11:55:00.000Z' }),
+          approval({ id: 'a1d', details: { taskId: 't1d' }, requestedAt: '2026-11-01T12:00:00.000Z' }),
+        ],
+      }),
+      ports(),
+    );
+    expect(result.items.map(i => i.subjectId)).toEqual(['t1d', 't5m']);
+  });
+
   it('`isNew` follows lastSeenAt for actionable rows; unread messages are never "new"', () => {
     // ① 旧口径把未读消息写成永远 isNew（alwaysNew）→ 标题永远「N 条新的」而可见行全无标记。
     // ② 现在：「新」只属于要你动手/异常的行；未读消息（need = 'read'）靠服务端未读标记
@@ -484,6 +516,40 @@ describe('purity', () => {
     const tail = result.items.slice(1);
     expect(tail.map(i => i.needKind)).toEqual(['read', 'read']);
     expect(tail.every(i => i.isNew === false)).toBe(true);
+  });
+
+  it('agent direct messages rank ahead of old pending work (but behind new items); task-event notices stay last', () => {
+    // Owner 2026-12-29：任务待评审 / 任务完成这类消息排最后；agent 单独发的消息排前面。
+    const lastSeenAt = '2026-11-02T12:00:00.000Z';
+    const result = deriveInbox(
+      emptySnapshot({
+        approvals: [
+          approval({ id: 'old', details: { taskId: 'tOld' }, requestedAt: '2026-10-01T00:00:00.000Z' }),
+          approval({ id: 'new', details: { taskId: 'tNew' }, requestedAt: '2026-11-03T00:00:00.000Z' }),
+        ],
+        notifications: [
+          // agent 单独发的消息（agent_report，独立主题）
+          notice({ id: 'dm', type: 'agent_report', createdAt: '2026-11-01T00:00:00.000Z', metadata: { agentId: 'ag1' } }),
+          // 同一任务上既有 task_review 又折进一条 agent_report → 仍是任务事件行 → 最后
+          notice({ id: 'mix-rev', type: 'task_review', createdAt: '2026-11-01T00:00:00.000Z', metadata: { taskId: 'tMix', agentId: 'ag1' } }),
+          notice({ id: 'mix-report', type: 'agent_report', createdAt: '2026-11-01T00:00:00.000Z', metadata: { taskId: 'tMix', agentId: 'ag1' } }),
+          // 任务完成通知 → 最后
+          notice({ id: 'done', type: 'task_completed', createdAt: '2026-11-03T00:00:00.000Z', metadata: { taskId: 'tDone', agentId: 'ag1' } }),
+        ],
+        tasks: [task({ id: 'tMix', status: 'review', reviewerType: 'agent' })],
+      }),
+      ports(),
+      { lastSeenAt },
+    );
+
+    const order = result.items.map(i => `${i.subjectKind}:${i.subjectId}`);
+    expect(order[0]).toBe('task:tNew');       // 新的待办仍置顶
+    expect(order[1]).toBe('notification:dm'); // agent 单独发的消息 → 前面（在旧待办之前）
+    expect(order[2]).toBe('task:tOld');       // 旧待办
+    expect(order.slice(3).sort()).toEqual(['task:tDone', 'task:tMix']); // 任务事件通知最后
+    const dm = result.items[1]!;
+    expect(dm.noticeTypes).toEqual(['agent_report']);
+    expect([...result.items.find(i => i.subjectId === 'tMix')!.noticeTypes!].sort()).toEqual(['agent_report', 'task_review']);
   });
 
   it('new rows are pinned first; the rest keep longest-wait order', () => {

@@ -148,4 +148,46 @@ describe('AttentionCenterModal', () => {
     rerender(<AttentionCenterModal {...props} open initialTab="history" />);
     expect(container.querySelector('[data-center-tab="history"]')?.getAttribute('aria-pressed')).toBe('true');
   });
+
+  const mkNotice = (id: string, type: string) => ({
+    id, type, read: false, title: id, createdAt: '2026-12-01T00:00:00.000Z', priority: 'normal',
+  }) as never;
+
+  const msgItems: AttentionItem[] = [
+    item('agent-dm', 'unread_message', { messageClass: 'agent', notices: [mkNotice('n-agent', 'agent_report')] }),
+    item('task-done', 'unread_message', { messageClass: 'task', notices: [mkNotice('n-task-1', 'task_completed')] }),
+    item('task-rev', 'unread_message', { messageClass: 'task', notices: [mkNotice('n-task-2', 'task_review')] }),
+  ];
+
+  it('messages tab splits agent messages from task notifications; task group has one-click mark-all-read', async () => {
+    const markSpy = vi.spyOn(api.notifications, 'markRead').mockResolvedValue({ success: true } as never);
+    const { container } = renderModal({ items: msgItems });
+    fireEvent.click(container.querySelector('[data-attention-tab="messages"]')!);
+
+    const agentGroup = container.querySelector('[data-msg-group="agent"]')!;
+    const taskGroup = container.querySelector('[data-msg-group="task"]')!;
+    expect(agentGroup.textContent).toContain('attention.messages.groupAgent');
+    expect(agentGroup.textContent).toContain('title-agent-dm');
+    expect(agentGroup.textContent).not.toContain('title-task-done');
+    expect(taskGroup.textContent).toContain('attention.messages.groupTask');
+    expect(taskGroup.textContent).toContain('title-task-done');
+    expect(taskGroup.textContent).toContain('title-task-rev');
+
+    fireEvent.click(container.querySelector('[data-mark-task-read]')!);
+    await waitFor(() => expect(markSpy).toHaveBeenCalledTimes(2));
+    expect(markSpy.mock.calls.map(c => c[0]).sort()).toEqual(['n-task-1', 'n-task-2']);
+    expect(markSpy.mock.calls.some(c => c[0] === 'n-agent')).toBe(false);
+  });
+
+  it('task mark-all-read failure renders a visible, retryable error', async () => {
+    const markSpy = vi.spyOn(api.notifications, 'markRead').mockRejectedValue(new Error('boom'));
+    const { container } = renderModal({ items: msgItems });
+    fireEvent.click(container.querySelector('[data-attention-tab="messages"]')!);
+    fireEvent.click(container.querySelector('[data-mark-task-read]')!);
+    await waitFor(() => expect(container.querySelector('[data-mark-task-read-error]')).not.toBeNull());
+    expect(container.querySelector('[data-mark-task-read-error]')!.textContent).toContain('attention.messages.markFailed');
+    // 重试按钮会再打一轮
+    fireEvent.click(screen.getByText('common:retry'));
+    await waitFor(() => expect(markSpy.mock.calls.length).toBeGreaterThan(2));
+  });
 });

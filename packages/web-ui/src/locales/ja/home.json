@@ -130,6 +130,12 @@
     "center": {
       "todo": "対応待ち"
     },
+    "messages": {
+      "groupAgent": "エージェントのメッセージ",
+      "groupTask": "タスク通知",
+      "markTaskRead": "すべて既読にする",
+      "markFailed": "既読にできませんでした。再試行してください"
+    },
     "queueModal": {
       "title": "すべての項目",
       "empty": "この分類に項目はありません。"

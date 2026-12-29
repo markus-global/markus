@@ -130,6 +130,12 @@
     "center": {
       "todo": "待办"
     },
+    "messages": {
+      "groupAgent": "Agent 消息",
+      "groupTask": "任务通知",
+      "markTaskRead": "全部标为已读",
+      "markFailed": "标记失败，请重试"
+    },
     "queueModal": {
       "title": "全部待办",
       "empty": "这一类里没有待办"

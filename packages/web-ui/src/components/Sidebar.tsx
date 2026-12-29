@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type PageId, PAGE, PAGE_ICONS, SIDEBAR_NAV, SIDEBAR_SECTIONS } from '../routes.ts';
 import { type AuthUser } from '../api.ts';
-import { readAttentionCount, subscribeAttentionCount } from '../lib/attentionCount.ts';
+import { noticeBadgeText, readAttentionCount, subscribeAttentionCount } from '../lib/attentionCount.ts';
 import { UserAccountMenu } from './UserAccountMenu.tsx';
 
 interface Props {
@@ -90,13 +90,14 @@ export function Sidebar({
                       }
                       {item.id === PAGE.HOME && noticeCount > 0 && (
                         collapsed ? (
-                          /* 收起态：角标钉在图标右上角 —— 收起时也不能丢待办数 */
-                          <span className="absolute top-0.5 right-1.5 min-w-[13px] h-[13px] px-[3px] rounded-full bg-red-500 text-white text-[8px] font-bold flex items-center justify-center tabular-nums">
-                            {noticeCount > 9 ? '9+' : noticeCount}
+                          /* 收起态：角标钉在图标右上角 —— 收起时也不能丢待办数。
+                             显示**具体数字**（Owner 2026-12-29：不要 9+）。 */
+                          <span data-sidebar-notice-badge className="absolute top-0.5 right-1.5 min-w-[14px] h-[14px] px-1 rounded-full bg-red-500 text-white text-[8px] font-bold flex items-center justify-center tabular-nums leading-none">
+                            {noticeBadgeText(noticeCount)}
                           </span>
                         ) : (
-                          <span className="ml-auto shrink-0 text-[10px] px-1.5 py-0.5 rounded-full bg-red-500 text-white font-semibold tabular-nums">
-                            {noticeCount > 99 ? '99+' : noticeCount}
+                          <span data-sidebar-notice-badge className="ml-auto shrink-0 text-[10px] px-1.5 py-0.5 rounded-full bg-red-500 text-white font-semibold tabular-nums">
+                            {noticeBadgeText(noticeCount)}
                           </span>
                         )
                       )}

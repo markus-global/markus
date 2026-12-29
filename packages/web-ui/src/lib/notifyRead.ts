@@ -106,3 +106,24 @@ export async function markAllNotificationsRead(userId: string): Promise<number> 
   window.dispatchEvent(new CustomEvent('markus:notifications-changed'));
   return res?.count ?? 0;
 }
+
+/**
+ * 把**指定一组**未读通知标为已读 —— 例如概览待办弹窗「未读消息 · 任务通知」的
+ * 「全部标为已读」按钮（Owner 2026-12-29：task 相关的要能一键已读）。
+ *
+ * 与 `markAllNotificationsRead` 的区别：那个是「清空全部未读」（服务端批量入口，userId
+ * 全量）；这里只标给定的 id —— **不碰 agent 单独发的消息**（那些要用户自己看过再点掉）。
+ * 调用方负责先用 `shouldDeferReadForChatAck` 过滤掉需要保留「知道了」确认卡的通知。
+ *
+ * 全部失败时抛错（由调用方渲染可见的失败态 + 重试），不静默吞掉；部分成功按实际成功数返回。
+ */
+export async function markNotificationsRead(ids: readonly string[]): Promise<number> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return 0;
+  const results = await Promise.allSettled(unique.map(id => api.notifications.markRead(id)));
+  const ok = results.filter(r => r.status === 'fulfilled').length;
+  invalidateApiCache('/notifications');
+  if (ok > 0) window.dispatchEvent(new CustomEvent('markus:notifications-changed'));
+  if (ok === 0) throw new Error('markNotificationsRead: all requests failed');
+  return ok;
+}

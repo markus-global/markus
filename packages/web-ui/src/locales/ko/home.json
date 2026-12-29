@@ -130,6 +130,12 @@
     "center": {
       "todo": "할 일"
     },
+    "messages": {
+      "groupAgent": "에이전트 메시지",
+      "groupTask": "작업 알림",
+      "markTaskRead": "모두 읽음 처리",
+      "markFailed": "읽음 처리 실패, 다시 시도하세요"
+    },
     "queueModal": {
       "title": "전체 할 일",
       "empty": "이 분류에 항목이 없습니다."

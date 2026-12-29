@@ -120,6 +120,9 @@ export interface InboxItem {
   anchor: InboxSourceRef;
   /** Unread notification ids folded in, in input order (one click marks them read). */
   noticeIds: readonly string[];
+  /** 折进这一行的通知类型（去重闭集）。排序用：`agent_report` = agent 单独发的消息，靠前；
+   *  `task_review` / `task_completed` 这类任务事件通知排最后（Owner 2026-12-29）。 */
+  noticeTypes?: readonly string[];
   /** 自 `lastSeenAt` 之后才到、且需要动手（未读消息恒为 false；见 ⑧ 排序里它置顶）。 */
   isNew: boolean;
   meta?: string;
@@ -221,6 +224,12 @@ export interface InboxOptions {
   lastSeenAt?: string | null;
   /** Unread messages are part of the inbox by default (Owner 2026-11-08). */
   includeUnread?: boolean;
+  /**
+   * 呈现时钟（ISO 字符串，以数据传入 —— deriveInbox 保持纯函数，不读时钟）。
+   * 有它时，同类内按「最近 1 小时倒序（最新在上）→ 更早升序（最旧在上）」排；
+   * 缺省 = 不做最近分桶（全部按最旧在上，向后兼容）。
+   */
+  now?: string | null;
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
@@ -268,6 +277,8 @@ interface Candidate {
   action: InboxAction;
   source: InboxSourceRef;
   noticeId?: string;
+  /** 通知来源的 `type`（`agent_report` / `task_review` / `task_completed` / …）——决定消息排序类别。 */
+  noticeType?: string;
   meta?: string;
 }
 
@@ -300,12 +311,36 @@ function noticeSubject(n: InboxNotificationRow, action: InboxAction): { kind: In
 
 // ─── the derivation ──────────────────────────────────────────────────────────
 
+/**
+ * 排序类别（越小越靠前；只在 ⑧ 的总序里用）—— Owner 2026-12-29 口径：
+ *   0 新的待办/异常（`isNew` 且不是未读消息）
+ *   1 agent 单独发的消息（`agent_report`：agent 直接对人说的话，往往要人回应）
+ *   2 旧的待办/异常
+ *   3 任务待评审 / 任务完成等任务事件通知（最后）
+ *
+ * 同一行若既折进了 `agent_report` 又折进了 `task_review` / `task_completed`，
+ * 它仍然是任务事件行 → 归 3（不能被一条附带的报告抬到前面）。
+ */
+/**
+ * 「agent 单独发的消息」= 折进来的通知里有 `agent_report`，且**没有** task_review /
+ * task_completed（同一任务上的折叠行仍算任务事件行）。排序与弹窗分组共用这一判据。
+ */
+export function isAgentMessageTypes(types: readonly string[] | undefined): boolean {
+  const ts = types ?? [];
+  return ts.includes('agent_report') && !ts.includes('task_review') && !ts.includes('task_completed');
+}
+
+function inboxSortClass(i: InboxItem): number {
+  if (i.needKind !== 'read') return i.isNew ? 0 : 2;
+  return isAgentMessageTypes(i.noticeTypes) ? 1 : 3;
+}
+
 export function deriveInbox(
   snapshot: InboxSnapshot,
   ports: InboxPorts,
   options: InboxOptions = {},
 ): InboxResult {
-  const { lastSeenAt = null, includeUnread = true } = options;
+  const { lastSeenAt = null, includeUnread = true, now: nowIso = null } = options;
   const candidates: Candidate[] = [];
   const dropped: InboxDropped[] = [];
 
@@ -445,6 +480,7 @@ export function deriveInbox(
         action,
         source: { kind: 'notification', ref: n.id },
         noticeId: n.id,
+        noticeType: n.type,
       });
     }
   }
@@ -478,6 +514,7 @@ export function deriveInbox(
     const dominant = ordered[0]!;
     const sources: InboxSourceRef[] = [];
     const noticeIds: string[] = [];
+    const noticeTypes: string[] = [];
     const mergedNeeds: InboxNeedKind[] = [];
     let waitingSince = dominant.waitingSince;
     let blocking = false;
@@ -485,6 +522,7 @@ export function deriveInbox(
     for (const m of ordered) {
       if (!sources.some(s => s.kind === m.source.kind && s.ref === m.source.ref)) sources.push(m.source);
       if (m.noticeId && !noticeIds.includes(m.noticeId)) noticeIds.push(m.noticeId);
+      if (m.noticeType && !noticeTypes.includes(m.noticeType)) noticeTypes.push(m.noticeType);
       if (m.need !== dominant.need && !mergedNeeds.includes(m.need)) mergedNeeds.push(m.need);
       if (m.waitingSince < waitingSince) waitingSince = m.waitingSince;
       if (NEED_BLOCKING[m.need]) blocking = true;
@@ -506,6 +544,7 @@ export function deriveInbox(
       sources,
       anchor: dominant.source,
       noticeIds,
+      ...(noticeTypes.length > 0 ? { noticeTypes } : {}),
       // 「新」= 自上次看过概览之后才到、且**要你动手**（或异常）的事项。
       // 未读消息（need = 'read'）不标「新」：它们是不是该处理由服务端的未读标记负责，
       // 「未读消息」这个 kind 本身已经是提示；把「任务已完成」这类通知标成「新」并置顶，
@@ -516,18 +555,35 @@ export function deriveInbox(
     });
   }
 
-  // ⑧ total order over data:
-  //    要你动手 / 异常（new first → longest wait）→ 未读消息（longest wait）
-  //    → priority → need → key
-  // 「新到的」置顶（Owner 2026-12-29：标题里写着「N 条新的」，就必须看得见它们），
-  // 但**未读消息整类排在最后**：任务完成 / 非人类评审这类通知不是待办，不能占掉
-  // 待审批的位置（同一 Owner 口径：未读消息排在审批/验收之后；任务完成消息优先级不高）。
+  // ⑧ total order over data（Owner 2026-12-29 口径）：
+  //    0 新的待办/异常 → 1 agent 单独发的消息 → 2 旧的待办/异常 →
+  //    3 任务待评审/任务完成等通知（最后）
+  // · 「新到的」置顶：标题里写着「N 条新的」，就必须看得见它们。
+  // · 未读消息不占待办的位置（排在审批/验收之后）；但它们内部还分两类：
+  //   「agent 单独发的消息」（agent_report：agent 直接对人说的话，往往要人回应）排在前面；
+  //   「任务待评审 / 任务完成」这类任务事件通知不是待办，排最后。
+  // ⑨ 同一类内的时间口径（Owner 2026-12-29）：
+  //   · 最近 1 小时内到达的：**倒序** —— 最新的在最上面（刚发生的事最该被看见）；
+  //   · 更早的：**升序** —— 等得最久的在最上面（老账先清）。
+  //   边界以 `now`（调用方每分钟刷新的呈现时钟，以数据传入）提前 1 小时计。
+  const RECENT_WINDOW_MS = 60 * 60 * 1000;
+  const nowMs = nowIso ? Date.parse(nowIso) : NaN;
+  const recentCutoff = Number.isFinite(nowMs) ? nowMs - RECENT_WINDOW_MS : null;
+  const isRecent = (i: InboxItem) => recentCutoff !== null && Date.parse(i.waitingSince) >= recentCutoff;
+
   items.sort((a, b) => {
-    const am = a.needKind === 'read' ? 1 : 0;
-    const bm = b.needKind === 'read' ? 1 : 0;
-    if (am !== bm) return am - bm;
-    if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
-    if (a.waitingSince !== b.waitingSince) return a.waitingSince < b.waitingSince ? -1 : 1;
+    const ca = inboxSortClass(a);
+    const cb = inboxSortClass(b);
+    if (ca !== cb) return ca - cb;
+    const ra = isRecent(a);
+    const rb = isRecent(b);
+    if (ra !== rb) return ra ? -1 : 1;
+    if (a.waitingSince !== b.waitingSince) {
+      // ISO 字符串可直接比较：最近桶最新在前（倒序），更早桶最旧在前（升序）。
+      return ra
+        ? (a.waitingSince < b.waitingSince ? 1 : -1)
+        : (a.waitingSince < b.waitingSince ? -1 : 1);
+    }
     const pr = priorityRank(a.priority) - priorityRank(b.priority);
     if (pr !== 0) return pr;
     const nr = needsRank(a.needKind, a.subjectKind) - needsRank(b.needKind, b.subjectKind);

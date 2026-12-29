@@ -505,6 +505,14 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
     };
   }, [previewMode, isActive, authUser?.id]);
 
+  /** 等待时长每分钟刷一次（不是每帧）——「等了 3 小时」不需要秒级精度。
+   *  也是队列排序的「最近 1 小时」边界时钟（Owner 2026-12-29：1 小时内倒序、更早升序）。 */
+  const [waitTick, setWaitTick] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setWaitTick(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const allTasksFlat = useMemo(() => Object.values(board).flat(), [board]);
   /** 队列本体（标题/优先级/等待时长/跳转参数/排序）**只有一处实现**：`lib/attentionQueue.ts`。 */
   const attentionQueue = useMemo(() => buildAttentionQueue({
@@ -516,15 +524,11 @@ export function HomePage({ authUser, previewMode, previewData }: { authUser?: { 
     lastSeenAt: attentionLastSeen,
     // 标题的本地化也只走一处：
     notifyTitle: n => notifTitle(n, t),
-  }), [allTasksFlat, allRequirements, approvals, unreadNotices, allTasksMap, attentionLastSeen, t]);
+    // 最近 1 小时倒序 → 更早升序（随 waitTick 每分钟重算边界）
+    now: waitTick,
+  }), [allTasksFlat, allRequirements, approvals, unreadNotices, allTasksMap, attentionLastSeen, t, waitTick]);
 
   const newCount = useMemo(() => attentionQueue.filter(i => i.isNew).length, [attentionQueue]);
-  /** 等待时长每分钟刷一次（不是每帧）——「等了 3 小时」不需要秒级精度。 */
-  const [waitTick, setWaitTick] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setWaitTick(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   // 徽标数字不在本页发布：改由 App 根部常驻的 `useAttentionBadge` 全局计算并发布
   // （lib/useAttentionBadge.ts），与当前停在哪个页面无关。本页只负责渲染队列。
