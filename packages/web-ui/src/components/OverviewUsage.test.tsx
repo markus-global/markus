@@ -135,6 +135,18 @@ describe('ContributorRankings', () => {
     expect(card.textContent).toContain('180');
   });
 
+  it('team sits under the agent name; there is no separate team column', () => {
+    const { container } = openCard();
+    const heads = [...container.querySelectorAll('thead th')].map(th => th.textContent.replace(/\s+/g, ' ').trim());
+    expect(heads.some(h => h.includes('usage.agents.team'))).toBe(false);
+    const row = container.querySelector('[data-usage-row="worker"]')!;
+    // 第 2 列（智能体）里名字下面就是团队
+    expect(row.querySelectorAll('td')[1]!.textContent).toContain('Team B');
+    expect(row.querySelectorAll('td')[1]!.textContent).toContain('干活的');
+    // 移动端卡片同一行也是团队
+    expect(container.querySelector('[data-usage-card="worker"]')!.textContent).toContain('Team B');
+  });
+
   it('mixed providers badge is short with the full explanation in title', () => {
     const { container } = render(
       <ContributorRankings contributors={[mk('a', { provider: 'deepseek' }), mk('b', { provider: 'markus' })]} />,

@@ -385,7 +385,6 @@ export function ContributorRankings({ contributors }: { contributors: Contributo
               <tr className="border-b border-border-default text-xs text-fg-tertiary uppercase tracking-wider">
                 <th className="px-3 sm:px-4 py-3 text-left font-medium w-8">#</th>
                 <th className="px-3 sm:px-4 py-3 text-left font-medium">{t('usage.agents.name')}</th>
-                <th className="px-3 sm:px-4 py-3 text-left font-medium">{t('usage.agents.team')}</th>
                 <SortTH label={t('usage.agents.tasks7d')} col="tasksCompleted" sort={sort} onSort={handleSort} />
                 <SortTH label={t('usage.agents.tokensToday')} col="tokensToday" sort={sort} onSort={handleSort} />
                 <SortTH label={t('usage.agents.tokensTotal')} col="totalTokens" sort={sort} onSort={handleSort} />
@@ -397,7 +396,7 @@ export function ContributorRankings({ contributors }: { contributors: Contributo
             <tbody>
               {visible.length === 0 ? (
                 <tr>
-                  <td colSpan={hasAnyCu ? 7 : 6} className="px-4 py-8 text-center text-xs text-fg-tertiary">
+                  <td colSpan={hasAnyCu ? 6 : 5} className="px-4 py-8 text-center text-xs text-fg-tertiary">
                     {t('usage.agents.noMatch')}
                   </td>
                 </tr>
@@ -407,7 +406,7 @@ export function ContributorRankings({ contributors }: { contributors: Contributo
             </tbody>
             <tfoot>
               <tr className="border-t border-border-default bg-surface-elevated/30">
-                <td colSpan={3} className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary">
+                <td colSpan={2} className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary">
                   {t('usage.agents.total', { count: contributors.length })}
                 </td>
                 <td className="px-3 sm:px-4 py-3 text-sm font-medium text-fg-secondary tabular-nums">
@@ -489,11 +488,11 @@ function ContributorRow({ contributor: c, rank, maxTokens, showCu }: {
                 <span className="px-1 py-0.5 rounded text-[8px] font-medium bg-surface-overlay text-fg-tertiary shrink-0">{providerLabel}</span>
               )}
             </div>
-            <div className="text-[10px] text-fg-tertiary truncate">{c.role}</div>
+            {/* 名字下面 = 团队（不再有单独的「团队」列） */}
+            <div className="text-[10px] text-fg-tertiary truncate">{c.teamName || '—'}</div>
           </div>
         </div>
       </td>
-      <td className="px-3 sm:px-4 py-3 text-xs text-fg-tertiary">{c.teamName || '—'}</td>
       <td className="px-3 sm:px-4 py-3">
         <div className="flex items-center gap-1.5">
           <span className="text-sm text-fg-secondary tabular-nums">{c.tasksCompleted}</span>
@@ -543,9 +542,7 @@ function ContributorCard({ contributor: c, rank }: { contributor: Contributor; r
             <span className="px-1 py-0.5 rounded text-[8px] font-medium bg-surface-overlay text-fg-tertiary shrink-0">{providerLabel}</span>
           )}
         </span>
-        <span className="block text-[10px] text-fg-tertiary truncate">
-          {c.role}{c.teamName ? ` · ${c.teamName}` : ''}
-        </span>
+        <span className="block text-[10px] text-fg-tertiary truncate">{c.teamName || '—'}</span>
         <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-fg-secondary tabular-nums">
           <span>{t('usage.agents.tasks7d')} <b className="font-semibold text-fg-primary">{c.tasksCompleted}</b></span>
           <span>{t('usage.agents.tokensToday')} {formatNumber(c.tokensToday)}</span>
