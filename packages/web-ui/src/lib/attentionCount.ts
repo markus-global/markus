@@ -57,6 +57,15 @@ export function readAttentionCount(): number {
 }
 
 /**
+ * 侧栏「概览」角标的**唯一**文案口径：显示具体数字，不做 `9+` / `99+` 缩写
+ * （Owner 2026-12-29：「概览在侧边栏的消息数量，不要显示 9+，要显示具体的数字」）。
+ * 收起态（L0 图标栏）与展开态共用这一个函数 —— 两处各写一个三元就会漂。
+ */
+export function noticeBadgeText(count: number): string {
+  return String(Math.max(0, Math.floor(count)));
+}
+
+/**
  * 未读通知数单独存一份，但**对外是同一个数字**（Owner 2026-11-04：未读也要算进去）。
  *
  * 为什么分开存、合并读：两个来源确实不同（待办=要你动手，未读=还没读的消息），

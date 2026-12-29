@@ -486,6 +486,40 @@ describe('purity', () => {
     expect(tail.every(i => i.isNew === false)).toBe(true);
   });
 
+  it('agent direct messages rank ahead of old pending work (but behind new items); task-event notices stay last', () => {
+    // Owner 2026-12-29：任务待评审 / 任务完成这类消息排最后；agent 单独发的消息排前面。
+    const lastSeenAt = '2026-11-02T12:00:00.000Z';
+    const result = deriveInbox(
+      emptySnapshot({
+        approvals: [
+          approval({ id: 'old', details: { taskId: 'tOld' }, requestedAt: '2026-10-01T00:00:00.000Z' }),
+          approval({ id: 'new', details: { taskId: 'tNew' }, requestedAt: '2026-11-03T00:00:00.000Z' }),
+        ],
+        notifications: [
+          // agent 单独发的消息（agent_report，独立主题）
+          notice({ id: 'dm', type: 'agent_report', createdAt: '2026-11-01T00:00:00.000Z', metadata: { agentId: 'ag1' } }),
+          // 同一任务上既有 task_review 又折进一条 agent_report → 仍是任务事件行 → 最后
+          notice({ id: 'mix-rev', type: 'task_review', createdAt: '2026-11-01T00:00:00.000Z', metadata: { taskId: 'tMix', agentId: 'ag1' } }),
+          notice({ id: 'mix-report', type: 'agent_report', createdAt: '2026-11-01T00:00:00.000Z', metadata: { taskId: 'tMix', agentId: 'ag1' } }),
+          // 任务完成通知 → 最后
+          notice({ id: 'done', type: 'task_completed', createdAt: '2026-11-03T00:00:00.000Z', metadata: { taskId: 'tDone', agentId: 'ag1' } }),
+        ],
+        tasks: [task({ id: 'tMix', status: 'review', reviewerType: 'agent' })],
+      }),
+      ports(),
+      { lastSeenAt },
+    );
+
+    const order = result.items.map(i => `${i.subjectKind}:${i.subjectId}`);
+    expect(order[0]).toBe('task:tNew');       // 新的待办仍置顶
+    expect(order[1]).toBe('notification:dm'); // agent 单独发的消息 → 前面（在旧待办之前）
+    expect(order[2]).toBe('task:tOld');       // 旧待办
+    expect(order.slice(3).sort()).toEqual(['task:tDone', 'task:tMix']); // 任务事件通知最后
+    const dm = result.items[1]!;
+    expect(dm.noticeTypes).toEqual(['agent_report']);
+    expect([...result.items.find(i => i.subjectId === 'tMix')!.noticeTypes!].sort()).toEqual(['agent_report', 'task_review']);
+  });
+
   it('new rows are pinned first; the rest keep longest-wait order', () => {
     const lastSeenAt = '2026-11-02T12:00:00.000Z';
     const result = deriveInbox(

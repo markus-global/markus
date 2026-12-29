@@ -178,12 +178,17 @@ describe('「新」标记：比上次访问新，且首次使用不谎报', () =
     expect(fresh[0]!.isNew).toBe(false);
 
     const mixed = buildAttentionQueue(base({
-      lastSeenAt: '2026-10-01T00:00:00.000Z',
+      lastSeenAt: '2026-10-20T00:00:00.000Z', // 晚于审批（10-15）→ 旧待办
       approvals: [approval({ id: 'old', requestedAt: '2026-10-15T00:00:00.000Z' })],
-      notifications: [notice({ id: 'n1', createdAt: '2026-11-01T00:00:00.000Z' })],
+      notifications: [
+        notice({ id: 'n-agent', type: 'agent_report', createdAt: '2026-11-01T00:00:00.000Z' }),
+        notice({ id: 'n-done', type: 'task_completed', createdAt: '2026-11-01T00:00:00.000Z', metadata: { taskId: 't-some' } }),
+      ],
     }));
-    // 今天到的未读消息排在旧审批之后。
-    expect(mixed.map(i => i.kind)).toEqual(['approval_request', 'unread_message']);
+    // agent 单独发的消息排在旧待办之前；任务完成通知最后（Owner 2026-12-29）。
+    expect(mixed.map(i => i.kind)).toEqual(['unread_message', 'approval_request', 'unread_message']);
+    expect(mixed[0]!.id).toBe('notice:n-agent');
+    expect(mixed[2]!.id).toBe('notice:n-done');
   });
 
   it('新到的行排在最前，其余保持「等得最久优先」', () => {
