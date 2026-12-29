@@ -11726,7 +11726,8 @@ EXPLANATION_END`;
     if (path === '/api/settings/agent' && req.method === 'GET') {
       const am = this.orgService.getAgentManager();
       this.json(res, 200, {
-        maxToolIterations: am.maxToolIterations,
+        // 契约：0 = 不限。Infinity 不能被 JSON 表达（会变成 null，前端 typeof 'number' 判不过 → 显示回默认 200）。
+        maxToolIterations: Number.isFinite(am.maxToolIterations) ? am.maxToolIterations : 0,
         // 回显**生效值**：并发默认值只在 defaultMaxWorkers() 一处，前端不再猜一个魔数兜底。
         concurrent: {
           enabled: am.concurrentConfig?.enabled ?? true,
@@ -11780,7 +11781,7 @@ EXPLANATION_END`;
         try {
           saveConfig({
             agent: {
-              maxToolIterations: am.maxToolIterations,
+              maxToolIterations: Number.isFinite(am.maxToolIterations) ? am.maxToolIterations : 0,
               concurrent: am.concurrentConfig,
               maxPendingTasksPerAgent: am.maxPendingTasksPerAgent,
               maxPendingRequirementProposals: am.maxPendingRequirementProposals,
@@ -11803,7 +11804,8 @@ EXPLANATION_END`;
         });
       }
       this.json(res, 200, {
-        maxToolIterations: am.maxToolIterations,
+        // 契约：0 = 不限（Infinity 不是合法 JSON）。
+        maxToolIterations: Number.isFinite(am.maxToolIterations) ? am.maxToolIterations : 0,
         concurrent: {
           enabled: am.concurrentConfig?.enabled ?? true,
           maxWorkers: am.concurrentConfig?.maxWorkers ?? defaultMaxWorkers(),
