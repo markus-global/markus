@@ -19,7 +19,6 @@ import {
   shellInitLine,
   frameShellCommand,
   shellStartupPayload,
-  cmdUtf8Command,
   cdShellCommand,
   sentinelTailPattern,
   scrubStreamedSentinel,
@@ -57,20 +56,14 @@ describe('shell dialect — cmd.exe (Windows)', () => {
     expect(lines[2]).toBe(`echo ${SENTINEL}_%errorlevel%_`);
   });
 
-  it('startup payload: cmd switches the code page to UTF-8, then writes both stream markers', () => {
+  it('startup payload: cmd writes both stream markers (no POSIX init, no >&2)', () => {
     const payload = shellStartupPayload('cmd', {
       stdout: '__MARKUS_INIT_OUT_ab_',
       stderr: '__MARKUS_INIT_ERR_ab_',
     });
-    expect(payload).toBe(
-      'chcp 65001>nul\r\necho __MARKUS_INIT_OUT_ab_\r\necho __MARKUS_INIT_ERR_ab_ 1>&2\r\n',
-    );
+    expect(payload).toBe('echo __MARKUS_INIT_OUT_ab_\r\necho __MARKUS_INIT_ERR_ab_ 1>&2\r\n');
     expect(payload).not.toContain('set +m');
     expect(payload).not.toContain('2>/dev/null');
-  });
-
-  it('one-shot: prefixes the UTF-8 code-page switch before the command', () => {
-    expect(cmdUtf8Command('echo hi')).toBe('chcp 65001>nul & echo hi');
   });
 
   it('sentinel matcher accepts CRLF output and negative exit codes', () => {
@@ -102,8 +95,8 @@ describe('shell dialect — cmd.exe (Windows)', () => {
     expect(cdShellCommand('cmd', 'C:\\temp dir\\ws')).toBe('cd /d "C:\\temp dir\\ws"');
   });
 
-  it('init: cmd switches the console code page to UTF-8 — no POSIX init line', () => {
-    expect(shellInitLine('cmd')).toBe('chcp 65001>nul\r\n');
+  it('init: cmd has no POSIX init line (/Q already turns echo off)', () => {
+    expect(shellInitLine('cmd')).toBe('');
   });
 
   it('stream scrub removes the cmd sentinel fragment (cmd /Q does not echo the input line)', () => {
@@ -151,5 +144,16 @@ describe('shell dialect — posix (contract unchanged)', () => {
     const cleaned = scrubStreamedSentinel('posix', SENTINEL, `out\necho ${SENTINEL}_$?_\n`);
     expect(cleaned).not.toContain(SENTINEL);
     expect(cleaned).toContain('out');
+  });
+});
+
+describe('windows codepage helper — off-Windows fallback', () => {
+  it.skipIf(process.platform === 'win32')('is plain UTF-8 when not on Windows', async () => {
+    const { windowsOemEncoding, encodeShellInput, createOutputDecoder } = await import(
+      '../src/tools/windows-codepage.js'
+    );
+    expect(windowsOemEncoding()).toBeNull();
+    expect(encodeShellInput('你好').toString('utf8')).toBe('你好');
+    expect(createOutputDecoder().write(Buffer.from('你好', 'utf8'))).toBe('你好');
   });
 });

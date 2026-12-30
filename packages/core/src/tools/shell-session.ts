@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, appendFileSync, readFileSync, writeFileSync } fr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killProcessTree } from './process-group.js';
+import { createOutputDecoder, encodeShellInput } from './windows-codepage.js';
 
 /**
  * Pick the shell used for persistent sessions.
@@ -170,33 +171,14 @@ export function shellDialectFor(isWindows: boolean = process.platform === 'win32
 }
 
 /**
- * cmd.exe decodes stdin / encodes stdout with the console code page — on a
- * Chinese Windows that is CP936, while Node's pipes are UTF-8. Without this
- * switch a non-ASCII cwd / command / output is mojibake (a `cd /d` to a
- * Chinese path fails the same way as the original "Failed to cd to").
- * `>nul` keeps the "Active code page" line out of the command output.
- */
-export const CMD_UTF8_INIT = 'chcp 65001>nul';
-
-/**
  * Session init line.
  *
- * cmd: only the UTF-8 code-page switch (`/Q` already turns echo off).
+ * cmd: nothing (`/Q` already turns echo off; the code-page handling lives in
+ * windows-codepage.ts — `chcp 65001` does not affect piped I/O).
  * posix: neutralise job control + input echo (see ManagedSession notes).
  */
 export function shellInitLine(dialect: ShellDialect): string {
-  return dialect === 'cmd'
-    ? `${CMD_UTF8_INIT}\r\n`
-    : 'set +m 2>/dev/null; set +o emacs 2>/dev/null\n';
-}
-
-/**
- * Prefix a ONE-SHOT cmd.exe command line (spawn `cmd /d /s /c <cmd>`) with the
- * same UTF-8 code-page switch a session gets at start. Runs first (`&`), the
- * command's own exit code stays the last one → `close` reports it unchanged.
- */
-export function cmdUtf8Command(command: string): string {
-  return `${CMD_UTF8_INIT} & ${command}`;
+  return dialect === 'cmd' ? '' : 'set +m 2>/dev/null; set +o emacs 2>/dev/null\n';
 }
 
 /**
@@ -359,8 +341,12 @@ class ManagedSession {
     this.process = proc;
     this.isolatedGroup = isolatedGroup;
 
-    proc.stdout?.on('data', (chunk: Buffer) => this.onData(chunk.toString(), 'stdout'));
-    proc.stderr?.on('data', (chunk: Buffer) => this.onData(chunk.toString(), 'stderr'));
+    // Windows: the shell writes the OEM code page (CP936 / CP437 …) while Node
+    // strings are UTF-8 → decode with a streaming decoder per stream.
+    const outDecoder = createOutputDecoder();
+    const errDecoder = createOutputDecoder();
+    proc.stdout?.on('data', (chunk: Buffer) => this.onData(outDecoder.write(chunk), 'stdout'));
+    proc.stderr?.on('data', (chunk: Buffer) => this.onData(errDecoder.write(chunk), 'stderr'));
     proc.stdin?.on('error', () => { /* suppress EPIPE when shell exits before write */ });
 
     proc.on('exit', () => {
@@ -427,7 +413,7 @@ class ManagedSession {
     const payload = shellStartupPayload(this.dialect, markers);
     if (!payload) return;
     try {
-      this.process.stdin?.write(payload);
+      this.process.stdin?.write(encodeShellInput(payload));
     } catch {
       /* best effort: worst case we fall back to the per-process kill */
     }
@@ -465,7 +451,8 @@ class ManagedSession {
   /** Command write point (was an inline `stdin.write` in execute()). */
   private writeCommand(payload: string) {
     try {
-      this.process.stdin?.write(payload);
+      // Encode with the Windows OEM code page (UTF-8 elsewhere) — see windows-codepage.ts.
+      this.process.stdin?.write(encodeShellInput(payload));
     } catch {
       /* EPIPE: shell already exited; the 'exit' handler will resolve */
     }

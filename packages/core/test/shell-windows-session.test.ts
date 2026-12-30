@@ -18,6 +18,12 @@ import { tmpdir } from 'node:os';
 import { ShellSessionManager } from '../src/tools/shell-session.js';
 import { createShellTool } from '../src/tools/shell.js';
 import { createBackgroundExecTool, createProcessTool } from '../src/tools/process-manager.js';
+import { windowsOemEncoding } from '../src/tools/windows-codepage.js';
+
+// What non-ASCII text cmd can round-trip at all depends on the host OEM code
+// page: CP936 (zh-CN) carries 中文; on an en-US runner (CP437) `é` is the
+// character that exercises the encoding (中文 becomes `?` by design there).
+const NON_ASCII = windowsOemEncoding() === 'cp936' ? '你好中文' : 'café';
 
 describe.skipIf(process.platform !== 'win32')('shell session — real cmd.exe (Windows)', () => {
   let manager: ShellSessionManager;
@@ -97,15 +103,15 @@ describe.skipIf(process.platform !== 'win32')('shell session — real cmd.exe (W
     expect(ok.exitCode).toBe(0);
   });
 
-  it('non-ASCII (中文) command, output and cwd path survive the UTF-8 code page', async () => {
-    // Node pipes are UTF-8; cmd defaults to the OEM code page (CP936 on a
-    // Chinese Windows) → a Chinese path / output would be mojibake without
-    // the chcp 65001 switch.
-    const dir = mkdtempSync(join(tmpdir(), 'markus 中文 cwd '));
+  it('non-ASCII text round-trips through the OEM code page (session output + cwd path)', async () => {
+    // Node pipes are UTF-8; cmd (and console programs) speak the OEM code page
+    // (CP936 on a Chinese Windows, CP437 on an en-US runner). chcp 65001 does
+    // NOT change piped I/O — the fix is OEM encode/decode in Node.
+    const dir = mkdtempSync(join(tmpdir(), `markus ${NON_ASCII} cwd `));
     try {
-      const echo = await manager.execute('agent-win-9', 'echo 你好中文', { timeoutMs: 10000 });
+      const echo = await manager.execute('agent-win-9', `echo ${NON_ASCII}`, { timeoutMs: 10000 });
       expect(echo.exitCode, JSON.stringify(echo.stdout)).toBe(0);
-      expect(echo.stdout).toContain('你好中文');
+      expect(echo.stdout).toContain(NON_ASCII);
 
       const cd = await manager.execute('agent-win-9', 'cd', { cwd: dir, timeoutMs: 10000 });
       expect(cd.exitCode, JSON.stringify(cd.stdout)).toBe(0);
@@ -116,11 +122,11 @@ describe.skipIf(process.platform !== 'win32')('shell session — real cmd.exe (W
     }
   });
 
-  it('one-shot cmd path (no agentMeta) also speaks UTF-8', async () => {
+  it('one-shot cmd path decodes OEM non-ASCII output', async () => {
     const tool = createShellTool();
-    const out = JSON.parse(String(await tool.execute({ command: 'echo 你好 one-shot' })));
+    const out = JSON.parse(String(await tool.execute({ command: `echo ${NON_ASCII} one-shot` })));
     expect(out.status).toBe('success');
-    expect(out.stdout).toContain('你好 one-shot');
+    expect(out.stdout).toContain(`${NON_ASCII} one-shot`);
   });
 
   it('one-shot cmd path keeps embedded double quotes intact (verbatim argv)', async () => {
