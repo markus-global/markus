@@ -625,6 +625,8 @@ function HubAgentCard({ item, localInfo, purchased, onStatusChange, highlight, o
         priceCents={item.priceCents}
         currency={item.currency}
         installed={isInstalled}
+        updateAvailable={!!canUpgrade}
+        updateLabel={canUpgrade ? t('installedTab.updateAvailable') : undefined}
         glowing={glowing}
         onClick={handleCardClick}
         actions={actions}
