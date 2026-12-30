@@ -883,6 +883,7 @@
   "agentBrowserEndConfirm": "结束这个页面？该 Agent 会失去它，它的下一步操作会失败。",
   "agentBrowserEndConfirmYes": "结束页面",
   "agentBrowserCancel": "取消",
+  "agentBrowserOpenAgentChat": "打开该 Agent 的对话",
   "agentBrowserInvite": "{{name}} 想展示：{{title}}",
   "agentBrowserResize": "调整查看窗大小",
   "panelContextDismiss": "本次不附带右栏内容",

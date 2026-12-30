@@ -52,6 +52,12 @@ whatever tab was on screen.
   `agent_page_*`; `hideAll({ keepAgent: true })` keeps agent views when the panel hides).
   Destruction happens only on the agent's `close_page`, the user's explicit "end page" in
   the lane, or session end.
+- **An agent can only destroy what it created** (2026-12-30). `select_page` on a `SHARED
+  TAB` claims the user's tab (consent to operate), but `close_page` on it only **releases**
+  — `BrowserSessionManager.sharedClaimed` per owner; the destroy handler is never called
+  and the user's tab stays open (message says `released it (NOT closed)`; `list_pages`
+  marks it `YOUR TAB (claimed from the user — close_page only releases it)`). Pages created
+  by `new_page` / auto-create are destroyed as before.
 
 ### 2. Browser Stage — viewer (owner: user; reuses the right-panel browser)
 
@@ -74,7 +80,14 @@ whatever tab was on screen.
   prompted to do so when done; session end closes leftovers.
 - Agent page tabs are **never persisted** (`serializeBrowserTab` skips `agent_page_*`):
   the native `browserId` dies with the run; the lane rehydrates from
-  `browser:list-pages` after a renderer reload.
+  `browser:list-pages` after a renderer reload — as a **reconcile** (pages absent from
+  the snapshot — closed while the renderer reloaded — are dropped, with their invites),
+  and again on every WS reconnect (owner badges via `tabOwnership()` too).
+- The lane's owner badge is a link to that agent's chat (`navBus.navigate(PAGE.TEAM,
+  { agentId })`) when ownership is known. Keyboard: ArrowUp/Down cycle the menu items,
+  Escape closes the menu / cancels a pending end-page confirm.
+- `unseen` only lights when a page's **URL actually changes** (first-load
+  loading/loaded for the URL already recorded does not).
 - **Desktop only.** On mobile (and narrow Electron layouts judged mobile) neither the lane
   nor invites render (`!isMobile` gates) and `App.tsx` does not register the
   agent-browser listeners or hydrate the lane. Plain web builds have no

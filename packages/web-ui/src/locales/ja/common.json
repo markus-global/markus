@@ -883,6 +883,7 @@
   "agentBrowserEndConfirm": "このページを終了しますか？エージェントはこのページを失い、次の操作が失敗します。",
   "agentBrowserEndConfirmYes": "ページを終了",
   "agentBrowserCancel": "キャンセル",
+  "agentBrowserOpenAgentChat": "このエージェントのチャットを開く",
   "agentBrowserInvite": "{{name}} が表示を希望: {{title}}",
   "agentBrowserResize": "ビューアのサイズを変更",
   "panelContextDismiss": "今回はパネルを添付しない",

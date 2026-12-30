@@ -444,4 +444,55 @@ describe('BrowserSessionManager', () => {
     bsm.handleTabClosed(4);
     expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([]);
   });
+
+  it('close_page on a claimed USER tab only releases it — the destroy handler is never called', async () => {
+    const destroy = vi.fn(() => 'Closed page 9\n');
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('select_page', () => 'Selected page 9\n'),
+      makeHandler('close_page', destroy),
+      makeHandler('list_pages', () => '9: https://user-opened.example [selected]\n'),
+    ], agentId);
+
+    const select = handlers.find(h => h.name.endsWith('__select_page'))!;
+    const claimRes = await select.execute({ _browserSessionId: sessionA, pageId: 9 });
+    expect(claimRes).toContain('Claimed shared user tab 9');
+    expect(claimRes).toContain('close_page only releases it');
+    expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([9]);
+
+    const close = handlers.find(h => h.name.endsWith('__close_page'))!;
+    const res = await close.execute({ _browserSessionId: sessionA, pageId: 9 });
+    expect(destroy).not.toHaveBeenCalled();
+    expect(String(res)).toContain('released it (NOT closed)');
+    expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([]);
+  });
+
+  it('a tab the session CREATED is still destroyed by close_page; re-selecting it does not mark it shared', async () => {
+    const destroy = vi.fn(() => 'Closed page 5\n');
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('new_page', () => '5: https://mine.example [selected]\n'),
+      makeHandler('select_page', () => 'Selected page 5\n'),
+      makeHandler('close_page', destroy),
+    ], agentId);
+
+    const newPage = handlers.find(h => h.name.endsWith('__new_page'))!;
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://mine.example' });
+    const select = handlers.find(h => h.name.endsWith('__select_page'))!;
+    await select.execute({ _browserSessionId: sessionA, pageId: 5 });
+    const close = handlers.find(h => h.name.endsWith('__close_page'))!;
+    await close.execute({ _browserSessionId: sessionA, pageId: 5 });
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('list_pages marks a claimed user tab so a model cannot mistake it for a created one', async () => {
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('select_page', () => 'Selected page 8\n'),
+      makeHandler('list_pages', () => '8: https://user.example [selected]\n'),
+    ], agentId);
+
+    const select = handlers.find(h => h.name.endsWith('__select_page'))!;
+    await select.execute({ _browserSessionId: sessionA, pageId: 8 });
+    const list = handlers.find(h => h.name.endsWith('__list_pages'))!;
+    const res = String(await list.execute({ _browserSessionId: sessionA }));
+    expect(res).toContain('YOUR TAB (claimed from the user — close_page only releases it)');
+  });
 });

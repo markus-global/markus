@@ -38,7 +38,7 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
   },
   {
     name: 'close_page',
-    description: 'Close one of your pages',
+    description: 'Close one of your pages (call it as soon as the page is no longer needed). A page you created is destroyed; a user-opened tab you claimed with select_page is only released — the user\'s tab stays open.',
     inputSchema: { type: 'object', properties: { pageId: { type: 'number', description: 'Page ID to close' } }, required: ['pageId'] },
   },
   {
@@ -48,7 +48,7 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
   },
   {
     name: 'select_page',
-    description: 'Select one of your pages as your session\'s current page',
+    description: 'Select one of your pages as your session\'s current page. Selecting a SHARED TAB (a user-opened tab) claims it for this session — it is still the user\'s tab, so close_page only releases it.',
     inputSchema: { type: 'object', properties: { pageId: { type: 'number', description: 'Page ID to select' } }, required: ['pageId'] },
   },
   {
@@ -163,7 +163,7 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
   // Presentation (non-blocking): ask the user to show a page in their viewer.
   {
     name: 'present_page',
-    description: 'Ask the user to show one of your pages in their browser viewer. Non-blocking: the user decides whether to look and may never look — it does NOT mean the page has been shown to the user, and it never opens, focuses or replaces anything on their screen by itself. Only supported by the Markus desktop app\'s built-in browser. Omit pageId to present your session\'s current page.',
+    description: 'Ask the user to show one of your pages in their browser viewer. Non-blocking: the user decides whether to look and may never look — it does NOT mean the page has been shown to the user, and it never opens, focuses or replaces anything on their screen by itself. Only supported by the Markus desktop app\'s built-in browser. Omit pageId to present your session\'s current page. Do not repeat it for the same page unless something new is worth looking at — a dismissed invite is an answer.',
     inputSchema: { type: 'object', properties: { pageId: { type: 'number', description: 'Page ID to present. Omit to present your session\'s current page (the runtime-injected _pageId).' }, reason: { type: 'string', description: 'Short reason shown to the user' } } },
   },
 ];

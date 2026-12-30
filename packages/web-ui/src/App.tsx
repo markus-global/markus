@@ -397,10 +397,16 @@ export function App() {
       requestAgentBrowserPresentation(request);
     });
     let cancelled = false;
-    void api?.listPages?.().then((res) => {
-      if (!cancelled && res?.ok) hydrateAgentBrowserPages(res.pages ?? []);
-    }).catch(() => { /* IPC unavailable */ });
-    return () => { cancelled = true; offPage(); offPresent?.(); };
+    const refreshPages = () => {
+      void api?.listPages?.().then((res) => {
+        if (!cancelled && res?.ok) hydrateAgentBrowserPages(res.pages ?? []);
+      }).catch(() => { /* IPC unavailable */ });
+    };
+    refreshPages();
+    // WS reconnect: page events may have been missed while disconnected — re-list
+    // and reconcile (hydrate drops ghosts, adds pages created meanwhile).
+    const offConn = wsClient.onStateChange((connected) => { if (connected) refreshPages(); });
+    return () => { cancelled = true; offPage(); offPresent?.(); offConn(); };
   }, [isMobile, closeRightPanelTab, updateRightPanelBrowserTab]);
 
   useEffect(() => {

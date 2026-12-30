@@ -883,6 +883,7 @@
   "agentBrowserEndConfirm": "Terminer cette page ? L'agent la perdra et son étape suivante échouera.",
   "agentBrowserEndConfirmYes": "Terminer la page",
   "agentBrowserCancel": "Annuler",
+  "agentBrowserOpenAgentChat": "Ouvrir la discussion de cet agent",
   "agentBrowserInvite": "{{name}} souhaite montrer : {{title}}",
   "agentBrowserResize": "Redimensionner la visionneuse",
   "panelContextDismiss": "Ne pas joindre le panneau cette fois",

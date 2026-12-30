@@ -14,6 +14,7 @@ import { AgentBrowserLane } from './AgentBrowserLane.tsx';
 import { AgentBrowserInvites } from './AgentBrowserInvites.tsx';
 import { LayoutProvider, useLayout, type LayoutContextValue } from '../contexts/LayoutContext.tsx';
 import {
+  applyAgentBrowserOwnership,
   getAgentBrowserState,
   handleAgentBrowserPageEvent,
   requestAgentBrowserPresentation,
@@ -94,6 +95,30 @@ describe('AgentBrowserLane', () => {
     const tabs = l.rightPanelTabs.filter(t => t.payload.kind === 'url' && t.payload.browserId === 'agent_page_a');
     expect(tabs).toHaveLength(1);
     expect(l.rightPanel).toMatchObject({ kind: 'url', browserId: 'agent_page_a', url: 'https://a.test/' });
+  });
+
+  it('owner badge is a link to that agent\'s chat when ownership is known; Escape closes the menu', async () => {
+    const { navBus } = await import('../navBus.ts');
+    const { PAGE } = await import('../routes.ts');
+    const spy = vi.spyOn(navBus, 'navigate');
+    act(() => {
+      handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 3, url: 'https://a.test/', title: 'Page A' });
+      applyAgentBrowserOwnership({ action: 'claimed', pageId: 3, agentId: 'agt_x', agentName: '研究员' });
+    });
+    const { container } = mountLane();
+    fireEvent.click(container.querySelector('[data-agent-browser-lane] button')!);
+    const badge = [...container.querySelectorAll('[data-agent-browser-lane] [role=menu] button')]
+      .find(b => b.textContent?.trim() === '研究员') as HTMLButtonElement;
+    expect(badge).toBeTruthy();
+    fireEvent.click(badge);
+    expect(spy).toHaveBeenCalledWith(PAGE.TEAM, { agentId: 'agt_x' });
+
+    // reopen, then Escape closes the menu (and cancels any pending confirm)
+    fireEvent.click(container.querySelector('[data-agent-browser-lane] > button')!);
+    const menu = container.querySelector('[data-agent-browser-lane] [role=menu]')!;
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(container.querySelector('[data-agent-browser-lane] [role=menu]')).toBeNull();
+    spy.mockRestore();
   });
 });
 

@@ -54,8 +54,12 @@ using `new_page` / `navigate_page`:
 - **You own your pages' lifetime — close them when done.** Call `close_page` as soon as a
   page is no longer needed; don't leave pages sitting in the Agent browser lane until the
   session ends. The user can also end a page from the lane (with a confirmation) — that
-  destroys it and your next call on it fails, so re-create with `new_page` if you still
-  need it.
+  destroys it and your next call on it fails with "closed externally"; call `new_page` to
+  recreate it and tell the user what happened.
+- **A SHARED TAB (user-opened) is still the user's.** `list_pages` labels unowned tabs
+  `SHARED TAB (select_page to claim)`. After `select_page` you may operate on it, but
+  `close_page` only **releases** it — the user's tab stays open. Only pages you created
+  with `new_page` are destroyed by `close_page`.
 
 ## Connection Modes
 

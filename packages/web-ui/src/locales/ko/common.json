@@ -883,6 +883,7 @@
   "agentBrowserEndConfirm": "이 페이지를 종료할까요? 에이전트는 이 페이지를 잃고 다음 단계가 실패합니다.",
   "agentBrowserEndConfirmYes": "페이지 종료",
   "agentBrowserCancel": "취소",
+  "agentBrowserOpenAgentChat": "이 에이전트의 대화 열기",
   "agentBrowserInvite": "{{name}} 님이 표시하려 함: {{title}}",
   "agentBrowserResize": "뷰어 크기 조정",
   "panelContextDismiss": "이번에는 패널을 첨부하지 않기",

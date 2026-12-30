@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient } from '../api.ts';
+import { navBus } from '../navBus.ts';
+import { PAGE } from '../routes.ts';
 import { useLayout } from '../contexts/LayoutContext.tsx';
 import {
   agentPageToPanelPayload,
@@ -26,17 +28,21 @@ export function AgentBrowserLane() {
   const [open, setOpen] = useState(false);
   /** Row awaiting destruction confirmation — "End this page" is irreversible. */
   const [confirmEndId, setConfirmEndId] = useState<string | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   // pageId → owner (same fact/source as the right-panel owner badge: one
   // endpoint + one ws stream, no second source of truth).
   useEffect(() => {
     let cancelled = false;
-    void api.browser.tabOwnership().then(res => {
-      if (cancelled) return;
-      for (const row of res.ownership ?? []) {
-        applyAgentBrowserOwnership({ action: 'claimed', pageId: row.pageId, agentId: row.agentId, agentName: row.agentName });
-      }
-    }).catch(() => { /* endpoint may be unavailable in preview */ });
+    const refreshOwnership = () => {
+      void api.browser.tabOwnership().then(res => {
+        if (cancelled) return;
+        for (const row of res.ownership ?? []) {
+          applyAgentBrowserOwnership({ action: 'claimed', pageId: row.pageId, agentId: row.agentId, agentName: row.agentName });
+        }
+      }).catch(() => { /* endpoint may be unavailable in preview */ });
+    };
+    refreshOwnership();
     const unsub = wsClient.on('ui:browser_ownership', (event) => {
       const p = event.payload as {
         action?: 'claimed' | 'released';
@@ -52,7 +58,10 @@ export function AgentBrowserLane() {
         agentName: p.agentName,
       });
     });
-    return () => { cancelled = true; unsub(); };
+    // Reconnect: ownership events emitted while the socket was down are lost —
+    // re-pull the snapshot so owner badges do not stay missing until a page event.
+    const offState = wsClient.onStateChange((connected) => { if (connected) refreshOwnership(); });
+    return () => { cancelled = true; unsub(); offState(); };
   }, []);
 
   const pages = Object.values(state.pages).sort((a, b) => b.updatedAt - a.updatedAt);
@@ -80,6 +89,7 @@ export function AgentBrowserLane() {
     <div className="relative shrink-0" data-agent-browser-lane>
       <button
         type="button"
+        ref={triggerRef}
         onClick={() => setOpen(v => !v)}
         title={t('common:agentBrowserTitle')}
         aria-label={t('common:agentBrowserTitle')}
@@ -100,6 +110,25 @@ export function AgentBrowserLane() {
       {open && (
         <div
           role="menu"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setOpen(false);
+              setConfirmEndId(null);
+              triggerRef.current?.focus();
+              return;
+            }
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])')];
+              if (items.length === 0) return;
+              const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+              const next = e.key === 'ArrowDown'
+                ? (idx + 1) % items.length
+                : (idx <= 0 ? items.length - 1 : idx - 1);
+              e.preventDefault();
+              items[next]!.focus();
+            }
+          }}
           className="absolute right-0 top-full mt-1 z-40 w-80 max-h-96 overflow-y-auto rounded-xl border border-border-default bg-surface-elevated shadow-xl p-1.5"
         >
           {pages.map(page => {
@@ -110,9 +139,24 @@ export function AgentBrowserLane() {
                 <div className="flex items-start gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="shrink-0 text-[10px] font-semibold px-1 py-px rounded bg-brand-500/15 text-brand-500 truncate max-w-[96px]">
-                        {owner}
-                      </span>
+                      {page.agentId ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            navBus.navigate(PAGE.TEAM, { agentId: page.agentId! });
+                            setOpen(false);
+                          }}
+                          title={t('common:agentBrowserOpenAgentChat')}
+                          className="shrink-0 text-[10px] font-semibold px-1 py-px rounded bg-brand-500/15 text-brand-500 hover:bg-brand-500/25 truncate max-w-[96px]"
+                        >
+                          {owner}
+                        </button>
+                      ) : (
+                        <span className="shrink-0 text-[10px] font-semibold px-1 py-px rounded bg-brand-500/15 text-brand-500 truncate max-w-[96px]">
+                          {owner}
+                        </span>
+                      )}
                       {page.unseen && <span className="w-1.5 h-1.5 rounded-full bg-brand-500 shrink-0" aria-hidden />}
                       <span className="text-xs font-medium text-fg-primary truncate">{page.title || page.url}</span>
                     </div>
