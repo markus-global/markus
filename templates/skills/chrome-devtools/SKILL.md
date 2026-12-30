@@ -29,6 +29,29 @@ Use Chrome DevTools tools when you need to:
 Do NOT use these tools when `web_fetch` or `web_search` suffice (simple content retrieval or search).
 Chrome DevTools is for interactive browser sessions that require a real rendering engine.
 
+## Built-in browser (Markus desktop) — how your pages behave
+
+In Markus desktop the default backend is the **built-in browser** (no Chrome, no extension
+needed). Its rules differ from "drive the user's Chrome" in four ways — read this before
+using `new_page` / `navigate_page`:
+
+- **Your page is a session resource, not a panel tab.** `new_page` / `navigate_page` /
+  `select_page` run in the background and **never open, switch or replace the user's right
+  panel**. Your live pages are listed for the user in the *Agent browser* lane; the user
+  decides whether to look (that opens the page as a normal right-panel browser tab).
+  Closing that tab or collapsing the panel only unbinds the view — it does **not** close
+  your page; only `close_page` (or the session ending) does.
+- **Your page owns its layout viewport.** Every page starts at 1280×800; `resize_page`
+  (or `emulate`) sets it authoritatively. The user viewing the page only scales the picture —
+  `window.innerWidth/Height` does not change. A script written for a viewport behaves the
+  same whether or not the user is watching.
+- **Asking the user to look is an invitation.** Call `chrome-devtools__present_page`
+  (optionally `pageId`, `reason`) when the page itself is the point you want to show. It
+  surfaces a dismissible invitation — non-blocking: the user may ignore it, and your call
+  does NOT mean the page has been shown. Don't call it for routine background pages.
+- **Clean up your own pages.** Unclosed pages stay listed in the Agent browser lane until
+  the session ends — finish with `close_page` for pages you no longer need.
+
 ## Connection Modes
 
 Markus supports three ways to connect to Chrome, listed from best to fallback:
@@ -267,7 +290,8 @@ reading the full snapshot. Use it where the page is large or repetitive.
 | Tool | Purpose |
 |------|---------|
 | `chrome-devtools__emulate` | Emulate device (mobile, tablet) |
-| `chrome-devtools__resize_page` | Resize browser viewport |
+| `chrome-devtools__resize_page` | Resize your current page's layout viewport (built-in browser: authoritative — the user viewing the page only scales the display) |
+| `chrome-devtools__present_page` | Ask the user to look at one of your pages (non-blocking invitation, built-in browser only; `pageId` optional — defaults to your current page) |
 
 ## CRITICAL: understand `navigate_page` vs `new_page`
 
@@ -309,6 +333,9 @@ on the current page?" If yes, call `new_page` first.
 
 The user may be working in another application (IDE, terminal, another browser tab) while
 you interact with Chrome. **By default, you must never cause Chrome to steal window focus.**
+
+*(Built-in browser in Markus desktop is always like this: pages never take window focus and
+never change the user's screen — viewing a page is always the user's own action.)*
 
 The system enforces this automatically based on the "Bring to Foreground" setting
 (Settings > Browser Automation). When the setting is **off** (default):

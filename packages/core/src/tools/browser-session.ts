@@ -419,6 +419,7 @@ export class BrowserSessionManager {
     const ids = [...owned].join(', ');
     return [
       '[SYSTEM] You used the browser in this session. Before finishing, close any tabs you no longer need with chrome-devtools__close_page.',
+      'Your pages stay listed for the user in the Agent browser lane until you close them; to ask the user to look at one now, call chrome-devtools__present_page (an invitation they may ignore).',
       `Your owned tab IDs: [${ids}] (${owned.size} total).`,
     ].join(' ');
   }
