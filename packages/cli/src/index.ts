@@ -1,12 +1,15 @@
 import process from 'node:process';
 import { Command, Option } from 'commander';
 import { APP_VERSION, checkForUpdate, loadEnvFile } from '@markus/shared';
-import { setGlobalJson } from './output.js';
+import { setGlobalJson, installEpipeGuard } from './output.js';
 
 // Populate process.env before anything reads it. Single implementation in
 // @markus/shared: canonical `~/.markus/.env` first (installed clients), then a
 // legacy `<cwd>/.env` for developer checkouts. Never overrides existing values.
 loadEnvFile();
+
+// `markus ... | head` / a broken downstream pipe must exit 0, not throw EPIPE.
+installEpipeGuard();
 
 // Handle -v / --version with update check before Commander takes over
 const versionArg = process.argv[2];

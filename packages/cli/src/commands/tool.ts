@@ -167,8 +167,48 @@ function parseTimeoutFlag(raw: string): number {
   return parsed;
 }
 
-function readStdin(): string {
-  return readFileSync(0, 'utf8');
+/** How long `--args-file -` waits for stdin before failing with a hint. */
+export const STDIN_WAIT_TIMEOUT_MS = 10_000;
+
+/**
+ * Read JSON text from stdin for `--args-file -`.
+ *
+ * Fails with a hint instead of blocking forever: inside a persistent agent
+ * shell the inherited stdin is an open pipe that never closes, so a bare
+ * `markus tool call x --args-file -` hung until the shell timed out
+ * (Windows probe 2026-12-30: 15 s — zero output, zero error).
+ */
+export function readStdinText(
+  opts: { input?: NodeJS.ReadableStream & { isTTY?: boolean }; timeoutMs?: number } = {},
+): Promise<string> {
+  const input = (opts.input ?? process.stdin) as NodeJS.ReadableStream & { isTTY?: boolean };
+  const timeoutMs = opts.timeoutMs ?? STDIN_WAIT_TIMEOUT_MS;
+  const hint =
+    'no JSON on stdin for --args-file - — pipe it (`echo {...}| markus tool call <name> --args-file -`) '
+    + 'or write a JSON file (file_write) and pass `--args-file <path>`';
+  if (input.isTTY) {
+    return Promise.reject(new Error(`--args-file - reads JSON from stdin, but stdin is a terminal — ${hint}`));
+  }
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let settled = false;
+    const finish = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(timer); fn(); };
+    const timer = setTimeout(() => {
+      finish(() => {
+        (input as unknown as { destroy?: () => void }).destroy?.();
+        reject(new Error(`timed out after ${timeoutMs}ms waiting for stdin — ${hint}`));
+      });
+    }, timeoutMs);
+    input.on('data', (c: Buffer | string) => chunks.push(typeof c === 'string' ? Buffer.from(c) : c));
+    input.on('end', () => {
+      finish(() => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        if (!raw.trim()) reject(new Error(`stdin was empty — ${hint}`));
+        else resolve(raw);
+      });
+    });
+    input.on('error', (err: Error) => finish(() => reject(err)));
+  });
 }
 
 function parseJsonObject(raw: string, label: string): Record<string, unknown> {
@@ -228,7 +268,7 @@ export function registerToolCommands(program: Command): void {
         const timeoutMs = opts.timeout === undefined ? 0 : parseTimeoutFlag(opts.timeout);
         let args: Record<string, unknown> = {};
         if (opts.argsFile !== undefined) {
-          const raw = opts.argsFile === '-' ? readStdin() : readFileSync(opts.argsFile, 'utf8');
+          const raw = opts.argsFile === '-' ? await readStdinText() : readFileSync(opts.argsFile, 'utf8');
           args = parseJsonObject(raw, '--args-file');
         } else if (opts.args !== undefined) {
           args = parseJsonObject(opts.args, '--args');
