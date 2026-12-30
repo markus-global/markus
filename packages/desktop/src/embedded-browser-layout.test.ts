@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   AGENT_DEFAULT_VIEWPORT,
+  AGENT_PAGE_PREFIX,
   applyDeviceMetricsToFixedViewport,
   browserOrigin,
   computeFitScale,
@@ -12,6 +13,13 @@ import {
 } from './embedded-browser-layout.js';
 
 describe('browserOrigin / isAgentBrowserId', () => {
+  it('agent page prefix is the agreed literal (web-ui agentBrowser.ts asserts the same one)', () => {
+    // 同一前缀在 desktop（embedded-browser-layout.ts）与 web-ui（lib/agentBrowser.ts）
+    // 各定义一份（两个包无共享导出）。任一处改字面量，另一处静默分叉——
+    // 两边测试各钉字面量，改一个就会红。
+    expect(AGENT_PAGE_PREFIX).toBe('agent_page_');
+  });
+
   it('agent pages are recognised by their prefix', () => {
     expect(browserOrigin('agent_page_abc')).toBe('agent');
     expect(isAgentBrowserId('agent_page_abc')).toBe(true);

@@ -1222,17 +1222,31 @@ export interface EmbeddedPresentationRequest {
 export function presentEmbeddedBrowser(id: string, reason?: string): { ok: boolean; error?: string } {
   const slot = slots.get(id);
   if (!slot) return { ok: false, error: 'Browser not found' };
-  const wc = slot.view.webContents;
-  const req: EmbeddedPresentationRequest = {
-    browserId: id,
-    pageId: slot.pageId,
-    url: wc.getURL() || '',
-    title: wc.getTitle() || wc.getURL() || '',
-    ...(reason ? { reason } : {}),
-  };
+  // No window / a dead renderer / a throwing send must NOT report success: the
+  // agent is told "Presentation requested for …" and would conclude the user was
+  // asked — when nobody received the invitation. ok=true means delivered to the
+  // renderer's `browser:presentation-request` channel.
   const win = getWin();
-  if (win && !win.isDestroyed()) {
-    try { win.webContents.send('browser:presentation-request', req); } catch { /* window gone */ }
+  if (!win || win.isDestroyed()) {
+    return { ok: false, error: 'Window unavailable — the presentation request was not delivered' };
+  }
+  let req: EmbeddedPresentationRequest;
+  try {
+    const wc = slot.view.webContents;
+    req = {
+      browserId: id,
+      pageId: slot.pageId,
+      url: wc.getURL() || '',
+      title: wc.getTitle() || wc.getURL() || '',
+      ...(reason ? { reason } : {}),
+    };
+  } catch (err) {
+    return { ok: false, error: `Page unavailable: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  try {
+    win.webContents.send('browser:presentation-request', req);
+  } catch (err) {
+    return { ok: false, error: `Failed to deliver presentation request: ${err instanceof Error ? err.message : String(err)}` };
   }
   return { ok: true };
 }
