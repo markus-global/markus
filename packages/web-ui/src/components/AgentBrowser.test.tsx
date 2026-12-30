@@ -119,6 +119,14 @@ describe('AgentBrowserLane', () => {
     fireEvent.keyDown(menu, { key: 'Escape' });
     expect(container.querySelector('[data-agent-browser-lane] [role=menu]')).toBeNull();
     spy.mockRestore();
+
+    // ArrowDown moves keyboard focus to the first item
+    fireEvent.click(container.querySelector('[data-agent-browser-lane] > button')!);
+    const menu2 = container.querySelector('[data-agent-browser-lane] [role=menu]')!;
+    fireEvent.keyDown(menu2, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(menu2.querySelector('button')!);
+    fireEvent.keyDown(menu2, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(menu2.querySelectorAll('button')[1]!);
   });
 });
 
