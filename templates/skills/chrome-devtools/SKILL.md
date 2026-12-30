@@ -59,7 +59,9 @@ using `new_page` / `navigate_page`:
 - **A SHARED TAB (user-opened) is still the user's.** `list_pages` labels unowned tabs
   `SHARED TAB (select_page to claim)`. After `select_page` you may operate on it, but
   `close_page` only **releases** it — the user's tab stays open. Only pages you created
-  with `new_page` are destroyed by `close_page`.
+  with `new_page` are destroyed by `close_page`. **Claiming is consent to operate — that
+  includes `navigate_page`**, which replaces the tab's content (it is not blocked). If the
+  user's page must stay as it is, call `new_page` and navigate your own tab.
 
 ## Connection Modes
 

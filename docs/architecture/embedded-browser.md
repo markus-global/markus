@@ -57,7 +57,11 @@ whatever tab was on screen.
   — `BrowserSessionManager.sharedClaimed` per owner; the destroy handler is never called
   and the user's tab stays open (message says `released it (NOT closed)`; `list_pages`
   marks it `YOUR TAB (claimed from the user — close_page only releases it)`). Pages created
-  by `new_page` / auto-create are destroyed as before.
+  by `new_page` / auto-create are destroyed as before. **Claiming is consent to *operate*,
+  and navigation is an operation** — `navigate_page` on a claimed tab is deliberately NOT
+  blocked: it replaces that page's content like any other mutating call. The asymmetry is
+  about *destruction* only (`close_page`). If the user's tab must stay where it is, open
+  your own page with `new_page` instead of navigating theirs.
 
 ### 2. Browser Stage — viewer (owner: user; reuses the right-panel browser)
 
