@@ -180,14 +180,37 @@ export function shellInitLine(dialect: ShellDialect): string {
  * cmd: `%errorlevel%` goes on its OWN line — cmd expands %VAR% when it parses
  * a line, and a line is parsed only after the previous one has run, so this
  * reads the exit code of the command above (same semantics as `$?`).
+ * `(call )` first: unlike POSIX `$?` (reset by every command — `echo` sets 0),
+ * cmd's ERRORLEVEL persists until some command changes it, so `echo hi` after
+ * a failing command would report the STALE code. `(call )` clears it to 0
+ * (measured 2026-12-30, windows-latest CI).
  * `-?` because a crashed Windows process reports a negative exit code
  * (0xC0000005 → -1073741819).
  */
 export function frameShellCommand(dialect: ShellDialect, command: string, sentinel: string): string {
   if (dialect === 'cmd') {
-    return `${command}\r\necho ${sentinel}_%errorlevel%_\r\n`;
+    return `(call )\r\n${command}\r\necho ${sentinel}_%errorlevel%_\r\n`;
   }
   return `${command}\necho ${sentinel}_$?_\n`;
+}
+
+/**
+ * What to write to the session's stdin at startup: the dialect init line plus
+ * (optionally) the two startup-window markers, in ONE write.
+ *
+ * cmd: no init line; its banner ("Microsoft Windows [Version …]") is a
+ * startup-emitted stream just like bash's, so it gets the same marker window.
+ */
+export function shellStartupPayload(
+  dialect: ShellDialect,
+  markers: { stdout: string; stderr: string } | null,
+): string {
+  const init = shellInitLine(dialect);
+  if (!markers) return init;
+  if (dialect === 'cmd') {
+    return `echo ${markers.stdout}\r\necho ${markers.stderr} 1>&2\r\n`;
+  }
+  return `${init}echo ${markers.stdout}\necho ${markers.stderr} >&2\n`;
 }
 
 /**
@@ -358,12 +381,9 @@ class ManagedSession {
     //    5.2.21: the init line itself is echoed before the flag takes effect).
     //    The echo class is removed by NOT using `-i`; this init line below is
     //    kept only as an explicit fallback if interactive mode ever returns.
-    const init = shellInitLine(this.dialect);
     // ONE write: init line + both markers, so nothing can be interleaved between
     // the neutralisation and the windows that follow it.
-    const payload = markers
-      ? `${init}echo ${markers.stdout}\necho ${markers.stderr} >&2\n`
-      : init;
+    const payload = shellStartupPayload(this.dialect, markers);
     if (!payload) return;
     try {
       this.process.stdin?.write(payload);
@@ -806,7 +826,12 @@ export class ShellSessionManager {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
-        ...(isWin ? {} : { PS1: '', PS2: '', PROMPT_COMMAND: '', TERM: 'dumb', ENV: '' }),
+        ...(isWin
+          // cmd prints its PROMPT before every command line it reads — an
+          // empty PROMPT removes the `D:\…>` noise from every command output
+          // (measured 2026-12-30, windows-latest CI: `D:\a\markus\markus>clean-output`).
+          ? { PROMPT: '' }
+          : { PS1: '', PS2: '', PROMPT_COMMAND: '', TERM: 'dumb', ENV: '' }),
       },
       windowsHide: true,
       // Own process group (setsid) → killSession() can reap descendants too.
@@ -839,7 +864,9 @@ export class ShellSessionManager {
     // it failed in CI (run 48771400532). Instead the init write also carries a
     // marker per stream, and each pipe's startup window stays closed until its
     // own marker shows up (see ManagedSession.openStartupWindow).
-    const startupMarkers = isWin ? null : makeInitMarkers();
+    // cmd's banner ("Microsoft Windows [Version …]") is startup noise too —
+    // same marker window as bash's banners.
+    const startupMarkers = makeInitMarkers();
 
     const session = new ManagedSession(
       sessionId,
@@ -855,8 +882,9 @@ export class ShellSessionManager {
       this.dialect,
     );
     // Handlers are attached by the constructor, so the init write (and the two
-    // startup markers it carries) can never be missed. Windows passes null: the
-    // `cmd /Q` branch writes no init line and opens no window.
+    // startup markers it carries) can never be missed. Both dialects open a
+    // window: bash's banners and cmd's "Microsoft Windows [Version …]" banner
+    // are the same class of startup-emitted stream noise.
     session.openStartupWindow(startupMarkers);
     this.sessions.set(sessionId, session);
 

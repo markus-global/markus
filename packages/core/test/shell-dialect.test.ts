@@ -18,6 +18,7 @@ import {
   shellDialectFor,
   shellInitLine,
   frameShellCommand,
+  shellStartupPayload,
   cdShellCommand,
   sentinelTailPattern,
   scrubStreamedSentinel,
@@ -33,17 +34,36 @@ describe('shell dialect — cmd.exe (Windows)', () => {
 
   it('frame: reads %errorlevel% on its own line, CRLF-terminated — never $?', () => {
     const frame = frameShellCommand('cmd', 'echo hi', SENTINEL);
-    expect(frame).toBe(`echo hi\r\necho ${SENTINEL}_%errorlevel%_\r\n`);
+    expect(frame).toBe(`(call )\r\necho hi\r\necho ${SENTINEL}_%errorlevel%_\r\n`);
     expect(frame).not.toContain('$?');
+  });
+
+  it('frame: resets ERRORLEVEL first — cmd keeps a stale code where POSIX resets $?', () => {
+    // `echo hi` after a failing command: cmd leaves ERRORLEVEL at the old value
+    // (echo does not touch it) → the sentinel would report a stale code.
+    // `(call )` clears it to 0 before the command runs.
+    const frame = frameShellCommand('cmd', 'echo hi', SENTINEL);
+    expect(frame.split('\r\n')[0]).toBe('(call )');
   });
 
   it('frame: a failing command line is followed by the sentinel, not chained onto it', () => {
     // The sentinel line must be its OWN line: cmd expands %VAR% when it parses
     // the line, and a line is parsed only after the previous one ran.
-    const frame = frameShellCommand('cmd', 'exit /b 3', SENTINEL);
+    const frame = frameShellCommand('cmd', 'cmd /c exit 3', SENTINEL);
     const lines = frame.split('\r\n');
-    expect(lines[0]).toBe('exit /b 3');
-    expect(lines[1]).toBe(`echo ${SENTINEL}_%errorlevel%_`);
+    expect(lines[0]).toBe('(call )');
+    expect(lines[1]).toBe('cmd /c exit 3');
+    expect(lines[2]).toBe(`echo ${SENTINEL}_%errorlevel%_`);
+  });
+
+  it('startup payload: cmd writes both stream markers (no POSIX init, no >&2)', () => {
+    const payload = shellStartupPayload('cmd', {
+      stdout: '__MARKUS_INIT_OUT_ab_',
+      stderr: '__MARKUS_INIT_ERR_ab_',
+    });
+    expect(payload).toBe('echo __MARKUS_INIT_OUT_ab_\r\necho __MARKUS_INIT_ERR_ab_ 1>&2\r\n');
+    expect(payload).not.toContain('set +m');
+    expect(payload).not.toContain('2>/dev/null');
   });
 
   it('sentinel matcher accepts CRLF output and negative exit codes', () => {
@@ -99,6 +119,18 @@ describe('shell dialect — posix (contract unchanged)', () => {
 
   it('init: keeps the job-control / echo neutralisation', () => {
     expect(shellInitLine('posix')).toBe('set +m 2>/dev/null; set +o emacs 2>/dev/null\n');
+  });
+
+  it('startup payload: init line + both stream markers, LF-terminated', () => {
+    const payload = shellStartupPayload('posix', {
+      stdout: '__MARKUS_INIT_OUT_ab_',
+      stderr: '__MARKUS_INIT_ERR_ab_',
+    });
+    expect(payload).toBe(
+      'set +m 2>/dev/null; set +o emacs 2>/dev/null\n'
+        + 'echo __MARKUS_INIT_OUT_ab_\n'
+        + 'echo __MARKUS_INIT_ERR_ab_ >&2\n',
+    );
   });
 
   it('stream scrub removes the echoed POSIX sentinel command', () => {

@@ -61,6 +61,9 @@ describe.skipIf(process.platform !== 'win32')('shell session — real cmd.exe (W
       expect(r.stdout).toContain(dir);
       expect(r.stdout).not.toContain('Failed to cd');
     } finally {
+      // The session holds the temp dir as its cwd — Windows refuses to rmdir a
+      // directory another process is sitting in (EBUSY).
+      manager.destroyAll();
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -75,10 +78,18 @@ describe.skipIf(process.platform !== 'win32')('shell session — real cmd.exe (W
     expect(after.stdout).toContain('still-alive');
   });
 
-  it('does not print the POSIX init line as output on the first command', async () => {
+  it('first command output is clean — no cmd banner, no prompt, no POSIX init line', async () => {
     const r = await manager.execute('agent-win-7', 'echo clean-output');
     expect(r.stdout).not.toContain('set +m');
     expect(r.stdout).not.toContain('emacs');
+    expect(r.stdout).not.toContain('Microsoft Windows');
     expect(r.stdout.trim()).toBe('clean-output');
+  });
+
+  it('echo after a failing command reports 0 — ERRORLEVEL does not go stale', async () => {
+    const bad = await manager.execute('agent-win-8', 'cmd /c exit 7');
+    expect(bad.exitCode).toBe(7);
+    const ok = await manager.execute('agent-win-8', 'echo back-to-zero');
+    expect(ok.exitCode).toBe(0);
   });
 });
