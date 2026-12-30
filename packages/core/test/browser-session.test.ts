@@ -196,6 +196,37 @@ describe('BrowserSessionManager', () => {
     expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([]);
   });
 
+  it('close_page 把「关掉之后的当前页」作为 _pageId 传给后端（返回的列表才能标对 [selected]）', async () => {
+    const closeArgs: Array<Record<string, unknown>> = [];
+    let n = 0;
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('new_page', () => {
+        n += 1;
+        return n === 1
+          ? '1: https://a.com [selected] -- YOUR TAB\n'
+          : '1: https://a.com -- YOUR TAB\n2: https://b.com [selected] -- YOUR TAB\n';
+      }),
+      makeHandler('close_page', (args) => {
+        closeArgs.push({ ...args });
+        return '2: https://b.com [selected] -- YOUR TAB\n';
+      }),
+    ], agentId);
+
+    const newPage = handlers.find(h => h.name.endsWith('__new_page'))!;
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://a.com' });
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://b.com' });
+    expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([1, 2]);
+
+    const close = handlers.find(h => h.name.endsWith('__close_page'))!;
+    // 当前页是 2（刚 new_page 的那一页）：关掉它之后会话落在 1 → 注入 1
+    await close.execute({ _browserSessionId: sessionA, pageId: 2 });
+    expect(closeArgs[0]!._pageId).toBe(1);
+    // 再关 1（最后一页）→ 没有剩余页 → 不再注入（也不能残留上一轮的 _pageId）
+    await close.execute({ _browserSessionId: sessionA, pageId: 1 });
+    expect(closeArgs[1]!._pageId).toBeUndefined();
+    expect('_pageId' in closeArgs[1]!).toBe(false);
+  });
+
   it('open_page assigns ownership like new_page', async () => {
     const handlers = bsm.wrapToolHandlers([
       makeHandler('open_page', () => '5: https://open.example.com [selected]\n'),

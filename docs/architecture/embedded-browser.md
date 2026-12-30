@@ -54,7 +54,10 @@ whatever tab was on screen.
   `BrowserSessionManager.ensureCorrectPage` repoints `_pageId` to one of the session's OWN
   pages when the pointer is missing, so a session that owns pages always carries one.
   `formatPageList` marks `[selected]` only from the caller's page (no arg ⇒ nothing
-  marked).
+  marked). `close_page`'s returned list marks the page the caller is on AFTER the
+  close: `wrapClosePage` repoints the session to a remaining owned page and injects
+  it as `_pageId` (nothing left ⇒ nothing marked); the desktop reads that pointer
+  with `postClosePageId()`, never from the `pageId` that was just destroyed.
 - **Lifecycle is not tied to any view.** Closing a right-panel tab / collapsing the panel /
   tab-pool eviction only unbinds (`LayoutContext` skips `browser.destroy` for
   `agent_page_*`; `hideAll({ keepAgent: true })` keeps agent views when the panel hides).

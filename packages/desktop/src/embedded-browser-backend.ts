@@ -22,7 +22,7 @@ import {
   saveEmbeddedBrowserScreenshot,
   selectEmbeddedBrowserPage,
 } from './embedded-browser.js';
-import { pageIdTypeError, requireToolPageId, resolveToolPageId } from './embedded-browser-args.js';
+import { pageIdTypeError, postClosePageId, requireToolPageId, resolveToolPageId } from './embedded-browser-args.js';
 
 export interface EmbeddedBrowserToolResult {
   content: string;
@@ -143,7 +143,9 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
       const id = resolveEmbeddedBrowserId(pageId);
       if (!id) throw new Error(`Page ${pageId} not found`);
       await destroyEmbeddedBrowser(id);
-      return formatPageList(callersPageId(args));
+      // `pageId` is the page just destroyed — the list marks the caller's page
+      // AFTER the close (session-injected `_pageId`; absent ⇒ nothing marked).
+      return formatPageList(postClosePageId(args));
     }
 
     case 'list_pages':

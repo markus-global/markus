@@ -688,6 +688,13 @@ export class BrowserSessionManager {
             }
           }
 
+          // The list a `close_page` returns must mark the page the caller is
+          // on AFTER this close — the closed `pageId` is gone by now. Inject
+          // that pointer as `_pageId` (same meaning as for every other tool).
+          const afterClose = this.currentPage.get(ownerKey);
+          if (afterClose !== undefined) args._pageId = afterClose;
+          else delete args._pageId;
+
           const raw = await handler.execute(args);
           const result = resultText(raw);
 

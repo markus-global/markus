@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pageIdTypeError, requireToolPageId, resolveToolPageId } from './embedded-browser-args.js';
+import { pageIdTypeError, postClosePageId, requireToolPageId, resolveToolPageId } from './embedded-browser-args.js';
 
 describe('embedded browser · 页面参数语义（present_page 的 pageId vs 注入的 _pageId）', () => {
   it('双跑 ①：显式 pageId 优先（agent 点名了某页，即使会话当前页是另一页）', () => {
@@ -72,5 +72,23 @@ describe('embedded browser · 页面参数语义（present_page 的 pageId vs �
     expect(src).toMatch(/requireToolPageId\(args\)/);
     expect(src).not.toMatch(/resolveEmbeddedBrowserId\(\s*undefined\s*\)/);
     expect(src).not.toMatch(/p\.selected\b/);
+  });
+
+  it('postClosePageId：close_page 的返回列表标「关掉之后」的当前页 —— 显式 pageId 是刚被销毁的页，不算', async () => {
+    expect(postClosePageId({ pageId: 1, _pageId: 2 })).toBe(2);
+    // 关掉的是最后一页 → 没有剩余当前页 → 一个都不标
+    expect(postClosePageId({ pageId: 1 })).toBeUndefined();
+    expect(postClosePageId({})).toBeUndefined();
+    expect(postClosePageId({ _pageId: '2' })).toBeUndefined();
+    expect(postClosePageId({ _pageId: Number.NaN })).toBeUndefined();
+
+    // 源码不变量：close_page 用 postClosePageId，不再用 callersPageId(args)
+    // （对 close_page 来说那会解析成刚关掉的 pageId → 列表永远没有 [selected]）
+    const { readFileSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const src = readFileSync(fileURLToPath(new URL('./embedded-browser-backend.ts', import.meta.url)), 'utf8');
+    const closeCase = src.slice(src.indexOf("case 'close_page':"), src.indexOf("case 'list_pages':"));
+    expect(closeCase).toContain('formatPageList(postClosePageId(args))');
+    expect(closeCase).not.toContain('callersPageId(args)');
   });
 });

@@ -71,3 +71,15 @@ export function requireToolPageId(args: PageArgCarrier): ToolPageResolution {
   }
   return { ok: true, pageId };
 }
+
+/**
+ * The page to mark `[selected]` in the list a `close_page` returns.
+ *
+ * `pageId` names the page being DESTROYED — it cannot be the caller's page
+ * afterwards. Only the session-injected `_pageId` can be: core's
+ * `wrapClosePage` repoints the session to a remaining owned page and injects
+ * it there (absent when the session has no pages left → nothing is marked).
+ */
+export function postClosePageId(args: PageArgCarrier): number | undefined {
+  return finiteNumber(args._pageId);
+}
