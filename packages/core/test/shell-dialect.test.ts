@@ -22,6 +22,8 @@ import {
   cdShellCommand,
   sentinelTailPattern,
   scrubStreamedSentinel,
+  scrubCmdPrompt,
+  CMD_PROMPT_TOKEN,
 } from '../src/tools/shell-session.js';
 
 const SENTINEL = '__MARKUS_DONE_abc123def456';
@@ -157,3 +159,17 @@ describe('windows codepage helper — off-Windows fallback', () => {
     expect(createOutputDecoder().write(Buffer.from('你好', 'utf8'))).toBe('你好');
   });
 });
+
+
+describe('cmd prompt scrub — must not eat ANSI (2026-12-30 Windows probe)', () => {
+  it('does not use ESC as the prompt token (ESC is what colour output uses)', () => {
+    expect(CMD_PROMPT_TOKEN).not.toBe('\x1b');
+  });
+
+  it('strips the prompt marker but keeps ANSI colour escapes from child programs', () => {
+    const raw = `\x07\x1b[1m\x1b[36mMarkus Doctor\x1b[0m\x07`;
+    const cleaned = scrubCmdPrompt(raw);
+    expect(cleaned).toBe('\x1b[1m\x1b[36mMarkus Doctor\x1b[0m');
+  });
+});
+

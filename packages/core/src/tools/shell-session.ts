@@ -266,11 +266,19 @@ const SENTINEL_PREFIX = '__MARKUS_DONE_';
  * cmd prints its PROMPT before every line it reads, straight into the output
  * pipe. An EMPTY PROMPT is treated by cmd as "not defined" → it falls back to
  * the default `$P$G` (`D:\a\markus\markus>` — measured 2026-12-30 on
- * windows-latest). `$E` expands to a single ESC character: small, and one
- * char cannot be split across read chunks, so stripping it is deterministic.
+ * windows-latest). The prompt is a single BEL character: one char (cannot be
+ * split across read chunks, so stripping it is deterministic) and — unlike the
+ * ESC `$E` prompt used until 2026-12-30 — it does not collide with the ANSI
+ * colour sequences programs write (stripping ESC turned `\x1b[36m` into the
+ * visible text `[36m`).
  */
-const CMD_PROMPT_ENV = '$E';
-const CMD_PROMPT_TOKEN = '\x1b';
+const CMD_PROMPT_ENV = '\x07';
+export const CMD_PROMPT_TOKEN = '\x07';
+
+/** Remove cmd's prompt marker from a chunk of output (BEL only — ANSI ESC stays). */
+export function scrubCmdPrompt(text: string): string {
+  return text.replaceAll(CMD_PROMPT_TOKEN, '');
+}
 
 function makeSentinel(): string {
   return SENTINEL_PREFIX + randomBytes(8).toString('hex');
@@ -466,7 +474,7 @@ class ManagedSession {
     // match (measured 2026-12-30, windows-latest: the "set … / echo %VAR%"
     // session test timed out because the prompt followed the sentinel).
     // PROMPT is `$E` → a single ESC char, which cannot split across chunks.
-    if (this.dialect === 'cmd') data = data.replaceAll(CMD_PROMPT_TOKEN, '');
+    if (this.dialect === 'cmd') data = scrubCmdPrompt(data);
     if (!this.pending) return;
 
     const p = this.pending;
@@ -862,7 +870,7 @@ export class ShellSessionManager {
         ...process.env,
         ...(isWin
           // cmd prints its PROMPT before every command line it reads — see
-          // CMD_PROMPT_TOKEN: `$E` (ESC) instead of the default `D:\…>`.
+          // CMD_PROMPT_TOKEN: a single BEL instead of the default `D:\…>`.
           ? { PROMPT: CMD_PROMPT_ENV }
           : { PS1: '', PS2: '', PROMPT_COMMAND: '', TERM: 'dumb', ENV: '' }),
       },

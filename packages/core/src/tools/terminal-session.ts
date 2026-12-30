@@ -293,7 +293,7 @@ export const TERMINAL_TOOL_DESCRIPTORS = [
   },
   {
     name: 'write_terminal',
-    description: 'Write raw data to a terminal (include \\n to run a command). Prefer exec_terminal for command+wait.',
+    description: 'Write raw data to a terminal (end a command with the Enter sequence — \\n on POSIX, \\r on Windows — to run it). Prefer exec_terminal for command+wait.',
     inputSchema: {
       type: 'object' as const,
       properties: {

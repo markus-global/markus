@@ -47,10 +47,84 @@ export function encodeShellInput(text: string): Buffer {
   return enc ? iconv.encode(text, enc) : Buffer.from(text, 'utf8');
 }
 
-/** Streaming decoder for one output stream (multibyte chars split across chunks stay intact). */
-export function createOutputDecoder(): { write(chunk: Buffer): string } {
-  const enc = process.platform === 'win32' ? windowsOemEncoding() : null;
+/** Outcome of checking a byte run for UTF-8 validity. */
+export type Utf8Sniff =
+  | { kind: 'valid' }
+  | { kind: 'incomplete'; complete: number }
+  | { kind: 'invalid' };
+
+/**
+ * Validate a byte run as UTF-8 without decoding it.
+ *
+ * `incomplete` means the run is a valid prefix that ends mid-character (the
+ * caller must hold `buf[complete..]` back for the next chunk); `invalid`
+ * means it cannot be UTF-8 at all.
+ */
+export function sniffUtf8(buf: Uint8Array): Utf8Sniff {
+  let i = 0;
+  while (i < buf.length) {
+    const b = buf[i]!;
+    if (b < 0x80) { i++; continue; }
+    let n: number;
+    if (b >= 0xc2 && b <= 0xdf) n = 2;
+    else if (b >= 0xe0 && b <= 0xef) n = 3;
+    else if (b >= 0xf0 && b <= 0xf4) n = 4;
+    else return { kind: 'invalid' };
+    const have = buf.length - i;
+    if (have < n) {
+      // Every continuation byte that IS present must be a continuation byte;
+      // otherwise this is not a truncated character but garbage.
+      for (let k = 1; k < have; k++) {
+        if ((buf[i + k]! & 0xc0) !== 0x80) return { kind: 'invalid' };
+      }
+      return { kind: 'incomplete', complete: i };
+    }
+    for (let k = 1; k < n; k++) {
+      if ((buf[i + k]! & 0xc0) !== 0x80) return { kind: 'invalid' };
+    }
+    // Reject overlong encodings and UTF-16 surrogates — not valid UTF-8 text.
+    if (n === 3 && b === 0xe0 && buf[i + 1]! < 0xa0) return { kind: 'invalid' };
+    if (n === 3 && b === 0xed && buf[i + 1]! >= 0xa0) return { kind: 'invalid' };
+    if (n === 4 && b === 0xf0 && buf[i + 1]! < 0x90) return { kind: 'invalid' };
+    if (n === 4 && b === 0xf4 && buf[i + 1]! >= 0x90) return { kind: 'invalid' };
+    i += n;
+  }
+  return { kind: 'valid' };
+}
+
+/**
+ * Streaming decoder for one output stream.
+ *
+ * A Windows console stream carries TWO encodings: cmd.exe built-ins write the
+ * OEM code page (`dir`, error messages), while Node-based programs — the
+ * `markus` CLI, i.e. the whole tool gateway — write UTF-8 to the pipe.
+ * Decoding everything with the OEM code page turned every gateway result into
+ * mojibake (measured 2026-12-31 on a CP936 box: `—` → `鈥`, `兼容` → `鍏煎`);
+ * the bytes on disk were correct. So sniff per chunk: valid UTF-8 wins, anything
+ * invalid falls back to the OEM decoder. Incomplete UTF-8 tails are held back so
+ * a character split across chunks stays intact.
+ *
+ * `oemEncoding` is injectable for tests (off-Windows it resolves to null →
+ * plain UTF-8, exactly as before).
+ */
+export function createOutputDecoder(oemEncoding?: string | null): { write(chunk: Buffer): string } {
+  const enc = oemEncoding !== undefined
+    ? oemEncoding
+    : (process.platform === 'win32' ? windowsOemEncoding() : null);
   if (!enc) return { write: (chunk) => chunk.toString() };
-  const decoder = iconv.getDecoder(enc);
-  return { write: (chunk) => decoder.write(chunk) };
+  const oem = iconv.getDecoder(enc);
+  let utf8Tail: Buffer = Buffer.alloc(0);
+  return {
+    write(chunk: Buffer): string {
+      const buf = utf8Tail.length > 0 ? Buffer.concat([utf8Tail, chunk]) : chunk;
+      utf8Tail = Buffer.alloc(0);
+      const verdict = sniffUtf8(buf);
+      if (verdict.kind === 'invalid') return oem.write(buf);
+      if (verdict.kind === 'incomplete') {
+        utf8Tail = Buffer.from(buf.subarray(verdict.complete));
+        return verdict.complete > 0 ? buf.subarray(0, verdict.complete).toString('utf8') : '';
+      }
+      return buf.toString('utf8');
+    },
+  };
 }
