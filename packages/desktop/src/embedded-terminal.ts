@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { homedir, userInfo } from 'node:os';
 import { existsSync } from 'node:fs';
 import { fishBinPathInit, markusBinDir, shBinPathFixCmd } from './cli-shim.js';
-import { terminalOutputSince } from './terminal-output.js';
+import { terminalOutputSince, terminalCommandPayload, normalizeTerminalInput } from './terminal-output.js';
 
 const require = createRequire(import.meta.url);
 
@@ -324,7 +324,7 @@ export function writeEmbeddedTerminal(id: string, data: string): { ok: boolean; 
   if (!slot) return { ok: false, error: `Terminal not found: ${id}` };
   if (slot.exited) return { ok: false, error: `Terminal exited: ${id}` };
   try {
-    slot.pty.write(data);
+    slot.pty.write(normalizeTerminalInput(data));
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -450,7 +450,7 @@ export async function execEmbeddedTerminal(
   // output keeps arriving. A terminal with lots of history would then miss
   // the quiet condition and wait the entire (e.g. 15 min) timeout.
   const startSeq = slot.totalOutputChars;
-  const payload = command.endsWith('\n') || command.endsWith('\r') ? command : `${command}\n`;
+  const payload = terminalCommandPayload(command);
 
   try {
     slot.pty.write(payload);
