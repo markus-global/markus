@@ -309,7 +309,11 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
   const [installing, setInstalling] = useState<Set<string>>(new Set());
 
   const [installed, setInstalled] = useState<InstalledSkill[]>([]);
-  const [selectedBuiltin, setSelectedBuiltin] = useState<BuiltinSkill | null>(null);
+  /** Name only — the skill object is DERIVED from `builtinSkills` below.
+   *  Holding a snapshot object here was a stale-state bug: after「升级」the list
+   *  was reloaded but the detail view kept the old object, so the button stayed
+   *  "更新到 vX" until you left the page and came back (owner report 12-30). */
+  const [selectedBuiltinName, setSelectedBuiltinName] = useState<string | null>(null);
 
   const [skillhubSkills, setSkillhubSkills] = useState<SkillHubSkill[]>([]);
   const [skillhubTotal, setSkillhubTotal] = useState(0);
@@ -532,6 +536,13 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
     return s.name.toLowerCase().includes(q) || s.repo.toLowerCase().includes(q);
   });
 
+  // Derived from the freshly loaded list — after「安装/升级」loadBuiltin() swaps
+  // `builtinSkills`, and installed / installedVersion / updateAvailable follow
+  // without leaving the detail view.
+  const selectedBuiltin = selectedBuiltinName
+    ? builtinSkills.find(s => s.name === selectedBuiltinName) ?? null
+    : null;
+
   if (selectedBuiltin) {
     const skill = selectedBuiltin;
     const skillFiles: Record<string, string> = {};
@@ -629,7 +640,7 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
         <ArtifactDetail
           type="skill"
           name={skill.name}
-          onBack={() => setSelectedBuiltin(null)}
+          onBack={() => setSelectedBuiltinName(null)}
           readOnly
           initialManifest={manifestData}
           actionSlot={installButton}
@@ -748,7 +759,7 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
                             hideStats
                             showTypeBadge={false}
                             cornerLabel={skill.installed ? undefined : t('skillStore.tabs.builtin')}
-                            onClick={() => setSelectedBuiltin(skill)}
+                            onClick={() => setSelectedBuiltinName(skill.name)}
                           />
                         );
                       })}
