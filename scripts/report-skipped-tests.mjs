@@ -45,6 +45,12 @@ const ALLOWLIST = new Map([
       + ' 缓解：这三条分支的**行为**已由离线夹具用例覆盖'
       + '（notificationPicker：picker 优先 / 空列表提示 / 非枚举平台引导；notificationGuide：引导文案 + loadGroups 接线）。',
   ],
+  [
+    'packages/core/test/shell-windows-session.test.ts',
+    'Windows-only：通过真实 cmd.exe 会话验证方言协议（cd /d、%errorlevel% 哨兵、banner 窗口、超时重置）。'
+      + ' 在 linux 上整文件 skip —— 它不是没跑：ci.yml 的 storage-cross-platform 的 windows-latest 腿会真跑这个文件。'
+      + ' 两平台都跑的纯方言契约在 shell-dialect.test.ts。',
+  ],
 ]);
 
 const reportPath = process.argv[2];

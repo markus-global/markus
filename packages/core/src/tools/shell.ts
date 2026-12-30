@@ -5,6 +5,8 @@ import { SHELL_TIMEOUT_DEFAULT_MS, SHELL_TIMEOUT_MAX_MS, sanitizeForLLM, isToolD
 import type { AgentToolHandler, ToolOutputCallback } from '../agent.js';
 import { defaultSecurityGuard, type SecurityGuard } from '../security.js';
 import { getShellSessionManager, shellSessionIdFor, ShellSessionLimitError } from './shell-session.js';
+import { createOutputDecoder } from './windows-codepage.js';
+import { signalTree } from './process-group.js';
 import { agentToolGatewayEnv } from './agent-tool-gateway.js';
 import { assertShellWriteAllowed } from '../write-guard.js';
 
@@ -262,13 +264,18 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
         const isWin = platform() === 'win32';
         const child = spawn(
           isWin ? process.env['COMSPEC'] || 'cmd.exe' : 'sh',
-          isWin ? ['/d', '/s', '/c', finalCommand] : ['-c', finalCommand],
+          // Windows: pass the line VERBATIM and let cmd's own `/s /c` strip
+          // the outer quotes. Node's default (MSVCRT) argv escaping turns an
+          // embedded `"` into `\"` — which cmd does not understand (`echo
+          // "hello world"` prints `\"hello world\"`).
+          isWin ? ['/d', '/s', '/c', `"${finalCommand}"`] : ['-c', finalCommand],
           {
             cwd: effectiveCwd ?? undefined,
             stdio: ['ignore', 'pipe', 'pipe'],
             detached: !isWin,
             env: { ...process.env, ...(gatewayEnv ?? {}) },
             windowsHide: true,
+            windowsVerbatimArguments: isWin,
           },
         );
         if (!isWin) child.unref();
@@ -281,7 +288,13 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
         const timeout = setTimeout(() => {
           killed = true;
           try {
-            if (isWin) { child.kill(); } else { process.kill(-child.pid!, 'SIGTERM'); }
+            if (isWin) {
+              // Windows: child.kill() only ends the cmd.exe wrapper and leaves
+              // what it spawned running (no SIGTERM, no process groups) —
+              // taskkill /T /F walks the tree instead. Same leak class as the
+              // POSIX wrapper-only kill that detached:true fixed.
+              signalTree(child, child.pid ?? 0, 'SIGKILL', false);
+            } else { process.kill(-child.pid!, 'SIGTERM'); }
           } catch { /* already dead */ }
           setTimeout(() => {
             try {
@@ -323,14 +336,16 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
           }
         };
 
+        const outDecoder = createOutputDecoder();
+        const errDecoder = createOutputDecoder();
         child.stdout.on('data', (data: Buffer) => {
-          const chunk = data.toString();
+          const chunk = outDecoder.write(data);
           if (stdout.length < maxBuffer) stdout += chunk;
           bufferOutput(chunk);
         });
 
         child.stderr.on('data', (data: Buffer) => {
-          const chunk = data.toString();
+          const chunk = errDecoder.write(data);
           if (stderr.length < maxBuffer) stderr += chunk;
           bufferOutput(chunk);
         });

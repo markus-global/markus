@@ -9,6 +9,7 @@ import {
   AGENT_TOOL_TOKEN_TTL_MARGIN_MS,
 } from './agent-tool-gateway.js';
 import { pendingCallbackRegistry } from '../pending-callback.js';
+import { createOutputDecoder } from './windows-codepage.js';
 import {
   KILL_GRACE_MS,
   isProcessGroupAlive,
@@ -230,11 +231,15 @@ export function createBackgroundExecTool(workspacePath?: string, agentMeta?: She
       const isWin = platform() === 'win32';
       const child = spawn(
         isWin ? process.env['COMSPEC'] || 'cmd.exe' : 'sh',
-        isWin ? ['/d', '/s', '/c', command] : ['-c', command],
+        // Same as shell_execute's one-shot: cmd gets the command verbatim
+        // inside one quote pair (`/s` strips it) — Node's default argv
+        // escaping would turn embedded `"` into `\"`, which cmd cannot read.
+        isWin ? ['/d', '/s', '/c', `"${command}"`] : ['-c', command],
         {
           cwd: effectiveCwd,
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
+          windowsVerbatimArguments: isWin,
           // POSIX: give the wrapper its own process group (setsid) so that a
           // timeout/kill can reach the grandchildren too. Without this the
           // wrapper shares Markus' group and `kill(-pid)` would be unsafe.
@@ -265,8 +270,10 @@ export function createBackgroundExecTool(workspacePath?: string, agentMeta?: She
         isolatedGroup: !isWin,
       };
 
+      const bgOutDecoder = createOutputDecoder();
+      const bgErrDecoder = createOutputDecoder();
       child.stdout?.on('data', (chunk: Buffer) => {
-        const lines = chunk.toString().split('\n');
+        const lines = bgOutDecoder.write(chunk).split('\n');
         session.stdout.push(...lines);
         if (session.stdout.length > 2000) {
           session.stdout = session.stdout.slice(-1500);
@@ -274,7 +281,7 @@ export function createBackgroundExecTool(workspacePath?: string, agentMeta?: She
       });
 
       child.stderr?.on('data', (chunk: Buffer) => {
-        const lines = chunk.toString().split('\n');
+        const lines = bgErrDecoder.write(chunk).split('\n');
         session.stderr.push(...lines);
         if (session.stderr.length > 2000) {
           session.stderr = session.stderr.slice(-1500);
