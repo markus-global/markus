@@ -176,7 +176,7 @@ function upsertPage(pages: Record<string, AgentBrowserPage>, patch: {
   const title = patch.title || prev?.title || url || patch.browserId;
   const changed = !prev
     || (patch.url !== undefined && patch.url !== prev.url)
-    || (patch.title !== undefined && patch.title !== prev.title && patch.title !== prev.title);
+    || (patch.title !== undefined && patch.title !== prev.title);
   const now = Date.now();
   const pageId = patch.pageId ?? prev?.pageId;
   const owner = pageId !== undefined ? owners?.[String(pageId)] : undefined;

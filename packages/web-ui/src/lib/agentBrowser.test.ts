@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+  AGENT_PAGE_PREFIX,
   acceptAgentBrowserInvite,
   agentKey,
   agentPageToPanelPayload,
@@ -22,6 +23,12 @@ beforeEach(() => {
 });
 
 describe('ownership predicate', () => {
+  it('AGENT_PAGE_PREFIX literal is pinned (desktop embedded-browser-layout.ts asserts the same one)', () => {
+    // 两处独立定义（desktop embedded-browser-layout.ts / web-ui lib/agentBrowser.ts，无共享导出）：
+    // 任一边改字面量，两边测试至少一边红。
+    expect(AGENT_PAGE_PREFIX).toBe('agent_page_');
+  });
+
   it('recognises agent pages by prefix and by explicit origin', () => {
     expect(isAgentBrowserEvent({ browserId: 'agent_page_1' })).toBe(true);
     expect(isAgentBrowserEvent({ browserId: 'eb_1', origin: 'ui' })).toBe(false);
