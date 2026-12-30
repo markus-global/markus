@@ -43,7 +43,7 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
   },
   {
     name: 'list_pages',
-    description: 'List the browser pages in your session (your own pages only)',
+    description: 'List the open browser pages with an ownership label: YOUR TAB (yours), SHARED TAB (select_page to claim) for a user-opened tab, OTHER SESSION TAB for another session\'s (not operable). [selected] marks this session\'s current page.',
     inputSchema: { type: 'object', properties: {} },
   },
   {

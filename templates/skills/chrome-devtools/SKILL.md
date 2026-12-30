@@ -32,7 +32,7 @@ Chrome DevTools is for interactive browser sessions that require a real renderin
 ## Built-in browser (Markus desktop) — how your pages behave
 
 In Markus desktop the default backend is the **built-in browser** (no Chrome, no extension
-needed). Its rules differ from "drive the user's Chrome" in four ways — read this before
+needed). Its rules differ from "drive the user's Chrome" in five ways — read this before
 using `new_page` / `navigate_page`:
 
 - **Your page is a session resource, not a panel tab.** `new_page` / `navigate_page` /
@@ -62,6 +62,10 @@ using `new_page` / `navigate_page`:
   with `new_page` are destroyed by `close_page`. **Claiming is consent to operate — that
   includes `navigate_page`**, which replaces the tab's content (it is not blocked). If the
   user's page must stay as it is, call `new_page` and navigate your own tab.
+- **Pages are per session.** A tool answer of `No page given for this session …` means this
+  session has no page to act on: call `list_pages`, then `new_page` (or claim a `SHARED TAB`
+  with `select_page`). Page ids are never shared between sessions — never reuse an id you
+  did not get from your own `list_pages` / `new_page`.
 
 ## Connection Modes
 
@@ -249,10 +253,10 @@ reading the full snapshot. Use it where the page is large or repetitive.
 | Tool | Purpose |
 |------|---------|
 | `chrome-devtools__navigate_page` | Navigate current tab to a URL (**replaces** current page — see warning above). Auto-creates a new tab if you have none. |
-| `chrome-devtools__list_pages` | List your open tabs (only shows tabs you own) |
+| `chrome-devtools__list_pages` | List the pages: `YOUR TAB` (yours), `SHARED TAB (select_page to claim)` (user-opened, claimable), `OTHER SESSION TAB` (another session's — not operable). `[selected]` marks your session's current page. |
 | `chrome-devtools__new_page` | Open a new tab. **Always pass `background: true`** to avoid stealing user focus. |
-| `chrome-devtools__close_page` | Close a tab you own |
-| `chrome-devtools__select_page` | Switch to one of your tabs. **Never pass `bringToFront: true`** unless user requests it. |
+| `chrome-devtools__close_page` | Close a tab you own — it is destroyed. On a claimed `SHARED TAB` it only **releases** it (the user's tab stays open). The returned list marks the page you are on after the close. |
+| `chrome-devtools__select_page` | Switch to one of your tabs — or claim a `SHARED TAB` (it is still the user's: `close_page` only releases it). **Never pass `bringToFront: true`** unless user requests it. |
 | `chrome-devtools__wait_for` | Wait for selector, navigation, or network idle |
 
 ### Input (9 tools)
@@ -403,15 +407,15 @@ so agents cannot interfere with each other.
 
 | Tool | Enforcement |
 |------|-------------|
-| `navigate_page` | Auto-creates a new tab if you have none; blocks if targeting a non-owned tab |
-| `list_pages` | Only returns tabs you created (all others are hidden) |
-| `select_page` | Blocked unless the target tab is one you created |
-| `close_page` | Blocked unless the target tab is one you created |
-| All other tools | Blocked if you have no owned tabs; blocks if args target a non-owned tab |
+| `navigate_page` | Auto-creates a new tab if you have none; blocks if targeting another session's tab |
+| `list_pages` | Lists every open page with an ownership label — `YOUR TAB`, `SHARED TAB (select_page to claim)` (user-opened, claimable), `OTHER SESSION TAB` (another session's — not operable). `[selected]` marks your current page. |
+| `select_page` | Your own tab, or a `SHARED TAB` — selecting it CLAIMS it (you may now operate on it; it is still the user's, so `close_page` only releases it). Blocked for another session's tab. |
+| `close_page` | Destroys a tab you created; on a claimed `SHARED TAB` it only RELEASES it (the user's tab stays open). Blocked for another session's tab. |
+| All other tools | Blocked if you have no owned tabs; blocks if args target another session's tab |
 
 **Key implications:**
-- You only see and interact with tabs you own. Other agents' tabs and user tabs are invisible.
-- Never try to reuse an existing tab — even if a page with the right URL exists, open a fresh one.
+- Other sessions' tabs are visible but NOT operable (`OTHER SESSION TAB`); user-opened tabs are visible and claimable with `select_page`.
+- Prefer `new_page` over reusing an existing tab — claiming a `SHARED TAB` is for when the user's tab is the point (and `navigate_page` on it changes what the user sees there).
 - **Cookies and login sessions are shared** across all agents (same Chrome instance).
   If one agent logs out, other agents lose that session too.
 - Avoid actions that affect global browser state (clearing cookies, changing Chrome settings)
