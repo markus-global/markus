@@ -93,6 +93,7 @@ whatever tab was on screen.
 | `browser:hide-all` accepts `{keepAgent?: boolean}` | ipc-handlers → `hideAllEmbeddedBrowsers(opts)` | right-panel hide paths pass `keepAgent: true` |
 | `present_page` descriptor | core `markus-browser-mcp.ts` `TOOL_DESCRIPTORS` | `EMBEDDED_ONLY_TOOLS`; `chooseChromeDevtoolsBackend()` gives one unsupported message for extension/npx |
 | `present_page` handler | desktop `embedded-browser-backend.ts` → `presentEmbeddedBrowser()` | `ok:false` when window/renderer/send fails |
+| `pageId` must be a number | desktop `pageIdTypeError()` in `embedded-browser-args.ts` | a string `"5"` yields "pageId must be a number …" — never "Page 5 not found" (which `browser-session.ts` would mis-read as stale → "closed externally") |
 | `select_page` / `list_pages` `[selected]` | `formatPageList(callersPageId(args))` | per-caller page, no global side effect |
 
 ## Invariants pinned by tests

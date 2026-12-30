@@ -22,7 +22,7 @@ import {
   saveEmbeddedBrowserScreenshot,
   selectEmbeddedBrowserPage,
 } from './embedded-browser.js';
-import { resolveToolPageId } from './embedded-browser-args.js';
+import { pageIdTypeError, resolveToolPageId } from './embedded-browser-args.js';
 
 export interface EmbeddedBrowserToolResult {
   content: string;
@@ -58,6 +58,8 @@ function callersPageId(args: Record<string, unknown>): number | undefined {
 }
 
 function resolvePageArgs(args: Record<string, unknown>): string {
+  const typeErr = pageIdTypeError(args);
+  if (typeErr) throw new Error(typeErr);
   const pageId = resolveToolPageId(args);
   const id = resolveEmbeddedBrowserId(pageId);
   if (!id) {
@@ -134,6 +136,8 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
     }
 
     case 'close_page': {
+      const typeErr = pageIdTypeError(args);
+      if (typeErr) throw new Error(typeErr);
       const pageId = args.pageId as number;
       if (pageId === undefined) throw new Error('pageId is required');
       const id = resolveEmbeddedBrowserId(pageId);
@@ -146,6 +150,8 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
       return formatPageList(callersPageId(args));
 
     case 'select_page': {
+      const typeErr = pageIdTypeError(args);
+      if (typeErr) throw new Error(typeErr);
       const pageId = args.pageId as number;
       if (pageId === undefined) throw new Error('pageId is required');
       const res = selectEmbeddedBrowserPage(pageId);

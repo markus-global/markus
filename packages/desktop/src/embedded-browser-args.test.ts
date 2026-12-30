@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveToolPageId } from './embedded-browser-args.js';
+import { pageIdTypeError, resolveToolPageId } from './embedded-browser-args.js';
 
 describe('embedded browser · 页面参数语义（present_page 的 pageId vs 注入的 _pageId）', () => {
   it('双跑 ①：显式 pageId 优先（agent 点名了某页，即使会话当前页是另一页）', () => {
@@ -19,6 +19,28 @@ describe('embedded browser · 页面参数语义（present_page 的 pageId vs �
     expect(resolveToolPageId({ pageId: '2', _pageId: Number.NaN })).toBeUndefined();
     expect(resolveToolPageId({ pageId: Number.NaN, _pageId: 7 })).toBe(7);
     expect(resolveToolPageId({ pageId: null, _pageId: 7 })).toBe(7);
+  });
+
+  it('pageId 传成字符串 → 明确类型错误，而不是 “Page N not found”（后者会被 browser-session 当成 stale page 报「closed externally」）', () => {
+    const err = pageIdTypeError({ pageId: '5' });
+    expect(err).toMatch(/pageId must be a number/);
+    expect(err).not.toMatch(/not found/i);
+    expect(pageIdTypeError({ pageId: 5 })).toBeNull();
+    expect(pageIdTypeError({ pageId: 5, _pageId: 7 })).toBeNull();
+    expect(pageIdTypeError({ _pageId: 7 })).toBeNull();
+    expect(pageIdTypeError({})).toBeNull();
+    expect(pageIdTypeError({ pageId: Number.NaN })).toMatch(/pageId must be a number/);
+  });
+
+  it('select_page / close_page / resolvePageArgs 都在用 pageId 之前先过 pageIdTypeError（源码不变量）', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const src = readFileSync(fileURLToPath(new URL('./embedded-browser-backend.ts', import.meta.url)), 'utf8');
+    expect(src.match(/pageIdTypeError\(args\)/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
+    // 每次 `args.pageId as number` 之前都已过类型校验
+    const castIdx = src.indexOf('args.pageId as number');
+    expect(castIdx).toBeGreaterThan(0);
+    expect(src.lastIndexOf('pageIdTypeError(args)', castIdx)).toBeGreaterThan(0);
   });
 
   it('语义单一：present_page 不另立 _pageId 例外（同一函数同时服务 resolvePageArgs 与 list_pages 选中标记）', async () => {
