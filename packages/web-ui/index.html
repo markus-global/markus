@@ -4,23 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content, viewport-fit=cover" />
     <link rel="icon" type="image/png" href="/logo.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!-- MB-5：字体样式表不再阻塞首屏。media="print" 让浏览器以最低优先级取回，
-         落地后 onload 切成 all；无 JS 时 noscript 兜底同步加载。
-         已有 display=swap：弱网/离线时回退系统字体，不会隐形文字。 -->
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&display=swap"
-      rel="stylesheet"
-      media="print"
-      onload="this.media='all'"
-    />
-    <noscript>
-      <link
-        href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&display=swap"
-        rel="stylesheet"
-      />
-    </noscript>
+    <!-- 字体不再走 fonts.googleapis.com 的 CDN（2026-12-30）：
+         国内网络 / 离线桌面端拉不到，Windows 上连西文都不是设计用的 Inter。
+         现在 Inter 与 Noto Sans SC 都由 @fontsource-variable/* 自托管，
+         @font-face 在 src/main.tsx 里 import（带 unicode-range，按需下载切片）。 -->
     <title>Markus - AI Digital Employee Platform</title>
     <script>
       (function(){var t=localStorage.getItem('markus-theme');if(t==='midnight'){t='dark';try{localStorage.setItem('markus-theme','dark')}catch(e){}}if(t&&t!=='system')document.documentElement.classList.add(t)})();

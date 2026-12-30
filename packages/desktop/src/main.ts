@@ -16,8 +16,15 @@ import { ensureWindowsShortcuts } from './windows-shortcuts.js';
 import { setAppQuitting } from './app-lifecycle.js';
 import { installBundledCli, markusBinDir, withMarkusBinOnPath } from './cli-shim.js';
 import { decideBackendAction } from './version-compare.js';
+import { DISABLE_LCD_TEXT_SWITCH, shouldDisableLcdText } from './font-rendering.js';
 
 app.setName('Markus');
+
+// Windows：关掉 ClearType 子像素抗锯齿（灰度 AA），消彩边 + 放大下不再发虚。
+// 必须在 app ready 之前 appendSwitch；理由见 font-rendering.ts。
+if (shouldDisableLcdText(process.platform)) {
+  app.commandLine.appendSwitch(DISABLE_LCD_TEXT_SWITCH);
+}
 
 const IS_MAS = process.env['MARKUS_MAS'] === 'true';
 
