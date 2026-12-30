@@ -9,6 +9,57 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.13.0-rc.1
+
+**预发布（rc）** — v0.13.0-rc.0 的补发：修掉让 rc.0 桌面安装包三平台全挂的打包前置缺失，并带上 rc.0 之后合入的两条（内置浏览器会话与右栏解耦、定时任务批量审批遵守 `nextRunAt`）。rc.0 的变更内容见下方 v0.13.0-rc.0 条目。
+
+### 发版修复
+- **桌面构建失败（rc.0 的 mac / linux / windows 三个 job 全挂）**：`packages/desktop/build.mjs` 要求 `packages/cli/dist/markus.mjs`（内置 `markus` CLI）先存在，而 `publish.yml` 的 `build-desktop` / `build-desktop-windows` 与 `build-desktop-test.yml` 没跑 `build:bundle`，三个 job 全部在「Build Electron app」抛 `CLI bundle missing`；结果 rc.0 只有 npm 包发出去，GitHub Release 与 Hub 上传被跳过。修法：前置收进 `build:electron` 脚本身（`pnpm --filter @markus-global/cli build:bundle && node build.mjs`），调用方不再各自记顺序；`scripts/build-desktop.sh` 去掉重复一步；新增 `packages/desktop/src/packaging-wiring.test.ts` 守卫。
+
+### 同批（rc.0 之后 main 上的两条）
+- **内置浏览器会话与右栏解耦**（#628）：agent 自己的浏览器页面不再依赖右栏打开——可自由缩放独立查看，`present_page` 非阻塞、是否展示由 agent 决定；执行资源（agent）/ 视图（用户）/ 会话上下文三层归属分离。
+- **定时任务批量审批遵守 `nextRunAt`**（#627）：批量批准待审批的定时任务不再立刻开跑，与单条审批一致等下一次触发（除非显式要求立即运行）。
+
+### 升级说明
+- 这是预发布：npm 走 `next` 标签（`npm i -g @markus-global/cli@next`），GitHub Release 标记为 Pre-release。
+- rc.0 的 npm 包已发布不可撤回；本版取代它。
+
+## v0.13.0-rc.0
+
+**预发布（rc）** — 自 v0.12.8 以来的一批变更：**`markus tool` CLI 网关成为唯一工具通道**、**等待人类没有期限 / 取消默认工具迭代上限**、**上下文缓存不因块迁移与续跑断裂**，以及一轮集中的**前端体验与性能收口**（聊天滚动、概览待办、Work 页、删除会话、Hub 账号连接）。
+
+### 工具通道（`markus tool` CLI 网关）
+- **CLI 网关成为唯一工具传输**（#600）：`markus tool` 令牌鉴权网关为唯一工具模式；网关目录按 agent profile 白名单过滤，分组业务工具目录（MCP 命名空间优先）由数据驱动注入 system prompt；Desktop 内置 `markus` CLI + PATH shim，内嵌终端把内置 bin 目录重新置于 PATH 最前；系统提示 / skill / 模板统一到 CLI 工具面，CLI 错误自带可行动提示。
+- **同批修掉的三处缺陷**（#600 内）：启动时先恢复 agent 再注入 skill 回调导致 `markus tool skill search` 恒报「Remote skill search is not available」（三个 setter 改为与同类一样回填）；shell 文件锁同域 FIFO 的 `/dev/null` 队头死锁；`goal_create` 的 schema 缺 `project_id` 导致 100% 失败；`fact_supersede` 对已删除（tombstone）目标直接撞唯一索引。
+
+### 等待与执行
+- **等待人类没有期限**（#624）：用 per-worker `humanWaits` 记录（begin/end/is/cancel）取代全局布尔的「等待人类审批」标记——不活跃兜底与 SSE 断连强制停止在**检查时**读取并直接跳过，停在 `request_user_input` / 工具审批上的回合无论等多久都不会被杀。出口是：人回答 / Stop（中止并取消挂起审批）/ 重启。重启后若无存活等待者收到了审批回答，重新入队为 `human_chat`，不再静默丢掉。
+- **取消默认工具迭代上限**（#624）：`DEFAULT_MAX_TOOL_ITERATIONS` / `HEARTBEAT_MAX_TOOL_ITERATIONS` → 无限，子代理预算 30 → 2000；「是不是卡住」交给不活跃兜底与 Stop 判断。设置接口用 `0` 表示不限制（不再返回 `null`，避免 UI 回落旧默认 200 再被写回）。
+- **提交提醒阶段的工具事件**（#603）：工具事件统一由单一出口发出（主循环与提交提醒阶段共用）；重试调度器收敛为一个。
+
+### 上下文与前缀缓存
+- **块迁移与续跑不再打断缓存**（#613）：持久化块身份与消息条数，落块后不再误开改写闸门；同请求内折叠刚追加的 state checkpoint；reasoning 省略按实测上下文压力门控；`ensureTurnCompleted` 续跑复用上一份 system 信封与归属。带 2026-12-28 群聊缓存事故回归。
+
+### 前端体验
+- **聊天自动贴底 vs 手动上滑**（#623/#625）：补齐残余路径——滚动条 pointerdown 不算内容区、相对手势起点的累计位移、按住期间保持手势态；接管续期区分 `scroll`/`resize` 来源，只有用户向下才是「回来了」；意图链对用户接管让位。
+- **概览「需要你的关注」与「用量与排名」**（#622）：新项置顶、查看全部弹窗、卡片与弹窗共用行渲染；「待办 N / 历史」弹窗合一（入口决定默认 tab，历史懒加载）；用量表头写明口径、默认按近 7 天任务排序、移动端改卡片行。
+- **待办与未读消息排序**（#625 线）：同类内最近 1 小时倒序、更早升序；未读消息分「Agent 消息」「任务通知」两组，任务通知可一键已读；侧栏概览角标显示具体数字。
+- **Work 页性能与任务详情**（#600 线/#610）：`taskboard:delta` 增量契约（WS 带变更行，免全量重拉）、Workflows 聚合读口、详情 SWR 缓存；切页仅在数据过期（30s）时刷新，改状态走 delta / 事件行替换；响应压缩不再用 brotli 默认质量。任务详情与历史时间线重设计。
+- **会话管理**（#611/#612）：1:1 会话 Delete Chat 入口（历史面板 hover/右键删除 + 确认弹窗）；修掉 204 无 body 响应导致的删除失败 toast 与 load-more 游标不回退；群聊不再显示会话用量脚注；用量浮窗夹在聊天区内，不再遮挡右栏浏览器。
+- **表单与空态**（#602/#614）：创建项目/需求/任务三种弹窗共用 FormDialog 壳（统一版式、必填星号、关闭 X）；工作页空态扁平化重做；blocked 按缘由显示具体文案（7 种语言）；弹窗层级统一 portal + z-10050，需求创建表单补完成判据。
+- **桌面与零散**（#595/#601）：头像浮窗「检查更新」在 `unsupported` 时进入状态机并禁用入口（附原因）；主会话历史加载后正确点亮显示；用量浮窗长 routes 比例修正。
+
+### 群聊、Hub 与其他
+- **群聊无 @ 消息的路由**（#613 线）：通过 REST API、`agent_create_group_chat` 工具、网页弹窗建群都要求 owner；无 @ 消息只给 owner，无 owner 时按 `agents.created_at` 回落给最早成员，不再全 peer 扇出。
+- **Hub 账号连接生命周期**（#618）：未连接时账号浮窗那一行直接发起连接流程（文案统一为「连接 Markus Hub」，7 语言）；仅在真正 401 时清除本地令牌（离线 / Hub 5xx 不再把状态翻成未连接）；缓存 JWT 到期前 2 天滑动续期；本地登出只清浏览器缓存，不断开账号的 Hub 链接。
+- **记忆输出跟随界面语言**（#598）：knowledge.md 横幅、`[FACTS:]` / `[CLAIMS:]` 标记与页脚、拒绝文案等由同一个语言决策点决定，非中文界面不再出现中文。
+- **Builder**：内置团队模板不再出现在 My Assets 列表。
+
+### 升级说明
+- 这是预发布：npm 走 `next` 标签（`npm i -g @markus-global/cli@next`），GitHub Release 标记为 Pre-release，`install.sh` 仍解析最新正式版。
+- 本版起工具统一走 `markus tool` CLI 网关（Desktop 已内置 CLI）；设置里的工具迭代上限 `0` 表示不限制。
+- 等待人类回答的回合不再有超时兜底，重启后无主的审批回答会重新入队为一条 `human_chat` 消息。
+
 ## v0.12.8-rc.0
 
 **预发布（rc）** — 自 v0.12.7 以来的一批变更：**上下文与前缀缓存**（命中率读数、压缩锚点去重、预算闸门）、**LLM 能力面**（reasoning effort 端到端 + 19 家单 key provider）、**执行中图片内联**，以及一轮集中的**前端与聊天体验修复**。
