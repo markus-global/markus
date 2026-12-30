@@ -3,16 +3,44 @@ import { loadConfig, PROVIDERS } from '@markus/shared';
 import { listProviderModels, pickRecommendedModel } from '../lib/provider-models.js';
 
 // ─── Color constants ──────────────────────────────────────────────────────────
-
+// Colours only on a real terminal, never when NO_COLOR is set: `markus doctor`
+// is routinely piped / redirected (agent shells, CI, `> file`), where ANSI
+// escapes are noise. Evaluated per access so the decision follows the current
+// stdout / env (and tests can toggle them).
+function useColor(): boolean {
+  return Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
+}
 const C = {
-  GREEN: '\x1b[32m',
-  RED: '\x1b[31m',
-  YELLOW: '\x1b[33m',
-  CYAN: '\x1b[36m',
-  DIM: '\x1b[2m',
-  RESET: '\x1b[0m',
-  BOLD: '\x1b[1m',
+  get GREEN(): string { return useColor() ? '\x1b[32m' : ''; },
+  get RED(): string { return useColor() ? '\x1b[31m' : ''; },
+  get YELLOW(): string { return useColor() ? '\x1b[33m' : ''; },
+  get CYAN(): string { return useColor() ? '\x1b[36m' : ''; },
+  get DIM(): string { return useColor() ? '\x1b[2m' : ''; },
+  get RESET(): string { return useColor() ? '\x1b[0m' : ''; },
+  get BOLD(): string { return useColor() ? '\x1b[1m' : ''; },
 };
+
+/**
+ * Resolve a provider's API key from config.
+ *
+ * The Web UI / `markus auth` / `markus init` store an env-var NAME
+ * (`apiKeyEnv: "MARKUS_OPENROUTER_KEY"`, value in `~/.markus/.env`); only
+ * legacy configs carry a raw `apiKey`. Doctor looked at `apiKey` only and
+ * wrongly reported "No LLM API keys configured" on a working install
+ * (Windows probe 2026-12-30). Same rule as auth.ts / model.ts / start.ts.
+ */
+export function resolveProviderKey(
+  cfg: { apiKey?: unknown; apiKeyEnv?: unknown } | null | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): { key: string; via?: 'apiKey' | 'apiKeyEnv'; missingEnv?: string } {
+  if (!cfg) return { key: '' };
+  const direct = typeof cfg.apiKey === 'string' ? cfg.apiKey : '';
+  if (direct) return { key: direct, via: 'apiKey' };
+  const envName = typeof cfg.apiKeyEnv === 'string' ? cfg.apiKeyEnv : '';
+  if (!envName) return { key: '' };
+  const value = env[envName];
+  return value ? { key: value, via: 'apiKeyEnv' } : { key: '', via: 'apiKeyEnv', missingEnv: envName };
+}
 
 function checkOk(text: string, detail = '') {
   console.log(`  ${C.GREEN}✓${C.RESET} ${text}${detail ? ` ${C.DIM}${detail}${C.RESET}` : ''}`);
@@ -146,15 +174,22 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{ issuesFo
     if (envKey) envProviders.push({ id: p.id, label: p.label, envKey: p.envKey, key: envKey });
   }
 
-  const configuredProviders = Object.entries(providers).filter(([, cfg]) => {
-    const key = (cfg as any)?.apiKey ?? '';
-    return key && !isPlaceholder(key);
-  });
+  const providerEntries = Object.entries(providers).map(([id, cfg]) => ({
+    id,
+    cfg: (cfg ?? {}) as { apiKey?: unknown; apiKeyEnv?: unknown; model?: string; baseUrl?: string },
+    resolved: resolveProviderKey(cfg as { apiKey?: unknown; apiKeyEnv?: unknown } | undefined),
+  }));
+  const configuredProviders = providerEntries.filter(x => x.resolved.key && !isPlaceholder(x.resolved.key));
+  const missingEnvProviders = providerEntries.filter(x => x.resolved.missingEnv);
 
-  if (envProviders.length === 0 && configuredProviders.length === 0) {
+  if (envProviders.length === 0 && configuredProviders.length === 0 && missingEnvProviders.length === 0) {
     checkFail('No LLM API keys configured');
     manualIssues.push('Run: markus init (or configure the provider in Web UI Settings)');
   } else {
+    for (const { id, resolved } of missingEnvProviders) {
+      checkFail(`${id}: apiKeyEnv ${resolved.missingEnv} is not set`, 'the variable is empty in this environment');
+      manualIssues.push(`Set ${resolved.missingEnv} (Web UI Settings, or ~/.markus/.env)`);
+    }
     // Env-based keys
     for (const ep of envProviders) {
       const pdef = PROVIDERS.find(p => p.id === ep.id)!;
@@ -165,11 +200,11 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{ issuesFo
       }
     }
     // Config-based keys
-    for (const [id, cfg] of configuredProviders) {
-      const key = (cfg as any).apiKey ?? '';
+    for (const { id, cfg, resolved } of configuredProviders) {
       const pdef = PROVIDERS.find(p => p.id === id);
-      if (pdef && !isPlaceholder(key)) {
-        checkOk(`${pdef.label}`, `configured${(cfg as any).model ? ` — ${(cfg as any).model}` : ''}`);
+      if (!isPlaceholder(resolved.key)) {
+        const via = resolved.via === 'apiKeyEnv' ? ` (via $${cfg.apiKeyEnv})` : '';
+        checkOk(`${pdef?.label ?? id}`, `configured${cfg.model ? ` — ${cfg.model}` : ''}${via}`);
       }
     }
   }
@@ -184,15 +219,15 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{ issuesFo
       keysToValidate.push({ id: ep.id, key: ep.key, model: pdef?.defaultModel ?? '', baseUrl: pdef?.baseUrl });
     }
   }
-  for (const [id, cfg] of configuredProviders) {
-    const key = (cfg as any).apiKey ?? '';
+  for (const { id, cfg, resolved } of configuredProviders) {
+    const key = resolved.key;
     if (!isPlaceholder(key)) {
       const pdef = PROVIDERS.find(p => p.id === id);
       keysToValidate.push({
         id,
         key,
-        model: (cfg as any).model ?? pdef?.defaultModel ?? '',
-        baseUrl: (cfg as any).baseUrl ?? pdef?.baseUrl,
+        model: cfg.model ?? pdef?.defaultModel ?? '',
+        baseUrl: cfg.baseUrl ?? pdef?.baseUrl,
       });
     }
   }
@@ -239,8 +274,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{ issuesFo
   // ── 5. Storage ────────────────────────────────────────────────────────────
   section('Storage');
   const { homedir } = await import('node:os');
-  const storageDir = `${homedir()}/.markus`;
-  const dataFile = `${storageDir}/data.db`;
+  const { join: joinPath } = await import('node:path');
+  const storageDir = joinPath(homedir(), '.markus');
+  const dataFile = joinPath(storageDir, 'data.db');
   try {
     if (!fs.existsSync(storageDir)) {
       if (fix) {
@@ -265,7 +301,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{ issuesFo
 
   // ── 6. Skills directory ─────────────────────────────────────────────────
   section('Skills');
-  const skillsDir = `${homedir()}/.markus/skills`;
+  const skillsDir = joinPath(homedir(), '.markus', 'skills');
   if (fs.existsSync(skillsDir)) {
     try {
       const entries = fs.readdirSync(skillsDir);

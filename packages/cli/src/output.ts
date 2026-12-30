@@ -16,6 +16,22 @@ export function setGlobalJson(json: boolean) {
   _globalJson = json;
 }
 
+/**
+ * Exit quietly when the downstream pipe closes early.
+ *
+ * `markus tool list --names-only | find /c "name"` (downstream errored and
+ * exited) crashed the CLI with an uncaught `EPIPE: broken pipe, write` stack
+ * (Windows probe 2026-12-30). `| head` / `| more q` hit the same path.
+ */
+export function installEpipeGuard(
+  stream: { on(event: 'error', cb: (err: NodeJS.ErrnoException) => void): unknown } = process.stdout,
+  exit: (code: number) => void = (code) => process.exit(code),
+): void {
+  stream.on('error', (err: NodeJS.ErrnoException) => {
+    if (err && err.code === 'EPIPE') exit(0);
+  });
+}
+
 function isJson(opts?: OutputOptions): boolean {
   return opts?.json ?? _globalJson;
 }

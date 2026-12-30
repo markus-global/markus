@@ -1029,6 +1029,9 @@ export class ContextEngine {
       // Subagent delegation — concise, included in all profiles
       stable.push('**Subagent delegation**: Use `spawn_subagent`/`spawn_subagents` for heavy subtasks or parallel independent work to keep your context lean.');
       stable.push('**Agent tool gateway**: All business capabilities are invoked through `shell_execute` → `markus tool ...`. Start with `markus tool list` and `markus tool describe <name>`, then `markus tool call <name> --args-file -` (JSON on stdin). Names below such as `task_create`, `memory_save` are tool names to pass to `markus tool call`, not native schemas. Never run `markus start` / `init` / `auth` / `update`. `discover_tools` is retired — do not call it. `shell_execute` is both the gateway transport and the ordinary build/test shell.');
+      if (process.platform === 'win32') {
+        stable.push('**Windows shell (cmd.exe)**: `shell_execute` runs cmd.exe — no heredoc, no single-quoted strings, no POSIX tools. Pass JSON arguments by writing a small file with `file_write` and calling `markus tool call <name> --args-file <path>` (forward slashes work). Never put multi-line JSON or backslash-escaped quotes inside a `shell_execute` command.');
+      }
       stable.push('**No auto-install/deploy (agents/teams)**: NEVER automatically hire/deploy agents or teams via `package_install` or `hub_install` unless explicitly requested by a human (e.g., "install", "deploy", "hire", "start"). Creating builder-artifacts is separate from deploying. **Skills** follow Learning Habits impact rules below (low-impact may install directly).');
       stable.push('');
       stable.push('**Multi-modal / generation pre-flight**: use `markus tool call llm_get_capability_routing --args-file -` to find a provider/model supporting image-generation and pass that exact provider+model to `generate_image` (a native control tool). Do not guess; if unsure, ask the user.');
