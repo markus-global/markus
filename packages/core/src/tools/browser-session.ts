@@ -61,6 +61,13 @@ export class BrowserSessionManager {
    */
   private ownedPages = new Map<string, Set<number>>();
 
+  /**
+   * ownerKey → page ids this owner did NOT create: user-opened tabs claimed with
+   * `select_page` (the "SHARED TAB" path). `close_page` on these only RELEASES
+   * them — an agent can never destroy a tab it did not create (Owner 2026-12-30).
+   */
+  private sharedClaimed = new Map<string, Set<number>>();
+
   /** ownerKey → the page ID this session is currently working on. */
   private currentPage = new Map<string, number>();
 
@@ -157,6 +164,7 @@ export class BrowserSessionManager {
     const owned = this.ownedPages.get(ownerKey);
     if (!owned?.has(pageId)) return false;
     owned.delete(pageId);
+    this.sharedClaimed.get(ownerKey)?.delete(pageId);
     this.emitOwnership({
       action: 'released',
       pageId,
@@ -164,6 +172,26 @@ export class BrowserSessionManager {
       ownerKey,
     });
     return true;
+  }
+
+  /** Remember that this owned page came from the user (claimed via select_page). */
+  private markSharedClaimed(ownerKey: string, pageId: number): void {
+    let set = this.sharedClaimed.get(ownerKey);
+    if (!set) {
+      set = new Set();
+      this.sharedClaimed.set(ownerKey, set);
+    }
+    set.add(pageId);
+  }
+
+  /** A page this session created (new_page / auto-create): always safe to destroy. */
+  private markCreatedPage(ownerKey: string, pageId: number): void {
+    this.sharedClaimed.get(ownerKey)?.delete(pageId);
+  }
+
+  /** Owned, but the user opened it (claimed) — close_page must only release. */
+  private isSharedClaimed(ownerKey: string, pageId: number): boolean {
+    return this.sharedClaimed.get(ownerKey)?.has(pageId) === true;
   }
 
   /**
@@ -291,8 +319,17 @@ export class BrowserSessionManager {
   private lastActiveSession = new Map<string, { ownerKey: string; pageId: number }>();
 
   private async ensureCorrectPage(agentId: string, ownerKey: string): Promise<void> {
-    const pageId = this.currentPage.get(ownerKey);
-    if (pageId === undefined) return;
+    let pageId = this.currentPage.get(ownerKey);
+    if (pageId === undefined) {
+      // Owned pages but no pointer (the previous current page was closed or
+      // released): pick one of OUR pages. Never leave `_pageId` unset — the
+      // desktop's process-global "selected page" belongs to every session and
+      // made two sessions act on each other's page.
+      const owned = this.getOwned(ownerKey);
+      if (owned.size === 0) return;
+      pageId = [...owned][owned.size - 1]!;
+      this.currentPage.set(ownerKey, pageId);
+    }
 
     const last = this.lastActiveSession.get(agentId);
     if (last && last.ownerKey === ownerKey && last.pageId === pageId) {
@@ -354,7 +391,11 @@ export class BrowserSessionManager {
         const idMatch = line.match(/^(\d+):/);
         if (!idMatch) return line;
         const id = parseInt(idMatch[1], 10);
-        if (owned.has(id)) return `${line} -- YOUR TAB`;
+        if (owned.has(id)) {
+          return this.isSharedClaimed(ownerKey, id)
+            ? `${line} -- YOUR TAB (claimed from the user — close_page only releases it)`
+            : `${line} -- YOUR TAB`;
+        }
         const other = this.findOwnerOfPage(id);
         if (other) return `${line} -- OTHER SESSION TAB`;
         // Unowned = user-opened Markus panel tab (or leftover). Claim via select_page.
@@ -419,6 +460,7 @@ export class BrowserSessionManager {
     const ids = [...owned].join(', ');
     return [
       '[SYSTEM] You used the browser in this session. Before finishing, close any tabs you no longer need with chrome-devtools__close_page.',
+      'Your pages stay listed for the user in the Agent browser lane until you close them; to ask the user to look at one now, call chrome-devtools__present_page (an invitation they may ignore).',
       `Your owned tab IDs: [${ids}] (${owned.size} total).`,
     ].join(' ');
   }
@@ -500,6 +542,7 @@ export class BrowserSessionManager {
             if (newPage) {
               // Re-fetch after potential reconnect, then claim for UI + isolation.
               this.assignPage(ownerKey, newPage.id);
+              this.markCreatedPage(ownerKey, newPage.id);
               this.currentPage.set(ownerKey, newPage.id);
               this.lastActiveSession.set(agentId, { ownerKey, pageId: newPage.id });
               log.debug(`Page ${newPage.id} (${newPage.url}) assigned to ${ownerKey}`);
@@ -582,13 +625,14 @@ export class BrowserSessionManager {
 
           if (pageId !== undefined && !this.isToolError(result)) {
             this.assignPage(ownerKey, pageId);
+            if (claimingShared) this.markSharedClaimed(ownerKey, pageId);
             this.currentPage.set(ownerKey, pageId);
             this.lastActiveSession.set(agentId, { ownerKey, pageId });
           }
           this.markBrowserUsedIfSuccess(ownerKey, result);
           const annotated = this.annotateResponse(result, ownerKey);
           if (claimingShared && pageId !== undefined && !this.isToolError(result)) {
-            return withAnnotated(raw, `${annotated}\nClaimed shared user tab ${pageId}. You may now operate on it in this session.`);
+            return withAnnotated(raw, `${annotated}\nClaimed shared user tab ${pageId}. You may now operate on it in this session; it belongs to the user, so close_page only releases it (the user's tab stays open).`);
           }
           return withAnnotated(raw, annotated);
         });
@@ -606,6 +650,24 @@ export class BrowserSessionManager {
           const msg = `Cannot close page ${pageId}: it is NOT your tab -- do not close tabs you did not create. ${this.ownedPagesSummary(ownerKey)}`;
           log.warn(msg, { ownerKey, pageId });
           return JSON.stringify({ error: msg });
+        }
+        // A tab the user opened (claimed via select_page) is not the agent's to
+        // destroy: "close" it by RELEASING ownership — the user's tab stays open.
+        if (pageId !== undefined && this.isSharedClaimed(ownerKey, pageId)) {
+          return this.withAgentLock(agentId, async () => {
+            this.releasePage(ownerKey, pageId);
+            if (this.currentPage.get(ownerKey) === pageId) {
+              const remaining = this.getOwned(ownerKey);
+              const next = remaining.size > 0 ? [...remaining][remaining.size - 1] : undefined;
+              if (next !== undefined) {
+                this.currentPage.set(ownerKey, next);
+              } else {
+                this.currentPage.delete(ownerKey);
+              }
+            }
+            this.markBrowserUsed(ownerKey);
+            return `Tab ${pageId} is a user-opened tab you claimed — released it (NOT closed): the user's tab stays open. ${this.ownedPagesSummary(ownerKey)}`;
+          });
         }
         return this.withAgentLock(agentId, async () => {
           // Adjust ownership and currentPage BEFORE calling the handler.
@@ -625,6 +687,13 @@ export class BrowserSessionManager {
               }
             }
           }
+
+          // The list a `close_page` returns must mark the page the caller is
+          // on AFTER this close — the closed `pageId` is gone by now. Inject
+          // that pointer as `_pageId` (same meaning as for every other tool).
+          const afterClose = this.currentPage.get(ownerKey);
+          if (afterClose !== undefined) args._pageId = afterClose;
+          else delete args._pageId;
 
           const raw = await handler.execute(args);
           const result = resultText(raw);
@@ -742,6 +811,7 @@ export class BrowserSessionManager {
         const newPage = (pages.length > 0 ? pages.reduce((a, b) => (a.id > b.id ? a : b)) : undefined);
         if (newPage) {
           this.assignPage(ownerKey, newPage.id);
+          this.markCreatedPage(ownerKey, newPage.id);
           this.currentPage.set(ownerKey, newPage.id);
           this.lastActiveSession.set(agentId, { ownerKey, pageId: newPage.id });
           log.info(`Auto-created page ${newPage.id} (${newPage.url}) for ${ownerKey}`);

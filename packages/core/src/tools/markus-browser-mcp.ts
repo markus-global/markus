@@ -28,7 +28,7 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
   // Navigation tools
   {
     name: 'new_page',
-    description: 'Create a new browser page/tab and optionally navigate to a URL',
+    description: 'Create a new browser page/tab in your session and optionally navigate to a URL (built-in browser: runs in background, never opens the user\'s right panel)',
     inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'URL to navigate to (default: about:blank)' }, background: { type: 'boolean', description: 'Open in background' }, timeout: { type: 'number', description: 'Timeout in ms (default: 60000)' } } },
   },
   {
@@ -38,27 +38,27 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
   },
   {
     name: 'close_page',
-    description: 'Close a browser page/tab',
+    description: 'Close one of your pages (call it as soon as the page is no longer needed). A page you created is destroyed; a user-opened tab you claimed with select_page is only released — the user\'s tab stays open.',
     inputSchema: { type: 'object', properties: { pageId: { type: 'number', description: 'Page ID to close' } }, required: ['pageId'] },
   },
   {
     name: 'list_pages',
-    description: 'List all open browser pages/tabs',
+    description: 'List the open browser pages with an ownership label: YOUR TAB (yours), SHARED TAB (select_page to claim) for a user-opened tab, OTHER SESSION TAB for another session\'s (not operable). [selected] marks this session\'s current page.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'select_page',
-    description: 'Select a browser page/tab as the active one',
+    description: 'Select one of your pages as your session\'s current page. Selecting a SHARED TAB (a user-opened tab) claims it for this session — it is still the user\'s tab, so close_page only releases it.',
     inputSchema: { type: 'object', properties: { pageId: { type: 'number', description: 'Page ID to select' } }, required: ['pageId'] },
   },
   {
     name: 'navigate_page',
-    description: 'Navigate the selected page to a URL or go back/forward/reload',
+    description: 'Navigate your current page to a URL or go back/forward/reload. Replaces the page content — on a SHARED TAB you claimed with select_page this navigates the user tab too (claiming is consent to operate, and navigation is an operation); call new_page if that page must stay as it is.',
     inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'URL to navigate to' }, action: { type: 'string', enum: ['back', 'forward', 'reload'] }, timeout: { type: 'number', description: 'Timeout in ms' } } },
   },
   {
     name: 'wait_for',
-    description: 'Wait for text to appear on the selected page',
+    description: 'Wait for text to appear on your current page',
     inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'Text to wait for' }, timeout: { type: 'number', description: 'Timeout in ms (default: 30000)' } }, required: ['text'] },
   },
   // Input tools
@@ -110,17 +110,17 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
   // Inspection tools
   {
     name: 'take_screenshot',
-    description: 'Take a screenshot of the selected page, save it to a local image file, and return the absolute file path. When your active model supports image input the screenshot is attached inline to your context automatically — you can see it directly, do NOT call describe_image for it. The returned absolute path can still be passed to view_image (to re-view it later) or describe_image / upload_reference.',
+    description: 'Take a screenshot of your current page, save it to a local image file, and return the absolute file path. When your active model supports image input the screenshot is attached inline to your context automatically — you can see it directly, do NOT call describe_image for it. The returned absolute path can still be passed to view_image (to re-view it later) or describe_image / upload_reference.',
     inputSchema: { type: 'object', properties: { format: { type: 'string', description: 'Image format (png or jpg)' }, quality: { type: 'number', description: 'Quality 0-100 for jpg' }, fullPage: { type: 'boolean', description: 'Capture full page' } } },
   },
   {
     name: 'take_snapshot',
-    description: 'Take an accessibility tree snapshot of the selected page',
+    description: 'Take an accessibility tree snapshot of your current page',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'evaluate_script',
-    description: 'Evaluate JavaScript in the selected page',
+    description: 'Evaluate JavaScript in your current page',
     inputSchema: { type: 'object', properties: { expression: { type: 'string', description: 'JavaScript expression to evaluate' } }, required: ['expression'] },
   },
   {
@@ -130,18 +130,18 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
   },
   {
     name: 'list_console_messages',
-    description: 'List all console messages from the selected page',
+    description: 'List all console messages from your current page',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'lighthouse_audit',
-    description: 'Run an accessibility audit on the selected page',
+    description: 'Run an accessibility audit on your current page',
     inputSchema: { type: 'object', properties: { categories: { type: 'array', items: { type: 'string' } } } },
   },
   // Network tools
   {
     name: 'list_network_requests',
-    description: 'List captured network requests from the selected page',
+    description: 'List captured network requests from your current page',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -159,6 +159,12 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
     name: 'resize_page',
     description: 'Resize the browser window',
     inputSchema: { type: 'object', properties: { width: { type: 'number' }, height: { type: 'number' } }, required: ['width', 'height'] },
+  },
+  // Presentation (non-blocking): ask the user to show a page in their viewer.
+  {
+    name: 'present_page',
+    description: 'Ask the user to show one of your pages in their browser viewer. Non-blocking: the user decides whether to look and may never look — it does NOT mean the page has been shown to the user, and it never opens, focuses or replaces anything on their screen by itself. Only supported by the Markus desktop app\'s built-in browser. Omit pageId to present your session\'s current page. Do not repeat it for the same page unless something new is worth looking at — a dismissed invite is an answer.',
+    inputSchema: { type: 'object', properties: { pageId: { type: 'number', description: 'Page ID to present. Omit to present your session\'s current page (the runtime-injected _pageId).' }, reason: { type: 'string', description: 'Short reason shown to the user' } } },
   },
 ];
 
@@ -223,4 +229,67 @@ export function createBridgeToolHandlers(
  */
 export function getBridgeToolDescriptors(): MCPToolDescriptor[] {
   return TOOL_DESCRIPTORS;
+}
+
+/**
+ * Tools that ONLY the Markus desktop embedded browser implements.
+ *
+ * `TOOL_DESCRIPTORS` is one shared advertisement list: the same list feeds the
+ * extension bridge, the embedded host AND npx chrome-devtools-mcp
+ * (`mcpManager.registerLazyScoped`), and `browser-test.ts` reads it too. So an
+ * embedded-only tool IS advertised on every backend. The "not supported here"
+ * answer must therefore be decided ONCE, in core (`chooseChromeDevtoolsBackend`)
+ * — never by each backend's own error text (desktop / extension / npx would each
+ * word it differently; three drifting strings is an R1 variant).
+ */
+export const EMBEDDED_ONLY_TOOLS: ReadonlySet<string> = new Set(['present_page']);
+
+/** The single "this backend cannot do it" text for embedded-only tools. */
+export function embeddedOnlyUnsupportedMessage(toolName: string): string {
+  return `${toolName} is only supported by the Markus desktop app's built-in browser. `
+    + 'The current browser backend (Chrome extension / npx chrome-devtools-mcp) cannot show a page in the user\'s viewer '
+    + '— use take_screenshot (or describe the page) instead.';
+}
+
+export type ChromeDevtoolsBackendChoice =
+  | { kind: 'embedded' }
+  | { kind: 'bridge' }
+  | { kind: 'npx' }
+  | { kind: 'unavailable'; message: string };
+
+/**
+ * Call-time backend selection for chrome-devtools tools (single decision point).
+ *
+ * Order: embedded-only gate → (system-chrome: extension only) → embedded →
+ * extension bridge → npx. Pure function so tests exercise the real routing
+ * instead of a hand-written simulation of it.
+ *
+ * NOTE on the embedded-only gate: it keys on **usable**, not on advertised
+ * availability. The desktop host's `available()` is a constant `true`
+ * (`embedded-browser-backend.ts`), and `main.ts` installs it at boot — so with
+ * the desktop app open `embeddedAvailable` is ALWAYS true, even in
+ * `system-chrome` mode (`setBrowserMode` is reachable from Settings / config).
+ * Checking availability alone would let `system-chrome + extension connected`
+ * route `present_page` to the extension, which reports the extension's own
+ * error text — the exact three-string drift this gate exists to prevent.
+ */
+export function chooseChromeDevtoolsBackend(
+  toolName: string,
+  ctx: { browserMode: 'embedded' | 'system-chrome'; embeddedAvailable: boolean; bridgeConnected: boolean },
+): ChromeDevtoolsBackendChoice {
+  const embeddedUsable = ctx.browserMode !== 'system-chrome' && ctx.embeddedAvailable;
+  if (EMBEDDED_ONLY_TOOLS.has(toolName) && !embeddedUsable) {
+    return { kind: 'unavailable', message: embeddedOnlyUnsupportedMessage(toolName) };
+  }
+  if (ctx.browserMode === 'system-chrome') {
+    return ctx.bridgeConnected
+      ? { kind: 'bridge' }
+      : {
+          kind: 'unavailable',
+          message: `Browser backend unavailable: browser.mode is set to "system-chrome" but the Chrome extension is not connected. Open Settings → Browser Automation → switch to "内置浏览器", or install & connect the Chrome extension (tool: ${toolName}).`,
+        };
+  }
+  if (embeddedUsable) return { kind: 'embedded' };
+  if (ctx.bridgeConnected) return { kind: 'bridge' };
+  return { kind: 'npx' };
 }

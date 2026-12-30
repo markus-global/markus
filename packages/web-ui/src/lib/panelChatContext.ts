@@ -1,26 +1,25 @@
 import type { RightPanelPayload, RightPanelMode } from '../contexts/LayoutContext.tsx';
-import type { ChatChip, SentChip } from './chatChips.ts';
-import type { SerializedDraft } from './chatChipDraft.ts';
+import type { ChatChip } from './chatChips.ts';
 import { isBlankBrowserUrl } from './browserUrl.ts';
 
 /**
- * 右侧栏 → 对话的「自动上下文」。
+ * 右栏 / Agent 查看窗 → 对话的「显式引用」chip。
  *
- * Owner 2026-12-14 口径：「在右侧栏打开时，输入框里面即将发给 agent 的上下文中，
- * 是不是应该自动包含当前右侧栏已打开、并且打开的是什么 tab、路径之类的信息？」
+ * P3（2026-12-29 设计）：上下文只来自**用户显式动作**（「加入对话 / 带入对话」
+ * 按钮、选中文本），不再从「用户当前屏幕上的右栏状态」自动派生。
  *
- * 设计要点（为什么不是「再存一份 chip」）：
- * 1. **单一事实源**：上下文从 `useLayout()` 的 `rightPanel`（当前 tab 的 payload）**派生**，
- *    不复制进 composer 的 `chatContext` state。右栏切 tab / 关面板后，下一条消息自然跟着变，
- *    不会残留上一条的旧路径。手动「加入对话」仍走原来的 chip（用户可编辑、可删）。
- * 2. **发送时才拼接**：派生 chip 不写进 textarea（那里是用户自己的字），
- *    由 `appendContextToOutgoing` 在序列化之后追加成结构化区块 + sidecar 偏移，
- *    气泡里照常渲染成一枚 chip，且 `titleSource` 不含它（不污染会话标题）。
- * 3. **可关**：`key` 标识「哪个 tab 的哪份内容」，用户点掉后只对这份 key 生效。
+ * 旧实现（2026-12-14 口径）会把 `layout.rightPanel` 的当前 tab 自动追加到下一条
+ * 消息里。它的后果：别的 agent 改了右栏、或用户切了 tab，发给**另一个** agent 的
+ * 消息会莫名带上不相关的 URL/路径（跨主体串话 + prompt 噪音）；「不附带」状态还
+ * 会随面板开关丢失。
+ *
+ * 现在的用法：点击右栏/查看窗里的「加入对话」→ 这里构造出普通 `ChatChip` →
+ * 进入当前视图的草稿（`chatContext`，按会话/视图隔离存储，可删除）。因此
+ * 「引用什么」始终是这段对话自己的事实，而不是屏幕的事实。
  */
 
 export interface PanelChatContext {
-  /** 稳定的「哪个 tab / 哪份内容」标识，用于「本次不附带」的免打扰判断。 */
+  /** 稳定的「哪个 tab / 哪份内容」标识（供调用方去重/标识）。 */
   key: string;
   chip: ChatChip;
 }
@@ -35,7 +34,7 @@ function baseName(path: string): string {
 
 const CHIP_ID = 'panel-context';
 
-/** 当前右栏 tab 的 payload → 一枚可发送的上下文 chip；没有可引用内容时返回 null。 */
+/** 当前右栏 tab 的 payload → 一枚可显式加入对话的上下文 chip；没有可引用内容时返回 null。 */
 export function buildPanelChatContext(
   payload: RightPanelPayload | null,
   mode: RightPanelMode,
@@ -128,24 +127,4 @@ export function buildPanelChatContext(
   }
 
   return null;
-}
-
-/**
- * 把「自动附带」的 chip 追加到即将发出的序列化草稿里。
- *
- * 必须发生在 `serializeDraftForSend` **之后**：草稿里的 offset 只描述用户自己写下的文本，
- * 追加块的 offset 与 length 由这里按最终文本计算，两者互不干扰。
- * `titleSource` 原样保留 —— 自动上下文不该出现在会话标题里。
- */
-export function appendContextToOutgoing(draft: SerializedDraft, chips: ChatChip[]): SerializedDraft {
-  if (chips.length === 0) return draft;
-  let text = draft.text;
-  const extra: SentChip[] = [];
-  for (const chip of chips) {
-    const prefix = text.length === 0 ? '' : (text.endsWith('\n') ? '\n' : '\n\n');
-    const offset = text.length + prefix.length;
-    text += prefix + chip.content;
-    extra.push({ kind: chip.kind, label: chip.label, offset, length: chip.content.length });
-  }
-  return { text, titleSource: draft.titleSource, chips: [...draft.chips, ...extra] };
 }

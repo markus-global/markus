@@ -51,6 +51,8 @@ interface BuiltinSkill {
   requiredPermissions: string[];
   installed: boolean;
   installedVersion?: string | null;
+  /** Server-computed: installed copy is older than this build's template. */
+  updateAvailable?: boolean;
   i18n?: Record<string, { displayName?: string; description?: string }>;
 }
 
@@ -127,6 +129,19 @@ const CATEGORY_COLORS: Record<string, string> = {
   '通讯协作': 'bg-green-500/15 text-green-600',
 };
 
+/**
+ * Match a Hub item against the locally installed skills and decide whether the
+ * Hub version is newer. Shared by the install button and the card's update
+ * badge — one rule, two consumers (a card that says "installed ✓" while the
+ * button says "更新" is a lie).
+ */
+function hubSkillUpgradeState(item: HubItem, installedSkills: InstalledSkill[]): { matched?: InstalledSkill; canUpgrade: boolean } {
+  const slug = item.name.toLowerCase().trim().replace(/\s+/g, '-').replace(/[\/\\:*?"<>|]+/g, '').replace(/-{2,}/g, '-').replace(/^-|-$/g, '') || 'unnamed';
+  const matched = installedSkills.find(s => s.name === item.name || s.name === slug || (!!item.slug && s.name === item.slug));
+  const canUpgrade = !!matched && !!item.version && !!matched.version && isNewerVersion(item.version, matched.version);
+  return { matched, canUpgrade };
+}
+
 function HubSkillInstallButton({ item, installedSkills, purchased, onMsg, onRefresh }: {
   item: HubItem;
   installedSkills: InstalledSkill[];
@@ -137,10 +152,8 @@ function HubSkillInstallButton({ item, installedSkills, purchased, onMsg, onRefr
   const { t } = useTranslation(['store']);
   const [installing, setInstalling] = useState(false);
 
-  const slug = item.name.toLowerCase().trim().replace(/\s+/g, '-').replace(/[\/\\:*?"<>|]+/g, '').replace(/-{2,}/g, '-').replace(/^-|-$/g, '') || 'unnamed';
-  const matchedSkill = installedSkills.find(s => s.name === item.name || s.name === slug || (!!item.slug && s.name === item.slug));
+  const { matched: matchedSkill, canUpgrade } = hubSkillUpgradeState(item, installedSkills);
   const isInstalled = !!matchedSkill;
-  const canUpgrade = isInstalled && item.version && matchedSkill?.version && isNewerVersion(item.version, matchedSkill.version);
   const isPaid = (item.priceCents ?? 0) > 0;
 
   const [status, setStatus] = useState('');
@@ -255,6 +268,9 @@ function HubSkillCard({ item, installedSkills, purchased, onMsg, onRefresh, high
     if (detailUrl) window.open(detailUrl, '_blank', 'noopener,noreferrer');
   };
 
+  const { t } = useTranslation(['store']);
+  const { canUpgrade } = hubSkillUpgradeState(item, installedSkills);
+
   return (
     <div ref={cardRef} className={glowing ? 'animate-pulse' : ''}>
       <AssetCard
@@ -275,6 +291,8 @@ function HubSkillCard({ item, installedSkills, purchased, onMsg, onRefresh, high
         downloadCount={item.downloadCount}
         priceCents={item.priceCents}
         currency={item.currency}
+        updateAvailable={canUpgrade}
+        updateLabel={canUpgrade ? t('installedTab.updateAvailable') : undefined}
         onClick={handleCardClick}
         actions={<HubSkillInstallButton item={item} installedSkills={installedSkills} purchased={purchased} onMsg={onMsg} onRefresh={onRefresh} />}
       />
@@ -291,7 +309,11 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
   const [installing, setInstalling] = useState<Set<string>>(new Set());
 
   const [installed, setInstalled] = useState<InstalledSkill[]>([]);
-  const [selectedBuiltin, setSelectedBuiltin] = useState<BuiltinSkill | null>(null);
+  /** Name only — the skill object is DERIVED from `builtinSkills` below.
+   *  Holding a snapshot object here was a stale-state bug: after「升级」the list
+   *  was reloaded but the detail view kept the old object, so the button stayed
+   *  "更新到 vX" until you left the page and came back (owner report 12-30). */
+  const [selectedBuiltinName, setSelectedBuiltinName] = useState<string | null>(null);
 
   const [skillhubSkills, setSkillhubSkills] = useState<SkillHubSkill[]>([]);
   const [skillhubTotal, setSkillhubTotal] = useState(0);
@@ -514,6 +536,13 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
     return s.name.toLowerCase().includes(q) || s.repo.toLowerCase().includes(q);
   });
 
+  // Derived from the freshly loaded list — after「安装/升级」loadBuiltin() swaps
+  // `builtinSkills`, and installed / installedVersion / updateAvailable follow
+  // without leaving the detail view.
+  const selectedBuiltin = selectedBuiltinName
+    ? builtinSkills.find(s => s.name === selectedBuiltinName) ?? null
+    : null;
+
   if (selectedBuiltin) {
     const skill = selectedBuiltin;
     const skillFiles: Record<string, string> = {};
@@ -611,7 +640,7 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
         <ArtifactDetail
           type="skill"
           name={skill.name}
-          onBack={() => setSelectedBuiltin(null)}
+          onBack={() => setSelectedBuiltinName(null)}
           readOnly
           initialManifest={manifestData}
           actionSlot={installButton}
@@ -707,25 +736,33 @@ export function SkillStore({ highlightItemId, onHighlightDone }: { highlightItem
                       <span className="text-xs text-fg-tertiary">{t('skillStore.builtinCount', { count: filteredBuiltin.length })}</span>
                     </div>
                     <Masonry columns={3}>
-                      {filteredBuiltin.map(skill => (
-                        <AssetCard
-                          key={skill.name}
-                          type="skill"
-                          name={localizedBuiltinName(skill, lang)}
-                          description={localizedBuiltinDesc(skill, lang)}
-                          seed={skill.name}
-                          icon={iconForSkill(skill.name, skill.category)}
-                          version={skill.version}
-                          category={skill.category}
-                          tags={skill.tags}
-                          authorLabel={skill.author || undefined}
-                          installed={skill.installed}
-                          hideStats
-                          showTypeBadge={false}
-                          cornerLabel={skill.installed ? undefined : t('skillStore.tabs.builtin')}
-                          onClick={() => setSelectedBuiltin(skill)}
-                        />
-                      ))}
+                      {filteredBuiltin.map(skill => {
+                        // Installed copy older than this build's template → the
+                        // card must say so (server flag, else derive locally).
+                        const hasUpdate = !!skill.installed && !!skill.installedVersion
+                          && (skill.updateAvailable === true || isNewerVersion(skill.version, skill.installedVersion));
+                        return (
+                          <AssetCard
+                            key={skill.name}
+                            type="skill"
+                            name={localizedBuiltinName(skill, lang)}
+                            description={localizedBuiltinDesc(skill, lang)}
+                            seed={skill.name}
+                            icon={iconForSkill(skill.name, skill.category)}
+                            version={skill.version}
+                            category={skill.category}
+                            tags={skill.tags}
+                            authorLabel={skill.author || undefined}
+                            installed={skill.installed}
+                            updateAvailable={hasUpdate}
+                            updateLabel={hasUpdate ? t('installedTab.updateAvailable') : undefined}
+                            hideStats
+                            showTypeBadge={false}
+                            cornerLabel={skill.installed ? undefined : t('skillStore.tabs.builtin')}
+                            onClick={() => setSelectedBuiltinName(skill.name)}
+                          />
+                        );
+                      })}
                     </Masonry>
                   </section>
                 )}
