@@ -48,9 +48,10 @@ describe.skipIf(process.platform !== 'win32')('shell session — real cmd.exe (W
   });
 
   it('keeps cmd state (set) across commands in the same session', async () => {
-    await manager.execute('agent-win-4', 'set MARKUS_WIN_TEST=abc123');
-    const r = await manager.execute('agent-win-4', 'echo %MARKUS_WIN_TEST%');
-    expect(r.stdout).toContain('abc123');
+    const set = await manager.execute('agent-win-4', 'set MARKUS_WIN_TEST=abc123', { timeoutMs: 5000 });
+    expect(set.exitCode, `set → exit ${set.exitCode} stdout ${JSON.stringify(set.stdout)}`).toBe(0);
+    const r = await manager.execute('agent-win-4', 'echo %MARKUS_WIN_TEST%', { timeoutMs: 5000 });
+    expect(r.stdout, `echo → ${JSON.stringify(r.stdout)}`).toContain('abc123');
   });
 
   it('cds to a Windows cwd (spaces in the path) — no "Failed to cd to"', async () => {
