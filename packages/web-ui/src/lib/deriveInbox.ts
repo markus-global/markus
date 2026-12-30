@@ -370,7 +370,23 @@ export function deriveInbox(
     // No entity → the agent's main session, where the answer modal lives.
     if (page === 'TEAM') params['preferMain'] = '1';
 
-    const action: InboxAction | null = page === 'WORK' ? { page, params } : a.agentId ? { page, params } : null;
+    let action: InboxAction | null = page === 'WORK' ? { page, params } : a.agentId ? { page, params } : null;
+
+    // 请求用户输入（`request_user_input` → 带 `questions[]` 的审批）：**动作在 Agent 聊天页**
+    // （Team 页的输入横幅 + UserInputModal），任务页没有输入横幅/弹窗。
+    // 哪怕是 task session 里发出的（`details.taskId` 存在），也不能落 Work 任务页 ——
+    // 落到那儿看得见任务、处理不了提问（Owner 2026-12-29 实测）。
+    // 与 `navigateForApproval` 的提问类落点一致：TEAM { agentId, sessionId? }。
+    if (isAgentQuestion(a)) {
+      const chatParams: Record<string, string> = {};
+      const qAgentId = a.agentId ?? (typeof details.agentId === 'string' && details.agentId.length > 0 ? details.agentId : undefined);
+      if (qAgentId) chatParams['agentId'] = qAgentId;
+      const qSessionId = typeof details.sessionId === 'string' && details.sessionId.length > 0 ? details.sessionId : undefined;
+      if (qSessionId) chatParams['sessionId'] = qSessionId;
+      if (qAgentId || qSessionId) {
+        action = { page: 'TEAM', params: chatParams };
+      }
+    }
     if (!action) {
       dropped.push({ source: 'approval', ref: a.id, reason: 'no_action' });
       continue;

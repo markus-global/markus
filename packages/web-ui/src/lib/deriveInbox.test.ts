@@ -337,6 +337,24 @@ describe('source semantics', () => {
     expect(result.items.map(i => i.needKind)).toEqual(['answer', 'approve']);
   });
 
+  it('a question approval from a task session routes to the agent chat (TEAM), not the task page', () => {
+    // Owner 2026-12-29：task session 发出的请求用户输入，落到任务页处理不了（没有输入横幅/弹窗）。
+    const result = deriveInbox(
+      emptySnapshot({
+        approvals: [
+          approval({ id: 'q1', agentId: 'ag1', details: { taskId: 't1', sessionId: 's-1' }, questions: [{ prompt: 'which?' }] }),
+          approval({ id: 'a2', agentId: 'ag1', details: { taskId: 't2' } }),
+        ],
+      }),
+      ports(),
+    );
+    const q = result.items.find(i => i.needKind === 'answer')!;
+    expect(q.action).toEqual({ page: 'TEAM', params: { agentId: 'ag1', sessionId: 's-1' } });
+    // 普通创建闸审批的落点不变：仍去 Work 任务页。
+    const plain = result.items.find(i => i.needKind === 'approve')!;
+    expect(plain.action).toEqual({ page: 'WORK', params: { openTask: 't2', agentId: 'ag1' } });
+  });
+
   it('resolved approvals and requirements are ignored', () => {
     const result = deriveInbox(
       emptySnapshot({
