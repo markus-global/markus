@@ -1,30 +1,30 @@
 import { useSyncExternalStore } from 'react';
+import type { RightPanelPayload } from '../contexts/LayoutContext.tsx';
 
 /**
  * Agent Browser Session — the UI-side registry of **agent-owned** native pages.
  *
- * Why this store exists (design: the right panel is the USER's viewer):
+ * Design (2026-12-30, revised after Owner UX feedback):
  *
- *  A native page created by an agent (`agent_page_*`) is an *execution
- *  resource* owned by that agent's session — not a right-panel tab. It must
- *  never open / switch / replace what the user is looking at. This store keeps
- *  those pages in a separate "Agent browser" lane; the user picks a page to
- *  *view* in a standalone, resizable pane (`AgentBrowserViewer`), and an agent
- *  can ask to be shown with the non-blocking `present_page` tool (→ invite).
+ *  - An agent-owned native page (`agent_page_*`) is an *execution resource* of
+ *    that agent's session. Agent actions never open / switch / replace the
+ *    user's right panel — they only feed this lane and (via `present_page`) a
+ *    non-blocking invite.
+ *  - **Viewing reuses the existing right-panel browser tab** (Owner: "应该复用
+ *    之前的右侧栏浏览器"). When the user clicks 查看 / accepts an invite, we
+ *    open a normal right-panel url tab bound to that agent page (owner badge from
+ *    `ui:browser_ownership`); closing the tab only unbinds — the page keeps
+ *    running in the agent session. There is no separate floating pane.
+ *  - Context stays explicit (P3): a message only carries what the user attached
+ *    via chip — the panel tab is not auto-attached.
  *
- *  Single writer: only the functions below mutate state. Persisted to
- *  localStorage: pane geometry + "always show this agent" preferences only
- *  (pages/invites/viewing are runtime state of this app window).
+ *  State here is the agent-page registry + invites; `viewingId` is a **derived**
+ *  mirror of "the right panel's active tab is an agent page" (synced by App).
+ *  Persisted to localStorage: only the "always show this agent" preferences.
  */
 
 export const AGENT_BROWSER_STORAGE_KEY = 'markus_agent_browser_v1';
 export const AGENT_PAGE_PREFIX = 'agent_page_';
-
-export const PANE_MIN_WIDTH = 320;
-export const PANE_MAX_WIDTH = 1600;
-export const PANE_MIN_HEIGHT = 240;
-export const PANE_MAX_HEIGHT = 1200;
-export const PANE_DEFAULT = { width: 560, height: 640 } as const;
 
 export interface AgentBrowserPage {
   browserId: string;
@@ -34,7 +34,7 @@ export interface AgentBrowserPage {
   agentId?: string;
   agentName?: string;
   updatedAt: number;
-  /** Page changed while the user is looking at something else. */
+  /** Page changed while the user is not looking at it (right-panel tab not active). */
   unseen: boolean;
 }
 
@@ -50,13 +50,21 @@ export interface AgentBrowserInvite {
 export interface AgentBrowserState {
   pages: Record<string, AgentBrowserPage>;
   invites: Record<string, AgentBrowserInvite>;
-  /** browserId the standalone viewer pane is bound to (null = pane closed). */
+  /**
+   * browserId currently shown in the right panel (derived mirror of
+   * `layout.rightPanel` when it is an agent page). Used for the "查看中" badge
+   * and to suppress `unseen` on that page.
+   */
   viewingId: string | null;
-  pane: { width: number; height: number };
-  /** Agent keys whose `present_page` auto-opens the viewer (user opted in). */
+  /** Agent keys whose `present_page` auto-opens the right-panel tab (opt-in). */
   alwaysShow: string[];
   /** pageId → owner, cached so an ownership event that beats the page event is not lost. */
   owners: Record<string, { agentId?: string; agentName?: string }>;
+  /**
+   * browserId the UI layer should open as a right-panel tab now (set when an
+   * "always show" agent presents a page). Consumed by `AgentBrowserInvites`.
+   */
+  pendingOpenId: string | null;
 }
 
 /** Stable key for "this agent" even before ownership info arrives. */
@@ -76,31 +84,26 @@ export function isAgentBrowserEvent(event: { browserId?: string; origin?: 'agent
   return isAgentBrowserId(event.browserId);
 }
 
-function clamp(n: number, min: number, max: number): number {
-  if (!Number.isFinite(n)) return min;
-  return Math.max(min, Math.min(max, Math.round(n)));
-}
-
-export function clampPaneSize(width: number, height: number): { width: number; height: number } {
+/** Payload for opening an agent page in the right-panel browser (dedupe key = browserId). */
+export function agentPageToPanelPayload(page: Pick<AgentBrowserPage, 'browserId' | 'pageId' | 'url' | 'title'>): RightPanelPayload {
   return {
-    width: clamp(width, PANE_MIN_WIDTH, PANE_MAX_WIDTH),
-    height: clamp(height, PANE_MIN_HEIGHT, PANE_MAX_HEIGHT),
+    kind: 'url',
+    url: page.url || 'about:blank',
+    title: page.title || page.url || page.browserId,
+    browserId: page.browserId,
+    ...(page.pageId != null ? { pageId: page.pageId } : {}),
   };
 }
 
-function loadPersisted(): { pane: { width: number; height: number }; alwaysShow: string[] } {
+function loadPersisted(): { alwaysShow: string[] } {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(AGENT_BROWSER_STORAGE_KEY) : null;
-    if (!raw) return { pane: { ...PANE_DEFAULT }, alwaysShow: [] };
-    const data = JSON.parse(raw) as { pane?: { width?: number; height?: number }; alwaysShow?: unknown };
-    const pane = clampPaneSize(
-      typeof data.pane?.width === 'number' ? data.pane.width : PANE_DEFAULT.width,
-      typeof data.pane?.height === 'number' ? data.pane.height : PANE_DEFAULT.height,
-    );
+    if (!raw) return { alwaysShow: [] };
+    const data = JSON.parse(raw) as { alwaysShow?: unknown };
     const alwaysShow = Array.isArray(data.alwaysShow) ? data.alwaysShow.filter((k): k is string => typeof k === 'string') : [];
-    return { pane, alwaysShow };
+    return { alwaysShow };
   } catch {
-    return { pane: { ...PANE_DEFAULT }, alwaysShow: [] };
+    return { alwaysShow: [] };
   }
 }
 
@@ -110,9 +113,9 @@ function freshState(): AgentBrowserState {
     pages: {},
     invites: {},
     viewingId: null,
-    pane: persisted.pane,
     alwaysShow: persisted.alwaysShow,
     owners: {},
+    pendingOpenId: null,
   };
 }
 
@@ -122,7 +125,7 @@ const listeners = new Set<() => void>();
 function persist(): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(AGENT_BROWSER_STORAGE_KEY, JSON.stringify({ pane: state.pane, alwaysShow: state.alwaysShow }));
+    localStorage.setItem(AGENT_BROWSER_STORAGE_KEY, JSON.stringify({ alwaysShow: state.alwaysShow }));
   } catch { /* quota / private mode */ }
 }
 
@@ -148,15 +151,15 @@ export function useAgentBrowserState(): AgentBrowserState {
   return useSyncExternalStore(subscribeAgentBrowser, getAgentBrowserState, getAgentBrowserState);
 }
 
-/** Test helper: reset all state (and storage-derived prefs). */
+/** Test helper: reset all state. */
 export function resetAgentBrowserForTests(): void {
   state = {
     pages: {},
     invites: {},
     viewingId: null,
-    pane: { ...PANE_DEFAULT },
     alwaysShow: [],
     owners: {},
+    pendingOpenId: null,
   };
   listeners.clear();
 }
@@ -213,6 +216,7 @@ export function handleAgentBrowserPageEvent(event: {
       pages,
       invites,
       viewingId: state.viewingId === browserId ? null : state.viewingId,
+      pendingOpenId: state.pendingOpenId === browserId ? null : state.pendingOpenId,
     });
     return;
   }
@@ -288,23 +292,23 @@ export function applyAgentBrowserOwnership(event: {
     return;
   }
   // An agent name arriving may unlock "always show" for this agent: if an
-  // invite is pending and the (now known) agent is in alwaysShow, accept it.
+  // invite is pending and the (now known) agent is in alwaysShow, queue the open.
   const invites = { ...state.invites };
-  let viewingId = state.viewingId;
+  let pendingOpenId = state.pendingOpenId;
   for (const inv of Object.values(invites)) {
     const page = next[inv.browserId];
     if (page && state.alwaysShow.includes(agentKey(page))) {
       delete invites[inv.browserId];
-      viewingId = inv.browserId;
+      pendingOpenId = inv.browserId;
       next[inv.browserId] = { ...page, unseen: false };
     }
   }
-  setState({ ...state, owners, pages: next, invites, viewingId });
+  setState({ ...state, owners, pages: next, invites, pendingOpenId });
 }
 
 /**
- * Agent called `present_page` — non-blocking invitation. Auto-opens the viewer
- * only when the user previously opted into "always show this agent".
+ * Agent called `present_page` — non-blocking invitation. Auto-opens the right
+ * panel tab only when the user previously opted into "always show this agent".
  */
 export function requestAgentBrowserPresentation(req: {
   browserId: string;
@@ -323,7 +327,7 @@ export function requestAgentBrowserPresentation(req: {
   const page = pages[req.browserId]!;
   if (state.alwaysShow.includes(agentKey(page))) {
     pages = { ...pages, [req.browserId]: { ...page, unseen: false } };
-    setState({ ...state, pages, viewingId: req.browserId });
+    setState({ ...state, pages, pendingOpenId: req.browserId });
     return;
   }
   setState({
@@ -343,6 +347,7 @@ export function requestAgentBrowserPresentation(req: {
   });
 }
 
+/** User accepted an invite: clear the invite + unseen; the caller opens the right-panel tab. */
 export function acceptAgentBrowserInvite(browserId: string): void {
   const page = state.pages[browserId];
   if (!page) return;
@@ -351,7 +356,6 @@ export function acceptAgentBrowserInvite(browserId: string): void {
   setState({
     ...state,
     invites,
-    viewingId: browserId,
     pages: { ...state.pages, [browserId]: { ...page, unseen: false } },
   });
 }
@@ -363,7 +367,7 @@ export function dismissAgentBrowserInvite(browserId: string): void {
   setState({ ...state, invites });
 }
 
-/** "Always show this agent" — remembers the agent key and accepts its invite now. */
+/** "Always show this agent" — remembers the agent key and clears this invite. */
 export function alwaysShowAgentFor(browserId: string): void {
   const page = state.pages[browserId];
   if (!page) return;
@@ -375,34 +379,46 @@ export function alwaysShowAgentFor(browserId: string): void {
     ...state,
     alwaysShow,
     invites,
-    viewingId: browserId,
     pages: { ...state.pages, [browserId]: { ...page, unseen: false } },
   });
 }
 
-export function openAgentBrowserView(browserId: string): void {
+/** Mark a page seen (lane "查看" click). */
+export function markAgentBrowserSeen(browserId: string): void {
   const page = state.pages[browserId];
-  if (!page) return;
+  if (!page || (!page.unseen && !(browserId in state.invites))) return;
   const invites = { ...state.invites };
   delete invites[browserId];
   setState({
     ...state,
     invites,
-    viewingId: browserId,
-    pages: { ...state.pages, [browserId]: { ...page, unseen: false } },
+    pages: page.unseen ? { ...state.pages, [browserId]: { ...page, unseen: false } } : state.pages,
   });
 }
 
-/** Close the viewer pane only — the agent's page keeps running. */
-export function closeAgentBrowserView(): void {
-  if (state.viewingId === null) return;
-  setState({ ...state, viewingId: null });
+/**
+ * Derived mirror of "the right panel is currently showing this agent page".
+ * App syncs it from `layout.rightPanel`; `null` when the panel shows anything
+ * else (or is closed).
+ */
+export function syncAgentBrowserViewing(browserId: string | null): void {
+  if (state.viewingId === browserId) {
+    if (browserId) markAgentBrowserSeen(browserId);
+    return;
+  }
+  const page = browserId ? state.pages[browserId] : undefined;
+  setState({
+    ...state,
+    viewingId: browserId,
+    pages: page && page.unseen ? { ...state.pages, [browserId!]: { ...page, unseen: false } } : state.pages,
+  });
 }
 
-export function setAgentBrowserPaneSize(width: number, height: number): void {
-  const pane = clampPaneSize(width, height);
-  if (pane.width === state.pane.width && pane.height === state.pane.height) return;
-  setState({ ...state, pane });
+/** Read & clear the "open this agent page in the right panel now" request. */
+export function consumeAgentBrowserPendingOpen(): string | null {
+  const id = state.pendingOpenId;
+  if (id !== null) setState({ ...state, pendingOpenId: null });
+  return id;
 }
 
 /** After an explicit "end page" destroy call, drop it locally (also on `closed`). */
@@ -417,5 +433,6 @@ export function forgetAgentBrowserPage(browserId: string): void {
     pages,
     invites,
     viewingId: state.viewingId === browserId ? null : state.viewingId,
+    pendingOpenId: state.pendingOpenId === browserId ? null : state.pendingOpenId,
   });
 }

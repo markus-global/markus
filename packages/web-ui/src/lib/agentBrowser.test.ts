@@ -1,23 +1,20 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  PANE_DEFAULT,
-  PANE_MAX_WIDTH,
-  PANE_MIN_WIDTH,
   acceptAgentBrowserInvite,
   agentKey,
+  agentPageToPanelPayload,
   alwaysShowAgentFor,
   applyAgentBrowserOwnership,
-  clampPaneSize,
-  closeAgentBrowserView,
+  consumeAgentBrowserPendingOpen,
   dismissAgentBrowserInvite,
   getAgentBrowserState,
   handleAgentBrowserPageEvent,
   hydrateAgentBrowserPages,
   isAgentBrowserEvent,
-  openAgentBrowserView,
+  markAgentBrowserSeen,
   requestAgentBrowserPresentation,
   resetAgentBrowserForTests,
-  setAgentBrowserPaneSize,
+  syncAgentBrowserViewing,
 } from './agentBrowser.ts';
 
 beforeEach(() => {
@@ -33,7 +30,7 @@ describe('ownership predicate', () => {
   });
 });
 
-describe('page events never touch the user panel — they fill the agent lane', () => {
+describe('page events fill the agent lane (never the right panel)', () => {
   it('opened/navigated upsert the page and mark away updates unseen', () => {
     handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 7, url: 'https://a.test/', title: 'A' });
     expect(getAgentBrowserState().pages['agent_page_a']).toMatchObject({
@@ -44,16 +41,17 @@ describe('page events never touch the user panel — they fill the agent lane', 
     expect(getAgentBrowserState().pages['agent_page_a']).toMatchObject({ url: 'https://a.test/2', title: 'A2', unseen: true });
   });
 
-  it('navigation while the user is viewing that page does not mark it unseen', () => {
+  it('navigation while the right panel is viewing that page does not mark it unseen', () => {
     handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/', title: 'A' });
-    openAgentBrowserView('agent_page_a');
+    syncAgentBrowserViewing('agent_page_a');
+    expect(getAgentBrowserState().viewingId).toBe('agent_page_a');
     handleAgentBrowserPageEvent({ type: 'navigated', browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/x', title: 'X' });
     expect(getAgentBrowserState().pages['agent_page_a']!.unseen).toBe(false);
   });
 
-  it('closed removes the page and closes the viewer bound to it', () => {
+  it('closed removes the page and clears viewingId bound to it', () => {
     handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/', title: 'A' });
-    openAgentBrowserView('agent_page_a');
+    syncAgentBrowserViewing('agent_page_a');
     handleAgentBrowserPageEvent({ type: 'closed', browserId: 'agent_page_a', pageId: 1 });
     expect(getAgentBrowserState().pages['agent_page_a']).toBeUndefined();
     expect(getAgentBrowserState().viewingId).toBeNull();
@@ -82,51 +80,60 @@ describe('page events never touch the user panel — they fill the agent lane', 
   });
 });
 
-describe('presentation invitations (non-blocking)', () => {
-  it('present adds a page if needed and records an invite without opening the viewer', () => {
+describe('presentation invitations (non-blocking, view reuses the right panel)', () => {
+  it('present adds a page if needed and records an invite without a pending open', () => {
     requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 3, url: 'https://p.test/', title: 'P', reason: '来看看' });
     const s = getAgentBrowserState();
+    expect(s.pendingOpenId).toBeNull();
     expect(s.viewingId).toBeNull();
     expect(s.invites['agent_page_p']).toMatchObject({ browserId: 'agent_page_p', title: 'P', reason: '来看看' });
     expect(s.pages['agent_page_p']).toMatchObject({ url: 'https://p.test/' });
   });
 
-  it('accept opens the viewer and clears the invite; dismiss leaves the page running', () => {
+  it('accept clears the invite + unseen; dismiss leaves the page running', () => {
     requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 3, url: 'https://p.test/', title: 'P' });
     acceptAgentBrowserInvite('agent_page_p');
-    expect(getAgentBrowserState().viewingId).toBe('agent_page_p');
     expect(getAgentBrowserState().invites['agent_page_p']).toBeUndefined();
     expect(getAgentBrowserState().pages['agent_page_p']).toBeDefined();
+    expect(getAgentBrowserState().pages['agent_page_p']!.unseen).toBe(false);
 
-    closeAgentBrowserView();
     requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 3, url: 'https://p.test/', title: 'P' });
     dismissAgentBrowserInvite('agent_page_p');
     expect(getAgentBrowserState().invites['agent_page_p']).toBeUndefined();
     expect(getAgentBrowserState().pages['agent_page_p']).toBeDefined();
-    expect(getAgentBrowserState().viewingId).toBeNull();
   });
 
-  it('always-show remembers the agent and auto-opens later presentations', () => {
+  it('always-show remembers the agent and queues the next presentation for auto-open', () => {
     applyAgentBrowserOwnership({ action: 'claimed', pageId: 4, agentId: 'agt_x', agentName: '研究员' });
     requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 4, url: 'https://p.test/', title: 'P' });
     alwaysShowAgentFor('agent_page_p');
     expect(getAgentBrowserState().alwaysShow).toContain('agt_x');
-    expect(getAgentBrowserState().viewingId).toBe('agent_page_p');
-    closeAgentBrowserView();
+    expect(getAgentBrowserState().pendingOpenId).toBeNull();
 
     requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 4, url: 'https://p.test/n', title: 'P2' });
     expect(getAgentBrowserState().invites['agent_page_p']).toBeUndefined();
-    expect(getAgentBrowserState().viewingId).toBe('agent_page_p');
+    expect(getAgentBrowserState().pendingOpenId).toBe('agent_page_p');
+    expect(consumeAgentBrowserPendingOpen()).toBe('agent_page_p');
+    expect(getAgentBrowserState().pendingOpenId).toBeNull();
+  });
+
+  it('markSeen clears unseen + invite without touching page state', () => {
+    handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/', title: 'A' });
+    handleAgentBrowserPageEvent({ type: 'navigated', browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/2', title: 'A2' });
+    expect(getAgentBrowserState().pages['agent_page_a']!.unseen).toBe(true);
+    markAgentBrowserSeen('agent_page_a');
+    expect(getAgentBrowserState().pages['agent_page_a']!.unseen).toBe(false);
+    expect(getAgentBrowserState().pages['agent_page_a']).toBeDefined();
   });
 });
 
-describe('pane geometry', () => {
-  it('defaults to the documented size and clamps out-of-range drags', () => {
-    expect(getAgentBrowserState().pane).toEqual({ ...PANE_DEFAULT });
-    setAgentBrowserPaneSize(10, 10);
-    expect(getAgentBrowserState().pane).toEqual({ width: PANE_MIN_WIDTH, height: 240 });
-    setAgentBrowserPaneSize(99999, 99999);
-    expect(getAgentBrowserState().pane.width).toBe(PANE_MAX_WIDTH);
-    expect(clampPaneSize(Number.NaN, 500)).toEqual({ width: PANE_MIN_WIDTH, height: 500 });
+describe('right-panel tab payload', () => {
+  it('builds a url payload keyed by browserId (same dedupe key the panel uses)', () => {
+    const payload = agentPageToPanelPayload({
+      browserId: 'agent_page_a', pageId: 7, url: 'https://a.test/x', title: 'A',
+    });
+    expect(payload).toEqual({
+      kind: 'url', url: 'https://a.test/x', title: 'A', browserId: 'agent_page_a', pageId: 7,
+    });
   });
 });

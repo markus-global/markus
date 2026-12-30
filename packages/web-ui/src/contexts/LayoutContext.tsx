@@ -137,6 +137,10 @@ function serializeBrowserTab(tab: RightPanelTab): RightPanelTab | null {
   const p = tab.payload;
   if (p.kind === 'terminal') return null;
   if (p.kind === 'url') {
+    // Agent-owned pages are session resources: never persist them as a panel
+    // tab — after a reload the native browserId is gone (the Agent browser lane
+    // rehydrates from the desktop's live page list instead).
+    if (isAgentBrowserId(p.browserId)) return null;
     // Never persist Magic / OAuth login tabs — stale auth.magic.link?params=
     // URLs restore as white "Not found" pages and re-trigger login loops.
     if (isEphemeralAuthBrowserUrl(p.url || '') || isEphemeralAuthBrowserUrl(p.title || '')) {

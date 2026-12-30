@@ -115,7 +115,7 @@ import { renderMentionText } from '../components/CommentInput.tsx';
 import { ChatTeamSidebar } from '../components/ChatTeamSidebar.tsx';
 import { RightPanel } from '../components/RightPanel.tsx';
 import { AgentBrowserLane } from '../components/AgentBrowserLane.tsx';
-import { AgentBrowserViewer } from '../components/AgentBrowserViewer.tsx';
+import { AgentBrowserInvites } from '../components/AgentBrowserInvites.tsx';
 import { GroupMemberPanel, type PanelCandidate } from './teamPanels.tsx';
 import { SessionHistoryPanel } from '../components/SessionHistoryPanel.tsx';
 import { sessionTabTitle, sessionTabTooltip } from '../lib/sessionTitles.ts';
@@ -151,7 +151,6 @@ import { useUnreadCounts, useAgentUnread } from '../hooks/useUnreadCounts.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
 import { useConversationBuffers, makeConvKey, parseConvKey, isSessionScopedConvKey, NEW_CHAT_PLACEHOLDER_ID } from '../hooks/useConversationBuffers.ts';
 import { useChatStream, type ChatStreamVolatileState } from '../hooks/useChatStream.ts';
-import { buildPanelChatContext } from '../lib/panelChatContext.ts';
 // (chatStore 的客户端 agent-busy 近似已整体删除 —— 见 lib/sessionStreamState.ts)
 import { Avatar, AvatarUpload } from '../components/Avatar.tsx';
 import { Icon, type IconName } from '../components/Icon.tsx';
@@ -6855,20 +6854,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       </div>
       )}
 
-      {!isMobile && (
-        <AgentBrowserViewer
-          onPinPage={(page) => {
-            const ctx = buildPanelChatContext({ kind: 'url', url: page.url, title: page.title }, 'browser');
-            if (!ctx) return;
-            const normalized = normalizeChip(
-              { kind: ctx.chip.kind, label: ctx.chip.label, content: ctx.chip.content },
-              () => `ctx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              t('chatChip.defaultLabel'),
-            );
-            if (normalized) addChatContext(normalized);
-          }}
-        />
-      )}
+      {!isMobile && <AgentBrowserInvites />}
 
       {/* ── Right-side resource panel (preview / selection-to-agent) ── */}
       {!isMobile && rightPanelPayload && collapseRightPanel && (

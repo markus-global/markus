@@ -5,8 +5,9 @@ import {
   handleAgentBrowserPageEvent,
   hydrateAgentBrowserPages,
   isAgentBrowserEvent,
+  isAgentBrowserId,
   requestAgentBrowserPresentation,
-  useAgentBrowserState,
+  syncAgentBrowserViewing,
 } from './lib/agentBrowser.ts';
 // W10(MB-1)：resolveForViewport 与 useIsMobile 共用同一断点查询串（token 单点，见 lib/breakpoints.ts）。
 import { MOBILE_MQL } from './lib/breakpoints.ts';
@@ -370,7 +371,23 @@ export function App() {
     const onPageEvent = api?.onPageEvent;
     if (!onPageEvent) return;
     const offPage = onPageEvent((event) => {
-      if (isAgentBrowserEvent(event)) handleAgentBrowserPageEvent(event);
+      if (!isAgentBrowserEvent(event)) return;
+      handleAgentBrowserPageEvent(event);
+      if (!event.browserId) return;
+      if (event.type === 'closed') {
+        // The agent closed its page: drop any right-panel tab showing it (unbind only).
+        const tab = rightPanelTabsRef.current?.find(t => t.payload.kind === 'url' && t.payload.browserId === event.browserId);
+        if (tab && closeRightPanelTab) closeRightPanelTab(tab.id);
+        return;
+      }
+      // If the user is viewing this page in the right panel, keep the tab metadata in step.
+      if (updateRightPanelBrowserTab) {
+        updateRightPanelBrowserTab(event.browserId, {
+          ...(event.url ? { url: event.url } : {}),
+          ...(event.title ? { title: event.title } : {}),
+          ...(event.pageId != null ? { pageId: event.pageId } : {}),
+        });
+      }
     });
     const offPresent = api?.onPresentationRequest?.((request) => {
       requestAgentBrowserPresentation(request);
@@ -380,7 +397,7 @@ export function App() {
       if (!cancelled && res?.ok) hydrateAgentBrowserPages(res.pages ?? []);
     }).catch(() => { /* IPC unavailable */ });
     return () => { cancelled = true; offPage(); offPresent?.(); };
-  }, []);
+  }, [closeRightPanelTab, updateRightPanelBrowserTab]);
 
   useEffect(() => {
     const onPageEvent = window.markusDesktop?.browser?.onPageEvent;
@@ -484,13 +501,19 @@ export function App() {
   // Native WebContentsViews paint above HTML. Gate them synchronously in
   // useLayoutEffect (before paint) so leaving Team / closing the panel does
   // not leave a ghost browser over Overview/Settings for multiple frames.
-  const agentViewing = useAgentBrowserState().viewingId !== null;
+  // The right panel IS the viewer for agent pages: mirror "the active panel tab
+  // is an agent page" into the store (lane 查看中 badge + unseen suppression).
+  const activeAgentBrowserId = layout?.rightPanelOpen && layout?.rightPanel?.kind === 'url' && isAgentBrowserId(layout.rightPanel.browserId)
+    ? layout.rightPanel.browserId!
+    : null;
+  useEffect(() => {
+    syncAgentBrowserViewing(activeAgentBrowserId);
+  }, [activeAgentBrowserId]);
+
   useLayoutEffect(() => {
-    // Native views may paint on Team when either the panel shows a browser tab
-    // OR the standalone agent viewer pane is open.
-    const allow = page === PAGE.TEAM && ((rightPanelOpen && layout?.rightPanelMode === 'browser') || agentViewing);
+    const allow = page === PAGE.TEAM && rightPanelOpen && layout?.rightPanelMode === 'browser';
     setNativeBrowserPagePaintAllowed(allow);
-  }, [page, rightPanelOpen, layout?.rightPanelMode, agentViewing]);
+  }, [page, rightPanelOpen, layout?.rightPanelMode]);
 
   // Fresh renderer load: never inherit a stuck native view from a prior session.
   useEffect(() => {

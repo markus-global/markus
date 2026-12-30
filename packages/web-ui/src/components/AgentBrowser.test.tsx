@@ -1,24 +1,21 @@
 /**
- * Agent browser lane + viewer pane — DOM level facts.
+ * Agent browser lane + invites — DOM level facts.
  *
- * Guards the P2/P3 contract:
- *  - an agent page only appears in the lane (never opens the right panel);
- *  - an invite is a non-blocking card; accept binds the standalone viewer pane;
- *  - closing the viewer only unbinds (the page stays in the lane);
- *  - the pane is independent of the right panel (its own data-agent-browser-pane node).
+ * Guards the revised (2026-12-30) contract: viewing an agent page **reuses the
+ * right-panel browser tab** (no standalone pane). An invite is a non-blocking
+ * card; 查看 opens the tab bound to the agent page; closing the tab only unbinds.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { AgentBrowserLane } from './AgentBrowserLane.tsx';
-import { AgentBrowserViewer } from './AgentBrowserViewer.tsx';
+import { AgentBrowserInvites } from './AgentBrowserInvites.tsx';
+import { LayoutProvider, useLayout, type LayoutContextValue } from '../contexts/LayoutContext.tsx';
 import {
-  closeAgentBrowserView,
   getAgentBrowserState,
   handleAgentBrowserPageEvent,
-  openAgentBrowserView,
   requestAgentBrowserPresentation,
   resetAgentBrowserForTests,
 } from '../lib/agentBrowser.ts';
@@ -35,19 +32,48 @@ beforeAll(async () => {
   });
 });
 
+let layout: LayoutContextValue | null = null;
+function Probe() { layout = useLayout(); return null; }
+
+function installLocalStorage() {
+  const store = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => { store.set(k, String(v)); },
+    removeItem: (k: string) => { store.delete(k); },
+    clear: () => store.clear(),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() { return store.size; },
+  });
+  return store;
+}
+
 beforeEach(() => {
   resetAgentBrowserForTests();
-  // Non-Electron fallback path for EmbeddedBrowser (no window.markusDesktop).
-  vi.stubGlobal('markusDesktop', undefined);
+  installLocalStorage();
+  layout = null;
+  vi.stubGlobal('markusDesktop', {
+    platform: 'darwin',
+    browser: { hideAll: vi.fn(async () => ({ ok: true })), destroy: vi.fn(async () => ({ ok: true })), setBounds: vi.fn(async () => ({ ok: true })) },
+  });
 });
 
+function mountLane() {
+  const r = render(<LayoutProvider><Probe /><AgentBrowserLane /></LayoutProvider>);
+  return { ...r, layout: () => layout };
+}
+function mountInvites() {
+  const r = render(<LayoutProvider><Probe /><AgentBrowserInvites /></LayoutProvider>);
+  return { ...r, layout: () => layout };
+}
+
 describe('AgentBrowserLane', () => {
-  it('is hidden with no agent pages, shows count + page once one exists', () => {
-    const { container, rerender } = render(<AgentBrowserLane />);
+  it('is hidden with no agent pages; shows count + page after opening the menu', () => {
+    const { container, rerender } = mountLane();
     expect(container.querySelector('[data-agent-browser-lane]')).toBeNull();
 
-    handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 3, url: 'https://a.test/', title: 'Page A' });
-    rerender(<AgentBrowserLane />);
+    act(() => handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 3, url: 'https://a.test/', title: 'Page A' }));
+    rerender(<LayoutProvider><Probe /><AgentBrowserLane /></LayoutProvider>);
     const lane = container.querySelector('[data-agent-browser-lane]');
     expect(lane).not.toBeNull();
     expect(lane!.textContent).toContain('Agent 浏览器 1');
@@ -55,52 +81,65 @@ describe('AgentBrowserLane', () => {
     expect(container.querySelector('[data-agent-browser-lane]')!.textContent).toContain('Page A');
   });
 
-  it('clicking View binds the standalone viewer without touching the right panel', () => {
-    handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 3, url: 'https://a.test/', title: 'Page A' });
-    const { container } = render(<AgentBrowserLane />);
+  it('查看 opens the agent page as a right-panel browser tab (reuses the panel, dedupe by browserId)', () => {
+    act(() => handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 3, url: 'https://a.test/', title: 'Page A' }));
+    const { container, layout: getLayout } = mountLane();
     fireEvent.click(container.querySelector('[data-agent-browser-lane] button')!);
     const viewBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('查看'))!;
     fireEvent.click(viewBtn);
-    expect(getAgentBrowserState().viewingId).toBe('agent_page_a');
+
+    const l = getLayout()!;
+    expect(l.rightPanelOpen).toBe(true);
+    expect(l.rightPanelMode).toBe('browser');
+    const tabs = l.rightPanelTabs.filter(t => t.payload.kind === 'url' && t.payload.browserId === 'agent_page_a');
+    expect(tabs).toHaveLength(1);
+    expect(l.rightPanel).toMatchObject({ kind: 'url', browserId: 'agent_page_a', url: 'https://a.test/' });
   });
 });
 
-describe('AgentBrowserViewer', () => {
-  it('renders an invite card (not a pane) for present_page; View binds the pane', () => {
-    requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 9, url: 'https://p.test/', title: 'Page P', reason: '看看这个' });
-    const { container } = render(<AgentBrowserViewer />);
+describe('AgentBrowserInvites', () => {
+  it('renders an invite card (not a modal/pane) for present_page; 查看 opens the right-panel tab', () => {
+    act(() => requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 9, url: 'https://p.test/', title: 'Page P', reason: '看看这个' }));
+    const { container, layout: getLayout } = mountInvites();
     const invite = container.querySelector('[data-agent-browser-invite="agent_page_p"]');
     expect(invite).not.toBeNull();
     expect(invite!.textContent).toContain('Page P');
     expect(invite!.textContent).toContain('看看这个');
-    expect(container.querySelector('[data-agent-browser-pane]')).toBeNull();
 
-    const viewBtn = [...invite!.querySelectorAll('button')][0]!;
+    const viewBtn = [...invite!.querySelectorAll('button')].find(b => b.textContent?.includes('查看'))!;
     fireEvent.click(viewBtn);
-    expect(getAgentBrowserState().viewingId).toBe('agent_page_p');
+    expect(getAgentBrowserState().invites['agent_page_p']).toBeUndefined();
+    const l = getLayout()!;
+    expect(l.rightPanelTabs.some(t => t.payload.kind === 'url' && t.payload.browserId === 'agent_page_p')).toBe(true);
   });
 
-  it('dismiss drops the invite but keeps the page running in the lane', () => {
-    requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 9, url: 'https://p.test/', title: 'Page P' });
-    const { container } = render(<AgentBrowserViewer />);
+  it('忽略 drops the invite but keeps the page running in the lane', () => {
+    act(() => requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 9, url: 'https://p.test/', title: 'Page P' }));
+    const { container } = mountInvites();
     const invite = container.querySelector('[data-agent-browser-invite="agent_page_p"]')!;
     const dismissBtn = [...invite.querySelectorAll('button')].find(b => b.textContent?.includes('忽略'))!;
     fireEvent.click(dismissBtn);
     expect(getAgentBrowserState().invites['agent_page_p']).toBeUndefined();
     expect(getAgentBrowserState().pages['agent_page_p']).toBeDefined();
-    expect(getAgentBrowserState().viewingId).toBeNull();
   });
 
-  it('shows the standalone pane when viewing; closing it only unbinds', () => {
-    handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 3, url: 'https://a.test/', title: 'Page A' });
-    openAgentBrowserView('agent_page_a');
-    const { container } = render(<AgentBrowserViewer />);
-    const pane = container.querySelector('[data-agent-browser-pane="agent_page_a"]');
-    expect(pane).not.toBeNull();
-    expect(container.querySelector('[data-agent-browser-resize]')).not.toBeNull();
+  it('始终自动展示 remembers the agent; the next present_page auto-opens the panel tab', async () => {
+    act(() => requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 9, url: 'https://p.test/', title: 'Page P' }));
+    const { container, layout: getLayout } = mountInvites();
+    const invite = container.querySelector('[data-agent-browser-invite="agent_page_p"]')!;
+    const alwaysBtn = [...invite.querySelectorAll('button')].find(b => b.textContent?.includes('始终自动展示'))!;
+    fireEvent.click(alwaysBtn);
+    expect(getAgentBrowserState().alwaysShow.length).toBe(1);
+    expect(getLayout()!.rightPanelTabs.some(t => t.payload.kind === 'url' && t.payload.browserId === 'agent_page_p')).toBe(true);
 
-    closeAgentBrowserView();
-    expect(getAgentBrowserState().viewingId).toBeNull();
-    expect(getAgentBrowserState().pages['agent_page_a']).toBeDefined();
+    // Second presentation from the same agent auto-opens (pendingOpenId consumed → panel tab).
+    act(() => requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 9, url: 'https://p.test/next', title: 'Page P2' }));
+    await waitFor(() => {
+      // Same browserId dedupes to the already-open right-panel tab; the pending open was consumed.
+      expect(getAgentBrowserState().pendingOpenId).toBeNull();
+      expect(getLayout()!.rightPanel).toMatchObject({ kind: 'url', browserId: 'agent_page_p' });
+    });
+    expect(getAgentBrowserState().invites['agent_page_p']).toBeUndefined();
+    expect(getAgentBrowserState().pages['agent_page_p']!.url).toBe('https://p.test/next');
   });
 });

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient } from '../api.ts';
+import { useLayout } from '../contexts/LayoutContext.tsx';
 import {
+  agentPageToPanelPayload,
   applyAgentBrowserOwnership,
   forgetAgentBrowserPage,
-  openAgentBrowserView,
+  markAgentBrowserSeen,
   useAgentBrowserState,
 } from '../lib/agentBrowser.ts';
 
@@ -13,12 +15,13 @@ import {
  *
  * It is deliberately NOT part of the right-panel tab strip: an agent opening or
  * navigating a page only updates this lane (and marks unseen activity), never
- * the surface the user is reading. Clicking a page binds the standalone viewer
- * pane (`AgentBrowserViewer`). Closing the lane / the pane never destroys the
- * agent's page; the explicit end-page button does.
+ * the surface the user is reading. Clicking 查看 opens the page as a normal
+ * right-panel browser tab (the existing right-panel browser IS the viewer);
+ * closing that tab only unbinds — the explicit end-page button destroys it.
  */
 export function AgentBrowserLane() {
   const { t } = useTranslation(['common']);
+  const layout = useLayout();
   const state = useAgentBrowserState();
   const [open, setOpen] = useState(false);
 
@@ -52,6 +55,15 @@ export function AgentBrowserLane() {
 
   const pages = Object.values(state.pages).sort((a, b) => b.updatedAt - a.updatedAt);
   if (pages.length === 0) return null;
+
+  const openInPanel = (browserId: string) => {
+    const page = state.pages[browserId];
+    if (!page) return;
+    markAgentBrowserSeen(browserId);
+    // Reuse the right-panel browser: one stable tab per browserId (dedupe key).
+    layout?.openRightPanel(agentPageToPanelPayload(page));
+    setOpen(false);
+  };
 
   const endPage = (browserId: string) => {
     // Explicit user action: end the agent's page (the only UI path that
@@ -105,7 +117,7 @@ export function AgentBrowserLane() {
                   type="button"
                   role="menuitem"
                   disabled={viewing}
-                  onClick={() => { openAgentBrowserView(page.browserId); setOpen(false); }}
+                  onClick={() => openInPanel(page.browserId)}
                   className="shrink-0 px-2 py-1 rounded-md text-[11px] bg-brand-500/15 text-brand-500 hover:bg-brand-500/25 disabled:opacity-60"
                 >
                   {viewing ? t('common:agentBrowserViewing') : t('common:agentBrowserView')}

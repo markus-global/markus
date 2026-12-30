@@ -9,6 +9,7 @@ import { LayoutProvider, useLayout, type LayoutContextValue } from './LayoutCont
 
 function installLocalStorage() {
   const store = new Map<string, string>();
+  (installLocalStorage as unknown as { store?: Map<string, string> }).store = store;
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
     setItem: (k: string, v: string) => { store.set(k, String(v)); },
@@ -62,5 +63,15 @@ describe('LayoutContext · panel tab close never destroys agent pages', () => {
     act(() => layout!.toggleRightPanel());
     act(() => layout!.collapseRightPanelOnly());
     expect(hideAll.mock.calls.some(c => (c[0] as { keepAgent?: boolean } | undefined)?.keepAgent === true)).toBe(true);
+  });
+
+  it('an open agent page tab is NOT persisted to localStorage (browserId dies with the run)', () => {
+    mount();
+    act(() => layout!.openRightPanel({ kind: 'url', url: 'https://a.test/', title: 'A', browserId: 'agent_page_persist' }));
+    const raw = (installLocalStorage as unknown as { store?: Map<string, string> }).store?.get('markus_right_panel_v1');
+    expect(raw).toBeTruthy();
+    const saved = JSON.parse(raw!) as { browserTabs?: unknown[] };
+    expect(saved.browserTabs ?? []).toHaveLength(0);
+    expect(raw).not.toContain('agent_page_persist');
   });
 });
