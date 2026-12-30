@@ -1139,7 +1139,6 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     // and the extra could not be found anywhere on screen.
     const teamChKey = teamGc?.channelKey ?? teamChannelKey(tid);
     const channelUnread = unreadByChannel ? (unreadByChannel[teamChKey] ?? 0) : 0;
-    const teamUnread = agentUnread + channelUnread;
     // W17 高亮只属于「主区域正在显示的那个对话」：团队行亮 = 它的群聊开着；
     // 成员行亮 = 该成员的单聊开着。上下文团队（成员被选中）靠展开组的底色表达，
     // 不再让团队行与成员行同时亮（Owner 2026-12-07 第 3 点）。
@@ -1154,6 +1153,11 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
     const teamStatusDot = allStopped ? 'bg-gray-500' : someStopped ? 'bg-amber-500' : 'bg-green-500';
     // LN-23: expanded teams render their member rows nested (roster-consumed).
     const isExpanded = expandedTeams.has(tid);
+    // Owner 2026-12-30：展开态下 agent 未读已经在各自的成员行上有红点，团队行不再
+    // 重复汇总（同一份未读不该在父子两行同时出现）；收起态子行不可见，团队行才
+    // 汇总 agent 未读。群聊自身未读（channelUnread）分端看：桌面端展开态没有子行
+    // 承载它 → 团队行保留；移动端展开态有「团队群聊」子行承载 → 团队行不重复。
+    const teamUnread = isExpanded ? (isMobile ? 0 : channelUnread) : agentUnread + channelUnread;
     // W29：团队行的时间戳/预览 = 该团队**群聊**的最新一条；没有则留空（不拿成员消息凑）。
     const teamLatest = teamLastMsg.get(teamChKey);
     const teamLatestText = teamLatest?.text ?? '';
