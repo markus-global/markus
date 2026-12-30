@@ -5422,7 +5422,10 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
       {/* ── Main area (hidden in preview fullscreen) ── */}
       {!rightPanelFullscreen && (!isMobile || showChatOnMobile) && (
-      <div className={`overflow-hidden flex flex-col ${rightPanelPayload && autoSplit ? 'flex-[4_1_0%] min-w-0' : `flex-1 ${isMobile || rightPanelPayload ? 'min-w-0' : 'min-w-[400px]'}`}`}>
+      <div className={`relative overflow-hidden flex flex-col ${rightPanelPayload && autoSplit ? 'flex-[4_1_0%] min-w-0' : `flex-1 ${isMobile || rightPanelPayload ? 'min-w-0' : 'min-w-[400px]'}`}`}>
+        {/* Agent browser invites float over the CHAT column (not the window edge) so
+            the right panel / native browser view can never cover them. */}
+        {!isMobile && <AgentBrowserInvites />}
         {/* Header */}
         <div className="shrink-0 relative pb-2">
           {isMobile ? (
@@ -6853,8 +6856,6 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
         </div>
       </div>
       )}
-
-      {!isMobile && <AgentBrowserInvites />}
 
       {/* ── Right-side resource panel (preview / selection-to-agent) ── */}
       {!isMobile && rightPanelPayload && collapseRightPanel && (

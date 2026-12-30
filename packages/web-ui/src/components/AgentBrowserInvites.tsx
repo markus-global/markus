@@ -44,14 +44,14 @@ export function AgentBrowserInvites() {
   if (invites.length === 0) return null;
 
   return (
-    <div className="fixed bottom-24 right-4 z-40 w-80 space-y-1.5" data-agent-browser-invites>
+    <div className="pointer-events-none absolute bottom-24 right-4 z-40 w-80 max-w-[calc(100%-2rem)] space-y-1.5" data-agent-browser-invites>
       {invites.map(inv => {
         const page = state.pages[inv.browserId];
         const name = page?.agentName || page?.agentId || t('common:agentBrowserUnknown');
         return (
           <div
             key={inv.browserId}
-            className="rounded-xl border border-border-default bg-surface-elevated shadow-xl px-3 py-2.5 space-y-1.5"
+            className="pointer-events-auto rounded-xl border border-border-default bg-surface-elevated shadow-xl px-3 py-2.5 space-y-1.5"
             data-agent-browser-invite={inv.browserId}
           >
             <div className="text-xs text-fg-primary break-words">
