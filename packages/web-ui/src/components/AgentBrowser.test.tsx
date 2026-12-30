@@ -125,13 +125,13 @@ describe('AgentBrowserInvites', () => {
 
   it('mobile gating (source invariant): lane/invites render desktop-only; App skips the agent-browser listeners on mobile', async () => {
     const { readFileSync } = await import('node:fs');
-    const { fileURLToPath } = await import('node:url');
-    const team = readFileSync(fileURLToPath(new URL('../pages/Team.tsx', import.meta.url)), 'utf8');
+    const { join } = await import('node:path');
+    const team = readFileSync(join(__dirname, '..', 'pages', 'Team.tsx'), 'utf8');
     expect(team).toMatch(/\{!isMobile && <AgentBrowserLane \/>\}/);
     expect(team).toMatch(/\{!isMobile && <AgentBrowserInvites \/>\}/);
     // The right panel (and its URL pin button) is already desktop-only.
     expect(team).toMatch(/\{!isMobile && rightPanelPayload && collapseRightPanel && \(/);
-    const app = readFileSync(fileURLToPath(new URL('../App.tsx', import.meta.url)), 'utf8');
+    const app = readFileSync(join(__dirname, '..', 'App.tsx'), 'utf8');
     expect(app).toMatch(/if \(isMobile\) return;\s*\n\s*const api = window\.markusDesktop\?\.browser;/);
   });
 
