@@ -12,6 +12,19 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { toChromiumBypassRules } from './chromium-proxy.js';
 import { shouldHandFocusToShell, shouldRestoreGuestFocus } from './browser-focus.js';
 import { guestShortcutIntent } from './guest-shortcuts.js';
+import {
+  AGENT_PAGE_PREFIX,
+  applyDeviceMetricsToFixedViewport,
+  browserOrigin,
+  createFixedViewport,
+  fixedViewportMetrics,
+  hiddenFixedViewportSize,
+  isAgentBrowserId,
+  presentPageOutcome,
+  shouldHideForOption,
+  type BrowserOrigin,
+  type FixedViewport,
+} from './embedded-browser-layout.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -585,6 +598,13 @@ interface BrowserSlot {
   directoryPath?: string;
   /** file:// URL corresponding to directoryPath (for the address bar). */
   directoryUrl?: string;
+  /**
+   * Session-owned layout viewport (agent pages only). When set, the page's
+   * layout size is `fixedViewport` no matter how big the display box is — the
+   * viewer size only feeds the fit scale. Undefined for UI-owned pages, whose
+   * layout follows the display box (old behaviour).
+   */
+  fixedViewport?: FixedViewport;
   /** True after agent CDP Emulation.setDeviceMetricsOverride; cleared when UI size changes. */
   hasDeviceMetricsOverride?: boolean;
   lastUiX?: number;
@@ -652,14 +672,23 @@ function setSlotPainted(slot: BrowserSlot, painted: boolean): void {
   // Do not mute on hide — background tabs should keep playing audio (music, etc.).
   // Media is halted only in destroyEmbeddedBrowser when the tab is closed.
   const view = slot.view as ViewWithVisibility;
+  if (!painted && slot.fixedViewport) {
+    // Fixed-viewport pages park at their session viewport while hidden, so
+    // capture/screenshot/snapshot keep the same full-size layout.
+    const size = hiddenFixedViewportSize(slot.fixedViewport);
+    try { view.setBounds({ x: 0, y: 0, width: size.width, height: size.height }); } catch { /* ignore */ }
+    scheduleFixedViewportApply(slot);
+  } else if (painted && slot.fixedViewport) {
+    scheduleFixedViewportApply(slot);
+  }
   if (typeof view.setVisible === 'function') {
     try { view.setVisible(painted); } catch { /* ignore */ }
     if (shouldHandFocusToShell(hadFocus)) handKeyboardToShell();
     return;
   }
   // Fallback for older Electron: park off-screen but keep width/height.
-  const w = Math.max(slot.lastUiWidth ?? DEFAULT_VIEWPORT.width, 2);
-  const h = Math.max(slot.lastUiHeight ?? DEFAULT_VIEWPORT.height, 2);
+  const w = Math.max(slot.fixedViewport?.width ?? slot.lastUiWidth ?? DEFAULT_VIEWPORT.width, 2);
+  const h = Math.max(slot.fixedViewport?.height ?? slot.lastUiHeight ?? DEFAULT_VIEWPORT.height, 2);
   try {
     if (painted) {
       view.setBounds({
@@ -678,8 +707,8 @@ function setSlotPainted(slot: BrowserSlot, painted: boolean): void {
 function ensureWorkingViewport(slot: BrowserSlot): void {
   const b = slot.view.getBounds();
   if (b.width >= 2 && b.height >= 2) return;
-  const w = slot.lastUiWidth ?? DEFAULT_VIEWPORT.width;
-  const h = slot.lastUiHeight ?? DEFAULT_VIEWPORT.height;
+  const w = slot.fixedViewport?.width ?? slot.lastUiWidth ?? DEFAULT_VIEWPORT.width;
+  const h = slot.fixedViewport?.height ?? slot.lastUiHeight ?? DEFAULT_VIEWPORT.height;
   slot.view.setBounds({
     x: slot.lastUiX ?? 0,
     y: slot.lastUiY ?? 0,
@@ -731,6 +760,8 @@ function applyDirectoryNavigation(slot: BrowserSlot, url: string): boolean {
 
 const slots = new Map<string, BrowserSlot>();
 const pageIdToSlotId = new Map<number, string>();
+/** Pending coalesced `applyFixedViewport` timers (per browserId). */
+const fixedViewportTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let nextPageId = 1;
 let selectedPageId: number | null = null;
 
@@ -738,6 +769,8 @@ export type EmbeddedPageListener = (event: {
   type: 'opened' | 'closed' | 'navigated' | 'selected' | 'loading' | 'loaded' | 'load-failed' | 'directory';
   pageId: number;
   browserId: string;
+  /** Who owns this page (derived from the browserId prefix). */
+  origin?: BrowserOrigin;
   url?: string;
   title?: string;
   isLoading?: boolean;
@@ -753,13 +786,16 @@ export function onEmbeddedPageEvent(listener: EmbeddedPageListener): () => void 
 }
 
 function emitPageEvent(event: Parameters<EmbeddedPageListener>[0]): void {
+  // ONE choke point stamps the owner: renderer decides "panel tab vs Agent
+  // browser lane" from `origin`, never from ad-hoc string checks.
+  const enriched = { ...event, origin: browserOrigin(event.browserId) };
   for (const listener of pageListeners) {
-    try { listener(event); } catch { /* ignore */ }
+    try { listener(enriched); } catch { /* ignore */ }
   }
-  // Also push to the renderer so the right panel can open/sync tabs.
+  // Also push to the renderer so the UI can sync panel tabs / the agent lane.
   const win = getWin();
   if (win && !win.isDestroyed()) {
-    win.webContents.send('browser:page-event', event);
+    win.webContents.send('browser:page-event', enriched);
   }
 }
 
@@ -789,7 +825,10 @@ function openUrlInNewEmbeddedTab(rawUrl: string, openerSlotId?: string): void {
     if (opener) openOauthPopupWithUrl(target, opener);
     return;
   }
-  const newId = `rb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  // Popups opened from an agent page inherit its owner prefix, so they land in
+  // the Agent browser lane too — never in the user's right panel.
+  const idPrefix = openerSlotId && isAgentBrowserId(openerSlotId) ? AGENT_PAGE_PREFIX : 'rb_';
+  const newId = `${idPrefix}${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   void createEmbeddedBrowser(newId, target).then((created) => {
     if (created.ok && created.pageId !== null && created.pageId !== undefined) {
       selectedPageId = created.pageId;
@@ -981,11 +1020,18 @@ export async function createEmbeddedBrowser(
       isLoading: false,
       lastUiWidth: DEFAULT_VIEWPORT.width,
       lastUiHeight: DEFAULT_VIEWPORT.height,
+      // Agent pages own their layout viewport from birth (1280×800 working
+      // size, changeable only by the agent's resize_page / emulate).
+      fixedViewport: isAgentBrowserId(id) ? createFixedViewport() : undefined,
     };
     slots.set(id, slot);
     pageIdToSlotId.set(pageId, id);
     if (selectedPageId === null) selectedPageId = pageId;
     flushPendingUrl(slot);
+    // An invisible WebContentsView lays out at 0×0 in Electron — a hidden agent
+    // page must get its fixed viewport from birth, or `window.innerWidth` is 0
+    // until someone happens to resize it (found live, 2026-12-30).
+    if (slot.fixedViewport) scheduleFixedViewportApply(slot);
 
     emitPageEvent({
       type: 'opened',
@@ -1020,6 +1066,8 @@ export async function destroyEmbeddedBrowser(
   if (!slot) return { ok: true };
   // Drop from the registry first so no UI path can revive this id mid-teardown.
   slots.delete(id);
+  const pendingFv = fixedViewportTimers.get(id);
+  if (pendingFv) { clearTimeout(pendingFv); fixedViewportTimers.delete(id); }
   closePopupsForOpener(id);
 
   const pageId = slot.pageId;
@@ -1087,6 +1135,9 @@ export async function destroyEmbeddedBrowser(
  * and blank the page after first paint.
  */
 function alignLayoutViewportToUi(slot: BrowserSlot): void {
+  // Fixed-viewport (agent) pages keep their own layout viewport; opening the
+  // viewer only changes the fit scale (see applyFixedViewport).
+  if (slot.fixedViewport) return;
   if (!slot.visible) return;
   const w = slot.lastUiWidth;
   const h = slot.lastUiHeight;
@@ -1120,6 +1171,77 @@ function alignLayoutViewportToUi(slot: BrowserSlot): void {
       );
     } catch { /* ignore */ }
   })();
+}
+
+// ─── Fixed viewport (agent pages) ────────────────────────────────────────────
+
+/** Coalesce display-box resizes into one Emulation call per burst. */
+function scheduleFixedViewportApply(slot: BrowserSlot): void {
+  if (!slot.fixedViewport) return;
+  const existing = fixedViewportTimers.get(slot.id);
+  if (existing) clearTimeout(existing);
+  fixedViewportTimers.set(slot.id, setTimeout(() => {
+    fixedViewportTimers.delete(slot.id);
+    void applyFixedViewport(slot);
+  }, 60));
+}
+
+/**
+ * Push the page's fixed layout viewport + fit scale to Chromium. Called whenever
+ * visibility / display-box size / the agent's resize_page changes. Layout size
+ * (`window.innerWidth/Height`) stays `slot.fixedViewport` in every case.
+ */
+async function applyFixedViewport(slot: BrowserSlot): Promise<void> {
+  const fp = slot.fixedViewport;
+  if (!fp) return;
+  const wc = slot.view.webContents;
+  try { if (wc.isDestroyed()) return; } catch { return; }
+  const view = slot.visible && slot.lastUiWidth && slot.lastUiHeight
+    ? { width: slot.lastUiWidth, height: slot.lastUiHeight }
+    : null;
+  const params = fixedViewportMetrics(fp, view);
+  try {
+    if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
+    await wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', params);
+    slot.hasDeviceMetricsOverride = true;
+  } catch { /* view torn down / debugger busy */ }
+}
+
+/**
+ * Ask the renderer to surface an invitation for this page (agent `present_page`).
+ * Non-blocking: the UI turns it into a dismissible invite; it never opens or
+ * mutates the right panel by itself.
+ */
+export interface EmbeddedPresentationRequest {
+  browserId: string;
+  pageId: number;
+  url: string;
+  title: string;
+  reason?: string;
+}
+
+export function presentEmbeddedBrowser(id: string, reason?: string): { ok: boolean; error?: string } {
+  const slot = slots.get(id);
+  // Outcome rules live in the pure `presentPageOutcome` (tested without Electron):
+  // "Browser not found" / window gone / page read throws / send throws all return
+  // {ok:false, error}; ok:true means the invitation reached the renderer.
+  return presentPageOutcome({
+    slotFound: !!slot,
+    window: getWin(),
+    readPage: () => {
+      const wc = slot!.view.webContents;
+      const url = wc.getURL() || '';
+      const title = wc.getTitle() || wc.getURL() || '';
+      const req: EmbeddedPresentationRequest = {
+        browserId: id,
+        pageId: slot!.pageId,
+        url,
+        title,
+        ...(reason ? { reason } : {}),
+      };
+      return req;
+    },
+  });
 }
 
 /** Open DevTools for the guest page (not the Markus Electron shell). */
@@ -1443,11 +1565,18 @@ export async function debuggerSendEmbeddedBrowser(
     const result = await wc.debugger.sendCommand(method, params);
     if (method === 'Emulation.setDeviceMetricsOverride') {
       slot.hasDeviceMetricsOverride = true;
-      // Panel is on screen: don't keep a wider-than-panel layout lock.
-      // Agent automation while hidden can still use arbitrary resize_page sizes.
-      if (slot.visible) alignLayoutViewportToUi(slot);
+      if (slot.fixedViewport) {
+        // Agent page: remember the agent's requested viewport and re-apply it
+        // with a fit scale for the current display box.
+        slot.fixedViewport = applyDeviceMetricsToFixedViewport(slot.fixedViewport, params);
+        scheduleFixedViewportApply(slot);
+      } else if (slot.visible) {
+        // UI page: panel is on screen → CSS layout follows the host.
+        alignLayoutViewportToUi(slot);
+      }
     } else if (method === 'Emulation.clearDeviceMetricsOverride') {
-      slot.hasDeviceMetricsOverride = false;
+      if (slot.fixedViewport) scheduleFixedViewportApply(slot);
+      else slot.hasDeviceMetricsOverride = false;
     }
     return { ok: true, result };
   } catch (err) {
@@ -1460,8 +1589,9 @@ export async function debuggerSendEmbeddedBrowser(
  * shrinking the page viewport. Used when leaving Team so native views
  * don't paint over Overview and other pages; agents can keep using CDP.
  */
-export function hideAllEmbeddedBrowsers(): { ok: boolean } {
+export function hideAllEmbeddedBrowsers(opts?: { keepAgent?: boolean }): { ok: boolean } {
   for (const slot of slots.values()) {
+    if (!shouldHideForOption(slot.id, opts)) continue;
     try {
       ensureWorkingViewport(slot);
       setSlotPainted(slot, false);

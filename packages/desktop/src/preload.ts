@@ -102,7 +102,8 @@ contextBridge.exposeInMainWorld('markusDesktop', {
     setBounds: (id: string, bounds: { x: number; y: number; width: number; height: number }, visible?: boolean) =>
       ipcRenderer.invoke('browser:set-bounds', id, bounds, visible),
     focus: (id: string) => ipcRenderer.invoke('browser:focus', id),
-    hideAll: () => ipcRenderer.invoke('browser:hide-all'),
+    hideAll: (opts?: { keepAgent?: boolean }) => ipcRenderer.invoke('browser:hide-all', opts),
+    listPages: () => ipcRenderer.invoke('browser:list-pages'),
     navigate: (id: string, url: string) => ipcRenderer.invoke('browser:navigate', id, url),
     action: (id: string, action: 'back' | 'forward' | 'reload' | 'stop') =>
       ipcRenderer.invoke('browser:action', id, action),
@@ -116,6 +117,7 @@ contextBridge.exposeInMainWorld('markusDesktop', {
       type: 'opened' | 'closed' | 'navigated' | 'selected' | 'loading' | 'loaded' | 'load-failed' | 'directory';
       pageId: number;
       browserId: string;
+      origin?: 'agent' | 'ui';
       url?: string;
       title?: string;
       isLoading?: boolean;
@@ -126,6 +128,7 @@ contextBridge.exposeInMainWorld('markusDesktop', {
         type: 'opened' | 'closed' | 'navigated' | 'selected' | 'loading' | 'loaded' | 'load-failed' | 'directory';
         pageId: number;
         browserId: string;
+        origin?: 'agent' | 'ui';
         url?: string;
         title?: string;
         isLoading?: boolean;
@@ -134,6 +137,12 @@ contextBridge.exposeInMainWorld('markusDesktop', {
       }) => callback(event);
       ipcRenderer.on('browser:page-event', handler);
       return () => { ipcRenderer.removeListener('browser:page-event', handler); };
+    },
+    /** Agent asked to present a page (`present_page`) — a non-blocking invite. */
+    onPresentationRequest: (callback: (request: { browserId: string; pageId: number; url: string; title: string; reason?: string }) => void) => {
+      const handler = (_: unknown, request: { browserId: string; pageId: number; url: string; title: string; reason?: string }) => callback(request);
+      ipcRenderer.on('browser:presentation-request', handler);
+      return () => { ipcRenderer.removeListener('browser:presentation-request', handler); };
     },
   },
 

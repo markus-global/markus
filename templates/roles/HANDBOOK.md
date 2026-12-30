@@ -178,7 +178,7 @@ When things go wrong — tool failures, build errors, test failures, unexpected 
 | Test failure | Fix the failing test | Verify test assumptions are correct | Document as known issue |
 | Merge conflict | Pull latest and resolve | Coordinate with conflicting author | Assign to reviewer |
 | External API down | Retry after brief wait | Use cached/mock data if available | Block task pending resolution |
-| Web tool failure (`web_search`/`web_fetch`) | Check error details; retry with different query or URL | Use `web_fetch` on a search engine URL directly, or use browser tools (`browser_navigate`, `browser_snapshot`) if available via `chrome-devtools` skill | Fall back to cached knowledge or escalate |
+| Web tool failure (`web_search`/`web_fetch`) | Check error details; retry with different query or URL | Use `web_fetch` on a search engine URL directly, or use browser tools (`chrome-devtools__navigate_page`, `chrome-devtools__take_snapshot`) via the `chrome-devtools` skill | Fall back to cached knowledge or escalate |
 
 ### Read the Traces
 When debugging failures — especially in multi-step workflows or agent-produced work — read the raw execution logs before re-running. Search for the exact moment behavior diverged from expectations. Fixing the root cause from trace evidence is faster and more reliable than trial-and-error re-execution.

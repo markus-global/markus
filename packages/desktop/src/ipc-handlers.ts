@@ -17,6 +17,7 @@ import {
   executeInEmbeddedBrowser,
   captureEmbeddedBrowser,
   debuggerSendEmbeddedBrowser,
+  listEmbeddedBrowserPages,
   openEmbeddedBrowserDevTools,
 } from './embedded-browser.js';
 import {
@@ -159,7 +160,8 @@ export function setupIpcHandlers(): void {
   ipcMain.handle('browser:set-bounds', (_e, id: string, bounds: { x: number; y: number; width: number; height: number }, visible?: boolean) =>
     setEmbeddedBrowserBounds(id, bounds, visible !== false));
   ipcMain.handle('browser:focus', (_e, id: string) => focusEmbeddedBrowser(id));
-  ipcMain.handle('browser:hide-all', () => hideAllEmbeddedBrowsers());
+  ipcMain.handle('browser:hide-all', (_e, opts?: { keepAgent?: boolean }) => hideAllEmbeddedBrowsers(opts));
+  ipcMain.handle('browser:list-pages', () => ({ ok: true, pages: listEmbeddedBrowserPages() }));
   ipcMain.handle('browser:navigate', (_e, id: string, url: string) => navigateEmbeddedBrowser(id, url));
   ipcMain.handle('browser:action', (_e, id: string, action: 'back' | 'forward' | 'reload' | 'stop') =>
     embeddedBrowserAction(id, action));

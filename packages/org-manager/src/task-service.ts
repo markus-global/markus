@@ -3476,21 +3476,24 @@ export class TaskService implements ApprovalTargetPort {
    *     like a clean one);
    *   - `dryRun` returns exactly what would happen, with no side effects — the
    *     confirmation dialog shows real numbers, not client-side guesses;
-   *   - approval starts execution (standard tasks have no "approved but idle"
-   *     state), so callers pass `runNow` and the dialog says so out loud.
+   *   - **no `runNow` knob**: bulk approval uses `approveTask`'s default — a
+   *     standard task starts now, a **scheduled** task waits for its `nextRunAt`.
+   *     "Run this one now" is a deliberate per-task choice (single approve modal /
+   *     run-now button), never a side effect of a batch. Each approved item
+   *     carries `timing` so the dialog can say which is which.
    */
   approveRequirementTasks(
     requirementId: string,
-    opts: { runNow?: boolean; dryRun?: boolean; actorId?: string } = {},
+    opts: { dryRun?: boolean; actorId?: string } = {},
   ): {
-    approved: Array<{ id: string; title: string }>;
+    approved: Array<BulkApproveItem>;
     skipped: Array<{ id: string; title: string; reason: string }>;
     failed: Array<{ id: string; title: string; error: string }>;
   } {
     const requirement = this.requirementService?.getRequirement(requirementId);
     if (!requirement) throw new Error(`Requirement not found: ${requirementId}`);
 
-    const approved: Array<{ id: string; title: string }> = [];
+    const approved: Array<BulkApproveItem> = [];
     const skipped: Array<{ id: string; title: string; reason: string }> = [];
     const failed: Array<{ id: string; title: string; error: string }> = [];
 
@@ -3504,13 +3507,15 @@ export class TaskService implements ApprovalTargetPort {
         skipped.push({ id: task.id, title: task.title, reason: `status is ${task.status}` });
         continue;
       }
+      const timing = describeApprovalTiming(task);
       if (opts.dryRun) {
-        approved.push({ id: task.id, title: task.title });
+        approved.push({ id: task.id, title: task.title, ...timing });
         continue;
       }
       try {
-        this.approveTask(task.id, opts.actorId, opts.runNow !== false);
-        approved.push({ id: task.id, title: task.title });
+        // 第 3 参（runNow）留空 = 与单条批准请求体不含 runNow 完全同义。
+        this.approveTask(task.id, opts.actorId);
+        approved.push({ id: task.id, title: task.title, ...timing });
       } catch (err) {
         failed.push({ id: task.id, title: task.title, error: err instanceof Error ? err.message : String(err) });
       }
@@ -7018,6 +7023,28 @@ export class TaskService implements ApprovalTargetPort {
     this.markBoardDirty(task.orgId);
     log.info('Scheduled task reset for rerun', { taskId: task.id, title: task.title, round: task.executionRound });
   }
+}
+
+/** 批量批准预检/结果里的一条：`timing` 说明批准后会发生什么。 */
+export interface BulkApproveItem {
+  id: string;
+  title: string;
+  /** `now` = 批准即开始执行；`scheduled` = 定时任务，等待原定 nextRunAt 触发 */
+  timing: 'now' | 'scheduled';
+  /** 仅 `timing === 'scheduled'` 有值：批准后将等待的触发时刻（缺失时按计划现算） */
+  nextRunAt?: string;
+}
+
+/**
+ * 批准一条 pending 任务之后会怎样 —— 与 `approveTask` 的计时规则同源：
+ * 标准任务 → 立即开始（`now`）；定时任务 → 等 `nextRunAt`（`scheduled`）。
+ */
+function describeApprovalTiming(task: Task): Pick<BulkApproveItem, 'timing' | 'nextRunAt'> {
+  if (task.taskType !== 'scheduled') return { timing: 'now' };
+  const nextRunAt =
+    task.scheduleConfig?.nextRunAt ??
+    (task.scheduleConfig ? computeNextRunFromConfig(task.scheduleConfig) : undefined);
+  return nextRunAt ? { timing: 'scheduled', nextRunAt } : { timing: 'scheduled' };
 }
 
 function computeInitialNextRun(config: ScheduleConfig): string | undefined {

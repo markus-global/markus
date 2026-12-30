@@ -79,7 +79,7 @@ import {
 } from './skill-warnings.js';
 import { clickChromeAllowDialog } from './tools/chrome-dialog-clicker.js';
 import { MarkusBrowserBridge } from './tools/markus-browser-bridge.js';
-import { createBridgeToolHandlers, getBridgeToolDescriptors, screenshotToolResult } from './tools/markus-browser-mcp.js';
+import { chooseChromeDevtoolsBackend, createBridgeToolHandlers, getBridgeToolDescriptors, screenshotToolResult } from './tools/markus-browser-mcp.js';
 import { createViewImageTool } from './tools/view-image.js';
 import type { EmbeddedBrowserHost } from './tools/embedded-browser-host.js';
 import type { EmbeddedTerminalHost } from './tools/embedded-terminal-host.js';
@@ -1215,22 +1215,20 @@ export class AgentManager {
       inputSchema: tool.inputSchema,
       execute: async (args: Record<string, unknown>) => {
         const finalize = (content: string) => (tool.name === 'take_screenshot' ? screenshotToolResult(content) : content);
-        if (this.browserMode === 'system-chrome') {
-          // System Chrome mode: extension only — no embedded fallback.
-          if (this.browserBridge.connected) {
-            const result = await this.browserBridge.callTool(tool.name, args);
-            if (result.error) return `Error: ${result.error}`;
-            return finalize(result.content);
-          }
-          return `Browser backend unavailable: browser.mode is set to "system-chrome" but the Chrome extension is not connected. Open Settings → Browser Automation → switch to "内置浏览器", or install & connect the Chrome extension (tool: ${tool.name}).`;
-        }
-        // Default 'embedded' mode: prefer built-in browser, then extension, then npx.
-        if (this.embeddedBrowserHost?.available()) {
-          const result = await this.embeddedBrowserHost.callTool(tool.name, args);
+        // One decision point (core): backend choice + the single “not supported by
+        // this backend” text for embedded-only tools (extension / npx).
+        const choice = chooseChromeDevtoolsBackend(tool.name, {
+          browserMode: this.browserMode,
+          embeddedAvailable: !!this.embeddedBrowserHost?.available(),
+          bridgeConnected: this.browserBridge.connected,
+        });
+        if (choice.kind === 'unavailable') return choice.message;
+        if (choice.kind === 'embedded') {
+          const result = await this.embeddedBrowserHost!.callTool(tool.name, args);
           if (result.error) return `Error: ${result.error}`;
           return finalize(result.content);
         }
-        if (this.browserBridge.connected) {
+        if (choice.kind === 'bridge') {
           const result = await this.browserBridge.callTool(tool.name, args);
           if (result.error) return `Error: ${result.error}`;
           return finalize(result.content);
@@ -1238,6 +1236,7 @@ export class AgentManager {
         // npx fallback — strip _pageId (npx MCP doesn't understand it;
         // tab selection is handled by ensureCorrectPage + select_page)
         const { _pageId, ...cleanArgs } = args;
+        void _pageId;
         return finalize(await this.mcpManager.callToolScoped(serverName, agentId, tool.name, cleanArgs));
       },
     }));

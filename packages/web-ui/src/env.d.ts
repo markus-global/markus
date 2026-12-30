@@ -54,7 +54,8 @@ interface MarkusDesktopAPI {
     setBounds(id: string, bounds: { x: number; y: number; width: number; height: number }, visible?: boolean): Promise<{ ok: boolean; error?: string }>;
     /** Move the keyboard into the guest page (right panel owns the surface). */
     focus?(id: string): Promise<{ ok: boolean; error?: string }>;
-    hideAll(): Promise<{ ok: boolean }>;
+    hideAll(opts?: { keepAgent?: boolean }): Promise<{ ok: boolean }>;
+    listPages?(): Promise<{ ok: boolean; pages: Array<{ pageId: number; browserId: string; url: string; title: string; selected: boolean }> }>;
     navigate(id: string, url: string): Promise<{ ok: boolean; error?: string }>;
     action(id: string, action: 'back' | 'forward' | 'reload' | 'stop'): Promise<{ ok: boolean; error?: string }>;
     getState(id: string): Promise<{ ok: boolean; url?: string; title?: string; canGoBack?: boolean; canGoForward?: boolean; isLoading?: boolean; loadError?: string; directoryPath?: string; pageId?: number; error?: string }>;
@@ -67,12 +68,14 @@ interface MarkusDesktopAPI {
       type: 'opened' | 'closed' | 'navigated' | 'selected' | 'loading' | 'loaded' | 'load-failed' | 'directory';
       pageId: number;
       browserId: string;
+      origin?: 'agent' | 'ui';
       url?: string;
       title?: string;
       isLoading?: boolean;
       error?: string;
       directoryPath?: string;
     }) => void): () => void;
+    onPresentationRequest?(callback: (request: { browserId: string; pageId: number; url: string; title: string; reason?: string }) => void): () => void;
   };
   terminal?: {
     create(id: string, opts?: { cwd?: string; title?: string; cols?: number; rows?: number }): Promise<{

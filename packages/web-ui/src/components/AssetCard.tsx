@@ -23,6 +23,12 @@ export interface AssetCardProps {
   priceCents?: number;
   currency?: string;
   installed?: boolean;
+  /** An installed copy is older than the available version. Takes precedence
+   *  over the installed check: an outdated asset must read as actionable,
+   *  never as "up to date" (the green check would be a lie). */
+  updateAvailable?: boolean;
+  /** Text of the update badge (localized, e.g. "有可用更新"). */
+  updateLabel?: string;
   glowing?: boolean;
   selected?: boolean;
   showTypeBadge?: boolean;
@@ -74,6 +80,8 @@ export function AssetCard(props: AssetCardProps) {
     priceCents,
     currency = 'usd',
     installed,
+    updateAvailable,
+    updateLabel,
     glowing,
     selected,
     showTypeBadge = true,
@@ -99,9 +107,21 @@ export function AssetCard(props: AssetCardProps) {
   // range) so the whole image shows in the waterfall instead of being cropped.
   const [coverAspect, setCoverAspect] = useState<number | null>(null);
 
+  // Amber update pill — shown INSTEAD of the green installed check: an asset
+  // whose installed copy is older than the available version must not read as
+  // "up to date". `data-card-update` is the machine-readable hook (tests / E2E).
+  const updateBadge = updateAvailable ? (
+    <span
+      data-card-update="1"
+      className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold"
+    >
+      {updateLabel ?? 'Update'}
+    </span>
+  ) : null;
+
   // Compact status marker shown top-right of the header to fill the space and
-  // signal state at a glance: installed > custom label > price.
-  const topRightBadge = installed ? (
+  // signal state at a glance: update > installed > custom label > price.
+  const topRightBadge = updateBadge ?? (installed ? (
     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 text-emerald-400 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-semibold">
       <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5"><polyline points="20 6 9 17 4 12" /></svg>
     </span>
@@ -109,7 +129,7 @@ export function AssetCard(props: AssetCardProps) {
     <span className="chip">{cornerLabel}</span>
   ) : isPaid ? (
     <span className="badge-paid">{formatPrice(priceCents, currency)}</span>
-  ) : null;
+  ) : null);
 
   // ── Full-bleed variant: when a real cover image exists, use it as the whole
   // card background with content overlaid, rather than an awkward top banner.
@@ -142,7 +162,7 @@ export function AssetCard(props: AssetCardProps) {
         <div className="relative flex items-start justify-between gap-2 p-3">
           <span>{showTypeBadge && <AssetTypeBadge type={t} />}</span>
           <span className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-            {installed ? (
+            {updateAvailable ? updateBadge : installed ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 text-emerald-50 border border-emerald-300/40 px-2 py-0.5 text-[10px] font-semibold backdrop-blur-md">
                 <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12" /></svg>
               </span>

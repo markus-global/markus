@@ -292,8 +292,9 @@ export function InstalledStore() {
                   category={category}
                   tags={tags}
                   installed={!skillUpdate}
+                  updateAvailable={!!skillUpdate}
+                  updateLabel={skillUpdate ? t('installedTab.updateAvailable') : undefined}
                   hideStats
-                  cornerLabel={skillUpdate ? t('installedTab.updateAvailable') : undefined}
                   onClick={() => {
                     if (art.path) setDetailItem({ type: art.type, name: art.name });
                   }}

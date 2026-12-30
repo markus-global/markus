@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { DeliverableInfo } from '../api.ts';
 import { forgetTerminalId, rememberTerminalId } from '../lib/known-terminals.ts';
 import { isEphemeralAuthBrowserUrl } from '../lib/browserAuthUrl.ts';
+import { isAgentBrowserId } from '../lib/agentBrowser.ts';
 import { deliverableTarget, historyVisitForPanel, recordHistoryVisit } from '../lib/browserHistory.ts';
 
 /**
@@ -117,6 +118,9 @@ function evictOverLimit(tabs: RightPanelTab[]): { tabs: RightPanelTab[]; evicted
 
 function destroyBrowserIfNeeded(payload: RightPanelPayload | undefined) {
   if (payload?.kind === 'url' && payload.browserId) {
+    // P1: agent-owned pages are execution resources, not panel tabs. Closing or
+    // evicting a panel tab must never destroy the agent's page.
+    if (isAgentBrowserId(payload.browserId)) return;
     suppressBrowserTabReopen(payload.browserId);
     void window.markusDesktop?.browser?.destroy(payload.browserId);
   }
@@ -133,6 +137,10 @@ function serializeBrowserTab(tab: RightPanelTab): RightPanelTab | null {
   const p = tab.payload;
   if (p.kind === 'terminal') return null;
   if (p.kind === 'url') {
+    // Agent-owned pages are session resources: never persist them as a panel
+    // tab — after a reload the native browserId is gone (the Agent browser lane
+    // rehydrates from the desktop's live page list instead).
+    if (isAgentBrowserId(p.browserId)) return null;
     // Never persist Magic / OAuth login tabs — stale auth.magic.link?params=
     // URLs restore as white "Not found" pages and re-trigger login loops.
     if (isEphemeralAuthBrowserUrl(p.url || '') || isEphemeralAuthBrowserUrl(p.title || '')) {
@@ -825,7 +833,7 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     setPanelState(next);
     for (const payload of effects.destroyBrowser ?? []) destroyBrowserIfNeeded(payload);
     for (const payload of effects.destroyTerminal ?? []) destroyTerminalIfNeeded(payload);
-    if (effects.hideBrowsers) void window.markusDesktop?.browser?.hideAll?.();
+    if (effects.hideBrowsers) void window.markusDesktop?.browser?.hideAll?.({ keepAgent: true });
     for (const id of effects.rememberTerminal ?? []) rememberTerminalId(id);
     if (rails === 'collapse') setRailsSpacePressure(true);
     else if (rails === 'restore') setRailsSpacePressure(false);
@@ -850,7 +858,7 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
   // Restored terminal mode or collapsed browser → keep native browser views hidden.
   useEffect(() => {
     if (initialPanel.mode === 'terminal' || initialPanel.browser.tabs.length === 0) {
-      void window.markusDesktop?.browser?.hideAll?.();
+      void window.markusDesktop?.browser?.hideAll?.({ keepAgent: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

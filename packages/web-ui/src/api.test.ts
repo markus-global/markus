@@ -77,3 +77,26 @@ describe('request() 对 204 无 body 响应（#597）', () => {
     vi.unstubAllGlobals();
   });
 });
+
+/**
+ * 批量批准不得替用户选「立即运行定时任务」（Owner 2026-12-29 事故）：
+ * 预检与确认两个请求都不得带 `runNow`，否则服务端会把定时任务立刻开跑。
+ */
+describe('approveTasksBulk 请求体不带 runNow', () => {
+  it('dryRun 预检与确认请求都没有 runNow 字段', async () => {
+    const { api } = await import('./api.ts');
+    const fetchMock = vi.fn(async (_input: unknown, _init?: RequestInit) =>
+      Response.json({ approved: [], skipped: [], failed: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.requirements.approveTasksBulk('req_1', { dryRun: true });
+    await api.requirements.approveTasksBulk('req_1');
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const call of fetchMock.mock.calls) {
+      const body = JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>;
+      expect(body).not.toHaveProperty('runNow');
+    }
+    vi.unstubAllGlobals();
+  });
+});

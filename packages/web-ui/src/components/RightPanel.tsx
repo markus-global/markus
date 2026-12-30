@@ -14,6 +14,7 @@ import { EmbeddedBrowser } from './EmbeddedBrowser.tsx';
 import { EmbeddedTerminal, type EmbeddedTerminalApi } from './EmbeddedTerminal.tsx';
 import { DeliverableShareModal } from './DeliverableShareModal.tsx';
 import { oneLineLabel, type ChipKind } from '../lib/chatChips.ts';
+import { buildPanelChatContext } from '../lib/panelChatContext.ts';
 import { createDeliverableShareService, canShareDeliverableFormat, type DeliverableShareRecord } from '../lib/deliverableShare.ts';
 import TabScrollRail from './TabScrollRail.tsx';
 import { activeTabScrollDelta } from '../lib/tabStripScroll.ts';
@@ -768,6 +769,14 @@ export function RightPanel({
     return null;
   }, [onAddToChat, payload, activePath, reference, title, preview]);
 
+  // Explicit "pin this page to the conversation" (P3: context only ever comes
+  // from a user action, never derived from what is on screen).
+  const urlPinChip = useMemo<ChatContextChip | null>(() => {
+    if (!onAddToChat || payload.kind !== 'url') return null;
+    const ctx = buildPanelChatContext(payload, panelMode);
+    return ctx ? { kind: ctx.chip.kind, label: ctx.chip.label, content: ctx.chip.content } : null;
+  }, [onAddToChat, payload, panelMode]);
+
   const [chipAdded, setChipAdded] = useState(false);
   const addContextToChat = useCallback(() => {
     if (!chatContextChip) return;
@@ -1291,6 +1300,19 @@ export function RightPanel({
                   />
                 )}
               </div>
+            )}
+            {urlPinChip && onAddToChat && (
+              <button
+                type="button"
+                onClick={() => onAddToChat(urlPinChip)}
+                title={t('common:addToChatShort', { defaultValue: '加入对话' })}
+                aria-label={t('common:addToChatShort', { defaultValue: '加入对话' })}
+                className="w-7 h-7 flex items-center justify-center rounded-md transition-colors text-fg-tertiary hover:text-fg-secondary hover:bg-surface-elevated"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+              </button>
             )}
             {payload.kind === 'terminal' && onAddToChat && (
               <button

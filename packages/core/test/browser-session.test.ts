@@ -196,6 +196,37 @@ describe('BrowserSessionManager', () => {
     expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([]);
   });
 
+  it('close_page 把「关掉之后的当前页」作为 _pageId 传给后端（返回的列表才能标对 [selected]）', async () => {
+    const closeArgs: Array<Record<string, unknown>> = [];
+    let n = 0;
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('new_page', () => {
+        n += 1;
+        return n === 1
+          ? '1: https://a.com [selected] -- YOUR TAB\n'
+          : '1: https://a.com -- YOUR TAB\n2: https://b.com [selected] -- YOUR TAB\n';
+      }),
+      makeHandler('close_page', (args) => {
+        closeArgs.push({ ...args });
+        return '2: https://b.com [selected] -- YOUR TAB\n';
+      }),
+    ], agentId);
+
+    const newPage = handlers.find(h => h.name.endsWith('__new_page'))!;
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://a.com' });
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://b.com' });
+    expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([1, 2]);
+
+    const close = handlers.find(h => h.name.endsWith('__close_page'))!;
+    // 当前页是 2（刚 new_page 的那一页）：关掉它之后会话落在 1 → 注入 1
+    await close.execute({ _browserSessionId: sessionA, pageId: 2 });
+    expect(closeArgs[0]!._pageId).toBe(1);
+    // 再关 1（最后一页）→ 没有剩余页 → 不再注入（也不能残留上一轮的 _pageId）
+    await close.execute({ _browserSessionId: sessionA, pageId: 1 });
+    expect(closeArgs[1]!._pageId).toBeUndefined();
+    expect('_pageId' in closeArgs[1]!).toBe(false);
+  });
+
   it('open_page assigns ownership like new_page', async () => {
     const handlers = bsm.wrapToolHandlers([
       makeHandler('open_page', () => '5: https://open.example.com [selected]\n'),
@@ -443,5 +474,82 @@ describe('BrowserSessionManager', () => {
 
     bsm.handleTabClosed(4);
     expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([]);
+  });
+
+  it('close_page on a claimed USER tab only releases it — the destroy handler is never called', async () => {
+    const destroy = vi.fn(() => 'Closed page 9\n');
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('select_page', () => 'Selected page 9\n'),
+      makeHandler('close_page', destroy),
+      makeHandler('list_pages', () => '9: https://user-opened.example [selected]\n'),
+    ], agentId);
+
+    const select = handlers.find(h => h.name.endsWith('__select_page'))!;
+    const claimRes = await select.execute({ _browserSessionId: sessionA, pageId: 9 });
+    expect(claimRes).toContain('Claimed shared user tab 9');
+    expect(claimRes).toContain('close_page only releases it');
+    expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([9]);
+
+    const close = handlers.find(h => h.name.endsWith('__close_page'))!;
+    const res = await close.execute({ _browserSessionId: sessionA, pageId: 9 });
+    expect(destroy).not.toHaveBeenCalled();
+    expect(String(res)).toContain('released it (NOT closed)');
+    expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([]);
+  });
+
+  it('a tab the session CREATED is still destroyed by close_page; re-selecting it does not mark it shared', async () => {
+    const destroy = vi.fn(() => 'Closed page 5\n');
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('new_page', () => '5: https://mine.example [selected]\n'),
+      makeHandler('select_page', () => 'Selected page 5\n'),
+      makeHandler('close_page', destroy),
+    ], agentId);
+
+    const newPage = handlers.find(h => h.name.endsWith('__new_page'))!;
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://mine.example' });
+    const select = handlers.find(h => h.name.endsWith('__select_page'))!;
+    await select.execute({ _browserSessionId: sessionA, pageId: 5 });
+    const close = handlers.find(h => h.name.endsWith('__close_page'))!;
+    await close.execute({ _browserSessionId: sessionA, pageId: 5 });
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('list_pages marks a claimed user tab so a model cannot mistake it for a created one', async () => {
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('select_page', () => 'Selected page 8\n'),
+      makeHandler('list_pages', () => '8: https://user.example [selected]\n'),
+    ], agentId);
+
+    const select = handlers.find(h => h.name.endsWith('__select_page'))!;
+    await select.execute({ _browserSessionId: sessionA, pageId: 8 });
+    const list = handlers.find(h => h.name.endsWith('__list_pages'))!;
+    const res = String(await list.execute({ _browserSessionId: sessionA }));
+    expect(res).toContain('YOUR TAB (claimed from the user — close_page only releases it)');
+  });
+
+  it('owns pages but lost the pointer → 仍注入自己的页作 _pageId（不落到全局 selected page）', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('new_page', (args) => {
+        const url = String(args.url ?? '');
+        return url.includes('one')
+          ? '1: https://one.example [selected]\n'
+          : '1: https://one.example\n2: https://two.example [selected]\n';
+      }),
+      makeHandler('evaluate_script', (args) => { seen.push({ ...args }); return 'ok'; }),
+    ], agentId);
+
+    const newPage = handlers.find(h => h.name.endsWith('__new_page'))!;
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://one.example' });
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://two.example' });
+    expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([1, 2]);
+
+    // 当前页 2 被外部关掉 → currentPage 指针消失，但 1 还归本会话
+    bsm.handleTabClosed(2);
+    expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([1]);
+
+    const evalTool = handlers.find(h => h.name.endsWith('__evaluate_script'))!;
+    await evalTool.execute({ _browserSessionId: sessionA });
+    expect(seen.at(-1)?._pageId).toBe(1);
   });
 });

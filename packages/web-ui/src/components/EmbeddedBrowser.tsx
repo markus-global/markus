@@ -44,12 +44,19 @@ export function EmbeddedBrowser({
   browserId: externalBrowserId,
   className,
   onMeta,
+  autoFocusOnOpen = true,
 }: {
   url: string;
   browserId?: string;
   className?: string;
   /** Sync native pageId (and optional url/title) back to the right-panel tab model. */
   onMeta?: (meta: { pageId?: number; url?: string; title?: string }) => void;
+  /**
+   * Move the keyboard into the guest/address bar when this host mounts. The
+   * right panel (a surface the user just opened) wants this; the standalone
+   * agent viewer must NOT steal focus from the composer (P2).
+   */
+  autoFocusOnOpen?: boolean;
 }) {
   const { t } = useTranslation('common');
   const reactId = useId().replace(/:/g, '');
@@ -174,13 +181,13 @@ export function EmbeddedBrowser({
         });
       }
       // After native create, blank tabs should keep the address bar focused.
-      if (url === 'about:blank') {
+      if (autoFocusOnOpen && url === 'about:blank') {
         requestAnimationFrame(() => {
           if (cancelled) return;
           addressRef.current?.focus({ preventScroll: true });
           addressRef.current?.select();
         });
-      } else if (shouldFocusGuestOnOpen(url)) {
+      } else if (autoFocusOnOpen && shouldFocusGuestOnOpen(url)) {
         // The panel is the surface the user just opened, so the keyboard moves
         // into it. Without this the focus stays in the chat composer and every
         // shortcut is swallowed as typing (the composer is editable). Focus is
@@ -203,7 +210,7 @@ export function EmbeddedBrowser({
   // Blank tabs (Cmd/Ctrl+T): focus the address bar so the user can type immediately.
   // Native WebContentsView often steals focus after create/bounds — retry briefly.
   useEffect(() => {
-    if (url !== 'about:blank') return;
+    if (!autoFocusOnOpen || url !== 'about:blank') return;
     let cancelled = false;
     const focusAddress = () => {
       if (cancelled) return;
@@ -220,7 +227,7 @@ export function EmbeddedBrowser({
       cancelAnimationFrame(raf);
       for (const id of timers) clearTimeout(id);
     };
-  }, [url, browserId]);
+  }, [url, browserId, autoFocusOnOpen]);
 
   // Reset the address-bar suggestion list when the tab / URL changes.
   useEffect(() => {
@@ -495,7 +502,7 @@ export function EmbeddedBrowser({
               spellCheck={false}
               autoCorrect="off"
               autoCapitalize="off"
-              autoFocus={url === 'about:blank'}
+              autoFocus={autoFocusOnOpen && url === 'about:blank'}
               className="flex-1 min-w-0 px-2 py-1 text-xs bg-surface-primary border border-border-default rounded-md text-fg-primary outline-none focus:border-brand-500"
             />
             <select

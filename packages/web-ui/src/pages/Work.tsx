@@ -8648,11 +8648,12 @@ export function RequirementDetailPanel({
   }, [req.approvedBy, req.createdBy, users]);
 
   // ── 批量批准（需求级一次决策） ───────────────────────────────────────────
-  // 批准即开始执行（标准任务没有"已批准但未启动"的状态），所以弹窗必须把
-  // "将同时启动 N 个任务"讲清楚；预检数字来自后端 dryRun，不是前端估算。
+  // 批准不等于「立即执行」：标准任务批准即开始，定时任务按原定 nextRunAt 等待
+  // 触发（与单条批准同一默认）。弹窗必须把两种结果分开讲清楚 —— 每条 item 的
+  // `timing` 来自后端 dryRun，不是前端估算。
   const [bulkApprove, setBulkApprove] = useState<null | {
     phase: 'preview' | 'result';
-    approved: Array<{ id: string; title: string }>;
+    approved: Array<{ id: string; title: string; timing: 'now' | 'scheduled'; nextRunAt?: string }>;
     skipped: Array<{ id: string; title: string; reason: string }>;
     failed: Array<{ id: string; title: string; error: string }>;
   }>(null);
@@ -8662,6 +8663,9 @@ export function RequirementDetailPanel({
     () => allTasks.filter((task) => task.requirementId === req.id && task.status === 'pending').length,
     [allTasks, req.id],
   );
+  // 预检里两种结果分开计数：批准即开始（标准任务） vs 等原定触发（定时任务）。
+  const bulkNowCount = bulkApprove ? bulkApprove.approved.filter((a) => a.timing === 'now').length : 0;
+  const bulkScheduledCount = bulkApprove ? bulkApprove.approved.length - bulkNowCount : 0;
 
   const openBulkPreview = async () => {
     setBulkError(null);
@@ -8680,7 +8684,7 @@ export function RequirementDetailPanel({
     setBulkError(null);
     setBulkBusy(true);
     try {
-      const result = await api.requirements.approveTasksBulk(req.id, { runNow: true });
+      const result = await api.requirements.approveTasksBulk(req.id);
       setBulkApprove({ phase: 'result', ...result });
       onRefresh?.();
     } catch (err) {
@@ -9124,13 +9128,26 @@ export function RequirementDetailPanel({
                           : t('work:requirement.bulkApproveDone', '批量批准结果')}
                       </h3>
                       {bulkApprove.phase === 'preview' && (
-                        <p className="mt-1 text-xs text-amber-600 dark:text-amber-400 leading-relaxed">
-                          {t(
-                            'work:requirement.bulkApproveWarning',
-                            '批准后立即开始执行：将同时启动 {{count}} 个任务，各自占用对应 agent。',
-                            { count: bulkApprove.approved.length },
+                        <>
+                          {bulkNowCount > 0 && (
+                            <p className="mt-1 text-xs text-amber-600 dark:text-amber-400 leading-relaxed">
+                              {t(
+                                'work:requirement.bulkApproveWarningNow',
+                                '批准后立即开始执行：将同时启动 {{count}} 个任务，各自占用对应 agent。',
+                                { count: bulkNowCount },
+                              )}
+                            </p>
                           )}
-                        </p>
+                          {bulkScheduledCount > 0 && (
+                            <p className="mt-1 text-xs text-fg-secondary leading-relaxed">
+                              {t(
+                                'work:requirement.bulkApproveWarningScheduled',
+                                '{{count}} 个定时任务按原定时间安排等待下次触发，不会立即执行。',
+                                { count: bulkScheduledCount },
+                              )}
+                            </p>
+                          )}
+                        </>
                       )}
                       {bulkApprove.phase === 'result' && (
                         <p className="mt-1 text-xs text-fg-secondary">
@@ -9153,7 +9170,21 @@ export function RequirementDetailPanel({
                           </p>
                           <ul className="space-y-0.5">
                             {bulkApprove.approved.map((item) => (
-                              <li key={item.id} className="text-xs text-fg-secondary truncate">· {item.title}</li>
+                              <li key={item.id} className="text-xs text-fg-secondary truncate">
+                                · {item.title}
+                                {item.timing === 'scheduled' && (
+                                  <span className="text-fg-tertiary">
+                                    {' · '}
+                                    {item.nextRunAt
+                                      ? t(
+                                          'work:requirement.bulkApproveScheduledAt',
+                                          '定时 · 等待 {{time}} 触发',
+                                          { time: new Date(item.nextRunAt).toLocaleString() },
+                                        )
+                                      : t('work:requirement.bulkApproveScheduledWaiting', '定时 · 等待下次触发')}
+                                  </span>
+                                )}
+                              </li>
                             ))}
                           </ul>
                         </div>
@@ -9210,7 +9241,7 @@ export function RequirementDetailPanel({
                         >
                           {bulkBusy
                             ? t('work:requirement.bulkApproving', '批准中…')
-                            : t('work:requirement.bulkApproveConfirm', '确认批准并开始')}
+                            : t('work:requirement.bulkApproveConfirm', '确认批准')}
                         </button>
                       )}
                     </div>

@@ -16252,9 +16252,10 @@ EXPLANATION_END`;
       const body = await this.readBody(req);
       const dryRun = body['dryRun'] === true;
       try {
+        // 请求体无 runNow：批量批准沿用单条批准 approveTask 的默认计时
+        // （标准任务立即开始 / 定时任务等 nextRunAt），不替用户挑「立即运行」。
         const result = this.taskService.approveRequirementTasks(reqId, {
           dryRun,
-          runNow: body['runNow'] !== false,
           actorId: authUser.userId,
         });
         this.json(res, 200, { ...result, dryRun });
