@@ -80,7 +80,8 @@ describe.skipIf(process.platform !== 'win32')('shell session — real cmd.exe (W
   });
 
   it('first command output is clean — no cmd banner, no prompt, no POSIX init line', async () => {
-    const r = await manager.execute('agent-win-7', 'echo clean-output');
+    const r = await manager.execute('agent-win-7', 'echo clean-output', { timeoutMs: 5000 });
+    expect(r.exitCode, `stdout ${JSON.stringify(r.stdout)}`).toBe(0);
     expect(r.stdout).not.toContain('set +m');
     expect(r.stdout).not.toContain('emacs');
     expect(r.stdout).not.toContain('Microsoft Windows');
