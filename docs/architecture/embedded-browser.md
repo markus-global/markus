@@ -63,9 +63,15 @@ whatever tab was on screen.
   (`agentPageToPanelPayload`). Dedupe = same `browserId` ⇒ same tab.
 - **`present_page`** (built-in browser only): the agent asks the user to look; the UI shows
   a **non-blocking invite card** floating inside the chat column (absolute, light DOM —
-  not under the native browser view). Accept/dismiss/"always show this agent". The tool
-  result says the request was delivered, not that the page was seen.
-  `alwaysShow` auto-opens the panel tab via the normal `openRightPanel` writer.
+  not under the native browser view). Accept (View) / dismiss. **There is no "always
+  auto-open" switch** (removed 2026-12-30, Owner): every open is a user click, so an agent
+  can never take over the panel on its own; the store persists nothing. The tool result
+  says the request was delivered, not that the page was seen.
+- **Destroying an agent page is guarded**: the lane's ✕ ("End this page") only opens a
+  per-row confirmation (the agent loses the page and its next step fails) — Cancel keeps
+  it; only Confirm calls `browser.destroy`. Closing the right-panel tab is never
+  destructive (it only unbinds). The agent closes its own pages with `close_page` and is
+  prompted to do so when done; session end closes leftovers.
 - Agent page tabs are **never persisted** (`serializeBrowserTab` skips `agent_page_*`):
   the native `browserId` dies with the run; the lane rehydrates from
   `browser:list-pages` after a renderer reload.
@@ -102,8 +108,8 @@ whatever tab was on screen.
   park size, `keepAgent`, from-birth apply), `embedded-browser-args.test.ts` (`pageId` vs
   `_pageId`), `packages/core/test/embedded-browser-host.test.ts` (backend routing,
   descriptor↔backend dispatch, `present_page` wording).
-- web-ui: `lib/agentBrowser.test.ts` (lane state machine, invites, always-show pending
-  open, ownership cache), `components/AgentBrowser.test.tsx` (lane/invite DOM, view opens
+- web-ui: `lib/agentBrowser.test.ts` (lane state machine, invites, no auto-open / no
+  persistence, ownership cache), `components/AgentBrowser.test.tsx` (lane/invite DOM, view opens
   the right-panel tab, mobile gating source invariant),
   `contexts/LayoutContext.agentBrowser.test.tsx` (closing an `agent_page_*` tab never
   calls `browser.destroy`; `eb_*` still does; hide paths pass `keepAgent`; agent tabs not

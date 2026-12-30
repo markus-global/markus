@@ -24,6 +24,8 @@ export function AgentBrowserLane() {
   const layout = useLayout();
   const state = useAgentBrowserState();
   const [open, setOpen] = useState(false);
+  /** Row awaiting destruction confirmation — "End this page" is irreversible. */
+  const [confirmEndId, setConfirmEndId] = useState<string | null>(null);
 
   // pageId → owner (same fact/source as the right-panel owner badge: one
   // endpoint + one ws stream, no second source of truth).
@@ -66,10 +68,12 @@ export function AgentBrowserLane() {
   };
 
   const endPage = (browserId: string) => {
-    // Explicit user action: end the agent's page (the only UI path that
-    // destroys an agent-owned view).
+    // Explicit, confirmed user action: end the agent's page (the only UI path
+    // that destroys an agent-owned view). One click was too easy to hit by
+    // mistake next to "View" — the row asks first (Owner 2026-12-30).
     void window.markusDesktop?.browser?.destroy?.(browserId);
     forgetAgentBrowserPage(browserId);
+    setConfirmEndId(null);
   };
 
   return (
@@ -102,38 +106,68 @@ export function AgentBrowserLane() {
             const viewing = state.viewingId === page.browserId;
             const owner = page.agentName || page.agentId || t('common:agentBrowserUnknown');
             return (
-              <div key={page.browserId} className="flex items-start gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-overlay/70">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="shrink-0 text-[10px] font-semibold px-1 py-px rounded bg-brand-500/15 text-brand-500 truncate max-w-[96px]">
-                      {owner}
-                    </span>
-                    {page.unseen && <span className="w-1.5 h-1.5 rounded-full bg-brand-500 shrink-0" aria-hidden />}
-                    <span className="text-xs font-medium text-fg-primary truncate">{page.title || page.url}</span>
+              <div key={page.browserId} className="rounded-lg px-2 py-1.5 hover:bg-surface-overlay/70">
+                <div className="flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="shrink-0 text-[10px] font-semibold px-1 py-px rounded bg-brand-500/15 text-brand-500 truncate max-w-[96px]">
+                        {owner}
+                      </span>
+                      {page.unseen && <span className="w-1.5 h-1.5 rounded-full bg-brand-500 shrink-0" aria-hidden />}
+                      <span className="text-xs font-medium text-fg-primary truncate">{page.title || page.url}</span>
+                    </div>
+                    <div className="text-[10px] text-fg-tertiary truncate">{page.url}</div>
                   </div>
-                  <div className="text-[10px] text-fg-tertiary truncate">{page.url}</div>
+                  {confirmEndId !== page.browserId && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={viewing}
+                        onClick={() => openInPanel(page.browserId)}
+                        className="shrink-0 px-2 py-1 rounded-md text-[11px] bg-brand-500/15 text-brand-500 hover:bg-brand-500/25 disabled:opacity-60"
+                      >
+                        {viewing ? t('common:agentBrowserViewing') : t('common:agentBrowserView')}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => setConfirmEndId(page.browserId)}
+                        title={t('common:agentBrowserEndPage')}
+                        aria-label={t('common:agentBrowserEndPage')}
+                        className="shrink-0 p-1 rounded-md text-fg-tertiary hover:text-fg-secondary hover:bg-surface-overlay"
+                      >
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
+                          <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                        </svg>
+                      </button>
+                    </>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={viewing}
-                  onClick={() => openInPanel(page.browserId)}
-                  className="shrink-0 px-2 py-1 rounded-md text-[11px] bg-brand-500/15 text-brand-500 hover:bg-brand-500/25 disabled:opacity-60"
-                >
-                  {viewing ? t('common:agentBrowserViewing') : t('common:agentBrowserView')}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => endPage(page.browserId)}
-                  title={t('common:agentBrowserEndPage')}
-                  aria-label={t('common:agentBrowserEndPage')}
-                  className="shrink-0 p-1 rounded-md text-fg-tertiary hover:text-fg-secondary hover:bg-surface-overlay"
-                >
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
-                    <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-                  </svg>
-                </button>
+                {confirmEndId === page.browserId && (
+                  <div
+                    className="mt-1.5 rounded-md border border-status-danger/30 bg-status-danger/5 px-2 py-1.5 space-y-1.5"
+                    data-agent-browser-end-confirm={page.browserId}
+                  >
+                    <div className="text-[11px] text-fg-secondary break-words">{t('common:agentBrowserEndConfirm')}</div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => endPage(page.browserId)}
+                        className="px-2 py-1 rounded-md text-[11px] bg-status-danger text-white hover:bg-status-danger/90"
+                      >
+                        {t('common:agentBrowserEndConfirmYes')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmEndId(null)}
+                        className="px-2 py-1 rounded-md text-[11px] text-fg-tertiary hover:text-fg-secondary hover:bg-surface-overlay"
+                      >
+                        {t('common:agentBrowserCancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}

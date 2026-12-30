@@ -135,23 +135,50 @@ describe('AgentBrowserInvites', () => {
     expect(app).toMatch(/if \(isMobile\) return;\s*\n\s*const api = window\.markusDesktop\?\.browser;/);
   });
 
-  it('始终自动展示 remembers the agent; the next present_page auto-opens the panel tab', async () => {
+  it('invite card has only 查看/忽略 — no "always auto-open" switch; a second present_page only re-invites', () => {
     act(() => requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 9, url: 'https://p.test/', title: 'Page P' }));
     const { container, layout: getLayout } = mountInvites();
     const invite = container.querySelector('[data-agent-browser-invite="agent_page_p"]')!;
-    const alwaysBtn = [...invite.querySelectorAll('button')].find(b => b.textContent?.includes('始终自动展示'))!;
-    fireEvent.click(alwaysBtn);
-    expect(getAgentBrowserState().alwaysShow.length).toBe(1);
-    expect(getLayout()!.rightPanelTabs.some(t => t.payload.kind === 'url' && t.payload.browserId === 'agent_page_p')).toBe(true);
+    const labels = [...invite.querySelectorAll('button')].map(b => b.textContent?.trim());
+    expect(labels).toEqual(['查看', '忽略']);
+    expect(getLayout()!.rightPanelOpen).toBe(false);
 
-    // Second presentation from the same agent auto-opens (pendingOpenId consumed → panel tab).
     act(() => requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 9, url: 'https://p.test/next', title: 'Page P2' }));
-    await waitFor(() => {
-      // Same browserId dedupes to the already-open right-panel tab; the pending open was consumed.
-      expect(getAgentBrowserState().pendingOpenId).toBeNull();
-      expect(getLayout()!.rightPanel).toMatchObject({ kind: 'url', browserId: 'agent_page_p' });
-    });
-    expect(getAgentBrowserState().invites['agent_page_p']).toBeUndefined();
-    expect(getAgentBrowserState().pages['agent_page_p']!.url).toBe('https://p.test/next');
+    expect(getAgentBrowserState().invites['agent_page_p']).toBeDefined();
+    expect(getLayout()!.rightPanelOpen).toBe(false);
+    expect(getLayout()!.rightPanelTabs.filter(t => t.payload.kind === 'url' && t.payload.browserId === 'agent_page_p')).toHaveLength(0);
+  });
+});
+
+describe('AgentBrowserLane · 结束页面需确认（防误触）', () => {
+  const destroyMock = () => (globalThis as unknown as { markusDesktop: { browser: { destroy: ReturnType<typeof vi.fn> } } }).markusDesktop.browser.destroy;
+
+  it('第一次点击只展开确认条（不销毁）；取消不销毁；确认后才 destroy 并把页面从 lane 移除', () => {
+    act(() => handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 3, url: 'https://a.test/', title: 'Page A' }));
+    const { container } = mountLane();
+    fireEvent.click(container.querySelector('[data-agent-browser-lane] button')!);
+
+    // 展开菜单后 X 按钮（aria-label 结束此页面）→ 只出现确认条
+    const xBtn = container.querySelector('[data-agent-browser-lane] button[aria-label="结束此页面"]') as HTMLButtonElement;
+    expect(xBtn).not.toBeNull();
+    fireEvent.click(xBtn);
+    expect(container.querySelector('[data-agent-browser-end-confirm="agent_page_a"]')).not.toBeNull();
+    expect(destroyMock()).not.toHaveBeenCalled();
+    expect(getAgentBrowserState().pages['agent_page_a']).toBeDefined();
+
+    // 取消 → 确认条消失，页面还在
+    const cancelBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === '取消')!;
+    fireEvent.click(cancelBtn);
+    expect(container.querySelector('[data-agent-browser-end-confirm]')).toBeNull();
+    expect(destroyMock()).not.toHaveBeenCalled();
+    expect(getAgentBrowserState().pages['agent_page_a']).toBeDefined();
+
+    // 再点 X → 确认 → 才销毁
+    fireEvent.click(container.querySelector('[data-agent-browser-lane] button[aria-label="结束此页面"]') as HTMLButtonElement);
+    const yesBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === '结束页面')!;
+    fireEvent.click(yesBtn);
+    expect(destroyMock()).toHaveBeenCalledWith('agent_page_a');
+    expect(getAgentBrowserState().pages['agent_page_a']).toBeUndefined();
+    expect(container.querySelector('[data-agent-browser-end-confirm]')).toBeNull();
   });
 });

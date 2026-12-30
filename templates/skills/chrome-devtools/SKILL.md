@@ -49,8 +49,11 @@ using `new_page` / `navigate_page`:
   (optionally `pageId`, `reason`) when the page itself is the point you want to show. It
   surfaces a dismissible invitation — non-blocking: the user may ignore it, and your call
   does NOT mean the page has been shown. Don't call it for routine background pages.
-- **Clean up your own pages.** Unclosed pages stay listed in the Agent browser lane until
-  the session ends — finish with `close_page` for pages you no longer need.
+- **You own your pages' lifetime — close them when done.** Call `close_page` as soon as a
+  page is no longer needed; don't leave pages sitting in the Agent browser lane until the
+  session ends. The user can also end a page from the lane (with a confirmation) — that
+  destroys it and your next call on it fails, so re-create with `new_page` if you still
+  need it.
 
 ## Connection Modes
 

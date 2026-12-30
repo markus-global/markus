@@ -2,11 +2,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   AGENT_PAGE_PREFIX,
   acceptAgentBrowserInvite,
-  agentKey,
   agentPageToPanelPayload,
-  alwaysShowAgentFor,
   applyAgentBrowserOwnership,
-  consumeAgentBrowserPendingOpen,
   dismissAgentBrowserInvite,
   getAgentBrowserState,
   handleAgentBrowserPageEvent,
@@ -80,7 +77,6 @@ describe('page events fill the agent lane (never the right panel)', () => {
 
     applyAgentBrowserOwnership({ action: 'claimed', pageId: 8, agentId: 'agt_x', agentName: '研究员' });
     expect(getAgentBrowserState().pages['agent_page_b']).toMatchObject({ agentId: 'agt_x', agentName: '研究员' });
-    expect(agentKey(getAgentBrowserState().pages['agent_page_b']!)).toBe('agt_x');
 
     applyAgentBrowserOwnership({ action: 'released', pageId: 8 });
     expect(getAgentBrowserState().pages['agent_page_b']!.agentId).toBeUndefined();
@@ -91,7 +87,6 @@ describe('presentation invitations (non-blocking, view reuses the right panel)',
   it('present adds a page if needed and records an invite without a pending open', () => {
     requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 3, url: 'https://p.test/', title: 'P', reason: '来看看' });
     const s = getAgentBrowserState();
-    expect(s.pendingOpenId).toBeNull();
     expect(s.viewingId).toBeNull();
     expect(s.invites['agent_page_p']).toMatchObject({ browserId: 'agent_page_p', title: 'P', reason: '来看看' });
     expect(s.pages['agent_page_p']).toMatchObject({ url: 'https://p.test/' });
@@ -110,18 +105,22 @@ describe('presentation invitations (non-blocking, view reuses the right panel)',
     expect(getAgentBrowserState().pages['agent_page_p']).toBeDefined();
   });
 
-  it('always-show remembers the agent and queues the next presentation for auto-open', () => {
-    applyAgentBrowserOwnership({ action: 'claimed', pageId: 4, agentId: 'agt_x', agentName: '研究员' });
+  it('no auto-open path exists: repeated presentations always leave an invite, never a queued open', () => {
     requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 4, url: 'https://p.test/', title: 'P' });
-    alwaysShowAgentFor('agent_page_p');
-    expect(getAgentBrowserState().alwaysShow).toContain('agt_x');
-    expect(getAgentBrowserState().pendingOpenId).toBeNull();
-
     requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 4, url: 'https://p.test/n', title: 'P2' });
-    expect(getAgentBrowserState().invites['agent_page_p']).toBeUndefined();
-    expect(getAgentBrowserState().pendingOpenId).toBe('agent_page_p');
-    expect(consumeAgentBrowserPendingOpen()).toBe('agent_page_p');
-    expect(getAgentBrowserState().pendingOpenId).toBeNull();
+    const s = getAgentBrowserState() as unknown as Record<string, unknown>;
+    expect(s.alwaysShow).toBeUndefined();
+    expect(s.pendingOpenId).toBeUndefined();
+    expect(getAgentBrowserState().invites['agent_page_p']).toBeDefined();
+  });
+
+  it('source invariant: the store never persists anything to localStorage', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const src = readFileSync(join(__dirname, 'agentBrowser.ts'), 'utf8');
+    expect(src).not.toMatch(/localStorage/);
+    expect(src).not.toMatch(/alwaysShow/);
+    expect(src).not.toMatch(/pendingOpen/);
   });
 
   it('markSeen clears unseen + invite without touching page state', () => {

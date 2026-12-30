@@ -1,23 +1,20 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLayout } from '../contexts/LayoutContext.tsx';
 import {
   acceptAgentBrowserInvite,
   agentPageToPanelPayload,
-  alwaysShowAgentFor,
-  consumeAgentBrowserPendingOpen,
   dismissAgentBrowserInvite,
   useAgentBrowserState,
 } from '../lib/agentBrowser.ts';
 
 /**
- * Non-blocking invites from `present_page` (and the "always show" auto-open).
+ * Non-blocking invites from `present_page`.
  *
- * Viewing itself reuses the right-panel browser tab — accepting an invite just
- * opens that tab bound to the agent page (closing it unbinds, the page keeps
- * running). Nothing is auto-opened unless the user opted into "always show this
- * agent", and even then the open happens here through the normal panel API, never
- * by hijacking whatever the user is currently looking at.
+ * Viewing reuses the right-panel browser tab — accepting an invite just opens
+ * that tab bound to the agent page (closing it unbinds, the page keeps running).
+ * There is NO "always auto-open" switch: every open is a user click, so an agent
+ * can never take over the panel on its own (Owner 2026-12-30).
  */
 export function AgentBrowserInvites() {
   const { t } = useTranslation(['common']);
@@ -32,14 +29,6 @@ export function AgentBrowserInvites() {
     if (!page) return;
     layout?.openRightPanel(agentPageToPanelPayload(page));
   }, [layout]);
-
-  // "Always show this agent": the store queued an open; perform it via the
-  // normal right-panel API (one writer: the layout state machine).
-  useEffect(() => {
-    if (!state.pendingOpenId) return;
-    const id = consumeAgentBrowserPendingOpen();
-    if (id) openInPanel(id);
-  }, [state.pendingOpenId, openInPanel]);
 
   if (invites.length === 0) return null;
 
@@ -72,13 +61,6 @@ export function AgentBrowserInvites() {
                 className="px-2 py-1 rounded-md text-[11px] text-fg-tertiary hover:text-fg-secondary hover:bg-surface-overlay"
               >
                 {t('common:agentBrowserDismiss')}
-              </button>
-              <button
-                type="button"
-                onClick={() => { alwaysShowAgentFor(inv.browserId); openInPanel(inv.browserId); }}
-                className="px-2 py-1 rounded-md text-[11px] text-fg-tertiary hover:text-fg-secondary hover:bg-surface-overlay"
-              >
-                {t('common:agentBrowserAlwaysShow')}
               </button>
             </div>
           </div>
