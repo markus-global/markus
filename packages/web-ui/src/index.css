@@ -88,7 +88,25 @@
   --color-status-warn: oklch(0.80 0.14 78);
   --color-status-danger: oklch(0.70 0.17 25);
 
-  --font-sans: 'SF Pro Display', 'SF Pro Text', 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  /* 字体栈（2026-12-30）：按平台把「想用的字体」写全，不再靠浏览器的隐式
+     fallback 撞运气 —— 之前只写了 macOS 的 SF Pro，Windows 只能掉到
+     Segoe UI + 系统回退的微软雅黑（只有 400/700 两档字重），又细又糙还带 ClearType 彩边。
+
+       西文：Inter Variable（自托管，见 main.tsx；带 opsz 轴）—— macOS 上也用它，
+             与之前 Google CDN 的 Inter 同族同形；若机器装了 SF Pro 则仍优先 SF Pro。
+       中文：macOS = PingFang SC（系统字体，观感保持原样）
+             Windows/Linux = Noto Sans SC Variable（自托管，100–900 可变字重，
+                             400/500/600/700 档位齐全）→ 微软雅黑仅作兜底
+
+     顺序要点：CSS 逐字形按表查找「第一个有该字形的族」。
+     ① 西文族在前、中文族在后；
+     ② Inter Variable 必须排在 system-ui 之前，否则 Windows 西文会绕回 Segoe；
+     ③ 通用族（ui-sans-serif / system-ui）放最后，只做兜底。 */
+  --font-sans: 'SF Pro Display', 'SF Pro Text', 'Inter Variable', 'Inter',
+    'Segoe UI Variable Display', 'Segoe UI',
+    'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC Variable',
+    'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC',
+    ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
 
 :root {
@@ -1187,4 +1205,17 @@ html.light .hljs-deletion { color: #b31d28; background-color: #ffeef0; }
 .cv-stack > * {
   content-visibility: auto;
   contain-intrinsic-size: auto 180px;
+}
+
+/* ── 字号地板：中文最小 11px（2026-12-30，Windows 字体观感） ─────────────────
+   text-[8px] / text-[9px] / text-[10px] 源码里共 ~790 处（侧栏收起态的标签就是 9px）。
+   8/9/10/11 四档每档只差 1px，本来就没有层级意义；中文在这几档（Windows 微软雅黑 +
+   ClearType / 150% 缩放）就是糊的。这里在**一处**把三档抬到 11px：
+   Tailwind 的 utilities 在 @layer utilities 里，未分层规则天然盖过它，
+   所以不用改 790 个调用点，也不需要 !important。
+   新增文字请从 text-[11px] 起步，不要再写 10px 及以下。 */
+.text-\[8px\],
+.text-\[9px\],
+.text-\[10px\] {
+  font-size: 11px;
 }
