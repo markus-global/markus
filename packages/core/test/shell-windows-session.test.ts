@@ -16,6 +16,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ShellSessionManager } from '../src/tools/shell-session.js';
+import { createShellTool } from '../src/tools/shell.js';
+import { createBackgroundExecTool, createProcessTool } from '../src/tools/process-manager.js';
 
 describe.skipIf(process.platform !== 'win32')('shell session — real cmd.exe (Windows)', () => {
   let manager: ShellSessionManager;
@@ -93,5 +95,53 @@ describe.skipIf(process.platform !== 'win32')('shell session — real cmd.exe (W
     expect(bad.exitCode).toBe(7);
     const ok = await manager.execute('agent-win-8', 'echo back-to-zero');
     expect(ok.exitCode).toBe(0);
+  });
+
+  it('non-ASCII (中文) command, output and cwd path survive the UTF-8 code page', async () => {
+    // Node pipes are UTF-8; cmd defaults to the OEM code page (CP936 on a
+    // Chinese Windows) → a Chinese path / output would be mojibake without
+    // the chcp 65001 switch.
+    const dir = mkdtempSync(join(tmpdir(), 'markus 中文 cwd '));
+    try {
+      const echo = await manager.execute('agent-win-9', 'echo 你好中文', { timeoutMs: 10000 });
+      expect(echo.exitCode, JSON.stringify(echo.stdout)).toBe(0);
+      expect(echo.stdout).toContain('你好中文');
+
+      const cd = await manager.execute('agent-win-9', 'cd', { cwd: dir, timeoutMs: 10000 });
+      expect(cd.exitCode, JSON.stringify(cd.stdout)).toBe(0);
+      expect(cd.stdout).toContain(dir);
+    } finally {
+      manager.destroyAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('one-shot cmd path (no agentMeta) also speaks UTF-8', async () => {
+    const tool = createShellTool();
+    const out = JSON.parse(String(await tool.execute({ command: 'echo 你好 one-shot' })));
+    expect(out.status).toBe('success');
+    expect(out.stdout).toContain('你好 one-shot');
+  });
+
+  it('one-shot cmd path keeps embedded double quotes intact (verbatim argv)', async () => {
+    const tool = createShellTool();
+    const out = JSON.parse(String(await tool.execute({ command: 'echo "hello world"' })));
+    expect(out.status, JSON.stringify(out)).toBe('success');
+    expect(out.stdout.trim()).toBe('"hello world"');
+  });
+
+  it('background_exec keeps embedded double quotes intact (verbatim argv)', async () => {
+    const bg = createBackgroundExecTool();
+    const proc = createProcessTool();
+    const start = JSON.parse(await bg.execute({ command: 'echo "hello world"', timeout_seconds: 60 }));
+    let out = '';
+    for (let i = 0; i < 50; i++) {
+      const r = JSON.parse(await proc.execute({ action: 'poll', sessionId: start.sessionId, tail: 200 }));
+      out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+      if (out.includes('hello world')) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await proc.execute({ action: 'kill', sessionId: start.sessionId }).catch(() => {});
+    expect(out).toContain('"hello world"');
   });
 });

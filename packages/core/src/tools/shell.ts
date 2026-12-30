@@ -4,7 +4,7 @@ import { platform } from 'node:os';
 import { SHELL_TIMEOUT_DEFAULT_MS, SHELL_TIMEOUT_MAX_MS, sanitizeForLLM, isToolDisabledInMAS, getMASToolBlockedMessage, type PathAccessPolicy } from '@markus/shared';
 import type { AgentToolHandler, ToolOutputCallback } from '../agent.js';
 import { defaultSecurityGuard, type SecurityGuard } from '../security.js';
-import { getShellSessionManager, shellSessionIdFor, ShellSessionLimitError } from './shell-session.js';
+import { getShellSessionManager, shellSessionIdFor, ShellSessionLimitError, cmdUtf8Command } from './shell-session.js';
 import { signalTree } from './process-group.js';
 import { agentToolGatewayEnv } from './agent-tool-gateway.js';
 import { assertShellWriteAllowed } from '../write-guard.js';
@@ -261,15 +261,24 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
         };
 
         const isWin = platform() === 'win32';
+        // cmd.exe otherwise decodes/encodes with the OEM code page (CP936 on a
+        // Chinese Windows) while our pipes are UTF-8 → non-ASCII commands and
+        // output would be mojibake. Same switch the persistent session gets.
+        const oneShotCommand = isWin ? cmdUtf8Command(finalCommand) : finalCommand;
         const child = spawn(
           isWin ? process.env['COMSPEC'] || 'cmd.exe' : 'sh',
-          isWin ? ['/d', '/s', '/c', finalCommand] : ['-c', finalCommand],
+          // Windows: pass the line VERBATIM and let cmd's own `/s /c` strip
+          // the outer quotes. Node's default (MSVCRT) argv escaping turns an
+          // embedded `"` into `\"` — which cmd does not understand (`echo
+          // "hello world"` prints `\"hello world\"`).
+          isWin ? ['/d', '/s', '/c', `"${oneShotCommand}"`] : ['-c', finalCommand],
           {
             cwd: effectiveCwd ?? undefined,
             stdio: ['ignore', 'pipe', 'pipe'],
             detached: !isWin,
             env: { ...process.env, ...(gatewayEnv ?? {}) },
             windowsHide: true,
+            windowsVerbatimArguments: isWin,
           },
         );
         if (!isWin) child.unref();

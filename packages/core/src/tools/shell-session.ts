@@ -169,9 +169,34 @@ export function shellDialectFor(isWindows: boolean = process.platform === 'win32
   return isWindows ? 'cmd' : 'posix';
 }
 
-/** Session init line. cmd.exe needs none — `/Q` already turns echo off. */
+/**
+ * cmd.exe decodes stdin / encodes stdout with the console code page — on a
+ * Chinese Windows that is CP936, while Node's pipes are UTF-8. Without this
+ * switch a non-ASCII cwd / command / output is mojibake (a `cd /d` to a
+ * Chinese path fails the same way as the original "Failed to cd to").
+ * `>nul` keeps the "Active code page" line out of the command output.
+ */
+export const CMD_UTF8_INIT = 'chcp 65001>nul';
+
+/**
+ * Session init line.
+ *
+ * cmd: only the UTF-8 code-page switch (`/Q` already turns echo off).
+ * posix: neutralise job control + input echo (see ManagedSession notes).
+ */
 export function shellInitLine(dialect: ShellDialect): string {
-  return dialect === 'cmd' ? '' : 'set +m 2>/dev/null; set +o emacs 2>/dev/null\n';
+  return dialect === 'cmd'
+    ? `${CMD_UTF8_INIT}\r\n`
+    : 'set +m 2>/dev/null; set +o emacs 2>/dev/null\n';
+}
+
+/**
+ * Prefix a ONE-SHOT cmd.exe command line (spawn `cmd /d /s /c <cmd>`) with the
+ * same UTF-8 code-page switch a session gets at start. Runs first (`&`), the
+ * command's own exit code stays the last one → `close` reports it unchanged.
+ */
+export function cmdUtf8Command(command: string): string {
+  return `${CMD_UTF8_INIT} & ${command}`;
 }
 
 /**
@@ -208,7 +233,7 @@ export function shellStartupPayload(
   const init = shellInitLine(dialect);
   if (!markers) return init;
   if (dialect === 'cmd') {
-    return `echo ${markers.stdout}\r\necho ${markers.stderr} 1>&2\r\n`;
+    return `${init}echo ${markers.stdout}\r\necho ${markers.stderr} 1>&2\r\n`;
   }
   return `${init}echo ${markers.stdout}\necho ${markers.stderr} >&2\n`;
 }
