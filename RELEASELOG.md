@@ -9,6 +9,20 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.13.0-rc.2
+
+**预发布（rc）** — 自 v0.13.0-rc.1 以来的三条：**Windows 上 `shell_execute` 恢复可用**（持久 shell 会话协议按 cmd.exe 来讲）、**Windows 桌面端字体观感修复**、**提问类审批的「去回答」落点改到 Agent 聊天页**。
+
+### Windows 兼容
+- **持久 shell 会话协议改说 cmd.exe**（#631）：`cd … 2>/dev/null`、`echo $?` 哨兵、`set +m` 初始化都是 POSIX 语法，Windows 上每次 `shell_execute` 都变成「Failed to cd to …」/ exit −1；现在按平台选择协议，CRLF 与负 `%errorlevel%` 都能匹配。
+- **Windows 字体观感**（#632）：字体栈按平台写全（Inter Variable 自托管 → Segoe UI，中文 PingFang SC → Noto Sans SC Variable → 微软雅黑兜底）；字号地板；关闭 ClearType 子像素。
+
+### 前端
+- **提问类审批的落点改为 Agent 聊天页**（#630）：概览队列里 `request_user_input`（含 task session 发出的提问）不再跳任务页——那里没有输入弹窗；通知镜像折叠后仍是一条审批行。
+
+### 升级说明
+- 预发布：npm 走 `next` 标签（`npm i -g @markus-global/cli@next`），GitHub Release 标记为 Pre-release。
+
 ## v0.13.0-rc.1
 
 **预发布（rc）** — v0.13.0-rc.0 的补发：修掉让 rc.0 桌面安装包三平台全挂的打包前置缺失，并带上 rc.0 之后合入的两条（内置浏览器会话与右栏解耦、定时任务批量审批遵守 `nextRunAt`）。rc.0 的变更内容见下方 v0.13.0-rc.0 条目。
