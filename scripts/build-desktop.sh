@@ -53,15 +53,12 @@ step "Building Chrome extension"
 pnpm --filter @markus/chrome-extension run pack
 ok "Chrome extension packed"
 
-# ── 3b. Bundle the agent CLI (ships inside the app; src/cli-shim.ts exposes it) ──
-step "Bundling markus CLI"
-pnpm --filter @markus-global/cli build:bundle
-ok "CLI bundle ready (packages/cli/dist/markus.mjs)"
-
 # ── 4. Bundle Electron app ───────────────────────────────────────────────────
-step "Bundling Electron main process"
+# build:electron 自己先建 CLI bundle（packages/cli/dist/markus.mjs）再跑 build.mjs，
+# 前置只活在一个地方，这里不再单独重复一遍。
+step "Bundling Electron main process (incl. CLI bundle)"
 cd "$ROOT/packages/desktop"
-node build.mjs
+pnpm run build:electron
 ok "Electron bundle ready (dist/main.js + dist/preload.js)"
 
 # ── 5. Package with electron-builder ─────────────────────────────────────────

@@ -145,13 +145,16 @@ async function main() {
   // Bundled `markus` CLI (plan B, 2026-12-25): ship the CLI bundle inside the
   // app so agent shells + the embedded terminal get a version-locked `markus`
   // via the ~/.markus/bin shim (src/cli-shim.ts) — no global npm install.
-  // release.sh and build-desktop.sh run `pnpm --filter @markus-global/cli
-  // build:bundle` before this step; fail loudly when it never ran.
+  // `pnpm run build:electron` (package.json) builds the bundle first — that
+  // script is the single place the prerequisite lives, so every caller
+  // (publish.yml / build-desktop-test.yml / local scripts) gets it and no
+  // workflow has to remember the ordering (rc.0 broke exactly that way).
+  // Fail loudly when someone runs `node build.mjs` directly and skipped it.
   const cliBundle = resolve(__dirname, '../cli/dist/markus.mjs');
   const cliDest = resolve(__dirname, 'dist/markus.mjs');
   if (!existsSync(cliBundle)) {
     throw new Error(
-      'CLI bundle missing (packages/cli/dist/markus.mjs) — run `pnpm --filter @markus-global/cli build:bundle` first',
+      'CLI bundle missing (packages/cli/dist/markus.mjs) — run `pnpm --filter @markus/desktop build:electron` (builds the bundle first) instead of `node build.mjs`',
     );
   }
   cpSync(cliBundle, cliDest);
