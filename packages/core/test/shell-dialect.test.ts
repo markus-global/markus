@@ -80,6 +80,13 @@ describe('shell dialect — cmd.exe (Windows)', () => {
     expect(`${SENTINEL}_%errorlevel%_\r\n`.match(re)).toBeNull();
   });
 
+  it('sentinel matcher tolerates trailing newlines after the sentinel (cmd prompt noise)', () => {
+    // Measured 2026-12-30: `…_0_\r\n\r\n` — the end-anchored pattern missed it
+    // and the command sat until its timeout. The cmd pattern is unanchored.
+    const re = sentinelTailPattern('cmd', SENTINEL);
+    expect(`clean-output\r\n\r\n${SENTINEL}_0_\r\n\r\n`.match(re)?.[1]).toBe('0');
+  });
+
   it('cd: cmd switches drive + dir with a plain quoted path — no POSIX redirect', () => {
     expect(cdShellCommand('cmd', 'C:\\Users\\Jason\\.markus\\workspace')).toBe(
       'cd /d "C:\\Users\\Jason\\.markus\\workspace"',

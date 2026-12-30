@@ -227,8 +227,14 @@ export function cdShellCommand(dialect: ShellDialect, cwd: string): string {
 
 /** Matcher for the trailing sentinel line. cmd output is CRLF → allow the \r. */
 export function sentinelTailPattern(dialect: ShellDialect, sentinel: string): RegExp {
-  const code = dialect === 'cmd' ? '(-?\\d+)' : '(\\d+)';
-  return new RegExp(`${sentinel}_${code}_\\r?\\n?$`);
+  // cmd: find the sentinel ANYWHERE in the buffer. cmd writes prompt/newline
+  // noise around the echo output, so the sentinel is not always the last thing
+  // in the buffer when a chunk lands (measured 2026-12-30, windows-latest:
+  // partial output ended `…_0_\r\n\r\n` → the end-anchored pattern missed and
+  // the command waited for its timeout). The sentinel is a per-command random
+  // nonce, so there is exactly one occurrence to find.
+  if (dialect === 'cmd') return new RegExp(`${sentinel}_(-?\\d+)_`);
+  return new RegExp(`${sentinel}_(\\d+)_\\r?\\n?$`);
 }
 
 /** Remove an in-flight sentinel fragment from streamed (partial) output. */
