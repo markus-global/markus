@@ -93,6 +93,24 @@ describe('hiddenFixedViewportSize', () => {
   });
 });
 
+describe('hidden viewport from birth (source invariant)', () => {
+  it('createEmbeddedBrowser schedules the fixed viewport before the opened event', async () => {
+    // Live finding 2026-12-30: an invisible WebContentsView lays out at 0×0 in
+    // Electron, so a hidden agent page saw window.innerWidth === 0 until a
+    // resize_page happened. The create path must push the fixed viewport.
+    const { readFileSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const src = readFileSync(fileURLToPath(new URL('./embedded-browser.ts', import.meta.url)), 'utf8');
+    const createAt = src.indexOf('fixedViewport: isAgentBrowserId(id) ? createFixedViewport() : undefined');
+    expect(createAt).toBeGreaterThan(-1);
+    const after = src.slice(createAt);
+    const applyAt = after.indexOf('if (slot.fixedViewport) scheduleFixedViewportApply(slot);');
+    const openedAt = after.indexOf("type: 'opened'");
+    expect(applyAt).toBeGreaterThan(-1);
+    expect(openedAt).toBeGreaterThan(applyAt);
+  });
+});
+
 describe('shouldHideForOption', () => {
   it('keepAgent hides only panel-owned views', () => {
     expect(shouldHideForOption('eb_1', { keepAgent: true })).toBe(true);

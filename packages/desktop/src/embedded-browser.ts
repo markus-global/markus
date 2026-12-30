@@ -1027,6 +1027,10 @@ export async function createEmbeddedBrowser(
     pageIdToSlotId.set(pageId, id);
     if (selectedPageId === null) selectedPageId = pageId;
     flushPendingUrl(slot);
+    // An invisible WebContentsView lays out at 0×0 in Electron — a hidden agent
+    // page must get its fixed viewport from birth, or `window.innerWidth` is 0
+    // until someone happens to resize it (found live, 2026-12-30).
+    if (slot.fixedViewport) scheduleFixedViewportApply(slot);
 
     emitPageEvent({
       type: 'opened',
