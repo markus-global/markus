@@ -9,8 +9,10 @@
  * They are the SAME thing ("which of your pages") — not two namespaces:
  *  - explicit `pageId` wins (the agent named that page on purpose);
  *  - otherwise the session's injected `_pageId` (the current page);
- *  - neither → `undefined` → `resolveEmbeddedBrowserId(undefined)` picks the
- *    process default (legacy path for UI-originated calls).
+ *  - neither → `requireToolPageId()` fails with a per-session message; the
+ *    process-global "last selected page" is never a fallback (it belongs to
+ *    every session at once). `resolveToolPageId()` (undefined when absent) is
+ *    still used for display-only decisions (`list_pages`'s `[selected]`).
  *
  * Kept in its own module (no electron imports) so the arg shape can be asserted
  * in a plain node test — the backend file itself pulls in electron.
@@ -43,4 +45,29 @@ export function pageIdTypeError(args: PageArgCarrier): string | null {
   if (v === undefined) return null;
   if (typeof v === 'number' && Number.isFinite(v)) return null;
   return `pageId must be a number (got ${typeof v}: ${JSON.stringify(v)}); use the page ids shown by list_pages.`;
+}
+
+export type ToolPageResolution =
+  | { ok: true; pageId: number }
+  | { ok: false; message: string };
+
+/**
+ * The page an agent tool must act on — strictly what the caller carried:
+ * explicit `pageId`, else the session's injected `_pageId` (BrowserSessionManager
+ * guarantees one is injected whenever the session owns pages).
+ *
+ * NEVER falls back to the desktop's process-global "last selected page": that
+ * state is shared by every session, so a call without a page would silently act
+ * on whichever page another session selected last. With nothing to resolve the
+ * tool fails with a per-session message instead.
+ */
+export function requireToolPageId(args: PageArgCarrier): ToolPageResolution {
+  const pageId = resolveToolPageId(args);
+  if (pageId === undefined) {
+    return {
+      ok: false,
+      message: 'No page given for this session — pass pageId, or create one with new_page (list_pages shows your ids; select_page picks one).',
+    };
+  }
+  return { ok: true, pageId };
 }

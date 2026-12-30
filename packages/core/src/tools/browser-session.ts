@@ -319,8 +319,17 @@ export class BrowserSessionManager {
   private lastActiveSession = new Map<string, { ownerKey: string; pageId: number }>();
 
   private async ensureCorrectPage(agentId: string, ownerKey: string): Promise<void> {
-    const pageId = this.currentPage.get(ownerKey);
-    if (pageId === undefined) return;
+    let pageId = this.currentPage.get(ownerKey);
+    if (pageId === undefined) {
+      // Owned pages but no pointer (the previous current page was closed or
+      // released): pick one of OUR pages. Never leave `_pageId` unset — the
+      // desktop's process-global "selected page" belongs to every session and
+      // made two sessions act on each other's page.
+      const owned = this.getOwned(ownerKey);
+      if (owned.size === 0) return;
+      pageId = [...owned][owned.size - 1]!;
+      this.currentPage.set(ownerKey, pageId);
+    }
 
     const last = this.lastActiveSession.get(agentId);
     if (last && last.ownerKey === ownerKey && last.pageId === pageId) {

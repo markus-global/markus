@@ -495,4 +495,30 @@ describe('BrowserSessionManager', () => {
     const res = String(await list.execute({ _browserSessionId: sessionA }));
     expect(res).toContain('YOUR TAB (claimed from the user — close_page only releases it)');
   });
+
+  it('owns pages but lost the pointer → 仍注入自己的页作 _pageId（不落到全局 selected page）', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const handlers = bsm.wrapToolHandlers([
+      makeHandler('new_page', (args) => {
+        const url = String(args.url ?? '');
+        return url.includes('one')
+          ? '1: https://one.example [selected]\n'
+          : '1: https://one.example\n2: https://two.example [selected]\n';
+      }),
+      makeHandler('evaluate_script', (args) => { seen.push({ ...args }); return 'ok'; }),
+    ], agentId);
+
+    const newPage = handlers.find(h => h.name.endsWith('__new_page'))!;
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://one.example' });
+    await newPage.execute({ _browserSessionId: sessionA, url: 'https://two.example' });
+    expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([1, 2]);
+
+    // 当前页 2 被外部关掉 → currentPage 指针消失，但 1 还归本会话
+    bsm.handleTabClosed(2);
+    expect(bsm.getOwnedTabIds(agentId, sessionA)).toEqual([1]);
+
+    const evalTool = handlers.find(h => h.name.endsWith('__evaluate_script'))!;
+    await evalTool.execute({ _browserSessionId: sessionA });
+    expect(seen.at(-1)?._pageId).toBe(1);
+  });
 });

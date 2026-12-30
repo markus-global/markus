@@ -47,6 +47,14 @@ whatever tab was on screen.
   `embedded-browser-args.ts`). `list_pages` / `new_page` / `select_page` mark `[selected]`
   from the caller's page, never from a process-global "selected" page. Tabs owned by other
   sessions are reported as `OTHER SESSION TAB`, unowned (user) tabs as `SHARED TAB`.
+- **No process-global fallback (2026-12-30).** A browser tool with neither an explicit
+  `pageId` nor a session `_pageId` fails with `No page given for this session …`
+  (`requireToolPageId()`); it never resolves to the desktop's global `selectedPageId`
+  (shared by every session — two sessions would act on each other's page).
+  `BrowserSessionManager.ensureCorrectPage` repoints `_pageId` to one of the session's OWN
+  pages when the pointer is missing, so a session that owns pages always carries one.
+  `formatPageList` marks `[selected]` only from the caller's page (no arg ⇒ nothing
+  marked).
 - **Lifecycle is not tied to any view.** Closing a right-panel tab / collapsing the panel /
   tab-pool eviction only unbinds (`LayoutContext` skips `browser.destroy` for
   `agent_page_*`; `hideAll({ keepAgent: true })` keeps agent views when the panel hides).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pageIdTypeError, resolveToolPageId } from './embedded-browser-args.js';
+import { pageIdTypeError, requireToolPageId, resolveToolPageId } from './embedded-browser-args.js';
 
 describe('embedded browser · 页面参数语义（present_page 的 pageId vs 注入的 _pageId）', () => {
   it('双跑 ①：显式 pageId 优先（agent 点名了某页，即使会话当前页是另一页）', () => {
@@ -51,5 +51,26 @@ describe('embedded browser · 页面参数语义（present_page 的 pageId vs �
     expect(src).not.toMatch(/args\.pageId\s*\?\?\s*args\._pageId/);
     expect(src).not.toMatch(/args\._pageId\s*\?\?\s*args\.pageId/);
     expect(src).toContain("resolveToolPageId(args)");
+  });
+
+  it('requireToolPageId：显式 pageId → 注入的 _pageId；都没有就是会话级报错（不回退全局 selected page）', () => {
+    expect(requireToolPageId({ pageId: 3 })).toEqual({ ok: true, pageId: 3 });
+    expect(requireToolPageId({ pageId: 3, _pageId: 9 })).toEqual({ ok: true, pageId: 3 });
+    expect(requireToolPageId({ _pageId: 4 })).toEqual({ ok: true, pageId: 4 });
+
+    const miss = requireToolPageId({});
+    expect(miss.ok).toBe(false);
+    if (!miss.ok) expect(miss.message).toMatch(/No page given for this session/);
+    // 类型错（字符串）视作「没有可用的页」→ 同样是报错，而不是悄悄用全局页
+    expect(requireToolPageId({ pageId: '5' }).ok).toBe(false);
+  });
+
+  it('backend 源码不变量：resolvePageArgs 走 requireToolPageId，不再用 resolveEmbeddedBrowserId(undefined) 的全局回退', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const src = readFileSync(fileURLToPath(new URL('./embedded-browser-backend.ts', import.meta.url)), 'utf8');
+    expect(src).toMatch(/requireToolPageId\(args\)/);
+    expect(src).not.toMatch(/resolveEmbeddedBrowserId\(\s*undefined\s*\)/);
+    expect(src).not.toMatch(/p\.selected\b/);
   });
 });

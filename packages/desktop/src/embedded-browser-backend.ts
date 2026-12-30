@@ -22,7 +22,7 @@ import {
   saveEmbeddedBrowserScreenshot,
   selectEmbeddedBrowserPage,
 } from './embedded-browser.js';
-import { pageIdTypeError, resolveToolPageId } from './embedded-browser-args.js';
+import { pageIdTypeError, requireToolPageId, resolveToolPageId } from './embedded-browser-args.js';
 
 export interface EmbeddedBrowserToolResult {
   content: string;
@@ -35,18 +35,17 @@ export interface EmbeddedBrowserHost {
 }
 
 /**
- * Render the page list. `selectedPageId` overrides the process-global
- * "last selected" page: BrowserSessionManager injects the caller's own page as
- * `_pageId`, so two concurrent agent sessions never see each other's selection
- * as `[selected]` (the old process-global state that made `select_page` a global side
- * effect).
+ * Render the page list. `selectedPageId` is the caller's own current page
+ * (explicit `pageId` or the session-injected `_pageId`); with no argument no
+ * page is marked `[selected]` — the process-global "last selected page" is
+ * never consulted (two sessions would see each other's selection).
  */
 function formatPageList(selectedPageId?: number): string {
   const pages = listEmbeddedBrowserPages();
   if (pages.length === 0) return 'No open pages';
   return pages
     .map(p => {
-      const selected = selectedPageId !== undefined ? p.pageId === selectedPageId : p.selected;
+      const selected = selectedPageId !== undefined && p.pageId === selectedPageId;
       return `${p.pageId}: ${p.url}${selected ? ' [selected]' : ''}`;
     })
     .join('\n');
@@ -60,11 +59,12 @@ function callersPageId(args: Record<string, unknown>): number | undefined {
 function resolvePageArgs(args: Record<string, unknown>): string {
   const typeErr = pageIdTypeError(args);
   if (typeErr) throw new Error(typeErr);
-  const pageId = resolveToolPageId(args);
-  const id = resolveEmbeddedBrowserId(pageId);
-  if (!id) {
-    throw new Error(pageId !== undefined ? `Page ${pageId} not found` : 'No embedded browser page selected');
-  }
+  // Strictly the caller's page (explicit pageId → session `_pageId`); never the
+  // process-global "last selected page" (shared by every session).
+  const resolved = requireToolPageId(args);
+  if (!resolved.ok) throw new Error(resolved.message);
+  const id = resolveEmbeddedBrowserId(resolved.pageId);
+  if (!id) throw new Error(`Page ${resolved.pageId} not found`);
   return id;
 }
 
@@ -143,7 +143,7 @@ async function handleTool(name: string, args: Record<string, unknown>): Promise<
       const id = resolveEmbeddedBrowserId(pageId);
       if (!id) throw new Error(`Page ${pageId} not found`);
       await destroyEmbeddedBrowser(id);
-      return formatPageList();
+      return formatPageList(callersPageId(args));
     }
 
     case 'list_pages':
