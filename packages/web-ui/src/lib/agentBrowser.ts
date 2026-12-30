@@ -191,6 +191,11 @@ export function handleAgentBrowserPageEvent(event: {
   }
   if (event.type === 'navigated' || event.type === 'loaded' || event.type === 'loading' || event.type === 'load-failed' || event.type === 'directory') {
     const viewing = state.viewingId === browserId;
+    // "New activity" = the URL actually changed. A page's first load emits
+    // loading/loaded for the URL we already recorded — that must not light the
+    // unseen dot on a page the user has never been shown.
+    const prevUrl = state.pages[browserId]?.url;
+    const urlChanged = !!event.url && event.url !== prevUrl;
     setState({
       ...state,
       pages: upsertPage(state.pages, {
@@ -198,20 +203,47 @@ export function handleAgentBrowserPageEvent(event: {
         pageId: event.pageId,
         url: event.url,
         title: event.title,
-        awayUnseen: !viewing,
+        awayUnseen: !viewing && urlChanged,
       }, state.owners),
     });
   }
 }
 
-/** Replace runtime page registry from a fresh desktop `listPages()` snapshot. */
+/**
+ * Replace the runtime page registry with a fresh desktop `listPages()` snapshot.
+ *
+ * Reconciliation, not merge: pages the snapshot no longer lists are gone (closed
+ * while our renderer was reloading, or destroyed by the user in another window) —
+ * keeping them would leave a ghost row in the lane that no tool can ever touch
+ * again. Invites for vanished pages are dropped the same way.
+ */
 export function hydrateAgentBrowserPages(pages: Array<{ browserId: string; pageId?: number; url?: string; title?: string }>): void {
-  let next = state.pages;
+  const live = new Set<string>();
+  for (const p of pages) if (isAgentBrowserId(p.browserId)) live.add(p.browserId);
+
+  let next: Record<string, AgentBrowserPage> = {};
+  for (const [id, page] of Object.entries(state.pages)) {
+    if (live.has(id)) next[id] = page;
+  }
   for (const p of pages) {
     if (!isAgentBrowserId(p.browserId)) continue;
     next = upsertPage(next, { browserId: p.browserId, pageId: p.pageId, url: p.url, title: p.title }, state.owners);
   }
-  if (next !== state.pages) setState({ ...state, pages: next });
+
+  const invites: Record<string, AgentBrowserInvite> = {};
+  for (const [id, inv] of Object.entries(state.invites)) {
+    if (live.has(id)) invites[id] = inv;
+  }
+
+  // Skip the state update when nothing changed (hydrate runs on every mount).
+  const samePages = Object.keys(next).length === Object.keys(state.pages).length
+    && Object.entries(next).every(([id, p]) => {
+      const prev = state.pages[id];
+      return !!prev && prev.url === p.url && prev.title === p.title && prev.pageId === p.pageId && prev.unseen === p.unseen;
+    });
+  const sameInvites = Object.keys(invites).length === Object.keys(state.invites).length;
+  if (samePages && sameInvites) return;
+  setState({ ...state, pages: next, invites });
 }
 
 /** Attach the owning agent (from the `ui:browser_ownership` stream) by pageId. */

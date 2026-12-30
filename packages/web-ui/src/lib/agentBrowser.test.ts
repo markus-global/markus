@@ -45,6 +45,22 @@ describe('page events fill the agent lane (never the right panel)', () => {
     expect(getAgentBrowserState().pages['agent_page_a']).toMatchObject({ url: 'https://a.test/2', title: 'A2', unseen: true });
   });
 
+  it('首次加载的 loading/loaded 事件不点亮 unseen 点（URL 未变）', () => {
+    handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/', title: 'A' });
+    handleAgentBrowserPageEvent({ type: 'loading', browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/' });
+    handleAgentBrowserPageEvent({ type: 'loaded', browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/', title: 'A' });
+    expect(getAgentBrowserState().pages['agent_page_a']!.unseen).toBe(false);
+  });
+
+  it('hydrate 对账：快照里没有的页（重载期间被关 / 被用户结束）从 lane 移除，其 invite 一并清除', () => {
+    handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/', title: 'A' });
+    handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_b', pageId: 2, url: 'https://b.test/', title: 'B' });
+    requestAgentBrowserPresentation({ browserId: 'agent_page_b', pageId: 2, url: 'https://b.test/', title: 'B' });
+    hydrateAgentBrowserPages([{ browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/', title: 'A' }]);
+    expect(Object.keys(getAgentBrowserState().pages)).toEqual(['agent_page_a']);
+    expect(getAgentBrowserState().invites['agent_page_b']).toBeUndefined();
+  });
+
   it('navigation while the right panel is viewing that page does not mark it unseen', () => {
     handleAgentBrowserPageEvent({ type: 'opened', browserId: 'agent_page_a', pageId: 1, url: 'https://a.test/', title: 'A' });
     syncAgentBrowserViewing('agent_page_a');

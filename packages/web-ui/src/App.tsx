@@ -520,8 +520,10 @@ export function App() {
   }, [page, rightPanelOpen, layout?.rightPanelMode]);
 
   // Fresh renderer load: never inherit a stuck native view from a prior session.
+  // keepAgent: an agent page is a session resource — a renderer reload must not
+  // park/hide it (same option the right-panel hide paths pass).
   useEffect(() => {
-    void window.markusDesktop?.browser?.hideAll?.();
+    void window.markusDesktop?.browser?.hideAll?.({ keepAgent: true });
   }, []);
 
   // Global search shortcut: Cmd+P (Mac) / Ctrl+P (Win/Linux)
