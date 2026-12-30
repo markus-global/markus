@@ -22,6 +22,7 @@ The path from a signal to a stored result, and the cost shape of that path.
 | [architecture/context-assembly.md](./architecture/context-assembly.md) | What enters the prompt and in what order |
 | [architecture/prompt-engineering.md](./architecture/prompt-engineering.md) | The prompt as three tiers: stable / semiStable / volatile, and the cache boundaries between them |
 | [architecture/tool-system.md](./architecture/tool-system.md) | The tool surface: registration, capability packs, permission gates |
+| [architecture/embedded-browser.md](./architecture/embedded-browser.md) | Built-in browser: agent browser session / viewer / conversation context, `present_page`, per-session page ownership & viewport |
 | [architecture/tool-loop-harness.md](./architecture/tool-loop-harness.md) | The tool loop itself: iteration limits, elision, per-scenario harness |
 | [architecture/streaming-and-reattach.md](./architecture/streaming-and-reattach.md) | Streaming out and re-attaching after a disconnect |
 

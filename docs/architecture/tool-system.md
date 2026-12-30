@@ -241,6 +241,18 @@ native business-tool face.
   agents, and removing the assignment deactivates their MCP tools. The
   per-agent profile `toolWhitelist` / `toolBlacklist` now also filters the
   gateway catalog and calls, and the per-turn `allowedTools` guard remains.
+- **Built-in browser tools (`chrome-devtools__*`)**: one tool list serves three backends
+  (desktop embedded `WebContentsView` / Chrome-extension bridge / npx
+  `chrome-devtools-mcp`). `chooseChromeDevtoolsBackend()` in `markus-browser-mcp.ts` is the
+  single routing decision; `EMBEDDED_ONLY_TOOLS` (`present_page`) returns one shared "not
+  supported by this backend" message for the other backends.
+  `BrowserSessionManager` wraps tools per `agentId::sessionId`, injects the caller's own
+  page as `_pageId` (explicit `pageId` wins), and the desktop backend marks `[selected]`
+  from that caller page — there is no process-global selected page. `present_page` asks
+  the user to look at a page: a non-blocking invitation, never an automatic panel open.
+  Agent pages are session resources viewed in the user's right-panel browser tab (never
+  auto-opened, tab close only unbinds). Full design:
+  [embedded-browser.md](./embedded-browser.md).
 - **Native set**: `AGENT_TOOL_GATEWAY_NATIVE_NAMES` in `capability-packs.ts`
   (shell_execute, view_image, generate_image, notify_user, request_user_input,
   end_turn, schedule/cancel wakeup, heartbeat interval, rest, right-panel

@@ -33,6 +33,7 @@ and cross-referenced elsewhere. Start here, then follow the map below.
 | [derived-views.md](./derived-views.md) | The four observation tables (`agent_activities`, `agent_activity_logs`, `execution_stream_logs`, `task_logs`) with their nullable `work_unit_ref`, the single source of "running" (`work_units`), plus thread-stage and inbox derivation |
 | [concurrent-processing.md](./concurrent-processing.md) | How one agent handles multiple sessions / mailbox items in parallel |
 | [tool-system.md](./tool-system.md) | Tool selection, tool result envelope, tool-execution loop, subagent spawn & budgets |
+| [embedded-browser.md](./embedded-browser.md) | Built-in browser: agent browser session (resource) / right-panel viewer / explicit conversation context; `present_page`; per-session page ownership & viewport |
 | [streaming-and-reattach.md](./streaming-and-reattach.md) | SSE streaming, soft-disconnect, active-stream ring + UI snapshot, reattach, structured events, client resilience; LLM provider timeout/retry governance lives in [prompt-engineering.md §1.3](./prompt-engineering.md) |
 | [learning-loop.md](./learning-loop.md) | Agent self-improvement, distillation, memory consolidation |
 | [messaging-gateway.md](./messaging-gateway.md) | Messaging gateway — bot instances, channel refs, bindings, conversation keys; outbound notification fan-out |
