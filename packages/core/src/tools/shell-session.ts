@@ -249,6 +249,16 @@ export class ShellSessionLimitError extends Error {
 
 const SENTINEL_PREFIX = '__MARKUS_DONE_';
 
+/**
+ * cmd prints its PROMPT before every line it reads, straight into the output
+ * pipe. An EMPTY PROMPT is treated by cmd as "not defined" → it falls back to
+ * the default `$P$G` (`D:\a\markus\markus>` — measured 2026-12-30 on
+ * windows-latest). `$E` expands to a single ESC character: small, and one
+ * char cannot be split across read chunks, so stripping it is deterministic.
+ */
+const CMD_PROMPT_ENV = '$E';
+const CMD_PROMPT_TOKEN = '\x1b';
+
 function makeSentinel(): string {
   return SENTINEL_PREFIX + randomBytes(8).toString('hex');
 }
@@ -431,8 +441,14 @@ class ManagedSession {
   }
 
   private onData(raw: string, stream: 'stdout' | 'stderr') {
-    const data = this.admitStartupData(stream, raw);
+    let data = this.admitStartupData(stream, raw);
     if (!data) return;
+    // cmd prints its prompt before every line it reads — including right
+    // AFTER the sentinel line, where it would break the end-anchored sentinel
+    // match (measured 2026-12-30, windows-latest: the "set … / echo %VAR%"
+    // session test timed out because the prompt followed the sentinel).
+    // PROMPT is `$E` → a single ESC char, which cannot split across chunks.
+    if (this.dialect === 'cmd') data = data.replaceAll(CMD_PROMPT_TOKEN, '');
     if (!this.pending) return;
 
     const p = this.pending;
@@ -827,10 +843,9 @@ export class ShellSessionManager {
       env: {
         ...process.env,
         ...(isWin
-          // cmd prints its PROMPT before every command line it reads — an
-          // empty PROMPT removes the `D:\…>` noise from every command output
-          // (measured 2026-12-30, windows-latest CI: `D:\a\markus\markus>clean-output`).
-          ? { PROMPT: '' }
+          // cmd prints its PROMPT before every command line it reads — see
+          // CMD_PROMPT_TOKEN: `$E` (ESC) instead of the default `D:\…>`.
+          ? { PROMPT: CMD_PROMPT_ENV }
           : { PS1: '', PS2: '', PROMPT_COMMAND: '', TERM: 'dumb', ENV: '' }),
       },
       windowsHide: true,
