@@ -9,6 +9,7 @@ import {
   fixedViewportMetrics,
   hiddenFixedViewportSize,
   isAgentBrowserId,
+  presentPageOutcome,
   shouldHideForOption,
 } from './embedded-browser-layout.js';
 
@@ -129,5 +130,52 @@ describe('shouldHideForOption', () => {
     expect(shouldHideForOption('agent_page_1')).toBe(true);
     expect(shouldHideForOption('agent_page_1', {})).toBe(true);
     expect(shouldHideForOption('eb_1')).toBe(true);
+  });
+});
+
+describe('presentPageOutcome — present_page 的 ok 不再说谎', () => {
+  const page = () => ({ browserId: 'agent_page_1', pageId: 3, url: 'https://a.test/', title: 'Page A' });
+  const win = (o: { destroyed?: boolean; sendThrows?: boolean } = {}) => ({
+    isDestroyed: () => !!o.destroyed,
+    webContents: { send: () => { if (o.sendThrows) throw new Error('boom'); } },
+  });
+
+  it('没有这个页面 → {ok:false, error:"Browser not found"}', () => {
+    expect(presentPageOutcome({ slotFound: false, window: win(), readPage: page }))
+      .toEqual({ ok: false, error: 'Browser not found' });
+  });
+
+  it('没有窗口 → {ok:false, error:/Window unavailable/}（以前会谎报 ok:true）', () => {
+    const r = presentPageOutcome({ slotFound: true, window: null, readPage: page });
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.error).toMatch(/Window unavailable/);
+  });
+
+  it('窗口已销毁 → 同样 ok:false', () => {
+    const r = presentPageOutcome({ slotFound: true, window: win({ destroyed: true }), readPage: page });
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.error).toMatch(/Window unavailable/);
+  });
+
+  it('读页面信息抛错 → {ok:false, error:/Page unavailable/}', () => {
+    const r = presentPageOutcome({ slotFound: true, window: win(), readPage: () => { throw new Error('gone'); } });
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.error).toMatch(/Page unavailable: gone/);
+  });
+
+  it('send 抛错 → {ok:false, error:/Failed to deliver/}', () => {
+    const r = presentPageOutcome({ slotFound: true, window: win({ sendThrows: true }), readPage: page });
+    expect(r.ok).toBe(false);
+    expect(r.ok === false && r.error).toMatch(/Failed to deliver presentation request: boom/);
+  });
+
+  it('真 send 成功才 ok:true，并带上 browserId/pageId/url/title', () => {
+    const sent: Array<{ ch: string; payload: unknown }> = [];
+    const w = { isDestroyed: () => false, webContents: { send: (ch: string, payload: unknown) => { sent.push({ ch, payload }); } } };
+    const r = presentPageOutcome({ slotFound: true, window: w, readPage: page });
+    expect(r).toEqual({ ok: true });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.ch).toBe('browser:presentation-request');
+    expect(sent[0]!.payload).toMatchObject({ browserId: 'agent_page_1', pageId: 3, url: 'https://a.test/', title: 'Page A' });
   });
 });

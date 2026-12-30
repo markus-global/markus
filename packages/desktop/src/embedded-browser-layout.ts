@@ -117,3 +117,40 @@ export function hiddenFixedViewportSize(fp: FixedViewport): { width: number; hei
 export function shouldHideForOption(browserId: string, opts?: { keepAgent?: boolean }): boolean {
   return !(opts?.keepAgent && isAgentBrowserId(browserId));
 }
+
+/**
+ * Delivery outcome of an agent `present_page` request (pure, no Electron).
+ *
+ * `ok: true` MUST mean the invitation actually reached the renderer's
+ * `browser:presentation-request` channel. Reporting success when the window is
+ * gone (or the send throws) tells the agent "Presentation requested for …"
+ * while nobody was asked — the ok-lies shape this helper exists to prevent.
+ */
+export interface PresentableWindow {
+  isDestroyed(): boolean;
+  webContents: { send(channel: string, payload: unknown): void };
+}
+
+export function presentPageOutcome(args: {
+  slotFound: boolean;
+  window: PresentableWindow | null;
+  readPage: () => { browserId: string; pageId: number; url: string; title: string; reason?: string };
+}): { ok: true } | { ok: false; error: string } {
+  if (!args.slotFound) return { ok: false, error: 'Browser not found' };
+  const win = args.window;
+  if (!win || win.isDestroyed()) {
+    return { ok: false, error: 'Window unavailable — the presentation request was not delivered' };
+  }
+  let req: { browserId: string; pageId: number; url: string; title: string; reason?: string };
+  try {
+    req = args.readPage();
+  } catch (err) {
+    return { ok: false, error: `Page unavailable: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  try {
+    win.webContents.send('browser:presentation-request', req);
+  } catch (err) {
+    return { ok: false, error: `Failed to deliver presentation request: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  return { ok: true };
+}
