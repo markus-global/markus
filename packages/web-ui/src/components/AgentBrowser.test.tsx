@@ -123,6 +123,18 @@ describe('AgentBrowserInvites', () => {
     expect(getAgentBrowserState().pages['agent_page_p']).toBeDefined();
   });
 
+  it('mobile gating (source invariant): lane/invites render desktop-only; App skips the agent-browser listeners on mobile', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const team = readFileSync(fileURLToPath(new URL('../pages/Team.tsx', import.meta.url)), 'utf8');
+    expect(team).toMatch(/\{!isMobile && <AgentBrowserLane \/>\}/);
+    expect(team).toMatch(/\{!isMobile && <AgentBrowserInvites \/>\}/);
+    // The right panel (and its URL pin button) is already desktop-only.
+    expect(team).toMatch(/\{!isMobile && rightPanelPayload && collapseRightPanel && \(/);
+    const app = readFileSync(fileURLToPath(new URL('../App.tsx', import.meta.url)), 'utf8');
+    expect(app).toMatch(/if \(isMobile\) return;\s*\n\s*const api = window\.markusDesktop\?\.browser;/);
+  });
+
   it('始终自动展示 remembers the agent; the next present_page auto-opens the panel tab', async () => {
     act(() => requestAgentBrowserPresentation({ browserId: 'agent_page_p', pageId: 9, url: 'https://p.test/', title: 'Page P' }));
     const { container, layout: getLayout } = mountInvites();

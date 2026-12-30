@@ -367,6 +367,10 @@ export function App() {
   // listener for page events + `present_page` requests; also hydrates live agent
   // pages after a renderer reload.
   useEffect(() => {
+    // Mobile has no embedded-browser surface (lane / invites / right panel are
+    // desktop-only): do not register the agent-browser listeners or hydrate a
+    // lane there — a narrow Electron window must not accumulate invisible state.
+    if (isMobile) return;
     const api = window.markusDesktop?.browser;
     const onPageEvent = api?.onPageEvent;
     if (!onPageEvent) return;
@@ -397,7 +401,7 @@ export function App() {
       if (!cancelled && res?.ok) hydrateAgentBrowserPages(res.pages ?? []);
     }).catch(() => { /* IPC unavailable */ });
     return () => { cancelled = true; offPage(); offPresent?.(); };
-  }, [closeRightPanelTab, updateRightPanelBrowserTab]);
+  }, [isMobile, closeRightPanelTab, updateRightPanelBrowserTab]);
 
   useEffect(() => {
     const onPageEvent = window.markusDesktop?.browser?.onPageEvent;
