@@ -110,17 +110,22 @@ export function signalTree(
   isolatedGroup: boolean,
 ): SignalDelivery {
   if (isWindows()) {
-    // Windows has no process groups; `/T` walks the tree instead.
-    if (signal === 'SIGKILL') {
-      try {
-        spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-          stdio: 'ignore',
-          windowsHide: true,
-          timeout: 5000,
-        });
-      } catch {
-        /* fall through to the direct kill below */
-      }
+    // Windows has no process groups and no SIGTERM: `taskkill /T` is the only
+    // way to reach what the shell spawned. Doing it only on the SIGKILL
+    // escalation was too late — the first `child.kill('SIGTERM')` had already
+    // terminated the wrapper (TerminateProcess), so the escalation's taskkill
+    // got "process not found" and the whole tree (npm test → workers, …) leaked.
+    // So walk the tree on the FIRST signal: taskkill has no graceful mode for
+    // console processes anyway — /F is what actually ends them.
+    try {
+      const res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 5000,
+      });
+      if (res.status === 0) return 'process';
+    } catch {
+      /* fall through to the direct kill below */
     }
     try {
       child.kill(signal);

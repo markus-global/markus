@@ -221,6 +221,13 @@ jobs:
         # 连卡在哪个文件都没有」的情况 —— 一次挂死等于零信息。有了这个上限，挂死
         # 会变成一个指名道姓的失败。
         run: pnpm vitest run packages/storage/test --testTimeout=30000 --hookTimeout=30000
+      - name: Shell session dialect + cmd.exe session tests
+        # 持久 shell 会话协议此前从未在 Windows 上跑过（shell e2e 对 win32 直接
+        # early-return）——2026-12-30 Windows 上 shell_execute 全量挂
+        # 「Failed to cd to …」就是四条 POSIX-only 语法（cd 2>/dev/null / $? 哨兵 /
+        # POSIX init 行 / 哨兵正则只认 \n）。这个 step 钉住纯方言契约（两平台）
+        # 和真 cmd.exe 会话（仅 win32 跑）。
+        run: pnpm vitest run packages/core/test/shell-dialect.test.ts packages/core/test/shell-windows-session.test.ts --testTimeout=30000 --hookTimeout=30000
 
 # ─────────────────────────────────────────────────────────────────────────────
 # bundled CLI 端到端 smoke（PR #600 review V4）

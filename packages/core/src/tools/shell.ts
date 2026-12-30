@@ -5,6 +5,7 @@ import { SHELL_TIMEOUT_DEFAULT_MS, SHELL_TIMEOUT_MAX_MS, sanitizeForLLM, isToolD
 import type { AgentToolHandler, ToolOutputCallback } from '../agent.js';
 import { defaultSecurityGuard, type SecurityGuard } from '../security.js';
 import { getShellSessionManager, shellSessionIdFor, ShellSessionLimitError } from './shell-session.js';
+import { signalTree } from './process-group.js';
 import { agentToolGatewayEnv } from './agent-tool-gateway.js';
 import { assertShellWriteAllowed } from '../write-guard.js';
 
@@ -281,7 +282,13 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
         const timeout = setTimeout(() => {
           killed = true;
           try {
-            if (isWin) { child.kill(); } else { process.kill(-child.pid!, 'SIGTERM'); }
+            if (isWin) {
+              // Windows: child.kill() only ends the cmd.exe wrapper and leaves
+              // what it spawned running (no SIGTERM, no process groups) —
+              // taskkill /T /F walks the tree instead. Same leak class as the
+              // POSIX wrapper-only kill that detached:true fixed.
+              signalTree(child, child.pid ?? 0, 'SIGKILL', false);
+            } else { process.kill(-child.pid!, 'SIGTERM'); }
           } catch { /* already dead */ }
           setTimeout(() => {
             try {

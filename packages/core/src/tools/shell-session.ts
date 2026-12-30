@@ -147,6 +147,76 @@ export function renderShellEnvPrefix(
   return entries.map(([k, v]) => `export ${k}=${JSON.stringify(v)}`).join('; ') + '; ' + command;
 }
 
+// ── Shell dialect ────────────────────────────────────────────────────────────
+//
+// A persistent session runs in the platform shell: POSIX sh/bash on
+// macOS/Linux, cmd.exe (COMSPEC) on Windows. Everything the session protocol
+// writes — the init line, the exit-code sentinel, the cwd switch, the matcher
+// that reads the sentinel back — is dialect-specific. All four used to be
+// POSIX-only while only the shell binary was platform-selected, so on Windows
+// a session could never complete a single command: `cd … 2>/dev/null` fails
+// (cmd reads it as a redirect to dev\null → "Failed to cd to …"), `$?` is not
+// a cmd variable (echo prints it literally → the sentinel never matches → the
+// command runs to the timeout), the init line is POSIX syntax, and cmd output
+// is CRLF but the matcher only allowed \n.
+//
+// Keep the dialect in ONE place: a new protocol line must not be added
+// POSIX-only again (same defect class — one invariant, several writers).
+
+export type ShellDialect = 'posix' | 'cmd';
+
+export function shellDialectFor(isWindows: boolean = process.platform === 'win32'): ShellDialect {
+  return isWindows ? 'cmd' : 'posix';
+}
+
+/** Session init line. cmd.exe needs none — `/Q` already turns echo off. */
+export function shellInitLine(dialect: ShellDialect): string {
+  return dialect === 'cmd' ? '' : 'set +m 2>/dev/null; set +o emacs 2>/dev/null\n';
+}
+
+/**
+ * Frame `command` so its exit code can be read back from the sentinel line.
+ *
+ * cmd: `%errorlevel%` goes on its OWN line — cmd expands %VAR% when it parses
+ * a line, and a line is parsed only after the previous one has run, so this
+ * reads the exit code of the command above (same semantics as `$?`).
+ * `-?` because a crashed Windows process reports a negative exit code
+ * (0xC0000005 → -1073741819).
+ */
+export function frameShellCommand(dialect: ShellDialect, command: string, sentinel: string): string {
+  if (dialect === 'cmd') {
+    return `${command}\r\necho ${sentinel}_%errorlevel%_\r\n`;
+  }
+  return `${command}\necho ${sentinel}_$?_\n`;
+}
+
+/**
+ * Command text that switches the session's working directory.
+ *
+ * cmd needs `/d` (otherwise changing drive fails) and a plain quoted path:
+ * the POSIX `2>/dev/null` suffix is a file redirect there ("The system cannot
+ * find the path specified" → exit 1 → `Failed to cd to …` on EVERY call).
+ */
+export function cdShellCommand(dialect: ShellDialect, cwd: string): string {
+  if (dialect === 'cmd') return `cd /d "${cwd}"`;
+  return `cd ${JSON.stringify(cwd)} 2>/dev/null`;
+}
+
+/** Matcher for the trailing sentinel line. cmd output is CRLF → allow the \r. */
+export function sentinelTailPattern(dialect: ShellDialect, sentinel: string): RegExp {
+  const code = dialect === 'cmd' ? '(-?\\d+)' : '(\\d+)';
+  return new RegExp(`${sentinel}_${code}_\\r?\\n?$`);
+}
+
+/** Remove an in-flight sentinel fragment from streamed (partial) output. */
+export function scrubStreamedSentinel(dialect: ShellDialect, sentinel: string, text: string): string {
+  // POSIX shells echo the sentinel command line in `bash -i` (and the old
+  // `set +o emacs` fallback); cmd /Q does not echo input, only the echo's
+  // own output — so the fragment there starts at the sentinel itself.
+  if (dialect === 'cmd') return text.replace(new RegExp(`${sentinel}[-\\d_]*\\r?\\n?`, 'g'), '');
+  return text.replace(new RegExp(`echo ${sentinel}_\\$\\?_\\n?`), '');
+}
+
 export class ShellSessionLimitError extends Error {
   constructor(readonly agentId: string) {
     super(`Shell session limit reached for agent ${agentId}`);
@@ -213,7 +283,13 @@ class ManagedSession {
   > = { stdout: null, stderr: null };
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(id: string, agentId: string, proc: ChildProcess, isolatedGroup = false) {
+  constructor(
+    id: string,
+    agentId: string,
+    proc: ChildProcess,
+    isolatedGroup = false,
+    private readonly dialect: ShellDialect = shellDialectFor(),
+  ) {
     this.id = id;
     this.agentId = agentId;
     this.process = proc;
@@ -282,12 +358,13 @@ class ManagedSession {
     //    5.2.21: the init line itself is echoed before the flag takes effect).
     //    The echo class is removed by NOT using `-i`; this init line below is
     //    kept only as an explicit fallback if interactive mode ever returns.
-    const init = 'set +m 2>/dev/null; set +o emacs 2>/dev/null\n';
+    const init = shellInitLine(this.dialect);
     // ONE write: init line + both markers, so nothing can be interleaved between
     // the neutralisation and the windows that follow it.
     const payload = markers
       ? `${init}echo ${markers.stdout}\necho ${markers.stderr} >&2\n`
       : init;
+    if (!payload) return;
     try {
       this.process.stdin?.write(payload);
     } catch {
@@ -365,15 +442,13 @@ class ManagedSession {
       p.output = p.output.slice(-keep);
     }
 
-    const sentinelRe = new RegExp(
-      `${this.pending.sentinel}_(\\d+)_\n?$`
-    );
+    const sentinelRe = sentinelTailPattern(this.dialect, this.pending.sentinel);
     const match = this.pending.output.match(sentinelRe);
     if (match) {
       const exitCode = parseInt(match[1]!, 10);
       const output = this.pending.output
         .slice(0, match.index)
-        .replace(/^\n/, '');
+        .replace(/^\r?\n/, '');
       const spoolPath = this.pending.spoolPath;
       const totalChars = this.pending.seenChars;
       clearTimeout(this.pending.timer);
@@ -478,10 +553,7 @@ class ManagedSession {
           const newContent = this.pending.output.slice(lastLen);
           if (newContent) {
             // Strip sentinel from streamed output
-            const cleaned = newContent.replace(
-              new RegExp(`echo ${sentinel}_\\$\\?_`),
-              '',
-            );
+            const cleaned = scrubStreamedSentinel(this.dialect, sentinel, newContent);
             if (cleaned) onOutput(cleaned);
             lastLen = this.pending.output.length;
           }
@@ -494,7 +566,7 @@ class ManagedSession {
         };
       }
 
-      const script = `${command}\necho ${sentinel}_$?_\n`;
+      const script = frameShellCommand(this.dialect, command, sentinel);
       try {
         this.writeCommand(script);
       } catch {
@@ -549,6 +621,8 @@ export class ShellSessionManager {
   private agentSessions = new Map<string, Set<string>>();
   /** Last known cwd per session id — survives session recreation (e.g. after a timeout). */
   private sessionCwd = new Map<string, string>();
+  /** The shell dialect this manager's sessions speak (cmd on Windows, posix elsewhere). */
+  private readonly dialect: ShellDialect = shellDialectFor();
 
   /**
    * Get or create the default session for an execution context (see
@@ -647,7 +721,7 @@ export class ShellSessionManager {
     // If cwd is specified and differs, cd to it first
     if (options?.cwd) {
       const cdResult = await session.execute(
-        `cd ${JSON.stringify(options.cwd)} 2>/dev/null`,
+        cdShellCommand(this.dialect, options.cwd),
         5000,
       );
       if (cdResult.exitCode !== 0) {
@@ -778,10 +852,11 @@ export class ShellSessionManager {
       // (self-daemonizing commands) → the kill path degrades to "kill the wrapper
       // only" and every descendant leaks. See process-group.ts for the full note.
       !isWin,
+      this.dialect,
     );
     // Handlers are attached by the constructor, so the init write (and the two
     // startup markers it carries) can never be missed. Windows passes null: the
-    // `cmd /Q` branch keeps the legacy init line and no window.
+    // `cmd /Q` branch writes no init line and opens no window.
     session.openStartupWindow(startupMarkers);
     this.sessions.set(sessionId, session);
 

@@ -1,0 +1,84 @@
+/**
+ * Real cmd.exe session tests (Windows only).
+ *
+ * The persistent session protocol had never been exercised on Windows — ci.yml
+ * only ran storage tests there, and the POSIX shell e2e early-returns on
+ * win32. So four POSIX-isms (cd 2>/dev/null, $? sentinel, POSIX init line,
+ * LF-only sentinel matcher) shipped unnoticed and EVERY shell_execute on
+ * Windows failed with "Failed to cd to …" / exitCode -1 (2026-12-30).
+ *
+ * These spawn a real cmd.exe (COMSPEC) through ShellSessionManager and pin the
+ * contract: exit code in / out, state across calls, cwd with a Windows path,
+ * timeout → session reset. They run on the windows-latest CI job.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { ShellSessionManager } from '../src/tools/shell-session.js';
+
+describe.skipIf(process.platform !== 'win32')('shell session — real cmd.exe (Windows)', () => {
+  let manager: ShellSessionManager;
+
+  beforeEach(() => {
+    manager = new ShellSessionManager();
+  });
+
+  afterEach(() => {
+    manager.destroyAll();
+  });
+
+  it('runs a command and reads its exit code (0)', async () => {
+    const r = await manager.execute('agent-win-1', 'echo hello-cmd');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain('hello-cmd');
+  });
+
+  it('propagates a non-zero exit code through the sentinel', async () => {
+    const r = await manager.execute('agent-win-2', 'cmd /c exit 7');
+    expect(r.exitCode).toBe(7);
+  });
+
+  it('a failing command does not break the session — the next one still resolves', async () => {
+    const bad = await manager.execute('agent-win-3', 'cmd /c exit 7');
+    expect(bad.exitCode).toBe(7);
+    const ok = await manager.execute('agent-win-3', 'echo after-fail');
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stdout).toContain('after-fail');
+  });
+
+  it('keeps cmd state (set) across commands in the same session', async () => {
+    await manager.execute('agent-win-4', 'set MARKUS_WIN_TEST=abc123');
+    const r = await manager.execute('agent-win-4', 'echo %MARKUS_WIN_TEST%');
+    expect(r.stdout).toContain('abc123');
+  });
+
+  it('cds to a Windows cwd (spaces in the path) — no "Failed to cd to"', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'markus win cwd '));
+    try {
+      const r = await manager.execute('agent-win-5', 'cd', { cwd: dir });
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout).toContain(dir);
+      expect(r.stdout).not.toContain('Failed to cd');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('times out a hung command with exitCode -1 and a clean session afterwards', async () => {
+    const hung = await manager.execute('agent-win-6', 'ping -n 30 127.0.0.1', { timeoutMs: 1500 });
+    expect(hung.exitCode).toBe(-1);
+    expect(hung.stdout).toContain('Command timed out');
+
+    const after = await manager.execute('agent-win-6', 'echo still-alive');
+    expect(after.exitCode).toBe(0);
+    expect(after.stdout).toContain('still-alive');
+  });
+
+  it('does not print the POSIX init line as output on the first command', async () => {
+    const r = await manager.execute('agent-win-7', 'echo clean-output');
+    expect(r.stdout).not.toContain('set +m');
+    expect(r.stdout).not.toContain('emacs');
+    expect(r.stdout.trim()).toBe('clean-output');
+  });
+});
