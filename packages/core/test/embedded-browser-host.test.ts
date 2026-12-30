@@ -208,6 +208,13 @@ describe('embedded-only tools (present_page) — 一处给 unsupported', () => {
     expect(desc).toMatch(/may never look|does NOT mean/);
     expect(desc).toMatch(/built-in browser/);
   });
+
+  it('navigate_page 文案说清：在 claimed 的用户 tab 上导航会动用户的页（claim=同意操作，含导航）', () => {
+    const desc = getBridgeToolDescriptors().find(d => d.name === 'navigate_page')!.description;
+    expect(desc).toMatch(/SHARED TAB/);
+    expect(desc).toMatch(/claiming is consent to operate/i);
+    expect(desc).toMatch(/new_page/);
+  });
 });
 
 describe('descriptor 全集 ↔ desktop embedded backend（防假绿：加描述符不实现也能过）', () => {

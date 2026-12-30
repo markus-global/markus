@@ -53,7 +53,7 @@ const TOOL_DESCRIPTORS: MCPToolDescriptor[] = [
   },
   {
     name: 'navigate_page',
-    description: 'Navigate your current page to a URL or go back/forward/reload',
+    description: 'Navigate your current page to a URL or go back/forward/reload. Replaces the page content — on a SHARED TAB you claimed with select_page this navigates the user tab too (claiming is consent to operate, and navigation is an operation); call new_page if that page must stay as it is.',
     inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'URL to navigate to' }, action: { type: 'string', enum: ['back', 'forward', 'reload'] }, timeout: { type: 'number', description: 'Timeout in ms' } } },
   },
   {
