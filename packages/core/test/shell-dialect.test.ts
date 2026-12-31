@@ -132,9 +132,20 @@ describe('shell dialect — cmd.exe (Windows)', () => {
 });
 
 describe('shell dialect — posix (contract unchanged)', () => {
-  it('frame: $? sentinel on its own line, LF-terminated', () => {
+  it('frame: command runs in a brace group whose stdin is /dev/null, sentinel on its own line', () => {
+    // The sentinel cannot ride the same line as the command on POSIX: a
+    // heredoc body or a trailing `# comment` would swallow an appended
+    // `; echo …` (both are everyday agent shapes). What broke instead was a
+    // child that READS the session stdin — the sentinel sat in the pipe right
+    // behind the command, the child ate it, the shell never echoed it and the
+    // call waited for the timeout (measured 2026-12-31 on macOS rc.5: a bare
+    // `markus tool call x --args-file -` printed its own 10 s stdin hint, then
+    // shell_execute hung to its timeout and the session was reset = state lost).
+    // Braces (not a subshell) keep cd / export / functions in this shell; the
+    // group's stdin is /dev/null, so an un-redirected child gets EOF instead
+    // of the sentinel.
     expect(frameShellCommand('posix', 'echo hi', SENTINEL)).toBe(
-      `echo hi\necho ${SENTINEL}_$?_\n`,
+      `{\necho hi\n} </dev/null\necho ${SENTINEL}_$?_\n`,
     );
   });
 
