@@ -24,6 +24,7 @@ import {
   scrubStreamedSentinel,
   scrubCmdPrompt,
   CMD_PROMPT_TOKEN,
+  withBinDirFirstOnPath,
 } from '../src/tools/shell-session.js';
 
 const SENTINEL = '__MARKUS_DONE_abc123def456';
@@ -34,9 +35,15 @@ describe('shell dialect — cmd.exe (Windows)', () => {
     expect(shellDialectFor(false)).toBe('posix');
   });
 
-  it('frame: reads %errorlevel% on its own line, CRLF-terminated — never $?', () => {
+  it('frame: sentinel rides the SAME line as the command (call echo + caret errorlevel)', () => {
+    // A sentinel on the next line sits in cmd's stdin pipe while the command
+    // runs — a child that reads stdin (bare `markus tool call x --args-file -`)
+    // swallowed it and the session timed out (2026-12-31). Same line = cmd has
+    // already consumed it. `call` re-parses so %errorlevel% is read AFTER the
+    // command; the caret stops the first parse from expanding it early.
     const frame = frameShellCommand('cmd', 'echo hi', SENTINEL);
-    expect(frame).toBe(`(call )\r\necho hi\r\necho ${SENTINEL}_%errorlevel%_\r\n`);
+    expect(frame).toBe(`(call )\r\necho hi & call echo ${SENTINEL}_%^errorlevel%_\r\n`);
+    expect(frame.split('\r\n').length).toBe(3); // trailing empty after final CRLF
     expect(frame).not.toContain('$?');
   });
 
@@ -48,14 +55,29 @@ describe('shell dialect — cmd.exe (Windows)', () => {
     expect(frame.split('\r\n')[0]).toBe('(call )');
   });
 
-  it('frame: a failing command line is followed by the sentinel, not chained onto it', () => {
-    // The sentinel line must be its OWN line: cmd expands %VAR% when it parses
-    // the line, and a line is parsed only after the previous one ran.
+  it('frame: the echo is `call echo` with a caret so errorlevel expands after the command', () => {
     const frame = frameShellCommand('cmd', 'cmd /c exit 3', SENTINEL);
     const lines = frame.split('\r\n');
     expect(lines[0]).toBe('(call )');
-    expect(lines[1]).toBe('cmd /c exit 3');
-    expect(lines[2]).toBe(`echo ${SENTINEL}_%errorlevel%_`);
+    expect(lines[1]).toBe(`cmd /c exit 3 & call echo ${SENTINEL}_%^errorlevel%_`);
+    expect(frame).not.toContain(`_%errorlevel%_`); // bare form would expand at parse time
+  });
+
+  it('path: withBinDirFirstOnPath puts the shim dir first on a single Path/PATH key', () => {
+    const env = { Path: 'C:\\Users\\x\\AppData\\Local\\Programs\\Markus;C:\\Windows', PATHEXT: '.CMD' };
+    const out = withBinDirFirstOnPath(env, 'C:\\Users\\x\\.markus\\bin');
+    const pathKeys = Object.keys(out).filter(k => k.toLowerCase() === 'path');
+    expect(pathKeys).toEqual(['Path']);
+    expect(out['Path']).toBe('C:\\Users\\x\\.markus\\bin;C:\\Users\\x\\AppData\\Local\\Programs\\Markus;C:\\Windows');
+    expect(out['PATHEXT']).toBe('.CMD');
+  });
+
+  it('path: dedupes an existing shim entry regardless of case, hoists it to the front', () => {
+    const out = withBinDirFirstOnPath(
+      { PATH: 'C:\\A;C:\\USERS\\X\\.MARKUS\\BIN;C:\\B' },
+      'C:\\Users\\x\\.markus\\bin',
+    );
+    expect(out['PATH']).toBe('C:\\Users\\x\\.markus\\bin;C:\\A;C:\\B');
   });
 
   it('startup payload: cmd writes both stream markers (no POSIX init, no >&2)', () => {

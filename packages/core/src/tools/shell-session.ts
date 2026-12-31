@@ -19,7 +19,7 @@ import {
   SHELL_SESSION_MAX_OUTPUT_BYTES,
 } from '@markus/shared';
 import { existsSync, mkdirSync, appendFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killProcessTree } from './process-group.js';
 import { createOutputDecoder, encodeShellInput } from './windows-codepage.js';
@@ -184,9 +184,10 @@ export function shellInitLine(dialect: ShellDialect): string {
 /**
  * Frame `command` so its exit code can be read back from the sentinel line.
  *
- * cmd: `%errorlevel%` goes on its OWN line — cmd expands %VAR% when it parses
- * a line, and a line is parsed only after the previous one has run, so this
- * reads the exit code of the command above (same semantics as `$?`).
+ * cmd: the sentinel echo rides the SAME line as the command (so a child that
+ * reads stdin cannot swallow it) and goes through `call echo %^errorlevel%` —
+ * the caret defers the expansion to the second parse `call` performs, i.e.
+ * AFTER the command ran (cmd expands %VAR% when it parses a line).
  * `(call )` first: unlike POSIX `$?` (reset by every command — `echo` sets 0),
  * cmd's ERRORLEVEL persists until some command changes it, so `echo hi` after
  * a failing command would report the STALE code. `(call )` clears it to 0
@@ -196,7 +197,14 @@ export function shellInitLine(dialect: ShellDialect): string {
  */
 export function frameShellCommand(dialect: ShellDialect, command: string, sentinel: string): string {
   if (dialect === 'cmd') {
-    return `(call )\r\n${command}\r\necho ${sentinel}_%errorlevel%_\r\n`;
+    // Sentinel on the SAME line as the command, deliberately. cmd reads a line
+    // from its stdin before running it; a sentinel queued on the next line sat
+    // in the pipe while the command ran, and a child that reads stdin (a bare
+    // `markus tool call x --args-file -`) swallowed it → no sentinel → timeout
+    // (Windows probe 2026-12-31). `%errorlevel%` must still expand AFTER the
+    // command, so the echo goes through `call` (second parse) and a caret keeps
+    // the first parse from expanding it early.
+    return `(call )\r\n${command} & call echo ${sentinel}_%^errorlevel%_\r\n`;
   }
   return `${command}\necho ${sentinel}_$?_\n`;
 }
@@ -251,6 +259,33 @@ export function scrubStreamedSentinel(dialect: ShellDialect, sentinel: string, t
   // own output — so the fragment there starts at the sentinel itself.
   if (dialect === 'cmd') return text.replace(new RegExp(`${sentinel}[-\\d_]*\\r?\\n?`, 'g'), '');
   return text.replace(new RegExp(`echo ${sentinel}_\\$\\?_\\n?`), '');
+}
+
+/**
+ * Windows: copy `env` with `binDir` FIRST on PATH and a single PATH-like key.
+ *
+ * Node copies env entries with their original casing (`Path`), so a bare
+ * `env['PATH'] = …` can leave BOTH `Path` and `PATH` in the block and Windows
+ * resolves the old `Path`. Observed on a Windows box (2026-12-31): the Desktop
+ * prepends `~\.markus\bin` at startup, yet the agent shell still resolved
+ * `markus` to `Programs\Markus\Markus.exe` (GUI, prints nothing). Normalise
+ * here so every session sees the bundled shim first, whatever PATH carried.
+ */
+export function withBinDirFirstOnPath(env: NodeJS.ProcessEnv, binDir: string, sep = ';'): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  let current: string | undefined;
+  let keyName = 'PATH';
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === 'path') {
+      if (current === undefined) { current = v ?? ''; keyName = k; }
+      continue; // drop every casing variant; one key goes back below
+    }
+    out[k] = v;
+  }
+  const want = binDir.toLowerCase();
+  const entries = (current ?? '').split(sep).filter(e => e.length > 0 && e.toLowerCase() !== want);
+  out[keyName] = [binDir, ...entries].join(sep);
+  return out;
 }
 
 export class ShellSessionLimitError extends Error {
@@ -863,17 +898,24 @@ export class ShellSessionManager {
     // 48771400532). State (cd/env) persists identically without `-i`, and job
     // control is off by default, so the `set +m` below stays a no-op fallback.
     const args = isWin ? ['/Q'] : (isBashLike ? ['--norc', '--noprofile'] : []);
+    const baseEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...(isWin
+        // cmd prints its PROMPT before every command line it reads — see
+        // CMD_PROMPT_TOKEN: a single BEL instead of the default `D:\…>`.
+        ? { PROMPT: CMD_PROMPT_ENV }
+        : { PS1: '', PS2: '', PROMPT_COMMAND: '', TERM: 'dumb', ENV: '' }),
+    };
+    // Windows: the bundled shim (~/.markus/bin/markus.cmd) must win over a
+    // stale `markus` on PATH (e.g. the GUI Markus.exe in Programs\Markus).
+    const binDir = join(homedir(), '.markus', 'bin');
+    const sessionEnv = isWin && existsSync(join(binDir, 'markus.cmd'))
+      ? withBinDirFirstOnPath(baseEnv, binDir)
+      : baseEnv;
     const child = spawn(shell, args, {
       cwd: cwd ?? process.cwd(),
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        ...(isWin
-          // cmd prints its PROMPT before every command line it reads — see
-          // CMD_PROMPT_TOKEN: a single BEL instead of the default `D:\…>`.
-          ? { PROMPT: CMD_PROMPT_ENV }
-          : { PS1: '', PS2: '', PROMPT_COMMAND: '', TERM: 'dumb', ENV: '' }),
-      },
+      env: sessionEnv,
       windowsHide: true,
       // Own process group (setsid) → killSession() can reap descendants too.
       detached: !isWin,
