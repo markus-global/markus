@@ -9,6 +9,21 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.13.0-rc.4
+
+**预发布（rc）** — 承接 rc.3 的 Windows 复验（10 项 + 补充探测）：修掉最后三个非绿项中的两个代码问题，并恢复 `--args-file -` 在 TTY 下的手工输入。
+
+### Windows 修复（#636）
+- **cmd 哨兵同行**：之前哨兵 `echo <sentinel>_%errorlevel%_` 排在命令的下一行，`markus tool call x --args-file -` 读 stdin 时会把它从管道里读走 → 命令虽已 10s 报错退出，会话仍判超时。现在哨兵与命令**同一行**（`command & call echo <sentinel>_%^errorlevel%_`），cmd 先整行读入再执行；`call` + caret 让 `%errorlevel%` 在命令执行后再展开。
+- **agent 会话 PATH 规范化**：`shell_execute` 的 Windows 会话把 `~/.markus/bin` 置顶（只保留一个 PATH 键）——之前 `markus` 会先命中 `Programs\Markus\Markus.exe`（GUI，无输出）。Desktop 的 PATH 前置也移出 shim 写入的 `try`。
+- 说明：「`shell_execute` 输出里 ESC 消失」不是缺陷——`sanitizeForLLM()` 本来就剥 ANSI/控制字符（现在整段颜色被干净去掉而不是留 `[36m` 文本）。
+
+### CLI
+- `--args-file -`（#637）：非 TTY 管道 10 秒无数据给提示；**TTY 保持原来的交互行为**（手打 JSON + Ctrl-D，不计时）。
+
+### 升级说明
+- 预发布：npm 走 `next` 标签（`npm i -g @markus-global/cli@next`），GitHub Release 标记为 Pre-release。
+
 ## v0.13.0-rc.3
 
 **预发布（rc）** — Windows 上一轮实测（LLM 日志 + agent 测试报告 + 10 项复验）后的修复：**shell 输出解码改 UTF-8 优先**、cmd prompt 不再剥 ESC、`markus doctor` 认 `apiKeyEnv` 并遵 `NO_COLOR`、Windows 终端回车、EPIPE、`--args-file -` 超时提示。
