@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { homedir, userInfo } from 'node:os';
 import { existsSync } from 'node:fs';
 import { fishBinPathInit, markusBinDir, shBinPathFixCmd } from './cli-shim.js';
-import { terminalOutputSince, terminalCommandPayload, normalizeTerminalInput } from './terminal-output.js';
+import { terminalOutputSince, terminalCommandPayload, normalizeTerminalInput, windowsConsoleUtf8Init } from './terminal-output.js';
 
 const require = createRequire(import.meta.url);
 
@@ -280,6 +280,12 @@ export function createEmbeddedTerminal(
         MARKUS_BIN_DIR: markusBinDir(),
       },
     });
+
+    // Windows: the ConPTY starts on the OEM code page (936 on Chinese Windows),
+    // where node/Electron's raw UTF-8 output turns into mojibake. Switch the
+    // console to UTF-8 before the first prompt — see windowsConsoleUtf8Init.
+    const utf8Init = windowsConsoleUtf8Init(file);
+    if (utf8Init) proc.write(utf8Init);
 
     const slot: Slot = {
       id,
