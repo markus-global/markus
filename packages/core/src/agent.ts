@@ -280,7 +280,12 @@ const log = createLogger('agent');
  */
 // v5: CLI-only tool face. Old sessions may still hold v4 native toolSchemas
 // (messages/history stay readable, but the cached face is rebuilt).
-const TOOL_SURFACE_VERSION = 5;
+// v6: shell_execute session_id wording — cwd does NOT persist across calls
+// (#639). Without the bump, every session that already held a v5 snapshot kept
+// serving the OLD sentence (measured 2026-12-31 on macOS rc.5: the running app
+// carried the new text, the live session's frozen toolSchemas still had the
+// old one) — the wording fix only reached brand-new sessions.
+const TOOL_SURFACE_VERSION = 6;
 
 /**
  * C8-C: which path may produce a dream.

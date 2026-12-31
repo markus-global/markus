@@ -206,7 +206,20 @@ export function frameShellCommand(dialect: ShellDialect, command: string, sentin
     // the first parse from expanding it early.
     return `(call )\r\n${command} & call echo ${sentinel}_%^errorlevel%_\r\n`;
   }
-  return `${command}\necho ${sentinel}_$?_\n`;
+  // POSIX: the sentinel stays on its OWN line — a same-line `; echo …` would be
+  // swallowed by a heredoc body or a trailing `# comment`, both everyday agent
+  // shapes. What breaks there is a child that READS the session stdin: the
+  // sentinel sits in the pipe right behind the command line, the child eats it,
+  // the shell never echoes it, and the call waits out its timeout and resets
+  // the session (measured 2026-12-31 on macOS rc.5: bare `markus tool call x
+  // --args-file -` printed its own 10 s stdin hint, then shell_execute hung to
+  // its 60 s timeout and the session was reset = env / shell state lost — the
+  // same failure the cmd branch fixed the same day).
+  // Braces, not a subshell: `cd`, `export` and functions stay in this shell.
+  // The group's stdin is /dev/null, so an un-redirected child gets EOF instead
+  // of the sentinel; heredocs inside still work (they are the child's own
+  // redirection). The group's exit status is the last command's → `$?` below.
+  return `{\n${command}\n} </dev/null\necho ${sentinel}_$?_\n`;
 }
 
 /**

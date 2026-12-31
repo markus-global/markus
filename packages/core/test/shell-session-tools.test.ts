@@ -139,4 +139,35 @@ describe('ShellSessionManager', () => {
     expect(manager.listForAgent('agent-14')).toHaveLength(0);
     vi.useRealTimers();
   });
+
+  it('a command that reads the session stdin does not swallow the sentinel', async () => {
+    // Regression (measured on macOS rc.5, 2026-12-31): the sentinel line sat in
+    // the session's stdin pipe behind the command, so `cat` (or a bare
+    // `markus tool call x --args-file -`) ate it — the shell never echoed the
+    // sentinel, the call waited out its timeout and the session was reset
+    // (env vars / shell state lost). The command's stdin is /dev/null now.
+    const r1 = await manager.execute('agent-stdin', 'cat', { timeoutMs: 5000 });
+    expect(r1.exitCode).toBe(0);
+    const r2 = await manager.execute('agent-stdin', 'echo still-alive');
+    expect(r2.exitCode).toBe(0);
+    expect(r2.stdout).toContain('still-alive');
+  }, 20000);
+
+  it('heredoc and trailing-comment commands still reach the sentinel', async () => {
+    // The frame wraps the command in a brace group — a heredoc body and a
+    // trailing `# comment` must both survive the wrapper.
+    const heredoc = await manager.execute('agent-heredoc', "cat <<'EOF'\nhello-heredoc\nEOF");
+    expect(heredoc.exitCode).toBe(0);
+    expect(heredoc.stdout).toContain('hello-heredoc');
+    const comment = await manager.execute('agent-heredoc', 'echo comment-ok  # trailing note');
+    expect(comment.exitCode).toBe(0);
+    expect(comment.stdout).toContain('comment-ok');
+  }, 20000);
+
+  it('cd still persists across commands inside the brace-group frame', async () => {
+    await manager.execute('agent-cd', 'cd /tmp');
+    const pwd = await manager.execute('agent-cd', 'pwd');
+    expect(pwd.exitCode).toBe(0);
+    expect(pwd.stdout.trim()).toBe('/tmp');
+  }, 20000);
 });
