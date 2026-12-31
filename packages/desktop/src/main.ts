@@ -262,7 +262,6 @@ app.whenReady().then(async () => {
   // auto-updates self-heal the absolute paths inside it.
   try {
     const cliStatus = installBundledCli();
-    process.env['PATH'] = withMarkusBinOnPath(process.env['PATH'], markusBinDir(), process.platform);
     console.log(
       `[main] bundled markus CLI: ${cliStatus.status}`
       + (cliStatus.shimPath ? ` → ${cliStatus.shimPath}` : '')
@@ -271,6 +270,10 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.error('[main] bundled markus CLI shim failed (continuing):', err);
   }
+  // Outside the try on purpose: even if the shim write failed, the bundled bin
+  // dir must still be first on PATH, or a stale `markus` (e.g. the GUI
+  // Markus.exe in Programs\Markus) wins the lookup (Windows probe 2026-12-31).
+  process.env['PATH'] = withMarkusBinOnPath(process.env['PATH'], markusBinDir(), process.platform);
 
   // Downloads (chat images, Chrome extension zip from Settings, …) are left to
   // Electron's default handling: when no will-download listener calls
