@@ -532,6 +532,24 @@ export function App() {
     void window.markusDesktop?.browser?.hideAll?.({ keepAgent: true });
   }, []);
 
+  // Warm the heaviest lazy page chunk while the app is idle.
+  //
+  // Measured on Windows rc.5 (2026-12-31): a COLD 「团队」 switch costs 2783 ms
+  // vs 598 ms when the chunk is already loaded — 2.2 s of chunk parse/compile,
+  // not download (the resources came from the HTTP cache in 0–61 ms). The
+  // first paint of a fresh window lands on whatever route was restored, so the
+  // Team chunk only gets pulled when the user asks for it. Fetch it during an
+  // idle slot instead.
+  useEffect(() => {
+    const warm = () => { void import('./pages/Team.tsx').catch(() => {}); };
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(warm, { timeout: 3000 });
+      return () => cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(warm, 1200);
+    return () => window.clearTimeout(id);
+  }, []);
+
   // Global search shortcut: Cmd+P (Mac) / Ctrl+P (Win/Linux)
   useEffect(() => {
     if (isMobile) return;

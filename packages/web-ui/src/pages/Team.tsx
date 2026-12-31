@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type FocusEvent as ReactFocusEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { namesMemoKey, parseNamesMemoKey } from '../lib/stableNames.ts';
 import { setDocScrollBlocked } from '../lib/mobileDocScroll.ts';
 import { L1_PANEL } from '../lib/l1Panel.ts';
 import { applyComposerAutosize } from '../lib/composerAutosize.ts';
@@ -687,7 +688,14 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     }
   }, [agents]);
 
-  const agentNames = useMemo(() => agents.map(a => a.name), [agents]);
+  // Memoise on the NAMES, not on the `agents` array identity: every refresh
+  // (mount + the WS-driven 3 s throttle) replaces that array, so the old memo
+  // handed a NEW array to every MarkdownMessage (React.memo, shallow props) —
+  // re-parsing and re-highlighting every visible message (~370 ms per switch;
+  // Windows rc.5 CPU profile 2026-12-31: vendor-markdown 1.1 s / 3 switches).
+  // See lib/stableNames.ts.
+  const agentNamesKey = namesMemoKey(agents.map(a => a.name));
+  const agentNames = useMemo(() => parseNamesMemoKey(agentNamesKey), [agentNamesKey]);
 
   // Mode & target
   // W6: the URL is the single source of truth for WHICH conversation is
