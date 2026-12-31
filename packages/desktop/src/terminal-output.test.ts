@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { terminalOutputSince } from './terminal-output.js';
+import { terminalOutputSince, windowsConsoleUtf8Init } from './terminal-output.js';
 
 describe('terminalOutputSince', () => {
   it('returns only output produced since start when the ring buffer grows', () => {
@@ -19,5 +19,23 @@ describe('terminalOutputSince', () => {
 
   it('does not underflow if a caller passes a future sequence', () => {
     expect(terminalOutputSince('buffer', 1, 2)).toBe('');
+  });
+});
+
+describe('windowsConsoleUtf8Init', () => {
+  it('cmd.exe: chcp 65001 with the cmd redirect, CR-terminated', () => {
+    expect(windowsConsoleUtf8Init('C:\\Windows\\System32\\cmd.exe', 'win32')).toBe('chcp 65001>nul\r');
+  });
+
+  it('PowerShell: chcp 65001 piped to Out-Null (no cmd redirect syntax)', () => {
+    expect(windowsConsoleUtf8Init('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', 'win32'))
+      .toBe('chcp 65001 | Out-Null\r');
+    expect(windowsConsoleUtf8Init('C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'win32'))
+      .toBe('chcp 65001 | Out-Null\r');
+  });
+
+  it('nothing on POSIX — macOS/Linux terminals are already UTF-8', () => {
+    expect(windowsConsoleUtf8Init('/bin/zsh', 'darwin')).toBeNull();
+    expect(windowsConsoleUtf8Init('/bin/bash', 'linux')).toBeNull();
   });
 });
