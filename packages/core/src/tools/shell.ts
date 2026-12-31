@@ -115,7 +115,7 @@ export function createShellTool(security?: SecurityGuard, workspacePath?: string
         },
         session_id: {
           type: 'string',
-          description: 'Reuse a persistent shell session by name. State (cwd, env vars, shell variables) persists across calls with the same session_id. Omit to use this conversation\'s default session (isolated per conversation, so concurrent sessions do not queue behind each other).',
+          description: 'Reuse a persistent shell session by name. Env vars and shell variables persist across calls with the same session_id; the working directory does NOT — each call starts in the workspace (or the cwd you pass). Omit to use this conversation\'s default session (isolated per conversation, so concurrent sessions do not queue behind each other).',
         },
         max_output_chars: {
           type: 'number',
