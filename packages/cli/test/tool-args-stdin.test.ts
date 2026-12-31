@@ -21,10 +21,12 @@ describe('readStdinText (--args-file -)', () => {
     await expect(readStdinText({ input: input as never, timeoutMs: 30 })).rejects.toThrow(/stdin/i);
   });
 
-  it('rejects immediately when stdin is a terminal', async () => {
+  it('keeps the interactive TTY behaviour: reads typed JSON with no timer', async () => {
     const input = new PassThrough();
     (input as unknown as { isTTY?: boolean }).isTTY = true;
-    await expect(readStdinText({ input: input as never, timeoutMs: 1000 })).rejects.toThrow(/stdin/i);
+    const p = readStdinText({ input: input as never, timeoutMs: 5 });
+    setTimeout(() => input.end('{"typed":true}'), 30); // outlives the pipe timeout
+    await expect(p).resolves.toBe('{"typed":true}');
   });
 
   it('rejects with a hint when the stream ends without data', async () => {

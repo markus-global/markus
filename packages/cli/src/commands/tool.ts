@@ -173,10 +173,12 @@ export const STDIN_WAIT_TIMEOUT_MS = 10_000;
 /**
  * Read JSON text from stdin for `--args-file -`.
  *
- * Fails with a hint instead of blocking forever: inside a persistent agent
- * shell the inherited stdin is an open pipe that never closes, so a bare
- * `markus tool call x --args-file -` hung until the shell timed out
- * (Windows probe 2026-12-30: 15 s — zero output, zero error).
+ * A non-TTY stdin (pipe) fails with a hint after 10 s instead of blocking
+ * forever: inside a persistent agent shell the inherited stdin is an open pipe
+ * that never closes, so a bare `markus tool call x --args-file -` hung until
+ * the shell timed out (Windows probe 2026-12-30: 15 s — zero output, zero
+ * error). A terminal keeps the old interactive behaviour — type the JSON, end
+ * with Ctrl-D (no timer; a human is typing).
  */
 export function readStdinText(
   opts: { input?: NodeJS.ReadableStream & { isTTY?: boolean }; timeoutMs?: number } = {},
@@ -186,19 +188,24 @@ export function readStdinText(
   const hint =
     'no JSON on stdin for --args-file - — pipe it (`echo {...}| markus tool call <name> --args-file -`) '
     + 'or write a JSON file (file_write) and pass `--args-file <path>`';
-  if (input.isTTY) {
-    return Promise.reject(new Error(`--args-file - reads JSON from stdin, but stdin is a terminal — ${hint}`));
-  }
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let settled = false;
-    const finish = (fn: () => void) => { if (settled) return; settled = true; clearTimeout(timer); fn(); };
-    const timer = setTimeout(() => {
-      finish(() => {
-        (input as unknown as { destroy?: () => void }).destroy?.();
-        reject(new Error(`timed out after ${timeoutMs}ms waiting for stdin — ${hint}`));
-      });
-    }, timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      fn();
+    };
+    if (!input.isTTY) {
+      timer = setTimeout(() => {
+        finish(() => {
+          (input as unknown as { destroy?: () => void }).destroy?.();
+          reject(new Error(`timed out after ${timeoutMs}ms waiting for stdin — ${hint}`));
+        });
+      }, timeoutMs);
+    }
     input.on('data', (c: Buffer | string) => chunks.push(typeof c === 'string' ? Buffer.from(c) : c));
     input.on('end', () => {
       finish(() => {
