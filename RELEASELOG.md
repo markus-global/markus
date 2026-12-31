@@ -9,6 +9,21 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.13.0-rc.3
+
+**预发布（rc）** — Windows 上一轮实测（LLM 日志 + agent 测试报告 + 10 项复验）后的修复：**shell 输出解码改 UTF-8 优先**、cmd prompt 不再剥 ESC、`markus doctor` 认 `apiKeyEnv` 并遵 `NO_COLOR`、Windows 终端回车、EPIPE、`--args-file -` 超时提示。
+
+### Windows 修复
+- **输出乱码根因**（#634）：Windows 控制台一条流里混两种编码——cmd 内建写 OEM（CP936）、`markus` CLI 写 UTF-8；原先一律按 OEM 解码，网关返回的中文/符号全变 `鈥`/`鍏煎`（文件字节其实是正确的）。现在按 chunk 先试严格 UTF-8，不合法才回退 OEM，跨 chunk 的半截字符保留。
+- **cmd prompt 标记**：原用 ESC（`$E`）且把输出里所有 ESC 删掉，导致颜色序列变成 `[36m` 文本；改为单字符 BEL，ANSI 不再被误删。
+- **`markus doctor`**：认 `apiKeyEnv`（之前只读 `apiKey`，在工作中的安装上误报「No LLM API keys configured」）、缺环境变量时点名；非 TTY 或 `NO_COLOR` 不再输出 ANSI；路径用 `join()` 统一（原来 `C:\Users\Jason/.markus`）。
+- **终端**：`terminal__exec_terminal` 在 Windows 用 `\r` 提交（之前 `\n` 只回显不执行）；`write_terminal` 在 Windows 把 LF 规范成 CR。
+- **EPIPE**：管道下游提前关闭时 CLI 退出 0，不再抛未捕获栈。
+- **`--args-file -` 无 stdin**：10 秒超时 / TTY / 空 stdin 给出明确提示，不再挂死；win32 提示词说明 `shell_execute` 是 cmd.exe（无 heredoc），JSON 走 `file_write` + `--args-file <path>`。
+
+### 升级说明
+- 预发布：npm 走 `next` 标签（`npm i -g @markus-global/cli@next`），GitHub Release 标记为 Pre-release。
+
 ## v0.13.0-rc.2
 
 **预发布（rc）** — 自 v0.13.0-rc.1 以来的三条：**Windows 上 `shell_execute` 恢复可用**（持久 shell 会话协议按 cmd.exe 来讲）、**Windows 桌面端字体观感修复**、**提问类审批的「去回答」落点改到 Agent 聊天页**。
