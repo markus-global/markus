@@ -179,3 +179,33 @@ describe('迁移 2：超大载荷出库', () => {
     expect(raw2).toBe(raw);
   });
 });
+
+/**
+ * 写入返回值与读路径同形（事故回归）：用户给自己记笔记（notes: / dm:）发图片，
+ * 发送成功后气泡立即被服务端返回的行替换；`append` 若返回未展开的
+ * `metadata.imageRefs`，前端 `metadata.images` 为空 → 图片从气泡消失，
+ * 刷新后 GET 走 `expandImageRefs` 才回来。契约：写入返回行也经过同一个展开点。
+ */
+describe('频道消息 append 返回行（发图不刷新即可见）', () => {
+  it('append 的 metadata 与 getMessages 同形：imageRefs 立即展开为 images(URL)', async () => {
+    const db = openSqlite(dbPath);
+    const attachments = new AttachmentStore(db, store);
+    const ref = attachments.putDataUrl(dataUrl(), 'note.png')!;
+    expect(ref).not.toBeNull();
+    const repo = new SqliteChannelMessageRepo(db);
+
+    const appended = await repo.append({
+      orgId: 'default',
+      channel: 'notes:u1',
+      senderId: 'u1',
+      senderType: 'human',
+      senderName: 'Me',
+      text: '',
+      metadata: { imageRefs: [ref] },
+    }) as { metadata: { images?: string[] } | null };
+
+    expect(appended.metadata?.images).toEqual([attachmentUrl(ref.sha)]);
+    const { messages } = repo.getMessages('notes:u1') as { messages: Array<{ metadata: { images?: string[] } }> };
+    expect(appended.metadata?.images).toEqual(messages[0]!.metadata.images);
+  });
+});
