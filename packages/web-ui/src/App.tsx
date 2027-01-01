@@ -619,6 +619,13 @@ export function App() {
       const mod = isMac ? (e.metaKey && !e.ctrlKey) : (e.ctrlKey && !e.metaKey);
       if (!mod || e.altKey) return;
 
+      // Windows/Linux: a Ctrl+letter chord inside the embedded terminal belongs
+      // to the terminal — PowerShell's PSReadLine (and bash) use Ctrl+W delete
+      // word, Ctrl+B back-char, Ctrl+T transpose, Ctrl+J newline. Only Ctrl+L
+      // used to be let through; the rest were stolen by our shortcuts. On macOS
+      // the terminal's chords are Ctrl+… and ours are ⌘+…, so nothing collides.
+      if (!isMac && isXtermTarget(e.target)) return;
+
       // Cmd/Ctrl+/ → shortcuts help (also Cmd+? on US keyboards)
       if (!e.shiftKey && (e.key === '/' || e.code === 'Slash')) {
         e.preventDefault();

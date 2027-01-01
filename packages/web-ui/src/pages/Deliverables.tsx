@@ -21,7 +21,7 @@ import { usePageActive } from '../hooks/usePageActive.ts';
 import { MobileMenuButton } from '../components/MobileMenuButton.tsx';
 import { useResizablePanel } from '../hooks/useResizablePanel.ts';
 import { useLayout, useKeyboardPane } from '../contexts/LayoutContext.tsx';
-import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
+import { isEditableTarget, formatShortcutKeys } from '../lib/keyboard-shortcuts.ts';
 import { ListLoading, EmptyState, InlineError } from '../components/AsyncState.tsx';
 
 const TYPE_META: Record<string, { icon: string; color: string }> = {
@@ -196,6 +196,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
   const layout = useLayout();
   const keyboardPaneCtx = useKeyboardPane();
   const keyboardPane = keyboardPaneCtx?.keyboardPane ?? 'content';
+  const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().includes('MAC');
 
   // Selection toolbar (Phase 4)
   const [selectionToolbar, setSelectionToolbar] = useState<{ x: number; y: number; text: string; htmlMeta?: { xpath: string; cssSelector: string } } | null>(null);
@@ -1503,7 +1504,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
               </div>
               <p className="text-sm text-fg-secondary">{t('detail.selectToView')}</p>
               {!isMobile && (
-                <p className="text-[10px] text-fg-muted">{t('detail.keyboardHint')}</p>
+                <p className="text-[10px] text-fg-muted">{t('detail.keyboardHint', { kbd: formatShortcutKeys(['F'], isMac) })}</p>
               )}
             </div>
           </div>

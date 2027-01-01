@@ -64,7 +64,7 @@
   },
   "detail": {
     "selectToView": "成果物を選択して詳細を表示",
-    "keyboardHint": "↑↓ キーで移動、⌘F で検索",
+    "keyboardHint": "↑↓ キーで移動、{{kbd}} で検索",
     "details": "詳細",
     "verify": "検証",
     "flagOutdated": "古いとマーク",

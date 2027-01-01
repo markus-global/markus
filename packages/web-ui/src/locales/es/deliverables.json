@@ -64,7 +64,7 @@
   },
   "detail": {
     "selectToView": "Seleccione una entregable para ver detalles",
-    "keyboardHint": "Utilizar ↑↓ teclas de flecha para navegar, solubleF para buscar",
+    "keyboardHint": "Usa ↑↓ para navegar, {{kbd}} para buscar",
     "details": "Detalles",
     "verify": "Verificar",
     "flagOutdated": "Bandera anticuada",

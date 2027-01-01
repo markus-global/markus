@@ -64,7 +64,7 @@
   },
   "detail": {
     "selectToView": "결과물을 선택하면 상세 내용을 볼 수 있습니다",
-    "keyboardHint": "↑↓ 방향키로 이동, ⌘F로 검색",
+    "keyboardHint": "↑↓ 방향키로 이동, {{kbd}}로 검색",
     "details": "상세",
     "verify": "검증",
     "flagOutdated": "오래됨으로 표시",

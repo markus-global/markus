@@ -64,7 +64,7 @@
   },
   "detail": {
     "selectToView": "Select a deliverable to view details",
-    "keyboardHint": "Use ↑↓ arrow keys to navigate, ⌘F to search",
+    "keyboardHint": "Use ↑↓ arrow keys to navigate, {{kbd}} to search",
     "details": "Details",
     "verify": "Verify",
     "flagOutdated": "Flag Outdated",

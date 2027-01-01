@@ -101,10 +101,10 @@ export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
       errorHint: 'You can use Markus CLI instead:',
     },
     tips: [
-      '<b>⌘K</b> to search agents, tasks and docs',
-      '<b>⌘/</b> for all keyboard shortcuts',
+      '<b>{mod}P</b> to search agents, tasks and docs',
+      '<b>{mod}/</b> for all keyboard shortcuts',
       'Agents are restoring their context in the background',
-      'Open browser and terminal side by side: <b>⌘B</b>',
+      'Right panel: browser <b>{mod}L</b> · terminal <b>{mod}J</b>',
       'First upgrade checks the database — large ones take a few minutes',
     ],
   },
@@ -123,10 +123,10 @@ export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
       errorHint: '你可以改用命令行启动：',
     },
     tips: [
-      '<b>⌘K</b> 打开全局搜索，找人、找任务、找文档',
-      '<b>⌘/</b> 查看全部快捷键',
+      '<b>{mod}P</b> 打开全局搜索，找人、找任务、找文档',
+      '<b>{mod}/</b> 查看全部快捷键',
       'Agent 正在恢复上下文，稍后即可继续对话',
-      '右侧栏可并排打开浏览器与终端：<b>⌘B</b>',
+      '右侧栏：浏览器 <b>{mod}L</b> · 终端 <b>{mod}J</b>',
       '首次升级会检查数据库，大库可能需要几分钟',
     ],
   },
@@ -145,10 +145,10 @@ export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
       errorHint: 'Puedes usar la CLI de Markus:',
     },
     tips: [
-      '<b>⌘K</b> para buscar agentes, tareas y documentos',
-      '<b>⌘/</b> para ver todos los atajos',
+      '<b>{mod}P</b> para buscar agentes, tareas y documentos',
+      '<b>{mod}/</b> para ver todos los atajos',
       'Los agentes están restaurando su contexto en segundo plano',
-      'Abre navegador y terminal en paralelo: <b>⌘B</b>',
+      'Panel derecho: navegador <b>{mod}L</b> · terminal <b>{mod}J</b>',
       'La primera actualización revisa la base de datos; una grande tarda unos minutos',
     ],
   },
@@ -167,10 +167,10 @@ export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
       errorHint: 'Markus CLI を代わりに使えます：',
     },
     tips: [
-      '<b>⌘K</b> でエージェント・タスク・ドキュメントを検索',
-      '<b>⌘/</b> ですべてのキーボードショートカットを表示',
+      '<b>{mod}P</b> でエージェント・タスク・ドキュメントを検索',
+      '<b>{mod}/</b> ですべてのキーボードショートカットを表示',
       'エージェントはバックグラウンドでコンテキストを復元しています',
-      'ブラウザとターミナルを並べて開く: <b>⌘B</b>',
+      '右パネル: ブラウザ <b>{mod}L</b> · ターミナル <b>{mod}J</b>',
       '初回のアップグレードではデータベースを確認します。大きい場合は数分かかります',
     ],
   },
@@ -189,10 +189,10 @@ export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
       errorHint: '대신 Markus CLI를 사용할 수 있습니다:',
     },
     tips: [
-      '<b>⌘K</b>로 에이전트, 작업, 문서 검색',
-      '<b>⌘/</b>로 모든 키보드 단축키 보기',
+      '<b>{mod}P</b>로 에이전트, 작업, 문서 검색',
+      '<b>{mod}/</b>로 모든 키보드 단축키 보기',
       '에이전트가 백그라운드에서 컨텍스트를 복원하고 있습니다',
-      '브라우저와 터미널을 나란히 열기: <b>⌘B</b>',
+      '오른쪽 패널: 브라우저 <b>{mod}L</b> · 터미널 <b>{mod}J</b>',
       '첫 업그레이드에서는 데이터베이스를 확인합니다. 큰 DB는 몇 분 걸릴 수 있습니다',
     ],
   },
@@ -211,10 +211,10 @@ export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
       errorHint: 'Vous pouvez utiliser la CLI Markus :',
     },
     tips: [
-      "<b>⌘K</b> pour rechercher agents, tâches et documents",
-      '<b>⌘/</b> pour voir tous les raccourcis clavier',
+      "<b>{mod}P</b> pour rechercher agents, tâches et documents",
+      '<b>{mod}/</b> pour voir tous les raccourcis clavier',
       'Les agents restaurent leur contexte en arrière-plan',
-      'Ouvrir navigateur et terminal côte à côte : <b>⌘B</b>',
+      'Panneau droit : navigateur <b>{mod}L</b> · terminal <b>{mod}J</b>',
       "La première mise à niveau vérifie la base de données ; une grosse prend quelques minutes",
     ],
   },
@@ -233,10 +233,10 @@ export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
       errorHint: 'Du kannst stattdessen die Markus-CLI verwenden:',
     },
     tips: [
-      '<b>⌘K</b> sucht Agenten, Aufgaben und Dokumente',
-      '<b>⌘/</b> zeigt alle Tastenkürzel',
+      '<b>{mod}P</b> sucht Agenten, Aufgaben und Dokumente',
+      '<b>{mod}/</b> zeigt alle Tastenkürzel',
       'Agenten stellen ihren Kontext im Hintergrund wieder her',
-      'Browser und Terminal nebeneinander öffnen: <b>⌘B</b>',
+      'Rechtes Panel: Browser <b>{mod}L</b> · Terminal <b>{mod}J</b>',
       'Das erste Upgrade prüft die Datenbank — große dauern einige Minuten',
     ],
   },
@@ -246,4 +246,21 @@ export const SPLASH_COPY: Record<UiLocale, SplashCopy> = {
 export function splashStatus(locale: UiLocale, stage: string): string {
   const copy = SPLASH_COPY[locale];
   return (copy.statuses as Record<string, string>)[stage] ?? copy.statuses.boot;
+}
+
+/**
+ * The keyboard modifier the splash tips spell out: ⌘ on macOS, Ctrl+ elsewhere.
+ *
+ * The tips used to hard-code `⌘K` / `⌘/` / `⌘B` for every platform — and named
+ * shortcuts that do not exist: global search is ⌘P (not ⌘K) and ⌘B toggles the
+ * LEFT sidebar (the right panel is ⌘L browser / ⌘J terminal). `{mod}` in the
+ * tips is substituted by splashTips() for the running platform.
+ */
+export function splashModifier(platform: string): string {
+  return platform === 'darwin' ? '⌘' : 'Ctrl+';
+}
+
+/** Splash tips with `{mod}` filled in for the running platform. */
+export function splashTips(locale: UiLocale, platform: string): string[] {
+  return SPLASH_COPY[locale].tips.map(t => t.replace(/\{mod\}/g, splashModifier(platform)));
 }

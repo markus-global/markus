@@ -64,7 +64,7 @@
   },
   "detail": {
     "selectToView": "Wähle ein Ergebnis aus, um Details anzuzeigen",
-    "keyboardHint": "Mit ↑↓ navigieren, ⌘F zum Suchen",
+    "keyboardHint": "Mit ↑↓ navigieren, {{kbd}} zum Suchen",
     "details": "Details",
     "verify": "Verifizieren",
     "flagOutdated": "Als veraltet markieren",
