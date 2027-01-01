@@ -54,7 +54,10 @@ describe('W14 / RI-17 — six list pages have a real error state', () => {
       expect(s, `${p} must use shared AsyncState primitives`).toMatch(
         /from '\.\.\/components\/AsyncState\.tsx'/,
       );
-      expect(s, `${p} must render a loading state`).toMatch(/ListLoading/);
+      // Loading state = the shared `ListLoading` text rows, or a layout-shaped
+      // skeleton owned by the page (StoreDiscovery renders card-shaped
+      // placeholders that mirror the real hero/grid instead of text lines).
+      expect(s, `${p} must render a loading state`).toMatch(/ListLoading|<(Featured|Rail|Section|CardGrid)Skeleton/);
       expect(s, `${p} must render an empty state`).toMatch(/EmptyState/);
     }
     // The shell must delegate to all three list owners (no orphaned tab).

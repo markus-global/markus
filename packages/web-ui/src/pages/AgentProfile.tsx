@@ -3448,8 +3448,8 @@ function DeliverablesTab({ agentId }: { agentId: string }) {
       <div className="space-y-3 py-4">
         {[1, 2, 3].map(i => (
           <div key={i} className="animate-pulse space-y-2">
-            <div className="h-4 bg-surface-elevated rounded w-3/4" />
-            <div className="h-3 bg-surface-elevated rounded w-1/2" />
+            <div className="h-4 bg-surface-skeleton rounded w-3/4" />
+            <div className="h-3 bg-surface-skeleton rounded w-1/2" />
           </div>
         ))}
       </div>

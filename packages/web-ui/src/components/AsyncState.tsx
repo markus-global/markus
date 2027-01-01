@@ -88,8 +88,8 @@ export function ListLoading({
     <div className={cx('space-y-2.5 p-1', className)} role="status" aria-live="polite" aria-label={label ?? t('loading')}>
       {Array.from({ length: rows }).map((_, i) => (
         <div key={i} className="animate-pulse space-y-1.5">
-          <div className="h-3.5 bg-surface-elevated rounded w-2/3" />
-          <div className="h-2.5 bg-surface-elevated/70 rounded w-1/3" />
+          <div className="h-3.5 bg-surface-skeleton rounded w-2/3" />
+          <div className="h-2.5 bg-surface-skeleton/70 rounded w-1/3" />
         </div>
       ))}
     </div>
@@ -174,9 +174,9 @@ export function InlineError({
 export function SectionSkeleton({ className }: { className?: string }) {
   return (
     <div className={cx('animate-pulse space-y-3', className)} aria-hidden="true">
-      <div className="h-4 bg-surface-elevated rounded w-1/3" />
-      <div className="h-3 bg-surface-elevated/70 rounded w-full" />
-      <div className="h-3 bg-surface-elevated/70 rounded w-5/6" />
+      <div className="h-4 bg-surface-skeleton rounded w-1/3" />
+      <div className="h-3 bg-surface-skeleton/70 rounded w-full" />
+      <div className="h-3 bg-surface-skeleton/70 rounded w-5/6" />
     </div>
   );
 }

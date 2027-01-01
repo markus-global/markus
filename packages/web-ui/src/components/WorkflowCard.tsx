@@ -145,9 +145,9 @@ function EllipsisIcon({ className = 'h-4 w-4' }: { className?: string }) {
 function DetailSkeleton() {
   return (
     <div className="space-y-2 pt-3" data-testid="workflow-detail-skeleton" aria-busy="true">
-      <div className="h-2.5 w-2/3 animate-pulse rounded bg-surface-elevated" />
-      <div className="h-2.5 w-full animate-pulse rounded bg-surface-elevated" />
-      <div className="h-2.5 w-5/6 animate-pulse rounded bg-surface-elevated" />
+      <div className="h-2.5 w-2/3 animate-pulse rounded bg-surface-skeleton" />
+      <div className="h-2.5 w-full animate-pulse rounded bg-surface-skeleton" />
+      <div className="h-2.5 w-5/6 animate-pulse rounded bg-surface-skeleton" />
     </div>
   );
 }

@@ -116,9 +116,9 @@ export function WorkflowManageModal({
               </label>
               {yamlLoading ? (
                 <div className="space-y-1.5" aria-busy="true">
-                  <div className="h-3 w-full animate-pulse rounded bg-surface-elevated" />
-                  <div className="h-3 w-5/6 animate-pulse rounded bg-surface-elevated" />
-                  <div className="h-3 w-2/3 animate-pulse rounded bg-surface-elevated" />
+                  <div className="h-3 w-full animate-pulse rounded bg-surface-skeleton" />
+                  <div className="h-3 w-5/6 animate-pulse rounded bg-surface-skeleton" />
+                  <div className="h-3 w-2/3 animate-pulse rounded bg-surface-skeleton" />
                 </div>
               ) : (
                 <textarea
