@@ -1,5 +1,9 @@
 import type { AgentToolHandler } from '../agent.js';
 import { findUnknownArgs } from './tool-args.js';
+import {
+  isRequirementActiveForTaskCreation,
+  REQUIREMENT_STATUSES_ALLOWING_TASK_CREATION,
+} from '../requirement-gate.js';
 import { createLogger, checkTagsInput, TASK_GET_NOTES_DEFAULT, TASK_GET_DELIVERABLES_DEFAULT, TASK_GET_STATUS_HISTORY_DEFAULT, REQUIREMENT_LIST_DEFAULT, ENTITY_COMMENTS_DEFAULT, type GoalConfig } from '@markus/shared';
 
 const log = createLogger('task-tools');
@@ -228,6 +232,32 @@ function rejectUnknownArgs(
   });
 }
 
+/**
+ * Read a requirement's current status through whichever bridge the context exposes.
+ *
+ * Returns:
+ *   - `{ found: true, status }` — requirement exists (status is whatever the store says);
+ *   - `{ found: false }` — lookup ran and the requirement does not exist;
+ *   - `undefined` — no lookup bridge is wired at all ⇒ the caller MUST fail closed.
+ *
+ * This is the lookup half only; the allow/deny decision lives in
+ * `requirement-gate.ts` (`isRequirementActiveForTaskCreation`) — the single judge.
+ */
+async function lookupRequirementStatus(
+  ctx: AgentTaskContext,
+  requirementId: string
+): Promise<{ found: true; status: string } | { found: false } | undefined> {
+  if (ctx.getRequirement) {
+    const req = await ctx.getRequirement(requirementId);
+    return req ? { found: true, status: req.status } : { found: false };
+  }
+  if (ctx.requirementService?.getById) {
+    const req = ctx.requirementService.getById(requirementId);
+    return req ? { found: true, status: req.status } : { found: false };
+  }
+  return undefined;
+}
+
 /** Fields `task_update` can write (keep in sync with its inputSchema). */
 const TASK_UPDATE_FIELDS = [
   'task_id',
@@ -372,6 +402,43 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
             });
           }
 
+          // requirement gate — the single creation-exit check (see requirement-gate.ts).
+          // Must run BEFORE ctx.createTask (the write point): a refused requirement
+          // leaves the board untouched (no task row). Fail closed when the status
+          // cannot be verified instead of silently creating an orphan card.
+          const requirementId = args['requirement_id'] as string | undefined;
+          if (requirementId) {
+            const lookup = await lookupRequirementStatus(ctx, requirementId);
+            if (lookup === undefined) {
+              return JSON.stringify({
+                status: 'error',
+                error:
+                  `Task NOT created: cannot verify the status of requirement "${requirementId}" — ` +
+                  `no requirement lookup is wired in this context. Refusing to create a task under an unverified requirement.`,
+                requirement_id: requirementId,
+              });
+            }
+            if (!lookup.found) {
+              return JSON.stringify({
+                status: 'error',
+                error:
+                  `Task NOT created: requirement "${requirementId}" does not exist. ` +
+                  `Confirm the exact ID with requirement_list / requirement_get and retry.`,
+                requirement_id: requirementId,
+              });
+            }
+            if (!isRequirementActiveForTaskCreation(lookup.status)) {
+              return JSON.stringify({
+                status: 'error',
+                error:
+                  `Task NOT created: requirement "${requirementId}" is "${lookup.status}" — only an active requirement ` +
+                  `(status: ${[...REQUIREMENT_STATUSES_ALLOWING_TASK_CREATION].join(', ')}) may have tasks created under it.`,
+                requirement_id: requirementId,
+                requirement_status: lookup.status,
+              });
+            }
+          }
+
           const task = await ctx.createTask({
             title: args['title'] as string,
             description: args['description'] as string,
@@ -379,7 +446,7 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
             assignedAgentId,
             reviewerId,
             reviewerType,
-            requirementId: args['requirement_id'] as string | undefined,
+            requirementId,
             projectId: args['project_id'] as string | undefined,
             blockedBy: args['blocked_by'] as string[] | undefined,
             taskType,
