@@ -63,3 +63,27 @@ export function placeFloatingDialog(
   const left = Math.min(Math.max(bounds.minLeft, centered), maxLeft);
   return { left, width };
 }
+
+/**
+ * 右缘锚定的浮窗（输入框右下角的模型选择菜单）：优先右对齐触发按钮的右缘，
+ * **两侧**（left >= 间距、right <= 右界）都夹进 bounds。
+ *
+ * 事故（Owner 2027-01-01）：聊天页移动端输入框右侧有 `pr-10` 预留，模型按钮
+ * 右缘距视口右缘约 87px；旧实现是 `absolute right-0 w-[300px]`，390px 屏上
+ * 左缘只剩 3px，360px 屏落到 -27px → 弹窗左侧文字被视口裁掉。只夹右侧不够，
+ * 这里同时用 minLeft / maxRight 夹两侧，并把宽度收进可用范围。
+ *
+ * 返回 fixed 定位坐标 left/width。
+ */
+export function placeAnchoredPopup(
+  anchorRight: number,
+  preferredWidth: number,
+  bounds: HorizontalBounds,
+): { left: number; width: number } {
+  const available = Math.max(0, bounds.maxRight - bounds.minLeft);
+  const width = Math.min(preferredWidth, available);
+  const maxLeft = Math.max(bounds.minLeft, bounds.maxRight - width);
+  const anchorLeft = Number.isFinite(anchorRight) ? anchorRight - width : maxLeft;
+  const left = Math.min(Math.max(bounds.minLeft, anchorLeft), maxLeft);
+  return { left, width };
+}
