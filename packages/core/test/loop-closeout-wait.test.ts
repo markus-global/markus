@@ -1,10 +1,15 @@
 /**
- * R9 — the loop close-out rule: after a loop turn the agent must have a wait, and the
- * platform fallback must never overwrite a wait that already exists.
+ * R9 — the close-out rule: after a turn the agent must have a wait, and the platform
+ * fallback must never overwrite a wait that already exists.
  *
- * This is the automated execution point for the rule that used to live inline in
- * `Agent#handleMessage`'s `daily_report` close-out, where nothing tested it. The rule is
- * driven through the real `TriggerRegistry` + `restOn`, not a stub.
+ * It is NOT loop-only any more (2027-01-01): `rest` is a loop-only tool, and a wait that
+ * was matched by the event it waited for is consumed (`once`). So after a human_chat turn
+ * an agent had no wait at all and no way to declare one — measured on the live instance:
+ * 8 of 29 non-offline agents had none (CTO / Secretary had rest'ed at 14:43; the 14:44
+ * human_chat matched and consumed it; the chat turn cannot call `rest`). The fallback
+ * therefore hangs on the ONE end-of-turn point (`processMailboxItemCore`'s finally).
+ *
+ * Driven through the real `TriggerRegistry` + `restOn`, not a stub.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -13,7 +18,6 @@ import { join } from 'node:path';
 import type { RoleTemplate } from '@markus/shared';
 import { Agent } from '../src/agent.js';
 import type { LLMRouter } from '../src/llm/router.js';
-import { loopSessionId } from '../src/session-target.js';
 
 let tempDir: string;
 
@@ -66,8 +70,8 @@ function createAgent(): Agent {
   });
 }
 
-const closeOut = (a: Agent, sessionId: string) =>
-  (a as unknown as { closeOutLoopTurn(s: string): void }).closeOutLoopTurn(sessionId);
+const closeOut = (a: Agent) =>
+  (a as unknown as { ensureWaitAfterTurn(): void }).ensureWaitAfterTurn();
 
 beforeEach(() => { tempDir = mkdtempSync(join(tmpdir(), 'markus-closeout-')); });
 afterEach(() => { vi.restoreAllMocks(); rmSync(tempDir, { recursive: true, force: true }); });
@@ -79,7 +83,7 @@ describe('loop close-out — the fallback never overwrites an existing wait', ()
 
     // The shape that broke in production: a turn that cannot declare a wait (the dream turn
     // outputs pure JSON) runs while the previous turn's wait is still pending.
-    closeOut(agent, loopSessionId(AGENT_ID));
+    closeOut(agent);
 
     const live = agent.getSubscriptions();
     expect(live).toHaveLength(1);
@@ -90,7 +94,7 @@ describe('loop close-out — the fallback never overwrites an existing wait', ()
   it('with no wait at all the fallback registers an 8h deadline-only wait', () => {
     const agent = createAgent();
 
-    closeOut(agent, loopSessionId(AGENT_ID));
+    closeOut(agent);
 
     const live = agent.getSubscriptions();
     expect(live).toHaveLength(1);
@@ -98,11 +102,27 @@ describe('loop close-out — the fallback never overwrites an existing wait', ()
     expect(live[0]!.note).toContain('平台兜底');
   });
 
-  it('a non-loop session never gets a platform wait', () => {
+  it('a turn whose wait was consumed by its matching event ends with a platform wait again', async () => {
+    // NOT started on purpose: `start()` enqueues a [RESTARTED] system_event whose loop turn
+    // has its own close-out, and that item being processed concurrently would re-arm a wait
+    // for the WRONG reason (the assertion passed with the fix reverted — measured).
     const agent = createAgent();
 
-    closeOut(agent, 'cs_not_a_loop_session');
+    // 1) the agent rests on human_chat (once) — the shape CTO / Secretary were in at 14:43
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 3_600_000 });
+    expect(agent.getSubscriptions()).toHaveLength(1);
 
+    // 2) a human chat arrives -> the wait is CONSUMED (once)
+    const item = agent.getMailbox().enqueue('human_chat', { summary: 'hi', content: 'hi' });
     expect(agent.getSubscriptions()).toHaveLength(0);
+
+    // 3) the chat turn runs (in a chat session; `rest` is loop-only, so it cannot re-declare)
+    await (agent as unknown as { processMailboxItemCore(i: unknown): Promise<unknown> })
+      .processMailboxItemCore(item);
+
+    // 4) the close-out put the agent back on a deadline wake
+    const live = agent.getSubscriptions();
+    expect(live).toHaveLength(1);
+    expect(live[0]!.wakeOn).toBeUndefined();
   });
 });

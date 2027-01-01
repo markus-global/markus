@@ -3858,7 +3858,6 @@ export class Agent {
           // 而终局与直接兜底完全相同（实测夹具从不 rest，每轮都烧满 3 轮催办）。
           // 默认窗口只有 8h deadline、不设唤醒条件 —— 早先兜底编了个「任意新消息都叫醒」的条件（该形状已从类型里删除），
           // 实测 20/20 唤醒都是"有新消息"且醒来无事可做，那是空转的直接来源。
-          this.closeOutLoopTurn(sysSessionId);
           if (needsTurnCompletion) reply = this.acceptTurnReply(await this.ensureTurnCompleted(reply, sysSessionId), item);
           resolveResponse(reply);
           return reply;
@@ -4023,6 +4022,14 @@ export class Agent {
       // End of turn: the chain context must not leak into the next one.
       this.workspace().chainId = undefined;
       this.workspace().chainDepth = undefined;
+
+      // One wait per agent, always (R9-1) — the platform floor for EVERY turn, not just
+      // loop turns. A wait consumed by the event it waited for (human_chat) is gone, and
+      // a chat/task turn cannot declare a new one (`rest` is loop-only), so without this
+      // the agent silently loses its only deadline wake. Idempotent: never overwrites.
+      if (needsTurnCompletion) {
+        try { this.ensureWaitAfterTurn(); } catch (err) { log.debug('wait close-out failed', { error: String(err) }); }
+      }
 
       // Inject concise activity summary into main session for non-chat items
       // so the agent maintains narrative continuity across processing contexts.
@@ -10039,7 +10046,14 @@ export class Agent {
       summary: `Your rest window expired (${described})`,
       content: `[REST EXPIRED] Your rest window expired (${described}).`
         + (sub.note ? ` Your note: ${sub.note}` : '')
-        + '\nLook at the mailbox again and decide. If there is still nothing to do, `rest` again —'
+        // 到期唤醒**就是**心跳巡检：清单（HEARTBEAT.md）必须在这一回合里，否则「被叫醒了」
+        // 只是 check_mailbox → 再 rest，HEARTBEAT.md 从没被人看过（实测：loop 会话 352 条消息
+        // 里清单出现 0 次；清单过去只在 handleHeartbeat 的巡检回合里注入，而那个巡检自
+        // 心跳调度器删除后没有任何周期驱动）。同一个读取口 `heartbeatChecklistText()`。
+        + '\n\nThis wake IS your heartbeat patrol. Go through your checklist below (it is your own'
+        + ' HEARTBEAT.md), look at the mailbox, then decide.'
+        + `\n\n## Your Checklist\n${this.heartbeatChecklistText()}`
+        + '\n\nLook at the mailbox again and decide. If there is still nothing to do, `rest` again —'
         + ' ending the turn without declaring a new wait means this agent goes silent.',
       extra: { triggerWake: true, expiredSubscriptionId: sub.id, wakeOn: sub.wakeOn ?? null, wakeCause: 'rest-expired' },
     } as never);
@@ -10155,7 +10169,15 @@ export class Agent {
   }
 
   /**
-   * Loop 回合的收口规则：回合结束后这个 agent 必须有一条等待，否则它静默了。
+   * 回合收口规则：回合结束后这个 agent 必须有一条等待，否则它静默了。
+   *
+   * 这不只是 Loop 的规矩，是**所有回合**的规矩：`rest` 是 loop-only 工具
+   * （`LOOP_ONLY_TOOLS`），聊天 / 任务回合根本没法声明等待；而一条等待被它等的那个
+   * 事件命中时会被消费掉（`once`）。实测（2027-01-01 15:00，线上）：29 个非 offline 的
+   * agent 里 8 个没有任何等待——CTO / Secretary 14:43 才 rest 过，14:44 的 human_chat
+   * 命中把它吃掉，聊天回合又没有 `rest` 可用，于是它们此后不会被任何 deadline 唤醒。
+   * 兜底因此挂在「回合结束」这唯一的一点上（`processMailboxItemCore` 的 finally），
+   * 对每个真回合生效 —— 旧实现只对 loop 会话生效，那正是这个洞。
    *
    * 兜底只补「一条都没有」这一种情况，**绝不覆盖已有等待**。这里有两个不同的事实：
    * 「当前有没有等待」和「这一回合有没有声明」。旧判据用「订阅数是否增加」去代理后者，
@@ -10165,8 +10187,7 @@ export class Agent {
    * 显式声明的唤醒条件）。已有等待本身已经满足「不会静默」；它的唤醒条件是 agent 的
    * 意图，平台不改。
    */
-  private closeOutLoopTurn(sysSessionId: string): void {
-    if (!isLoopSession(sysSessionId)) return;
+  private ensureWaitAfterTurn(): void {
     if (this.triggers.list(this.id).length > 0) return;
     try {
       this.restOn({ note: '平台兜底：回合未声明等待（默认 8 小时，不因无关消息叫醒）' });
@@ -12392,6 +12413,21 @@ export class Agent {
     return port.selfInitiationCeiling([...senders], unverifiedExternal);
   }
 
+  /**
+   * The agent's HEARTBEAT.md checklist — the ONE reader.
+   *
+   * Two heartbeat-shaped turns need it: the patrol (`handleHeartbeat`) and the `rest`
+   * deadline wake (`wakeForTriggerExpiry`). Reading the file in the second turn is the
+   * point: an agent that is woken "for a heartbeat" but never sees its checklist only
+   * does check_mailbox → rest again (measured 2026-01-01: 352 loop messages, 0 lines of
+   * the checklist). Fallback text is the same default the patrol used when HEARTBEAT.md
+   * is empty/absent.
+   */
+  private heartbeatChecklistText(): string {
+    const own = this.role.heartbeatChecklist?.trim();
+    return own && own.length > 0 ? own : '- Check assigned tasks with `task_list`';
+  }
+
   private async handleHeartbeat(ctx: {
     agentId: string;
     triggeredAt: string;
@@ -12481,7 +12517,7 @@ export class Agent {
       }
     } catch (err) { log.debug('Heartbeat memory search failed', { error: String(err) }); }
 
-    const checklist = this.role.heartbeatChecklist || '- Check assigned tasks with `task_list`';
+    const checklist = this.heartbeatChecklistText();
 
     const now = new Date();
     const currentHour = now.getHours();

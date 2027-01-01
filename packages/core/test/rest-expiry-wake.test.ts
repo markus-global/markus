@@ -129,6 +129,12 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     expect(wake[0].payload.extra?.['expiredSubscriptionId']).toBe(sub.id);
     // The reason must be legible in the turn text, not only in structured fields.
     expect(String(wake[0].payload.content)).toContain('expire');
+    // The expiry wake IS the heartbeat patrol: the agent's own HEARTBEAT.md checklist must
+    // be in THIS turn. Measured 2027-01-01: the loop session had 352 messages and 0 lines
+    // of the checklist — the agent was woken, did check_mailbox, and rest'ed again.
+    const content = String(wake[0].payload.content);
+    expect(content).toContain('## Your Checklist');
+    expect(content).toContain('- Check inbox'); // MOCK_ROLE.heartbeatChecklist
 
     // The wait is over: no live subscription left, so it can never wake twice.
     expect(agent.getSubscriptions()).toHaveLength(0);
