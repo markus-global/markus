@@ -10039,7 +10039,14 @@ export class Agent {
       summary: `Your rest window expired (${described})`,
       content: `[REST EXPIRED] Your rest window expired (${described}).`
         + (sub.note ? ` Your note: ${sub.note}` : '')
-        + '\nLook at the mailbox again and decide. If there is still nothing to do, `rest` again —'
+        // 到期唤醒**就是**心跳巡检：清单（HEARTBEAT.md）必须在这一回合里，否则「被叫醒了」
+        // 只是 check_mailbox → 再 rest，HEARTBEAT.md 从没被人看过（实测：loop 会话 352 条消息
+        // 里清单出现 0 次；清单过去只在 handleHeartbeat 的巡检回合里注入，而那个巡检自
+        // 心跳调度器删除后没有任何周期驱动）。同一个读取口 `heartbeatChecklistText()`。
+        + '\n\nThis wake IS your heartbeat patrol. Go through your checklist below (it is your own'
+        + ' HEARTBEAT.md), look at the mailbox, then decide.'
+        + `\n\n## Your Checklist\n${this.heartbeatChecklistText()}`
+        + '\n\nLook at the mailbox again and decide. If there is still nothing to do, `rest` again —'
         + ' ending the turn without declaring a new wait means this agent goes silent.',
       extra: { triggerWake: true, expiredSubscriptionId: sub.id, wakeOn: sub.wakeOn ?? null, wakeCause: 'rest-expired' },
     } as never);
@@ -12392,6 +12399,21 @@ export class Agent {
     return port.selfInitiationCeiling([...senders], unverifiedExternal);
   }
 
+  /**
+   * The agent's HEARTBEAT.md checklist — the ONE reader.
+   *
+   * Two heartbeat-shaped turns need it: the patrol (`handleHeartbeat`) and the `rest`
+   * deadline wake (`wakeForTriggerExpiry`). Reading the file in the second turn is the
+   * point: an agent that is woken "for a heartbeat" but never sees its checklist only
+   * does check_mailbox → rest again (measured 2026-01-01: 352 loop messages, 0 lines of
+   * the checklist). Fallback text is the same default the patrol used when HEARTBEAT.md
+   * is empty/absent.
+   */
+  private heartbeatChecklistText(): string {
+    const own = this.role.heartbeatChecklist?.trim();
+    return own && own.length > 0 ? own : '- Check assigned tasks with `task_list`';
+  }
+
   private async handleHeartbeat(ctx: {
     agentId: string;
     triggeredAt: string;
@@ -12481,7 +12503,7 @@ export class Agent {
       }
     } catch (err) { log.debug('Heartbeat memory search failed', { error: String(err) }); }
 
-    const checklist = this.role.heartbeatChecklist || '- Check assigned tasks with `task_list`';
+    const checklist = this.heartbeatChecklistText();
 
     const now = new Date();
     const currentHour = now.getHours();

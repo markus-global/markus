@@ -99,7 +99,6 @@ describe('raw layer — full records for the explicit disclosure', () => {
     expect(raw.id).toBe('sub_test_1');
     expect(raw.expiresAt).toBe(summarizeWait([r])!.expiresAt);
     expect(raw.unbounded).toBe(false);
-    expect(raw.once).toBe(true);
   });
 
   it('flags an unbounded record as unbounded', () => {

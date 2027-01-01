@@ -19,8 +19,9 @@
  *  2. **The event is the wake, not a proxy for it.** We do not invent a poll interval,
  *     a "check every N ms" flag, or a second queue. If the event does not exist, the
  *     subscription does not fire.
- *  3. **One registry per agent, one writer.** `subscribe` adds, `dispatch` matches and
- *     consumes (`once`), `sweepExpired` drops. No other code mutates a subscription.
+ *  3. **One registry per agent, one writer.** `subscribe` adds / supersedes, `dispatch`
+ *     matches (and does NOT end the wait), `sweepExpired` drops it at the deadline. No
+ *     other code mutates a subscription.
  *  4. **A wait always has a deadline.** `Subscription.expiresAt` is a finite number —
  *     "never expires" is not representable, and `expiresAt = ttl > 0 ? … : null` used to
  *     offer exactly that (R9-1). The deadline is validated in `subscribe`, the single
@@ -124,10 +125,8 @@ export interface Subscription {
    * only one.
    */
   expiresAt: number;
-  /** Default true: a subscription is a one-shot wait unless the caller asks otherwise. */
-  once: boolean;
-  /** Last time it matched. For `once` subscriptions the entry is removed on match, so
-   *  this is only observable on repeating ones. */
+  /** Last time it matched. A match wakes the agent; it does not end the wait — the wait
+   *  is a standing condition until its deadline (or until a new `rest` supersedes it). */
   firedAt?: number;
 }
 
@@ -151,7 +150,6 @@ export interface SubscribeInput {
    * and no value that makes `rest` fail either.
    */
   timeoutMs?: number;
-  once?: boolean;
   /**
    * Restore-only: re-enter a wait recovered from durable storage under its original id.
    * Nothing else should pass it — a fresh declaration gets a fresh id, and the deadline
@@ -187,8 +185,7 @@ export interface PersistedSubscription {
   note?: string;
   createdAt: number;
   expiresAt: number;
-  once: boolean;
-  /** Last match time; only observable on repeating waits. */
+  /** Last match time; a match does not end the wait. */
   firedAt?: number;
 }
 
@@ -337,7 +334,6 @@ export class TriggerRegistry {
           note: row.note,
           now: row.createdAt,
           timeoutMs: ttl,
-          once: row.once,
           id: row.id,
         });
         if (row.firedAt !== undefined) {
@@ -395,7 +391,6 @@ export class TriggerRegistry {
       note: input.note,
       createdAt: at,
       expiresAt: at + ttl,
-      once: input.once ?? true,
     };
     this.subs.set(sub.id, sub);
     // Single writer discipline: the map and the mirror are updated here and only here.
@@ -413,8 +408,17 @@ export class TriggerRegistry {
    * "has the deadline passed" are different questions, and a second expiry judgment here
    * is exactly the duplicate execution point this cut removes. `sweepExpired` is the only
    * owner of expiry. A wait whose deadline passed in the last ≤60s (before the sweep runs)
-   * still matches — a real event arriving then is a better wake than the expiry notice, and
-   * `once` means it can only happen once.
+   * still matches — a real event arriving then is a better wake than the expiry notice.
+   *
+   * **A match wakes; it does not end the wait** (2027-01-01). A `rest(wakeOn: human_chat)`
+   * that was satisfied by a chat and then *consumed* left the agent with no deadline wake
+   * at all: the chat turn cannot re-declare one (`rest` is loop-only, `LOOP_ONLY_TOOLS`),
+   * so the rest window the agent asked for was overwritten by the first event that
+   * arrived. Measured on the live instance: 8 of 29 non-offline agents had no wait after a
+   * chat (CTO / Secretary rest'ed 14:43, the 14:44 `human_chat` consumed it). A wait now
+   * ends ONLY at its deadline (`sweepExpired`), when a new `rest` supersedes it
+   * (`subscribe`), on `consume` (explicit cancel) or when the agent is removed
+   * (`clearAgent`).
    */
   dispatch(event: TriggerEvent): Subscription[] {
     const at = this.now();
@@ -427,13 +431,9 @@ export class TriggerRegistry {
       if (!sub.wakeOn || !matchesWakeCondition(sub.wakeOn, event)) continue;
       sub.firedAt = at;
       matched.push(sub);
-      if (sub.once) {
-        this.subs.delete(sub.id);
-        this.persistence?.remove(sub.id);
-      } else {
-        // A repeating wait keeps living; mirror the new `firedAt` so storage does not drift.
-        this.persist(sub);
-      }
+      // The wait stays live: mirror the new `firedAt` so storage does not drift. Ending a
+      // wait here is what destroyed the deadline promise (see this method's doc).
+      this.persist(sub);
     }
     return matched;
   }
@@ -495,7 +495,6 @@ export class TriggerRegistry {
       agentId: sub.agentId,
       createdAt: sub.createdAt,
       expiresAt: sub.expiresAt,
-      once: sub.once,
     };
     if (sub.wakeOn !== undefined) row.wakeOn = sub.wakeOn;
     if (sub.note !== undefined) row.note = sub.note;

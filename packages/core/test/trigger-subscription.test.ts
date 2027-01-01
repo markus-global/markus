@@ -104,26 +104,27 @@ describe('matchesWakeCondition (pure)', () => {
   });
 });
 
-describe('TriggerRegistry — match, once, expire (no timers)', () => {
-  it('fires once by default and reports the match', () => {
+describe('TriggerRegistry — match, expire (no timers)', () => {
+  it('a match wakes the agent and reports it; the wait stays live until its deadline', () => {
     const reg = new TriggerRegistry('a1', () => 1000);
-    const { subscription: sub } = reg.subscribe({ wakeOn: { sourceType: 'human_chat' } });
+    const { subscription: sub } = reg.subscribe({
+      wakeOn: { sourceType: 'human_chat' },
+      timeoutMs: 3_600_000,
+    });
 
     const first = reg.dispatch(event('human_chat'));
     expect(first.map(s => s.id)).toEqual([sub.id]);
 
-    // One-shot: the same condition never fires twice.
-    expect(reg.dispatch(event('human_chat'))).toEqual([]);
-    expect(reg.size()).toBe(0);
-  });
-
-  it('stays subscribed while once=false', () => {
-    const reg = new TriggerRegistry('a1', () => 1000);
-    reg.subscribe({ wakeOn: { sourceType: 'human_chat' }, once: false });
-    expect(reg.dispatch(event('human_chat'))).toHaveLength(1);
-    expect(reg.dispatch(event('human_chat'))).toHaveLength(1);
-    // Repeating is not "any type": the condition still names ONE source type.
+    // NOT consumed: a match wakes, it does not end the wait. Consuming it is what wiped
+    // out the deadline promise of a `rest(wakeOn: human_chat)` (live: 8 of 29 agents left
+    // with no wait after a chat turn, which cannot re-declare one — `rest` is loop-only).
+    expect(reg.size()).toBe(1);
+    expect(reg.dispatch(event('human_chat')).map(s => s.id)).toEqual([sub.id]);
+    // Still not "any type": the condition names ONE source type.
     expect(reg.dispatch(event('task_status_update'))).toHaveLength(0);
+    // The deadline is what ends it.
+    expect(reg.sweepExpired(1000 + 3_600_000 + 1).map(s => s.id)).toEqual([sub.id]);
+    expect(reg.size()).toBe(0);
   });
 
   it('a deadline-only wait is not a catch-all: no event ever matches it', () => {
@@ -221,7 +222,7 @@ describe('rest(wakeOn) tool on a live Agent', () => {
     expect(agent.getSubscriptions()[0]!.wakeOn).toEqual({ sourceType: 'human_chat' });
   });
 
-  it('a matching mailbox item fires trigger:matched once, a non-matching one never', async () => {
+  it('a matching mailbox item fires trigger:matched, a non-matching one never — and the wait stays live', async () => {
     const agent = createAgent();
     const rest = agent.getTools().get('rest')!;
     await rest.execute({ wakeOn: { sourceType: 'task_status_update' } });
@@ -236,10 +237,11 @@ describe('rest(wakeOn) tool on a live Agent', () => {
     expect(matched).toHaveLength(1);
     expect(matched[0]).toMatchObject({ agentId: 'c8c-trigger-agent' });
 
-    // One-shot: no second wake from a second matching item.
+    // A match wakes, it does not end the wait: a second matching item wakes again and the
+    // wait is still there (it ends at its deadline, on a new rest, or on cancel_wait).
     agent.enqueueToMailbox('task_status_update', { summary: 'again', content: 'go' });
-    expect(matched).toHaveLength(1);
-    expect(agent.getSubscriptions()).toHaveLength(0);
+    expect(matched).toHaveLength(2);
+    expect(agent.getSubscriptions()).toHaveLength(1);
   });
 
   it('list_waits shows the wait and cancel_wait removes it', async () => {

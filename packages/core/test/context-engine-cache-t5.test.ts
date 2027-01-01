@@ -256,3 +256,44 @@ describe('R13-T5 · cache segment moves (5 per-turn sections out of the cached p
     for (const seg of result.segments) expect(seg.cacheBreakpoint).toBe(true);
   });
 });
+
+/**
+ * The rest-deadline wake (`wakeForTriggerExpiry`) puts the agent's own HEARTBEAT.md
+ * checklist into the `[REST EXPIRED]` mailbox message — i.e. the TAIL of the loop
+ * session, after the cached prefix. This guards the other half of that guarantee: the
+ * checklist must never reach the tier-1/tier-2 cache segments or the volatile tail.
+ * HEARTBEAT.md is an agent-writable file (`reloadHeartbeat()`), so a checklist that
+ * sat in the prefix would invalidate the cached system prompt every time an agent
+ * edits its own checklist — and the checklist is per-wake text, not a system rule.
+ *
+ * Red would-be: put `heartbeatChecklist` into any `stable`/`semiStable`/`volatile`
+ * push in `buildSystemPrompt` and this block fails for that scenario.
+ */
+describe('the HEARTBEAT.md checklist stays out of the cached system prompt', () => {
+  const MARKER = 'CHECKLIST-MARKER-7f3a';
+  const roleWithChecklist: RoleTemplate = {
+    ...MOCK_ROLE,
+    heartbeatChecklist: `- [ ] ${MARKER} — patrol step`,
+  };
+
+  // Sanity: the marker is really carried by the role (a stub/empty checklist would make
+  // every assertion below vacuous).
+  it('the role really carries the marker checklist', () => {
+    expect(roleWithChecklist.heartbeatChecklist).toContain(MARKER);
+  });
+
+  for (const scenario of ['loop', 'heartbeat', 'task_execution'] as const) {
+    it(`scenario=${scenario}: neither the cache segments nor the volatile tail contains it`, async () => {
+      const engine = makeEngine();
+      const result = await engine.buildSystemPrompt(baseOpts({
+        role: roleWithChecklist,
+        scenario,
+        promptProfile: scenario === 'task_execution' ? 'execute' : 'converse',
+      }));
+
+      const cachedPrefix = result.segments.map(s => s.content).join('\n');
+      expect(cachedPrefix).not.toContain(MARKER);
+      expect(result.volatile ?? '').not.toContain(MARKER);
+    });
+  }
+});

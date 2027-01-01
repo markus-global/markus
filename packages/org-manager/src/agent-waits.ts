@@ -40,7 +40,6 @@ export interface WaitRecordLike {
   createdAt: number;
   /** Absolute epoch ms; `null` = no deadline. */
   expiresAt: number | null;
-  once?: boolean;
   firedAt?: number;
 }
 
@@ -75,7 +74,6 @@ export interface AgentWaitRecord {
   since: string;
   expiresAt: string | null;
   unbounded: boolean;
-  once: boolean;
   firedAt?: string;
 }
 
@@ -140,7 +138,6 @@ export function toWaitRecordView(record: WaitRecordLike): AgentWaitRecord {
     since: sinceIso(record.createdAt),
     expiresAt,
     unbounded: expiresAt === null,
-    once: record.once ?? true,
     firedAt: record.firedAt !== undefined ? sinceIso(record.firedAt) : undefined,
   };
 }

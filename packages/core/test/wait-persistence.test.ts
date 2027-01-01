@@ -94,10 +94,10 @@ describe('R9-2: write-through — the registry is the only writer', () => {
     expect(port.rows.get('agt_a')!.note).toBe('new intent');
   });
 
-  it('a matched one-shot wait removes its durable row', () => {
+  it('a matched wait keeps its durable row — a match wakes, it does not end the wait', () => {
     const port = new FakePersistence();
     const reg = registryWith(port, 'agt_a', () => 1000);
-    reg.subscribe({ wakeOn: { sourceType: 'a2a_message' }, timeoutMs: 60_000 });
+    const { subscription } = reg.subscribe({ wakeOn: { sourceType: 'a2a_message' }, timeoutMs: 60_000 });
 
     const matched = reg.dispatch({
       type: 'mailbox:new-item',
@@ -107,7 +107,9 @@ describe('R9-2: write-through — the registry is the only writer', () => {
     });
 
     expect(matched).toHaveLength(1);
-    expect(port.rows.size).toBe(0);
+    // The deadline the agent declared survives the event that woke it (row + memory agree).
+    expect(port.rows.size).toBe(1);
+    expect(port.rows.get('agt_a')!.id).toBe(subscription.id);
   });
 
   it('cancelling a wait removes its durable row', () => {
@@ -201,7 +203,8 @@ describe('R9-2: recovery goes through the one construction entry', () => {
     });
 
     expect(matched).toHaveLength(1);
-    expect(port.rows.size).toBe(0);
+    // Still live after the match — the restored deadline promise is not wiped by an event.
+    expect(port.rows.size).toBe(1);
   });
 
   it('a corrupt row (deadline not after creation) is refused loudly, never becomes a live wait', () => {

@@ -129,6 +129,12 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     expect(wake[0].payload.extra?.['expiredSubscriptionId']).toBe(sub.id);
     // The reason must be legible in the turn text, not only in structured fields.
     expect(String(wake[0].payload.content)).toContain('expire');
+    // The expiry wake IS the heartbeat patrol: the agent's own HEARTBEAT.md checklist must
+    // be in THIS turn. Measured 2027-01-01: the loop session had 352 messages and 0 lines
+    // of the checklist — the agent was woken, did check_mailbox, and rest'ed again.
+    const content = String(wake[0].payload.content);
+    expect(content).toContain('## Your Checklist');
+    expect(content).toContain('- Check inbox'); // MOCK_ROLE.heartbeatChecklist
 
     // The wait is over: no live subscription left, so it can never wake twice.
     expect(agent.getSubscriptions()).toHaveLength(0);
@@ -240,6 +246,27 @@ describe('rest(timeoutMs) expiry delivers a real wake (B1)', () => {
     clock.tick(Date.now() + 20 * 60_000);
     expect(wakeItems(agent).length).toBe(afterFirst);
     expect(afterFirst).toBe(1);
+    await agent.stop();
+  });
+
+  it('a wait matched by its event is NOT consumed — the deadline wake still fires', async () => {
+    const agent = createAgent();
+    await agent.start();
+
+    agent.restOn({ wakeOn: { sourceType: 'human_chat' }, timeoutMs: 50 });
+    agent.getMailbox().enqueue('human_chat', { summary: 'hi', content: 'hi' });
+
+    // The chat that woke the agent must not wipe out the deadline the agent declared:
+    // `rest` is loop-only, so no chat turn could ever re-declare it (live: CTO / Secretary
+    // rest'ed 14:43, the 14:44 human_chat consumed the wait, they were silent after that).
+    expect(agent.getSubscriptions()).toHaveLength(1);
+
+    await sleep(60); // the deadline elapses while the wait is (still) live
+    const before = wakeItems(agent).length;
+    clockOf(agent).tick(Date.now() + 2 * 3_600_000);
+    const wakes = wakeItems(agent);
+    expect(wakes.length).toBe(before + 1);
+    expect(String(wakes[wakes.length - 1].payload.content)).toContain('## Your Checklist');
     await agent.stop();
   });
 });
