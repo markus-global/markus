@@ -170,3 +170,37 @@ describe('applyChatModelSelection 载荷形状', () => {
     expect(invalidateLlmSettings).toHaveBeenCalled();
   });
 });
+
+/**
+ * 移动端模型浮窗不溢屏（Owner 2027-01-01）：旧实现 `absolute right-0 w-[300px]`
+ * 在 360 屏上左缘落到 -27px，左侧文字被裁。现在按 fixed 定位 + 两侧夹。
+ */
+describe('ChatModelMenu 浮窗几何：两侧都在屏幕内', () => {
+  const trigRect = (right: number, top: number) => ({
+    left: right - 110, right, top, bottom: top + 24, width: 110, height: 24, x: right - 110, y: top,
+    toJSON: () => ({}),
+  }) as DOMRect;
+
+  it('360 屏：左缘 = 8（不下溢），右缘不越界', async () => {
+    await mountAndLoad();
+    const trigger = screen.getByRole('button', { name: 'qwen4-max' });
+    vi.spyOn(trigger.parentElement!, 'getBoundingClientRect').mockReturnValue(trigRect(273, 760));
+    const prevWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    const prevHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    Object.defineProperty(window, 'innerWidth', { value: 360, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    try {
+      fireEvent.click(trigger);
+      const menu = document.querySelector<HTMLElement>('[data-model-menu]');
+      expect(menu).toBeTruthy();
+      const left = parseFloat(menu!.style.left);
+      const width = parseFloat(menu!.style.width);
+      expect(left).toBeGreaterThanOrEqual(8);
+      expect(left + width).toBeLessThanOrEqual(360 - 8);
+      expect(parseFloat(menu!.style.bottom)).toBeGreaterThan(0);
+    } finally {
+      if (prevWidth) Object.defineProperty(window, 'innerWidth', prevWidth);
+      if (prevHeight) Object.defineProperty(window, 'innerHeight', prevHeight);
+    }
+  });
+});

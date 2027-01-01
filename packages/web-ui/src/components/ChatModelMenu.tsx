@@ -4,6 +4,7 @@ import { api } from '../api';
 import { fetchLlmSettings, invalidateLlmSettings } from '../lib/llmSettingsCache';
 import { notifyAgentModelChanged } from '../lib/agentModelSignals';
 import { isChatCapableModel } from '../lib/modelCapabilities';
+import { floatingPaneBounds, placeAnchoredPopup } from '../lib/floatingPaneBounds.ts';
 import { Switch } from './Switch';
 
 export interface ChatModelSelection {
@@ -31,6 +32,9 @@ interface ProviderModels {
  * 截断发生在过滤之后；被隐藏的条数在列表尾部如实提示，不再静默。
  */
 const MODEL_DISPLAY_LIMIT = 80;
+
+/** 模型浮窗的首选宽度（px）；实际宽度 = min(它, 可用屏幕宽度)。 */
+const MODEL_MENU_WIDTH = 300;
 
 /**
  * Media-only endpoints must never reach this picker: binding one (e.g. the local
@@ -97,6 +101,41 @@ export function ChatModelMenu({
   const [globalDefault, setGlobalDefault] = useState<ChatModelSelection | null>(null);
   const [globalEffort, setGlobalEffort] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  /**
+   * 浮窗几何（fixed 定位）。
+   *
+   * 不用 `absolute right-0 w-[300px]`：移动端输入框右侧有 `pr-10` 预留，按钮右缘
+   * 距视口右缘约 87px，390 屏上左缘只剩 3px、360 屏落到 -27px —— 弹窗左侧文字
+   * 被裁掉（Owner 2027-01-01）。这里按屏幕 bounds 两侧夹：left >= 8 且
+   * left + width <= 右界（右栏开着时右界 = 右栏左缘）。见 lib/floatingPaneBounds.ts。
+   */
+  const [menuPos, setMenuPos] = useState<{ left: number; width: number; bottom: number } | null>(null);
+
+  const positionMenu = useCallback(() => {
+    const rect = rootRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    const { left, width } = placeAnchoredPopup(rect.right, MODEL_MENU_WIDTH, floatingPaneBounds());
+    const bottom = Math.max(8, window.innerHeight - rect.top + 8);
+    return { left, width, bottom };
+  }, []);
+
+  const toggleOpen = () => {
+    if (open) { setOpen(false); return; }
+    setMenuPos(positionMenu());
+    setOpen(true);
+  };
+
+  // 打开期间窗口尺寸/方向变了（手机横竖屏）重新定位，仍在屏幕内。
+  useEffect(() => {
+    if (!open) return;
+    const onResize = () => {
+      const next = positionMenu();
+      if (!next) return;
+      setMenuPos(prev => (prev && prev.left === next.left && prev.width === next.width && prev.bottom === next.bottom ? prev : next));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [open, positionMenu]);
 
   const loadModels = useCallback(async () => {
     setLoading(true);
@@ -276,7 +315,7 @@ export function ChatModelMenu({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpen(v => !v)}
+        onClick={toggleOpen}
         aria-haspopup="listbox"
         aria-expanded={open}
         className="max-w-[110px] md:max-w-[180px] px-1.5 py-1 text-[12px] text-fg-secondary hover:text-fg-primary disabled:opacity-40 rounded-md hover:bg-surface-elevated transition-colors flex items-center gap-1"
@@ -288,8 +327,13 @@ export function ChatModelMenu({
         </svg>
       </button>
 
-      {open && (
-        <div onKeyDown={onMenuKeyDown} className="absolute bottom-full right-0 mb-2 w-[300px] max-h-[360px] flex flex-col rounded-xl border border-border-default bg-surface-elevated shadow-xl z-50 overflow-hidden">
+      {open && menuPos && (
+        <div
+          onKeyDown={onMenuKeyDown}
+          data-model-menu
+          style={{ left: menuPos.left, width: menuPos.width, bottom: menuPos.bottom }}
+          className="fixed max-h-[360px] flex flex-col rounded-xl border border-border-default bg-surface-elevated shadow-xl z-50 overflow-hidden"
+        >
           <div className="p-2 border-b border-border-default/60 space-y-2">
             <input
               autoFocus

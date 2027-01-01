@@ -8,6 +8,7 @@ import {
   POPOVER_MARGIN,
   horizontalBoundsFor,
   placeFloatingDialog,
+  placeAnchoredPopup,
 } from './floatingPaneBounds.ts';
 
 describe('floatingPaneBounds — 浮窗不出聊天区', () => {
@@ -49,5 +50,44 @@ describe('floatingPaneBounds — 浮窗不出聊天区', () => {
     const bounds = horizontalBoundsFor(null, 1200);
     const { left } = placeFloatingDialog(-50, 300, bounds);
     expect(left).toBe(8);
+  });
+});
+
+describe('placeAnchoredPopup — 右缘锚定菜单两侧都不溢出（移动端模型选择器）', () => {
+  it('390 屏 + 按钮右缘 303：夹到左边距 8，不再落到 3px', () => {
+    const bounds = horizontalBoundsFor(null, 390);
+    const { left, width } = placeAnchoredPopup(303, 300, bounds);
+    expect(width).toBe(300);
+    expect(left).toBe(8);
+    expect(left + width).toBeLessThanOrEqual(390 - POPOVER_MARGIN);
+  });
+
+  it('360 屏（事故尺寸）：左侧不溢出', () => {
+    const bounds = horizontalBoundsFor(null, 360);
+    const { left, width } = placeAnchoredPopup(273, 300, bounds);
+    expect(left).toBe(POPOVER_MARGIN);
+    expect(left + width).toBeLessThanOrEqual(360 - POPOVER_MARGIN);
+  });
+
+  it('放得下时右对齐按钮右缘', () => {
+    const bounds = horizontalBoundsFor(700, 1200);
+    const { left, width } = placeAnchoredPopup(640, 300, bounds);
+    expect(width).toBe(300);
+    expect(left).toBe(340);
+  });
+
+  it('按钮右缘越过右界时往左夹进 bounds（不伸进右栏）', () => {
+    const bounds = horizontalBoundsFor(700, 1200);
+    const { left, width } = placeAnchoredPopup(900, 300, bounds);
+    expect(width).toBe(300);
+    expect(left + width).toBeLessThanOrEqual(700 - POPOVER_MARGIN);
+  });
+
+  it('可用宽度小于首选宽度时收窄并贴左缘', () => {
+    const bounds = horizontalBoundsFor(null, 280); // 可用 264
+    const { left, width } = placeAnchoredPopup(250, 300, bounds);
+    expect(width).toBe(264);
+    expect(left).toBe(POPOVER_MARGIN);
+    expect(left + width).toBe(280 - POPOVER_MARGIN);
   });
 });

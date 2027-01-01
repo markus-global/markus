@@ -4406,7 +4406,10 @@ export class SqliteChannelMessageRepo {
       senderName: data.senderName,
       text: data.text,
       mentions: data.mentions ?? [],
-      metadata: data.metadata ?? null,
+      // 与 getMessages 同形：写入返回行也要经过 expandImageRefs（唯一展开点）。
+      // 否则发送后前端用返回行替换乐观气泡时 metadata.images 为空 —— 图片
+      // 从气泡里消失，刷新后 GET 才回来（Owner 2027-01-01 报的「给自己记笔记发图」）。
+      metadata: data.metadata ? expandImageRefs(data.metadata) : null,
       replyToId: data.replyToId,
       createdAt: new Date(ts),
     };
