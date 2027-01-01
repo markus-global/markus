@@ -241,7 +241,55 @@ describe('AgentManager task and deliverable tool execution', () => {
       status: 'cancelled',
       reason: 'No longer needed',
     });
-    expect(requirementService.cancelRequirement).toHaveBeenCalled();
+    // 第 4 参 reason 必须透传到唯一写者（tools → bridge → cancelRequirement 四参契约）。
+    expect(requirementService.cancelRequirement).toHaveBeenCalledWith(
+      'req_1', agent.id, 'agent', 'No longer needed',
+    );
+  });
+
+  it('restoreAgent requirement_update_status passes cancel reason through (createAgent / restoreAgent parity)', async () => {
+    const requirementService = {
+      listRequirements: vi.fn(() => []),
+      proposeRequirement: vi.fn(() => ({ id: 'req_1', title: 'R', status: 'draft' })),
+      updateRequirementStatus: vi.fn(() => ({ id: 'req_1', title: 'R', status: 'active' })),
+      rejectRequirement: vi.fn(() => ({ id: 'req_1', title: 'R', status: 'rejected' })),
+      cancelRequirement: vi.fn(() => ({ id: 'req_1', title: 'R', status: 'cancelled' })),
+      updateRequirement: vi.fn(() => ({ id: 'req_1', title: 'R', status: 'active' })),
+      resubmitRequirement: vi.fn(() => ({ id: 'req_1', title: 'R', status: 'draft' })),
+      getRequirement: vi.fn(() => ({
+        id: 'req_1', title: 'R', description: 'd', status: 'active', priority: 'medium',
+        source: 'agent', taskIds: [],
+      })),
+    };
+
+    const manager = createManager();
+    manager.setTaskService(makeTaskService());
+    manager.setRequirementService(requirementService);
+
+    const restored = await manager.restoreAgent({
+      id: 'agt_restored_req_reason',
+      name: 'Restored Req Worker',
+      orgId: 'org_req_restore',
+      teamId: null,
+      roleId: 'custom',
+      roleName: 'custom',
+      agentRole: 'worker',
+      skills: '[]',
+      status: 'offline',
+      llmConfig: JSON.stringify({ modelMode: 'default' }),
+      heartbeatIntervalMs: 1800000,
+      createdAt: new Date().toISOString(),
+      tokensUsedToday: 0,
+    });
+
+    await restored.getTools().get('requirement_update_status')!.execute({
+      requirement_id: 'req_1',
+      status: 'cancelled',
+      reason: 'Superseded',
+    });
+    expect(requirementService.cancelRequirement).toHaveBeenCalledWith(
+      'req_1', 'agt_restored_req_reason', 'agent', 'Superseded',
+    );
   });
 });
 

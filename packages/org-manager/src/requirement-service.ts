@@ -14,6 +14,7 @@ import type { WSBroadcaster } from './ws-server.js';
 import { assertValidProjectReference, type ProjectLookupBridge } from './project-reference.js';
 import { backfillLegacyBlockedReason, type StatusHistoryRowLike } from './status-history-reason.js';
 import type { HITLService, ApprovalIntent } from './hitl-service.js';
+import type { AuditService } from './audit-service.js';
 import type {
   ApprovalApplier,
   ApprovalApplyInput,
@@ -83,6 +84,11 @@ export class RequirementService implements ApprovalTargetPort {
   private approvalApplier?: ApprovalApplier;
   /** Existing requirement-comment channel — see {@link RequirementCommentPoster}. */
   private requirementCommentPoster?: RequirementCommentPoster;
+  /**
+   * 取消留痕的写入点（`requirement_cancelled`）。同 `TaskService.setAuditService` 的模式：
+   * 取消的归因属于服务层语义，必须跟随唯一写者 `cancelRequirement`，而不是散在每个 HTTP 端点。
+   */
+  private auditService?: AuditService;
 
   private static readonly VALID_STATUSES: ReadonlySet<string> = new Set([
     'pending', 'in_progress', 'blocked', 'review', 'completed', 'failed', 'rejected', 'cancelled', 'archived',
@@ -236,6 +242,10 @@ export class RequirementService implements ApprovalTargetPort {
 
   setHITLService(svc: HITLService): void {
     this.hitlService = svc;
+  }
+
+  setAuditService(audit: AuditService): void {
+    this.auditService = audit;
   }
 
   /**
@@ -746,6 +756,8 @@ export class RequirementService implements ApprovalTargetPort {
     userId?: string,
     actorType?: 'human' | 'agent' | 'system',
     blockedReason?: BlockedReason | null,
+    /** Free-text reason for this change (e.g. a human's cancel note). Only `→ cancelled` records it today. */
+    reason?: string | null,
   ): Requirement {
     if (!RequirementService.VALID_STATUSES.has(newStatus)) {
       throw new Error(`Invalid requirement status "${newStatus}". Valid values: ${[...RequirementService.VALID_STATUSES].join(', ')}`);
@@ -756,6 +768,16 @@ export class RequirementService implements ApprovalTargetPort {
     // One matrix, one execute point: refuse an illegal transition instead of applying it.
     if (!isValidRequirementTransition(req.status, newStatus)) {
       throw new Error(`Illegal requirement state transition ${req.status} -> ${newStatus}`);
+    }
+    // One writer for `→ cancelled`: funnel every path through cancelRequirement (actor +
+    // reason + audit_logs are recorded there, nowhere else). 保持矩阵校验先于委派。
+    if (newStatus === 'cancelled') {
+      return this.cancelRequirement(
+        id,
+        userId ?? null,
+        actorType ?? (userId ? 'human' : 'system'),
+        reason ?? null,
+      );
     }
     // D2 的唯一执行点：谁能把需求判成 completed。在任何变更之前拦。
     if (newStatus === 'completed') {
@@ -797,39 +819,7 @@ export class RequirementService implements ApprovalTargetPort {
       }
     }
 
-    // Notify the creator agent of every requirement **others** made — but never
-    // notify an actor about its own write.
-    //
-    // 真实事故（2026-11-14）：agent 把自己需求的状态改错（in_progress → completed），
-    // 平台又把这件事当成一条 `requirement_update` 事件投回给同一个 agent → 它再
-    // 起来处理一个自己造成的事件。那一次它在一个回合里对同一条需求发了 27 条评论。
-    //
-    // 这条不变量平台本来就有：`state-machines.md` §2 第 10 条写明 task 创建
-    // “no self-notification”。同一个判据在 requirement 状态变更上没有执行点 →
-    // 同一事实两个执行点（R2）。现在补上：**actor 就是收件人时不发**。
-    if (req.createdBy && this.agentManager && userId !== req.createdBy) {
-      try {
-        const agent = this.agentManager.getAgent(req.createdBy);
-        if (agent) {
-          agent.enqueueToMailbox('requirement_update', {
-            summary: `Requirement "${req.title}" status: ${oldStatus} → ${newStatus}`,
-            content: [
-              `[REQUIREMENT STATUS UPDATE] "${req.title}" (ID: ${id})`,
-              `Status changed: ${oldStatus} → ${newStatus}`,
-              userId ? `Updated by: ${userId}` : '',
-            ].filter(Boolean).join('\n'),
-            requirementId: id,
-          }, {
-            metadata: { senderName: 'System', senderRole: 'manager' },
-            // C10-0A：身份永不为 NULL —— 有回合挂回合（矛盾事实当轮生效，C8-B），
-            // 没回合挂**需求实体**（人 UI 审批/驳回时 agent 无回合；旧 ?? null 在此
-            // 落 NULL → 守卫拒掉合法操作，Owner 2026-11-19 前端报错）。实体 ref 由
-            // 唯一构造器建造，存在性由 mailbox 装配点 ensure 保证。
-            workUnitRef: agent.turnWorkUnitRef?.() ?? WORK_UNIT_REF.requirement(id),
-          });
-        }
-      } catch { /* agent not found — skip */ }
-    }
+    this.notifyCreatorOnStatusChange(req, oldStatus, newStatus, userId);
 
     const resolvedActorType = actorType ?? (userId ? 'human' : 'system');
     this.recordTransition(id, oldStatus, newStatus, userId, resolvedActorType, null, resolvedBlockedReason);
@@ -837,6 +827,51 @@ export class RequirementService implements ApprovalTargetPort {
     log.info('Requirement status updated', { id, from: oldStatus, to: newStatus });
 
     return req;
+  }
+
+  /**
+   * Notify the creator agent that someone **else** changed its requirement's status —
+   * and never notify an actor about its own write.
+   *
+   * 真实事故（2026-11-14）：agent 把自己需求的状态改错（in_progress → completed），
+   * 平台又把这件事当成一条 `requirement_update` 事件投回给同一个 agent → 它再
+   * 起来处理一个自己造成的事件。那一次它在一个回合里对同一条需求发了 27 条评论。
+   *
+   * 这条不变量平台本来就有：`state-machines.md` §2 第 10 条写明 task 创建
+   * “no self-notification”。同一个判据在 requirement 状态变更上没有执行点 →
+   * 同一事实两个执行点（R2）。现在补上：**actor 就是收件人时不发**。
+   *
+   * 两个写路径（updateRequirementStatus 与 cancelRequirement）共用这一段：取消在
+   * 委派给唯一写者后曾丢掉这条通知（评审 round 1 打回 #2），所以只有一处实现。
+   */
+  private notifyCreatorOnStatusChange(
+    req: Requirement,
+    from: string,
+    to: string,
+    actorId: string | null | undefined,
+  ): void {
+    if (!req.createdBy || !this.agentManager || actorId === req.createdBy) return;
+    try {
+      const agent = this.agentManager.getAgent(req.createdBy);
+      if (agent) {
+        agent.enqueueToMailbox('requirement_update', {
+          summary: `Requirement "${req.title}" status: ${from} → ${to}`,
+          content: [
+            `[REQUIREMENT STATUS UPDATE] "${req.title}" (ID: ${req.id})`,
+            `Status changed: ${from} → ${to}`,
+            actorId ? `Updated by: ${actorId}` : '',
+          ].filter(Boolean).join('\n'),
+          requirementId: req.id,
+        }, {
+          metadata: { senderName: 'System', senderRole: 'manager' },
+          // C10-0A：身份永不为 NULL —— 有回合挂回合（矛盾事实当轮生效，C8-B），
+          // 没回合挂**需求实体**（人 UI 审批/驳回时 agent 无回合；旧 ?? null 在此
+          // 落 NULL → 守卫拒掉合法操作，Owner 2026-11-19 前端报错）。实体 ref 由
+          // 唯一构造器建造，存在性由 mailbox 装配点 ensure 保证。
+          workUnitRef: agent.turnWorkUnitRef?.() ?? WORK_UNIT_REF.requirement(req.id),
+        });
+      }
+    } catch { /* agent not found — skip */ }
   }
 
   /**
@@ -997,14 +1032,54 @@ export class RequirementService implements ApprovalTargetPort {
 
   /**
    * Cancel a requirement and all its associations.
+   *
+   * **这是 `→ cancelled` 的唯一写者**（state-machines.md §8 的取消动作都是
+   * `cancelRequirement()`）。每个入口（HTTP cancel / DELETE、status 端点、agent 工具桥）
+   * 都汇聚到这里，归因也只在这里记录一次：
+   *
+   * - `cancelledByType` 必须显式给出；**省略不再默认 `'system'`**——2026-12-24 的
+   *   `in_progress → cancelled`（`req_971408ba33399b0d9fa5c256`，status_transitions
+   *   id 12656，`changed_by_id` 空 / `changed_by_type=system`）就是端点漏传 actor
+   *   被默认值吞成 system，事后无法判断是谁点的。
+   * - `human` / `agent` 必须给出非空 actor id；只有显式 `'system'` 可以不带 id
+   *   （系统内部路径，HTTP 面永不可达——HTTP 一律带认证用户 + `'human'`）。
+   * - `reason` 有就记 free-text，没有就 null（不写死英文注解，见 recordTransition 注释）。
    */
-  cancelRequirement(id: string, cancelledBy?: string, cancelledByType?: 'human' | 'agent' | 'system'): Requirement {
+  cancelRequirement(
+    id: string,
+    cancelledBy: string | null | undefined,
+    cancelledByType: 'human' | 'agent' | 'system',
+    reason?: string | null,
+  ): Requirement {
     const req = this.requirements.get(id);
     if (!req) throw new Error(`Requirement ${id} not found`);
 
+    if (!cancelledByType) {
+      throw new Error(
+        `Requirement ${id}: cancel must state the actor type ('human' | 'agent' | 'system'). ` +
+          `An omitted actor is NOT defaulted to 'system' — that is how a human cancel was misattributed.`,
+      );
+    }
+    const actorId = typeof cancelledBy === 'string' && cancelledBy.trim() ? cancelledBy.trim() : null;
+    if (cancelledByType !== 'system' && !actorId) {
+      throw new Error(
+        `Requirement ${id}: a ${cancelledByType} cancel must name the actor (userId / agentId).`,
+      );
+    }
+    const normalizedReason = typeof reason === 'string' && reason.trim() ? reason.trim() : null;
+
+    // 矩阵是 SSOT（shared/types/requirement.ts REQ_TRANSITIONS），cancelled 也是状态机的一格。
+    // 唯一写者自己守门：/cancel、DELETE 与 agent 工具桥都直达这里、不经过
+    // updateRequirementStatus，不能指望上层代做校验（评审 round 1 打回 #1）。
+    // 已 cancelled 再取消 = no-op：不写第二条 transition / audit，也不重新广播。
+    if (req.status === 'cancelled') return req;
+    if (!isValidRequirementTransition(req.status, 'cancelled')) {
+      throw new Error(`Illegal requirement state transition ${req.status} -> cancelled`);
+    }
+
     if (this.hitlService) {
       this.hitlService.cancelApprovalsByDetail(
-        'requirementId', id, cancelledBy ?? 'system', 'Requirement cancelled',
+        'requirementId', id, actorId ?? 'system', normalizedReason ?? 'Requirement cancelled',
       );
     }
 
@@ -1018,9 +1093,35 @@ export class RequirementService implements ApprovalTargetPort {
       );
     }
 
-    this.recordTransition(id, oldStatus, 'cancelled', cancelledBy, cancelledByType ?? 'system');
+    this.recordTransition(id, oldStatus, 'cancelled', actorId, cancelledByType, normalizedReason);
+    this.auditService?.record({
+      orgId: req.orgId,
+      type: 'requirement_cancelled',
+      action: 'cancel_requirement',
+      detail: `Requirement "${req.title}" cancelled`,
+      userId: cancelledByType === 'human' ? (actorId ?? undefined) : undefined,
+      agentId: cancelledByType === 'agent' ? (actorId ?? undefined) : undefined,
+      success: true,
+      metadata: {
+        requirementId: id,
+        projectId: req.projectId,
+        fromStatus: oldStatus,
+        actorId,
+        actorType: cancelledByType,
+        reason: normalizedReason,
+      },
+    });
     this.broadcast('requirement:cancelled', req);
-    log.info('Requirement cancelled', { id });
+    // 委派路径曾丢掉 updateRequirementStatus 原本的 creator 通知（评审 round 1 打回 #2）——
+    // 现在与状态变更同一段实现、同一口径（actor ≠ creator 才发）。
+    this.notifyCreatorOnStatusChange(req, oldStatus, 'cancelled', actorId);
+    log.info('Requirement cancelled', {
+      id,
+      from: oldStatus,
+      actorId,
+      actorType: cancelledByType,
+      reason: normalizedReason,
+    });
 
     return req;
   }

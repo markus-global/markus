@@ -16191,17 +16191,25 @@ EXPLANATION_END`;
         // acceptor 投一条带判据与接受/驳回指令的 action_required 信箱，并记录 reason。
         // 若直接 POST status:'review'，需求会静默进 review、受理人毫不知情。
         const requestedStatus = body['status'] as string;
+        const bodyReason = typeof body['reason'] === 'string' ? (body['reason'] as string) : undefined;
         const requirement =
           requestedStatus === 'proposed_completion'
             ? this.requirementService.proposeCompletion(
                 reqId,
                 authUser.userId,
-                typeof body['reason'] === 'string' ? (body['reason'] as string) : undefined,
+                bodyReason,
               )
+            // 所有状态走同一个入口：updateRequirementStatus 先用 FSM 矩阵 + no-op 守卫
+            // 校验，再把 `→ cancelled` 委派给唯一写者 cancelRequirement（actor + reason +
+            // audit_logs 在那里记一次）。直接跳去 cancelRequirement 会把矩阵守卫拿掉
+            // （评审 round 1 打回 #1）。看板拖到 closed 列就是 status='cancelled' 这条路。
             : this.requirementService.updateRequirementStatus(
                 reqId,
                 requestedStatus as RequirementStatus,
-                authUser.userId
+                authUser.userId,
+                'human',
+                null,
+                bodyReason,
               );
         this.json(res, 200, { requirement });
       } catch (e) {
@@ -16325,7 +16333,17 @@ EXPLANATION_END`;
         return;
       }
       try {
-        const requirement = this.requirementService.cancelRequirement(reqId);
+        // 归因不可省：这条端点永远把已认证用户作为 actor 交给唯一写者
+        // cancelRequirement —— 之前漏传 actor 被默认成 system（事故 req_971408ba…）。
+        // body.reason 可选且向后兼容（现有 web-ui 不带 body）；有就落 reason。
+        const body = await this.readBody(req).catch(() => ({} as Record<string, unknown>));
+        const reason = typeof body['reason'] === 'string' ? (body['reason'] as string) : undefined;
+        const requirement = this.requirementService.cancelRequirement(
+          reqId,
+          authUser.userId,
+          'human',
+          reason,
+        );
         this.json(res, 200, { requirement });
       } catch (e) {
         this.json(res, 404, { error: String(e) });
@@ -16342,7 +16360,14 @@ EXPLANATION_END`;
         return;
       }
       try {
-        const requirement = this.requirementService.cancelRequirement(reqId);
+        const body = await this.readBody(req).catch(() => ({} as Record<string, unknown>));
+        const reason = typeof body['reason'] === 'string' ? (body['reason'] as string) : undefined;
+        const requirement = this.requirementService.cancelRequirement(
+          reqId,
+          authUser.userId,
+          'human',
+          reason,
+        );
         this.json(res, 200, { requirement });
       } catch (e) {
         this.json(res, 404, { error: String(e) });
