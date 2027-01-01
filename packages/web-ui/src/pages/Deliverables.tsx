@@ -20,7 +20,7 @@ import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
 import { MobileMenuButton } from '../components/MobileMenuButton.tsx';
 import { useResizablePanel } from '../hooks/useResizablePanel.ts';
-import { useLayout } from '../contexts/LayoutContext.tsx';
+import { useLayout, useKeyboardPane } from '../contexts/LayoutContext.tsx';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { ListLoading, EmptyState, InlineError } from '../components/AsyncState.tsx';
 
@@ -194,7 +194,8 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
   // Sidebar collapse (Phase 2)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const layout = useLayout();
-  const keyboardPane = layout?.keyboardPane ?? 'content';
+  const keyboardPaneCtx = useKeyboardPane();
+  const keyboardPane = keyboardPaneCtx?.keyboardPane ?? 'content';
 
   // Selection toolbar (Phase 4)
   const [selectionToolbar, setSelectionToolbar] = useState<{ x: number; y: number; text: string; htmlMeta?: { xpath: string; cssSelector: string } } | null>(null);
@@ -879,7 +880,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
             if (next) {
               sidebarManualRef.current = true;
               // 打开后焦点落到 L1 容器，且键盘区切到 L1，J/K 立即可用。
-              layout?.setKeyboardPane('l1');
+              keyboardPaneCtx?.setKeyboardPane('l1');
               requestAnimationFrame(() => l1Ref.current?.focus());
             }
             return next;
@@ -896,7 +897,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
         return;
       }
       // 以下裸字母 / 方向键导航受 keyboardPane 焦点区限制
-      if (layout?.keyboardPane === 'l0') return;
+      if (keyboardPaneCtx?.keyboardPane === 'l0') return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         if (e.key === 'Escape') {
           (e.target as HTMLElement).blur();
@@ -915,14 +916,14 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
         if (sidebarCollapsed) setSidebarCollapsed(false);
         layout?.setL0FocusPageId(PAGE.DELIVERABLES);
         layout?.setLeftCollapsed(false);
-        layout?.setKeyboardPane('l0');
+        keyboardPaneCtx?.setKeyboardPane('l0');
         return;
       }
       // L1 list is deepest — L only re-asserts list focus (never leaves the JK pane).
       if (bare === 'l' || bare === 'ArrowRight') {
         e.preventDefault();
         if (sidebarCollapsed) setSidebarCollapsed(false);
-        if (layout?.keyboardPane !== 'l1') layout?.setKeyboardPane('l1');
+        if (keyboardPaneCtx?.keyboardPane !== 'l1') keyboardPaneCtx?.setKeyboardPane('l1');
         return;
       }
 
@@ -931,7 +932,7 @@ export function DeliverablesPage({ authUser: _authUser, previewMode, previewData
         : 0;
       if (!move) return;
       e.preventDefault();
-      layout?.setKeyboardPane('l1');
+      keyboardPaneCtx?.setKeyboardPane('l1');
       if (sidebarCollapsed) {
         sidebarManualRef.current = true;
         setSidebarCollapsed(false);

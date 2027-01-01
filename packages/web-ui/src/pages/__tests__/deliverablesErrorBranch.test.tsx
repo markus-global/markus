@@ -33,7 +33,8 @@ vi.mock('../../api.ts', () => ({
 }));
 
 vi.mock('../../contexts/LayoutContext.tsx', () => ({
-  useLayout: () => ({ keyboardPane: 'content' }),
+  useLayout: () => ({}),
+  useKeyboardPane: () => ({ keyboardPane: 'content', setKeyboardPane: () => {} }),
 }));
 
 vi.mock('../../hooks/useResizablePanel.ts', () => ({

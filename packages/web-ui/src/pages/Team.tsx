@@ -131,7 +131,7 @@ import { parseApprovalRequested, approvalRequestedUpdaters, shouldPollForApprova
 import {
   selectAgentReviewNotifications, resolveReviewLanding, notifySessionId,
 } from '../lib/notifyReview.ts';
-import { useLayout } from '../contexts/LayoutContext.tsx';
+import { useLayout, useKeyboardPane } from '../contexts/LayoutContext.tsx';
 import {
   CHAT_MIN_W,
   panelMinWidthFor,
@@ -298,6 +298,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
 
   // Unified layout coordination (Cmd+B collapse, Cmd+L right panel, host registration)
   const layout = useLayout();
+  const keyboardPaneCtx = useKeyboardPane();
   const layoutLeftCollapsed = layout?.leftCollapsed ?? false;
   const rightPanelPayload = layout?.rightPanel ?? null;
   const rightPanelTabs = layout?.rightPanelTabs ?? [];
@@ -349,7 +350,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   );
   const [panelWidthPref, setPanelWidthPref] = useState<number | 'auto'>('auto');
 
-  const keyboardPane = layout?.keyboardPane ?? 'content';
+  const keyboardPane = keyboardPaneCtx?.keyboardPane ?? 'content';
   const prevKeyboardPaneRef = useRef(keyboardPane);
 
   // Only auto-expand sidebars when *entering* L1/L2 (e.g. L from L0) — never fight Cmd+B.
@@ -366,7 +367,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   useEffect(() => {
     if (previewMode || isMobile || !isActive) return;
     const onKey = (e: KeyboardEvent) => {
-      const pane = layout?.keyboardPane ?? 'content';
+      const pane = keyboardPaneCtx?.keyboardPane ?? 'content';
       if (pane === 'l0' || pane === 'l1') return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLElement) {
@@ -378,7 +379,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       if (bare !== 'h' && bare !== 'ArrowLeft') return;
       e.preventDefault();
       if (layoutLeftCollapsed) layout?.setLeftCollapsed(false);
-      layout?.setKeyboardPane('l1');
+      keyboardPaneCtx?.setKeyboardPane('l1');
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
@@ -518,7 +519,12 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
     if (!el) return;
     const ro = new ResizeObserver(([entry]) => {
       if (!entry) return;
-      setContainerWidth(entry.contentRect.width);
+      // Whole pixels only: the flex row reports fractional widths, so a drag or
+      // a scrollbar flip would otherwise re-render the whole page per frame for
+      // a sub-pixel change (React bails on an identical value — the rounding is
+      // what makes it identical).
+      const w = Math.round(entry.contentRect.width);
+      setContainerWidth(prev => (prev === w ? prev : w));
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -4620,7 +4626,7 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
       //   L1 里 l → 未展开先展开，已展开则进内容区；内容区里 h → 回 L1。
       if (e.key === 'h') {
         e.preventDefault();
-        layout?.setKeyboardPane('l1');
+        keyboardPaneCtx?.setKeyboardPane('l1');
         return;
       }
       if (e.key === 'j' || e.key === 'ArrowDown') {

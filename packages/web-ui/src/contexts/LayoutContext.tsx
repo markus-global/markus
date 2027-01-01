@@ -679,11 +679,13 @@ export interface LayoutContextValue {
   setRailsCollapseHook: (fn: (() => void) | null) => void;
 
   /**
-   * Keyboard focus zone: L0 app rail ↔ page L1 ↔ L2 (when present) ↔ content.
-   * H moves left; L moves right.
+   * NOTE: the keyboard focus zone (keyboardPane / setKeyboardPane) used to live
+   * here. It changes on almost every click (pointerdown → setKeyboardPane), so
+   * keeping it in this value re-rendered EVERY useLayout() consumer — including
+   * the whole Team page — on each pane flip (Windows rc.5 LoAF 2026-12-31:
+   * pointerdown handler 0.8–1.0 s with the Team chunk on the stack). It now
+   * lives in its own KeyboardPaneContext — read it with useKeyboardPane().
    */
-  keyboardPane: KeyboardPane;
-  setKeyboardPane: (pane: KeyboardPane) => void;
   /** Focused page id while keyboardPane === 'l0' (may differ from the active route while browsing). */
   l0FocusPageId: string | null;
   setL0FocusPageId: (pageId: string | null) => void;
@@ -986,8 +988,6 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     setLeftCollapsed,
     toggleLeftCollapsed,
     setRailsCollapseHook,
-    keyboardPane,
-    setKeyboardPane,
     l0FocusPageId,
     setL0FocusPageId,
     rightPanelMode: panelState.mode,
@@ -1018,7 +1018,7 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
   }), [
     leftCollapsed, setLeftCollapsed, toggleLeftCollapsed,
     setRailsCollapseHook,
-    keyboardPane, setKeyboardPane, l0FocusPageId, setL0FocusPageId,
+    l0FocusPageId, setL0FocusPageId,
     panelState, rightPanel, rightPanelOpen, tabs, activeTab,
     openRightPanel, closeRightPanel, closeRightPanelTab,
     setActiveRightPanelTab, updateRightPanelBrowserTab, updateRightPanelTerminalTab,
@@ -1028,10 +1028,36 @@ export function LayoutProvider({ children }: { children: React.ReactNode }) {
     setRightPanelFullscreen, toggleRightPanelFullscreen, hostAvailable,
   ]);
 
-  return <LayoutContext.Provider value={value}>{children}</LayoutContext.Provider>;
+  // The focused pane changes on almost every click, so it gets its own context:
+  // a pane flip re-renders only the few readers (App, L1 rails, the page key
+  // handlers) instead of every useLayout() consumer.
+  const keyboardPaneValue = useMemo<KeyboardPaneContextValue>(
+    () => ({ keyboardPane, setKeyboardPane }),
+    [keyboardPane, setKeyboardPane],
+  );
+
+  return (
+    <KeyboardPaneContext.Provider value={keyboardPaneValue}>
+      <LayoutContext.Provider value={value}>{children}</LayoutContext.Provider>
+    </KeyboardPaneContext.Provider>
+  );
 }
 
 /** Returns the layout context, or null when rendered outside a LayoutProvider. */
 export function useLayout(): LayoutContextValue | null {
   return useContext(LayoutContext);
+}
+
+export interface KeyboardPaneContextValue {
+  /** Keyboard focus zone: L0 app rail ↔ page L1 ↔ L2 (when present) ↔ content. */
+  keyboardPane: KeyboardPane;
+  setKeyboardPane: (pane: KeyboardPane) => void;
+}
+
+/** Split out of LayoutContext — see the note on LayoutContextValue. */
+const KeyboardPaneContext = createContext<KeyboardPaneContextValue | null>(null);
+
+/** Keyboard focus zone. Null outside a LayoutProvider. */
+export function useKeyboardPane(): KeyboardPaneContextValue | null {
+  return useContext(KeyboardPaneContext);
 }

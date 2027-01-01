@@ -8,7 +8,7 @@ import { StoreDiscovery } from './StoreDiscovery.tsx';
 import { useSwipeTabs } from '../hooks/useSwipeTabs.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
-import { useLayout } from '../contexts/LayoutContext.tsx';
+import { useLayout, useKeyboardPane } from '../contexts/LayoutContext.tsx';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { ListLoading, InlineError } from '../components/AsyncState.tsx';
 import { PAGE } from '../routes.ts';
@@ -169,7 +169,8 @@ export function StorePage({ authUser }: { authUser?: AuthUser }) {
   const isMobile = useIsMobile();
   const isActive = usePageActive(PAGE.STORE);
   const layout = useLayout();
-  const keyboardPane = layout?.keyboardPane ?? 'content';
+  const keyboardPaneCtx = useKeyboardPane();
+  const keyboardPane = keyboardPaneCtx?.keyboardPane ?? 'content';
   const swipe = useSwipeTabs(tabs, activeTab, setActiveTab);
   const [highlightItemId, setHighlightItemId] = useState<string | null>(initial.installId);
   const activeTabRef = useRef(activeTab);
@@ -179,7 +180,7 @@ export function StorePage({ authUser }: { authUser?: AuthUser }) {
   useEffect(() => {
     if (isMobile || !isActive) return;
     const onKey = (e: KeyboardEvent) => {
-      if (layout?.keyboardPane === 'l0') return;
+      if (keyboardPaneCtx?.keyboardPane === 'l0') return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
       const bare = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -188,13 +189,13 @@ export function StorePage({ authUser }: { authUser?: AuthUser }) {
         e.preventDefault();
         layout?.setL0FocusPageId(PAGE.STORE);
         layout?.setLeftCollapsed(false);
-        layout?.setKeyboardPane('l0');
+        keyboardPaneCtx?.setKeyboardPane('l0');
         return;
       }
       // L1 is deepest — L only re-asserts L1 focus (never leaves the JK pane).
       if (bare === 'l' || bare === 'ArrowRight') {
         e.preventDefault();
-        if (layout?.keyboardPane !== 'l1') layout?.setKeyboardPane('l1');
+        if (keyboardPaneCtx?.keyboardPane !== 'l1') keyboardPaneCtx?.setKeyboardPane('l1');
         return;
       }
 
@@ -203,7 +204,7 @@ export function StorePage({ authUser }: { authUser?: AuthUser }) {
         : 0;
       if (!move) return;
       e.preventDefault();
-      layout?.setKeyboardPane('l1');
+      keyboardPaneCtx?.setKeyboardPane('l1');
       const idx = tabs.findIndex(tab => tab.id === activeTabRef.current);
       const next = tabs[Math.max(0, Math.min(tabs.length - 1, idx + move))]!;
       setActiveTab(next.id);

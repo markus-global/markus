@@ -28,7 +28,7 @@ vi.mock('../api.ts', () => ({
   wsClient: { on: () => () => {} },
 }));
 
-vi.mock('../contexts/LayoutContext.tsx', () => ({ useLayout: () => null }));
+vi.mock('../contexts/LayoutContext.tsx', () => ({ useLayout: () => null, useKeyboardPane: () => null }));
 vi.mock('../hooks/useIsMobile.ts', () => ({ useIsMobile: () => false }));
 vi.mock('../hooks/usePageActive.ts', () => ({ usePageActive: () => true }));
 

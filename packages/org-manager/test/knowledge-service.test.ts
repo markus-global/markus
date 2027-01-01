@@ -101,7 +101,11 @@ describe('KnowledgeService', () => {
     expect(service.getEntryPath(high)).toBeDefined();
 
     expect(service.getTotalCount('project', 'p1')).toBeGreaterThan(0);
-    expect(service.getContributions('p1', new Date('2026-01-01'), new Date('2027-01-01')).length).toBeGreaterThan(0);
+    // The window must follow "now": the hard-coded 2026-01-01 → 2027-01-01 range
+    // became an EMPTY window on 2027-01-01 (test rot, fixed that day).
+    const windowStart = new Date(Date.now() - 365 * 24 * 3600 * 1000);
+    const windowEnd = new Date(Date.now() + 24 * 3600 * 1000);
+    expect(service.getContributions('p1', windowStart, windowEnd).length).toBeGreaterThan(0);
   });
 
   it('works without file store', () => {

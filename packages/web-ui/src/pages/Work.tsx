@@ -55,7 +55,7 @@ import { usePageActive } from '../hooks/usePageActive.ts';
 import { useResizablePanel } from '../hooks/useResizablePanel.ts';
 import { useSwipeTabs } from '../hooks/useSwipeTabs.ts';
 import { MobileMenuButton } from '../components/MobileMenuButton.tsx';
-import { useLayout } from '../contexts/LayoutContext.tsx';
+import { useLayout, useKeyboardPane } from '../contexts/LayoutContext.tsx';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { setMobileNavDepth } from '../lib/mobileNavDepth.ts';
 import { ROW_GRID_CLS, ROW_GRID_2COL_CLS, ROW_LABEL_CLS, ROW_INPUT_CLS, ROW_ADD_BTN_CLS, DIALOG_PRIMARY_BTN_CLS, DIALOG_GHOST_BTN_CLS } from '../lib/dialogStyles.ts';
@@ -5634,6 +5634,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   const reqStatusBadges = useMemo(() => buildReqStatusBadges(t), [t]);
   const isMobile = useIsMobile();
   const layout = useLayout();
+  const keyboardPaneCtx = useKeyboardPane();
   const layoutLeftCollapsed = layout?.leftCollapsed ?? false;
 
   // L1 project sidebar — W1: collapse has ONE owner (LayoutContext rails
@@ -7300,7 +7301,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   }, [l1Collapsed, isMobile]);
 
   // Entering L1 from L0 (App H/L): expand project rail only on pane *entry* — never fight Cmd+B.
-  const keyboardPane = layout?.keyboardPane ?? 'content';
+  const keyboardPane = keyboardPaneCtx?.keyboardPane ?? 'content';
   const prevWorkKeyboardPaneRef = useRef(keyboardPane);
   useEffect(() => {
     if (previewMode || isMobile || !isActive) return;
@@ -7318,7 +7319,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     const isMac = navigator.platform.toUpperCase().includes('MAC');
     const onKey = (e: KeyboardEvent) => {
       // L0 app-rail owns j/k/h/l while focused
-      if (layout?.keyboardPane === 'l0') return;
+      if (keyboardPaneCtx?.keyboardPane === 'l0') return;
 
       const mod = isMac ? (e.metaKey && !e.ctrlKey) : (e.ctrlKey && !e.metaKey);
 
@@ -7366,20 +7367,20 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
           e.preventDefault();
           layout?.setLeftCollapsed(false);
           setNavFocus('projects');
-          layout?.setKeyboardPane('l1');
+          keyboardPaneCtx?.setKeyboardPane('l1');
           return;
         }
         if (navFocusRef.current === 'items') {
           e.preventDefault();
           setNavFocus('projects');
-          layout?.setKeyboardPane('l1');
+          keyboardPaneCtx?.setKeyboardPane('l1');
           return;
         }
         // Already on L1 → focus app rail (L0)
         e.preventDefault();
         layout?.setL0FocusPageId(PAGE.WORK);
         layout?.setLeftCollapsed(false);
-        layout?.setKeyboardPane('l0');
+        keyboardPaneCtx?.setKeyboardPane('l0');
         return;
       }
       // L from L1 → item list (JK-capable). Item list is deepest — L there is ignored.
@@ -7390,7 +7391,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       ) {
         e.preventDefault();
         setNavFocus('items');
-        layout?.setKeyboardPane('content');
+        keyboardPaneCtx?.setKeyboardPane('content');
         return;
       }
       if (
@@ -7409,7 +7410,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       const focus = l1CollapsedRef.current ? 'items' : navFocusRef.current;
       if (focus === 'projects') {
         e.preventDefault();
-        layout?.setKeyboardPane('l1');
+        keyboardPaneCtx?.setKeyboardPane('l1');
         const list = sortedProjectsRef.current;
         // Index 0 = All, then each project
         const len = list.length + 1;
@@ -7438,7 +7439,7 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
       const bt = boardTypeRef.current;
       if (bt !== 'backlog' && bt !== 'kanban') return;
       e.preventDefault();
-      layout?.setKeyboardPane('content');
+      keyboardPaneCtx?.setKeyboardPane('content');
       const items = navigableItemsRef.current;
       if (items.length === 0) {
         setRightDetailMode(prev => (prev === 'closed' ? 'empty' : prev));
