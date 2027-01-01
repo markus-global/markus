@@ -77,10 +77,13 @@ export function BottomNav({ currentPage, onNavigate }: Props) {
   // 而不是全量 counts 求和——孤儿 session / 无映射会话不再污染徽标数字。
   const teamUnread = useMemo(() => sumTeamChatUnread(chatUnreadCounts, sessionAgentMap), [chatUnreadCounts, sessionAgentMap]);
 
+  // 高度只认 `--bottom-nav-height`（index.css，= 3.5rem + safe-area-inset-bottom）。
+  // 别再写回 `h-14`：border-box 下 padding 吃进 height，总高会恒等于 56px，
+  // 带 home indicator 的设备上 tab 被压扁、内容留白却按 56+inset 算。
   return (
     <nav
       data-mobile-bottom-nav
-      className={`fixed bottom-0 left-0 right-0 z-50 bg-surface-secondary flex items-stretch h-14 safe-area-bottom transition-transform duration-300 ease-out will-change-transform ${
+      className={`fixed bottom-0 left-0 right-0 z-50 bg-surface-secondary flex items-stretch h-[var(--bottom-nav-height)] safe-area-bottom transition-transform duration-300 ease-out will-change-transform ${
         hidden ? 'translate-y-[calc(100%+1px)]' : 'translate-y-0'
       }`}
     >
