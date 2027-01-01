@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef, memo, type DragEvent, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, memo, type DragEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { api, wsClient, ApiError, invalidateApiCache, type ProjectInfo, type TaskInfo, type AgentInfo, type TaskLogEntry, type TaskComment, type RequirementComment, type RequirementInfo, type HumanUserInfo, type RoundSummary, type AuthUser, type ActivityRecord, type StatusTransitionInfo, type WorkflowInfo, type WorkflowRunInfo, type WorkflowTemplateInfo, type MilestoneInfo } from '../api.ts';
@@ -2750,7 +2750,7 @@ function TaskDetailPanel({
 
         {/* Scrollable content area */}
         <div className="flex-1 min-h-0 relative">
-        <div ref={scrollContainerRef} data-swipe-owner className="h-full overflow-y-auto overflow-x-hidden" onTouchStart={detailSwipe.onTouchStart} onTouchEnd={detailSwipe.onTouchEnd}>
+        <div ref={scrollContainerRef} data-swipe-owner className="h-full overflow-y-auto overflow-x-hidden overscroll-contain" onTouchStart={detailSwipe.onTouchStart} onTouchEnd={detailSwipe.onTouchEnd}>
 
           <div className={activeTab === 'activity' ? 'min-w-0 min-h-full' : 'hidden'}>
               {runError && (
@@ -3782,12 +3782,16 @@ function ProjectDetailModal({ project, tasks, requirements, agents, onClose, onD
 }
 
 /**
- * Modal shell for the item details (Owner 2026-12-22): backdrop, Esc and the fixed
- * height live here; the panel inside keeps its own header and scroller. `compact`
+ * Modal shell for the DESKTOP item details (Owner 2026-12-22): backdrop, Esc and the
+ * fixed height live here; the panel inside keeps its own header and scroller. `compact`
  * drops the fixed height and the wide frame — used by the empty state.
  *
- * Height contract: the panel roots are `h-dvh` (mobile) / `h-full` (desktop), so the
- * shell MUST give a definite height — full-screen sheet on mobile, 85dvh on desktop.
+ * 移动端不再是弹窗（Owner 2027-01-01）：手机上弹窗也铺满全屏，但 portal 浮层会和
+ * 背后的待办列表抢手势、丢列表滚动位置 → 移动端渲染 WorkPage 里的页内整页
+ * （surface === 'page'）。本壳只服务桌面端。
+ *
+ * Height contract: the panel roots are `h-full` on desktop, so the shell MUST give a
+ * definite height — 85dvh.
  */
 function DetailModalShell({ children, onClose, ariaLabel, compact = false }: {
   children: ReactNode;
@@ -5655,6 +5659,26 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
     setMobileNavDepth(PAGE.WORK, isMobile && mobileShowDetail ? 1 : 0);
     return () => setMobileNavDepth(PAGE.WORK, 0);
   }, [isMobile, mobileShowDetail]);
+  /**
+   * 移动端详情是「页内整页」而不是弹窗（Owner 2027-01-01）。
+   *
+   * 列表在详情打开时保持挂载、只是 display:none（状态/DOM 都在），但文档会被
+   * 浏览器夹回顶部。所以：列表可见期间持续记下 window.scrollY，退出详情时滚回去。
+   * 不能在「打开之后」再读 scrollY —— 那时文档已塌缩，读数恒为 0。
+   */
+  const listScrollYRef = useRef(0);
+  useEffect(() => {
+    if (!isMobile || mobileShowDetail) return;
+    const track = () => { listScrollYRef.current = window.scrollY; };
+    track();
+    window.addEventListener('scroll', track, { passive: true });
+    return () => window.removeEventListener('scroll', track);
+  }, [isMobile, mobileShowDetail]);
+
+  useLayoutEffect(() => {
+    if (!isMobile) return;
+    window.scrollTo(0, mobileShowDetail ? 0 : listScrollYRef.current);
+  }, [isMobile, mobileShowDetail]);
   // ── State ──
   const [projects, setProjects] = useState<ProjectInfo[]>(previewData?.projects ?? []);
   const [viewMode, setViewMode] = useState<ViewMode>('all');
@@ -7469,12 +7493,85 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
   // `mode !== 'closed'`, which also mounted the RIGHT container while the project panel was open
   // on the LEFT, leaving an empty column (Owner report 2026-11-28).
   const hasSelectedItem = !!(selectedTask || selectedReq);
-  const { showDetailSlot } = resolveDetailSlots({
+  const { surface } = resolveDetailSlots({
     isMobile,
     mode: rightDetailMode,
     hasSelectedItem,
     mobileShowDetail,
   });
+
+  /** 详情内容本体 —— 桌面弹窗与移动端整页共用这一份（只有外壳不同）。 */
+  const detailBody = selectedTask ? (
+    <TaskDetailPanel
+      task={selectedTask}
+      agents={agents}
+      projects={projects}
+      requirements={allRequirements}
+      allTasks={Object.values(board).flat()}
+      users={users}
+      onClose={handleCloseTask}
+      onRefresh={handleTaskRefresh}
+      authUser={authUser}
+      scrollToComments={scrollToComments}
+      onScrollToCommentsDone={() => setScrollToComments(false)}
+      onReqClick={req => { setSelectedReq(req); setSelectedTask(null); setRightDetailMode('item'); }}
+      onProjectClick={toggleProjectFilter}
+      tabCycleRef={detailTabCycleRef}
+    />
+  ) : selectedReq ? (
+    <RequirementDetailPanel
+      req={selectedReq}
+      agents={agents}
+      projects={projects}
+      allTasks={Object.values(board).flat()}
+      users={users}
+      onClose={handleCloseDetail}
+      onApprove={handleApproveReq}
+      onReject={id => { setRejectReqId(id); }}
+      onCancel={async id => { await handleDeleteReq(id); handleCloseDetail(); }}
+      onStatusChange={async (id, status) => {
+        try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); } catch (e) { msg(`Error: ${e}`); }
+      }}
+      scrollToComments={scrollToComments}
+      onScrollToCommentsDone={() => setScrollToComments(false)}
+      onRefresh={handleReqRefresh}
+      authUser={authUser}
+      onTaskClick={task => {
+        setSelectedTask(task);
+        setSelectedReq(null);
+        setRightDetailMode('item');
+        enterMobileDetail();
+      }}
+      onCreateTask={(reqId, projectId) => {
+        setTaskRequirementId(reqId);
+        if (projectId) setTaskProjectId(projectId);
+        // 实体转移，不是同实体动作：先关需求详情再显示新建弹窗，
+        // 不让两个 modal 叠着（Owner 2026-12-26：分情况）。
+        handleCloseDetail();
+        setShowCreateTask(true);
+      }}
+      onProjectClick={toggleProjectFilter}
+      previewMode={previewMode}
+    />
+  ) : (
+    <div className="flex items-center justify-center p-8">
+      <div className="max-w-xs w-full text-center space-y-3">
+        <div className="w-12 h-12 mx-auto rounded-xl bg-surface-elevated flex items-center justify-center">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-fg-tertiary"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 12h6" /></svg>
+        </div>
+        <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyDetailTitle', { defaultValue: 'No item selected' })}</h3>
+        <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyDetailHint', { defaultValue: 'Select a requirement or task from the list, or create one to get started.' })}</p>
+        <div className="flex items-center justify-center gap-2">
+          <button onClick={openCreateReq} className="px-3 py-1.5 text-[11px] bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium">{t('work:task.newRequirement')}</button>
+          <button onClick={() => { setTaskProjectId(selectedProjectId ?? ''); setShowCreateTask(true); }}
+            className="px-3 py-1.5 text-[11px] border border-amber-500/60 text-amber-600 rounded-lg font-medium">{t('work:task.newTaskBtn')}</button>
+        </div>
+        <button type="button" onClick={handleCloseDetail} className="text-[11px] text-fg-tertiary hover:text-fg-secondary">{t('common:close')}</button>
+      </div>
+    </div>
+  );
+  const detailAriaLabel = selectedTask?.title ?? selectedReq?.title ?? t('work:task.emptyDetailTitle');
+  const detailCompact = !selectedTask && !selectedReq;
 
   return (
     <div className="flex-1 overflow-hidden flex bg-surface-primary">
@@ -7514,9 +7611,12 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
           统一走右下那个详情槽，与需求/任务详情同一个落点。 */}
 
       {/* ── Task Board + Project Context (main) ── */}
+      {/* 移动端详情整页打开期间，列表只隐藏不卸载（display:none）：状态、展开项、
+          列表本身都留在原地，退出详情后按记下的文档滚动位置恢复（见 listScrollYRef）。 */}
       <div
         data-keyboard-pane="content"
         onPointerDown={() => setNavFocus('items')}
+        style={surface === 'page' ? { display: 'none' } : undefined}
         className="flex-1 min-w-0 overflow-hidden flex flex-col bg-surface-primary"
       >
         {/* Flash */}
@@ -7947,85 +8047,22 @@ export function WorkPage({ authUser, previewMode, previewData }: { authUser?: Au
         )}
       </div>
 
-      {/* Resize handle — desktop only, when detail is open */}
-      {/* ── Item detail modals (Owner 2026-12-22): the right-side detail slot is gone —
-          task / requirement / empty details are modals on every viewport. The task wins
-          when both are selected; closing it reveals the requirement behind (old dual view). ── */}
-      {showDetailSlot && selectedTask ? (
-        <DetailModalShell onClose={handleCloseDetail} ariaLabel={selectedTask.title}>
-          <TaskDetailPanel
-            task={selectedTask}
-            agents={agents}
-            projects={projects}
-            requirements={allRequirements}
-            allTasks={Object.values(board).flat()}
-            users={users}
-            onClose={handleCloseTask}
-            onRefresh={handleTaskRefresh}
-            authUser={authUser}
-            scrollToComments={scrollToComments}
-            onScrollToCommentsDone={() => setScrollToComments(false)}
-            onReqClick={req => { setSelectedReq(req); setSelectedTask(null); setRightDetailMode('item'); }}
-            onProjectClick={toggleProjectFilter}
-            tabCycleRef={detailTabCycleRef}
-          />
+      {/* ── Item detail（Owner 2026-12-22 / 2027-01-01）：
+          桌面端 = 弹窗（DetailModalShell，portal 到 body）；移动端 = 页内整页（不是弹窗 /
+          portal）：手机上弹窗也铺满全屏，但浮层会让手势/滚动与背后的待办列表打架
+          （里面没滚、外面的列表反而被滚了），退出后列表滚动位置还丢。整页渲染 + 列表
+          隐藏（上方 style），退出时按 listScrollYRef 恢复列表滚动位置。
+          task 优先于 req；两者都没有时渲染空态。 ── */}
+      {surface === 'page' && (
+        <div data-work-detail-page className="flex-1 min-w-0 h-dvh flex flex-col bg-surface-primary overflow-hidden">
+          {detailBody}
+        </div>
+      )}
+      {surface === 'modal' && (
+        <DetailModalShell onClose={handleCloseDetail} ariaLabel={detailAriaLabel} compact={detailCompact}>
+          {detailBody}
         </DetailModalShell>
-      ) : showDetailSlot && selectedReq ? (
-        <DetailModalShell onClose={handleCloseDetail} ariaLabel={selectedReq.title}>
-          <RequirementDetailPanel
-            req={selectedReq}
-            agents={agents}
-            projects={projects}
-            allTasks={Object.values(board).flat()}
-            users={users}
-            onClose={handleCloseDetail}
-            onApprove={handleApproveReq}
-            onReject={id => { setRejectReqId(id); }}
-            onCancel={async id => { await handleDeleteReq(id); handleCloseDetail(); }}
-            onStatusChange={async (id, status) => {
-              try { await api.requirements.updateStatus(id, status); msg(t(`work:status.requirement.${status}`, status)); markNotifRead({ requirementId: id }); handleReqRefresh(); } catch (e) { msg(`Error: ${e}`); }
-            }}
-            scrollToComments={scrollToComments}
-            onScrollToCommentsDone={() => setScrollToComments(false)}
-            onRefresh={handleReqRefresh}
-            authUser={authUser}
-            onTaskClick={task => {
-              setSelectedTask(task);
-              setSelectedReq(null);
-              setRightDetailMode('item');
-              enterMobileDetail();
-            }}
-            onCreateTask={(reqId, projectId) => {
-              setTaskRequirementId(reqId);
-              if (projectId) setTaskProjectId(projectId);
-              // 实体转移，不是同实体动作：先关需求详情再显示新建弹窗，
-              // 不让两个 modal 叠着（Owner 2026-12-26：分情况）。
-              handleCloseDetail();
-              setShowCreateTask(true);
-            }}
-            onProjectClick={toggleProjectFilter}
-            previewMode={previewMode}
-          />
-        </DetailModalShell>
-      ) : showDetailSlot ? (
-        <DetailModalShell onClose={handleCloseDetail} ariaLabel={t('work:task.emptyDetailTitle')} compact>
-          <div className="flex items-center justify-center p-8">
-            <div className="max-w-xs w-full text-center space-y-3">
-              <div className="w-12 h-12 mx-auto rounded-xl bg-surface-elevated flex items-center justify-center">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="text-fg-tertiary"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 12h6" /></svg>
-              </div>
-              <h3 className="text-sm font-medium text-fg-secondary">{t('work:task.emptyDetailTitle', { defaultValue: 'No item selected' })}</h3>
-              <p className="text-xs text-fg-tertiary leading-relaxed">{t('work:task.emptyDetailHint', { defaultValue: 'Select a requirement or task from the list, or create one to get started.' })}</p>
-              <div className="flex items-center justify-center gap-2">
-                <button onClick={openCreateReq} className="px-3 py-1.5 text-[11px] bg-brand-600 hover:bg-brand-500 text-on-brand rounded-lg font-medium">{t('work:task.newRequirement')}</button>
-                <button onClick={() => { setTaskProjectId(selectedProjectId ?? ''); setShowCreateTask(true); }}
-                  className="px-3 py-1.5 text-[11px] border border-amber-500/60 text-amber-600 rounded-lg font-medium">{t('work:task.newTaskBtn')}</button>
-              </div>
-              <button type="button" onClick={handleCloseDetail} className="text-[11px] text-fg-tertiary hover:text-fg-secondary">{t('common:close')}</button>
-            </div>
-          </div>
-        </DetailModalShell>
-      ) : null}
+      )}
 
       {showCreateProject && (
         <NewProjectModal
@@ -8836,7 +8873,7 @@ export function RequirementDetailPanel({
       )}
       {/* Body */}
       <div className="flex-1 min-h-0 relative">
-      <div ref={reqScrollRef} className="h-full overflow-y-auto p-5 space-y-4">
+      <div ref={reqScrollRef} className="h-full overflow-y-auto overscroll-contain p-5 space-y-4">
           <div>
             <label className="text-[10px] font-semibold text-fg-tertiary uppercase tracking-wider mb-1 block">{t('work:task.requirementDetailDescription')}</label>
             {editingDesc ? (
