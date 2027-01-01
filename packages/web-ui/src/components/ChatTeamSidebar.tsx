@@ -21,7 +21,7 @@ import {
   OpenClawImportModal,
 } from './TeamModals.tsx';
 import { Avatar } from './Avatar.tsx';
-import { useLayout } from '../contexts/LayoutContext.tsx';
+import { useLayout, useKeyboardPane } from '../contexts/LayoutContext.tsx';
 import { useEscapeDismiss } from '../hooks/useEscapeStack.ts';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { teamChannelKey } from '../lib/mobileTeamNav.ts';
@@ -292,6 +292,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
   const isMobile = useIsMobile();
   const isActive = usePageActive(PAGE.TEAM);
   const layout = useLayout();
+  const keyboardPaneCtx = useKeyboardPane();
   const isAdmin = authUser?.role === 'owner' || authUser?.role === 'admin';
   const externalMarkusIds = useMemo(() => new Set(externalAgents.map(ea => ea.markusAgentId).filter(Boolean) as string[]), [externalAgents]);
 
@@ -1459,7 +1460,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
   useEffect(() => {
     if (previewMode || isMobile || !isActive || hidden) return;
     const onKey = (e: KeyboardEvent) => {
-      const pane = layout?.keyboardPane ?? 'content';
+      const pane = keyboardPaneCtx?.keyboardPane ?? 'content';
       if (pane === 'l0') return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
@@ -1482,7 +1483,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
         }
         layout?.setL0FocusPageId(PAGE.TEAM);
         layout?.setLeftCollapsed(false);
-        layout?.setKeyboardPane('l0');
+        keyboardPaneCtx?.setKeyboardPane('l0');
         return;
       }
       if (bare === 'l' || bare === 'ArrowRight' || bare === 'Enter') {
@@ -1499,7 +1500,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
         if (item?.kind === 'team' && !expandedTeams.has(item.teamId)) {
           toggleTeam(item.teamId);
         } else {
-          layout?.setKeyboardPane('content');
+          keyboardPaneCtx?.setKeyboardPane('content');
         }
         return;
       }
@@ -1517,7 +1518,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
         if (e.key === 'G') {
           e.preventDefault();
           e.stopPropagation();
-          layout?.setKeyboardPane('l1');
+          keyboardPaneCtx?.setKeyboardPane('l1');
           if (items.length > 0) activateL1Item(items[items.length - 1]!);
           return;
         }
@@ -1529,7 +1530,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
             lastGPressRef.current = 0;
             e.preventDefault();
             e.stopPropagation();
-            layout?.setKeyboardPane('l1');
+            keyboardPaneCtx?.setKeyboardPane('l1');
             if (items.length > 0) activateL1Item(items[0]!);
             return;
           }
@@ -1548,7 +1549,7 @@ export const ChatTeamSidebar = memo(function ChatTeamSidebar({
       if (!move) return;
       e.preventDefault();
       e.stopPropagation();
-      layout?.setKeyboardPane('l1');
+      keyboardPaneCtx?.setKeyboardPane('l1');
 
       const items = rosterRef.current;
       if (items.length === 0) return;

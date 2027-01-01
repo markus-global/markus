@@ -64,6 +64,8 @@ describe('formatNotificationTime —— 一次性给全「相对 + 具体」', (
     const iso = ago(3 * HOUR);
     const { relative, absolute } = formatNotificationTime(iso, t, 'en-US');
     expect(relative).toBe('common:time.hoursAgo:3');
-    expect(absolute).toContain('2026');
+    // The absolute half is "now - 3h", so the year is the CURRENT one — the
+    // literal '2026' rotted on 2027-01-01 (fixed then).
+    expect(absolute).toContain(String(new Date().getFullYear()));
   });
 });

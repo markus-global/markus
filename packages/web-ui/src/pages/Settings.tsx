@@ -8,7 +8,7 @@ import { navBus } from '../navBus.ts';
 import { PAGE } from '../routes.ts';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
-import { useLayout } from '../contexts/LayoutContext.tsx';
+import { useLayout, useKeyboardPane } from '../contexts/LayoutContext.tsx';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
 import { proxyFailureMessage } from '../lib/proxyFailure.ts';
 import {
@@ -254,7 +254,8 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
   const isMobile = useIsMobile();
   const isActive = usePageActive(PAGE.SETTINGS);
   const layout = useLayout();
-  const keyboardPane = layout?.keyboardPane ?? 'content';
+  const keyboardPaneCtx = useKeyboardPane();
+  const keyboardPane = keyboardPaneCtx?.keyboardPane ?? 'content';
   const [activeTab, setActiveTab] = useState<SettingsTab | null>(getSettingsTab);
   // Mobile-only: sign-out lives at the bottom of the settings group list, where
   // the desktop rail has its own entry via the account popover.
@@ -1264,7 +1265,7 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
   useEffect(() => {
     if (isMobile || !isActive) return;
     const onKey = (e: KeyboardEvent) => {
-      if (layout?.keyboardPane === 'l0') return;
+      if (keyboardPaneCtx?.keyboardPane === 'l0') return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
       const bare = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -1277,7 +1278,7 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
       if (!move) return;
       e.preventDefault();
       e.stopPropagation();
-      layout?.setKeyboardPane('l1');
+      keyboardPaneCtx?.setKeyboardPane('l1');
       const tabs = navigableTabsRef.current;
       if (tabs.length === 0) return;
       const curId = resolvedTabRef.current;
@@ -1333,7 +1334,7 @@ export function Settings({ theme, onThemeChange, authUser, onLogout, onUserUpdat
                       data-settings-tab-id={tab.id}
                       onClick={() => {
                         navigateTab(tab.id);
-                        layout?.setKeyboardPane('l1');
+                        keyboardPaneCtx?.setKeyboardPane('l1');
                       }}
                       className={`w-full flex items-center gap-2.5 text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors text-fg-primary ${
                         resolvedTab === tab.id

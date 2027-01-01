@@ -95,7 +95,7 @@ describe('LicenseService', () => {
         json: async () => ({
           success: true,
           plan: 'enterprise',
-          validUntil: '2027-01-01T00:00:00.000Z',
+          validUntil: '2099-01-01T00:00:00.000Z',
           features: ['sso'],
         }),
       } as Response);
@@ -181,7 +181,7 @@ describe('LicenseService', () => {
       vi.mocked(fetch).mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => ({ success: true, plan: 'enterprise', validUntil: '2027-01-01T00:00:00.000Z' }),
+        json: async () => ({ success: true, plan: 'enterprise', validUntil: '2099-01-01T00:00:00.000Z' }),
       } as Response);
       await service.activateLicense('ent-key');
 
@@ -198,7 +198,7 @@ describe('LicenseService', () => {
         json: async () => ({
           success: true,
           plan: 'enterprise',
-          validUntil: '2027-01-01T00:00:00.000Z',
+          validUntil: '2099-01-01T00:00:00.000Z',
         }),
       } as Response);
       await service.activateLicense('ent-key');
@@ -217,7 +217,7 @@ describe('LicenseService', () => {
       vi.mocked(fetch).mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => ({ success: true, plan: 'enterprise', validUntil: '2027-01-01T00:00:00.000Z' }),
+        json: async () => ({ success: true, plan: 'enterprise', validUntil: '2099-01-01T00:00:00.000Z' }),
       } as Response);
       await service.activateLicense('ent-key');
 
@@ -254,7 +254,7 @@ describe('LicenseService', () => {
             license: {
               licenseKey: 'hub-key',
               plan: 'enterprise',
-              validUntil: '2027-01-01T00:00:00.000Z',
+              validUntil: '2099-01-01T00:00:00.000Z',
               isTrial: false,
               features: ['sso'],
             },
@@ -263,7 +263,7 @@ describe('LicenseService', () => {
         .mockResolvedValueOnce({
           ok: true,
           status: 200,
-          json: async () => ({ valid: true, plan: 'enterprise', validUntil: '2027-01-01T00:00:00.000Z' }),
+          json: async () => ({ valid: true, plan: 'enterprise', validUntil: '2099-01-01T00:00:00.000Z' }),
         } as Response);
 
       const info = await fresh.revalidate();

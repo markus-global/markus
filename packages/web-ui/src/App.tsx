@@ -41,7 +41,7 @@ import { api, hubApi, clearHubLocalCache, AUTH_EXPIRED_EVENT, resetAuthExpiredNo
 import { fetchLlmSettings } from './lib/llmSettingsCache.ts';
 import { navBus } from './navBus.ts';
 import { useResizablePanel } from './hooks/useResizablePanel.ts';
-import { useLayout, isBrowserTabReopenSuppressed } from './contexts/LayoutContext.tsx';
+import { useLayout, useKeyboardPane, isBrowserTabReopenSuppressed } from './contexts/LayoutContext.tsx';
 import { useTheme } from './hooks/useTheme.ts';
 import { useIsMobile } from './hooks/useIsMobile.ts';
 import { isElectron } from './hooks/useElectron.ts';
@@ -316,6 +316,7 @@ export function App() {
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
 
   const layout = useLayout();
+  const keyboardPaneCtx = useKeyboardPane();
   const toggleLeftCollapsed = layout?.toggleLeftCollapsed;
   const setLeftCollapsed = layout?.setLeftCollapsed;
 
@@ -329,8 +330,8 @@ export function App() {
     setRailsCollapseHook?.(() => setSidebarCollapsed(true));
     return () => setRailsCollapseHook?.(null);
   }, [setRailsCollapseHook, setSidebarCollapsed]);
-  const keyboardPane = layout?.keyboardPane ?? 'l0';
-  const setKeyboardPane = layout?.setKeyboardPane;
+  const keyboardPane = keyboardPaneCtx?.keyboardPane ?? 'l0';
+  const setKeyboardPane = keyboardPaneCtx?.setKeyboardPane;
   const l0FocusPageId = layout?.l0FocusPageId ?? null;
   const setL0FocusPageId = layout?.setL0FocusPageId;
   const pageRef = useRef(page);
