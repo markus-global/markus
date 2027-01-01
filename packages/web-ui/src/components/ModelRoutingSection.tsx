@@ -282,11 +282,11 @@ export function ModelRoutingSection({ onSave, configuredProviders }: Props) {
   if (!loaded) {
     return (
       <div className="space-y-4">
-        <div className="bg-surface-elevated rounded-xl p-5 animate-pulse">
-          <div className="h-4 bg-surface-overlay rounded w-1/3 mb-3" />
-          <div className="h-3 bg-surface-overlay rounded w-2/3 mb-4" />
+        <div className="bg-surface-skeleton rounded-xl p-5 animate-pulse">
+          <div className="h-4 bg-surface-elevated rounded w-1/3 mb-3" />
+          <div className="h-3 bg-surface-elevated rounded w-2/3 mb-4" />
           <div className="space-y-2">
-            {[1, 2, 3, 4, 5].map(i => <div key={i} className="h-10 bg-surface-overlay rounded-lg" />)}
+            {[1, 2, 3, 4, 5].map(i => <div key={i} className="h-10 bg-surface-elevated rounded-lg" />)}
           </div>
         </div>
       </div>

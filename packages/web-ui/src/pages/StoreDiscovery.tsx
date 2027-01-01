@@ -5,7 +5,7 @@ import { hubApi, type HubItem } from '../api.ts';
 import { AssetCard } from '../components/AssetCard.tsx';
 import { Masonry } from '../components/Masonry.tsx';
 import { CreatorAvatar } from '../components/AssetIdentity.tsx';
-import { ListLoading, EmptyState, InlineError } from '../components/AsyncState.tsx';
+import { EmptyState, InlineError } from '../components/AsyncState.tsx';
 import {
   ASSET_TYPE_I18N,
   assetCoverGradient,
@@ -99,8 +99,40 @@ function Rail({ items, onOpen }: { items: HubItem[]; onOpen: (i: HubItem) => voi
   );
 }
 
+/**
+ * Loading placeholders shaped like the real content (3 hero cards + a 3-col
+ * card grid), not generic text lines. Colours come from `bg-surface-skeleton`
+ * — one token per theme — because `bg-surface-elevated` is pure white in the
+ * light theme and the whole loading state painted as a blank page.
+ */
+function FeaturedSkeleton() {
+  const { t } = useTranslation('common');
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4" role="status" aria-label={t('loading')}>
+      {Array.from({ length: 3 }).map((_, i) => (
+        <div key={i} className="h-44 md:h-52 rounded-2xl bg-surface-skeleton animate-pulse" aria-hidden="true" />
+      ))}
+    </div>
+  );
+}
+
 function RailSkeleton() {
-  return <ListLoading rows={4} />;
+  const { t } = useTranslation('common');
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" role="status" aria-label={t('loading')}>
+      {Array.from({ length: 6 }).map((_, i) => (
+        <div key={i} className="asset-card min-h-[180px] p-4 flex flex-col gap-3 animate-pulse" aria-hidden="true">
+          {/* cover (the real card's artwork block) */}
+          <div className="h-20 rounded-xl bg-surface-skeleton/60" />
+          <div className="mt-auto space-y-2">
+            <div className="h-3.5 w-2/3 rounded bg-surface-skeleton" />
+            <div className="h-2.5 w-1/2 rounded bg-surface-skeleton/70" />
+            <div className="h-2.5 w-5/6 rounded bg-surface-skeleton/70" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function StoreDiscovery({ onOpenType }: StoreDiscoveryProps) {
@@ -193,7 +225,7 @@ export function StoreDiscovery({ onOpenType }: StoreDiscoveryProps) {
 
       {/* Featured */}
       {loading ? (
-        <ListLoading rows={3} />
+        <FeaturedSkeleton />
       ) : featured.length > 0 ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {featured.map((it) => (

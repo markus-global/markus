@@ -29,6 +29,14 @@
   --color-surface-elevated: oklch(0.215 0.006 270);
   --color-surface-overlay: oklch(0.265 0.006 270);
   --color-surface-chat-bubble: oklch(0.165 0.006 270);
+  /* Loading-skeleton fill. It is NOT surface-elevated: in the light theme
+     surface-elevated === surface-primary === oklch(1 0 0), so a
+     `bg-surface-elevated` skeleton bar was white-on-white and the whole
+     loading state painted as a blank page (Owner screenshot 2027-01-01,
+     Windows light theme, Explore). One token per theme keeps the placeholder
+     visible on every surface of that theme; skeleton bars only, never a real
+     card/input background. */
+  --color-surface-skeleton: oklch(0.30 0.006 270);
 
   --color-border-default: oklch(0.265 0.006 270);
   --color-border-subtle: oklch(0.22 0.005 270);
@@ -120,6 +128,7 @@ html.light {
   --color-surface-elevated: oklch(1 0 0);
   --color-surface-overlay: oklch(0.93 0.005 270);
   --color-surface-chat-bubble: oklch(0.96 0.01 250);
+  --color-surface-skeleton: oklch(0.90 0.004 270);
   --color-border-default: oklch(0.91 0.006 270);
   --color-border-subtle: oklch(0.94 0.004 270);
   --color-fg-primary: oklch(0.18 0.006 264);
@@ -157,6 +166,7 @@ html.light {
     --color-surface-elevated: oklch(1 0 0);
     --color-surface-overlay: oklch(0.93 0.005 270);
     --color-surface-chat-bubble: oklch(0.96 0.01 250);
+    --color-surface-skeleton: oklch(0.90 0.004 270);
     --color-border-default: oklch(0.91 0.006 270);
     --color-border-subtle: oklch(0.94 0.004 270);
     --color-fg-primary: oklch(0.18 0.006 264);
@@ -202,6 +212,7 @@ html.cyberpunk {
   --color-surface-elevated: oklch(0.17 0.025 300);
   --color-surface-overlay: oklch(0.20 0.030 300);
   --color-surface-chat-bubble: oklch(0.15 0.025 300);
+  --color-surface-skeleton: oklch(0.28 0.03 300);
   --color-border-default: oklch(0.26 0.04 330);
   --color-border-subtle: oklch(0.22 0.03 330);
   --color-fg-primary: oklch(0.95 0.01 330);
@@ -238,6 +249,7 @@ html.mono {
   --color-surface-elevated: oklch(0 0 0);
   --color-surface-overlay: oklch(0 0 0);
   --color-surface-chat-bubble: oklch(0 0 0);
+  --color-surface-skeleton: oklch(0.25 0 0);
   --color-border-default: oklch(0.35 0 0);
   --color-border-subtle: oklch(0.35 0 0);
   --color-fg-primary: oklch(1 0 0);
@@ -532,11 +544,14 @@ html {
   100% { background-position: 200% 0; }
 }
 .skeleton {
+  /* Base = the theme's skeleton fill (visible on that theme's page surface);
+     the moving band is mixed toward surface-elevated so it reads as a lighter
+     sweep in the light theme and a slightly darker one in the dark theme. */
   background: linear-gradient(
     90deg,
-    var(--color-surface-secondary) 25%,
-    var(--color-surface-elevated) 37%,
-    var(--color-surface-secondary) 63%
+    var(--color-surface-skeleton) 25%,
+    color-mix(in oklab, var(--color-surface-skeleton) 60%, var(--color-surface-elevated)) 37%,
+    var(--color-surface-skeleton) 63%
   );
   background-size: 200% 100%;
   animation: skeleton-shimmer 1.4s ease-in-out infinite;

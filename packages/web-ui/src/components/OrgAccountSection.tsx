@@ -81,7 +81,7 @@ function OrgSlugRow({ orgId }: { orgId?: string }) {
  * data arrived, so the page height jumped under the user's cursor.
  */
 function ValueSkeleton({ w = 'w-16' }: { w?: string }) {
-  return <span className={`inline-block h-3 ${w} animate-pulse rounded bg-surface-elevated`} aria-hidden="true" />;
+  return <span className={`inline-block h-3 ${w} animate-pulse rounded bg-surface-skeleton`} aria-hidden="true" />;
 }
 
 export function OrgSummarySection({ authUser }: { authUser?: AuthUser }) {

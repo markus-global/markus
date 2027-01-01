@@ -172,9 +172,9 @@ export function WorkflowRunDrawer({
             </h3>
             {tasksLoading && steps.length === 0 ? (
               <div className="space-y-2" aria-busy="true">
-                <div className="h-3 w-2/3 animate-pulse rounded bg-surface-elevated" />
-                <div className="h-3 w-full animate-pulse rounded bg-surface-elevated" />
-                <div className="h-3 w-1/2 animate-pulse rounded bg-surface-elevated" />
+                <div className="h-3 w-2/3 animate-pulse rounded bg-surface-skeleton" />
+                <div className="h-3 w-full animate-pulse rounded bg-surface-skeleton" />
+                <div className="h-3 w-1/2 animate-pulse rounded bg-surface-skeleton" />
               </div>
             ) : steps.length === 0 ? (
               <p className="text-[11px] text-fg-muted">{t('work:task.workflowLoading', '加载中…')}</p>

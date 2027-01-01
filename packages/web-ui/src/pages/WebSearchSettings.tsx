@@ -264,7 +264,7 @@ export function WebSearchSettings() {
                 {loading ? (
                   // Pending: hold the switch's footprint instead of rendering the
                   // "unavailable" state, which would be a wrong answer, not a delay.
-                  <span className="inline-block h-5 w-9 shrink-0 animate-pulse rounded-full bg-surface-elevated" aria-hidden="true" />
+                  <span className="inline-block h-5 w-9 shrink-0 animate-pulse rounded-full bg-surface-skeleton" aria-hidden="true" />
                 ) : markus?.available ? (
                   <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
                     {markusSaving && <Spinner className="w-3 h-3 text-fg-tertiary" />}

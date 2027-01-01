@@ -352,7 +352,7 @@ export const MarkdownImage = memo(function MarkdownImage({ src, alt, onPreview, 
   return (
     <span className="inline-block align-middle max-w-full">
       {!loaded && (
-        <span className="block w-full min-h-[80px] max-w-[400px] bg-surface-elevated rounded-lg animate-pulse" />
+        <span className="block w-full min-h-[80px] max-w-[400px] bg-surface-skeleton rounded-lg animate-pulse" />
       )}
       {displaySrc ? (
         <img
