@@ -64,7 +64,7 @@
   },
   "detail": {
     "selectToView": "Sélectionnez un livrable pour voir les détails",
-    "keyboardHint": "Utilisez les flèches ↑↓ pour naviguer, ⌘F pour rechercher",
+    "keyboardHint": "Utilisez les flèches ↑↓ pour naviguer, {{kbd}} pour rechercher",
     "details": "Détails",
     "verify": "Vérifier",
     "flagOutdated": "Signaler comme obsolète",

@@ -64,7 +64,7 @@
   },
   "detail": {
     "selectToView": "请选择交付物以查看详情",
-    "keyboardHint": "使用 ↑↓ 方向键导航，⌘F 搜索",
+    "keyboardHint": "使用 ↑↓ 方向键导航，{{kbd}} 搜索",
     "details": "详情",
     "builderWithType": "构建器 {{type}}",
     "verify": "验证",

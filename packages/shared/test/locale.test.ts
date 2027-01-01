@@ -10,7 +10,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { resolveUiLocale, splashStatus, SPLASH_COPY, SUPPORTED_UI_LOCALES } from '../src/locale.js';
+import { resolveUiLocale, splashStatus, splashTips, SPLASH_COPY, SUPPORTED_UI_LOCALES } from '../src/locale.js';
 
 /**
  * 品牌副标题只有**一个说法**：启动页（`SPLASH_COPY`，desktop 注入）与登录页
@@ -94,5 +94,25 @@ describe('SPLASH_COPY', () => {
   it('renders the localized stage text, and falls back to boot for unknown stages', () => {
     expect(splashStatus('zh-CN', 'services')).not.toBe(splashStatus('en', 'services'));
     expect(splashStatus('en', 'no-such-stage')).toBe(SPLASH_COPY.en.statuses.boot);
+  });
+
+  it('splash tips spell the platform modifier: ⌘ on macOS, Ctrl+ elsewhere', () => {
+    for (const locale of SUPPORTED_UI_LOCALES) {
+      const mac = splashTips(locale, 'darwin').join(' ');
+      const win = splashTips(locale, 'win32').join(' ');
+      expect(mac).not.toContain('{mod}');
+      expect(win).not.toContain('{mod}');
+      expect(mac).toContain('⌘');
+      expect(win).toContain('Ctrl+');
+      expect(win).not.toContain('⌘');
+    }
+  });
+
+  it('splash tips name shortcuts that exist: search is P (not K), right panel is L / J', () => {
+    const en = splashTips('en', 'darwin').join(' ');
+    expect(en).toContain('⌘P');
+    expect(en).not.toContain('⌘K');
+    expect(en).toContain('⌘L');
+    expect(en).toContain('⌘J');
   });
 });

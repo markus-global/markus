@@ -1,5 +1,5 @@
 import { app, BrowserWindow, shell, dialog } from 'electron';
-import { setChromiumProxyApplier, SPLASH_COPY, splashStatus } from '@markus/shared';
+import { setChromiumProxyApplier, SPLASH_COPY, splashStatus, splashTips } from '@markus/shared';
 import { getUiLocale } from './ui-locale.js';
 import { getStoredTheme, resolveSplashTheme } from './ui-theme.js';
 import { applyEmbeddedBrowserProxy } from './embedded-browser.js';
@@ -335,7 +335,7 @@ app.whenReady().then(async () => {
     const sub = document.getElementById('sub');
     if (sub) sub.textContent = ${JSON.stringify(splashCopy.subtitle)};
     if (typeof window.__markusSetTips === 'function') {
-      window.__markusSetTips(${JSON.stringify(splashCopy.tips)});
+      window.__markusSetTips(${JSON.stringify(splashTips(currentUiLocale, process.platform))});
     }
   })()`).catch(() => {});
 
