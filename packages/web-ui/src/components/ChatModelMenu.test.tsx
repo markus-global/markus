@@ -204,3 +204,95 @@ describe('ChatModelMenu 浮窗几何：两侧都在屏幕内', () => {
     }
   });
 });
+
+/**
+ * 软键盘弹起后浮窗留在可见视口内（Owner 2027-01-01）：点浮窗里的搜索框 →
+ * visualViewport 缩小 → 触发按钮被键盘盖住，浮窗必须改贴键盘上沿，输入内容可见。
+ */
+describe('ChatModelMenu 软键盘：浮窗始终整块落在可见视口内', () => {
+  function fakeVisualViewport(init: { height: number; offsetTop: number }) {
+    const listeners = new Map<string, Set<() => void>>();
+    return {
+      height: init.height,
+      offsetTop: init.offsetTop,
+      width: 390,
+      addEventListener: (t: string, cb: () => void) => {
+        if (!listeners.has(t)) listeners.set(t, new Set());
+        listeners.get(t)!.add(cb);
+      },
+      removeEventListener: (t: string, cb: () => void) => { listeners.get(t)?.delete(cb); },
+      dispatch: (t: string) => { for (const cb of [...(listeners.get(t) ?? [])]) cb(); },
+    };
+  }
+
+  it('键盘弹起（可视视口 0..460）：贴键盘上沿；收起后回到按钮上方', async () => {
+    const vv = fakeVisualViewport({ height: 844, offsetTop: 0 });
+    const prevVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    const prevW = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    const prevH = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+    try {
+      await mountAndLoad();
+      const trigger = screen.getByRole('button', { name: 'qwen4-max' });
+      vi.spyOn(trigger.parentElement!, 'getBoundingClientRect').mockReturnValue({
+        left: 193, right: 303, top: 798, bottom: 822, width: 110, height: 24, x: 193, y: 798,
+        toJSON: () => ({}),
+      } as DOMRect);
+      fireEvent.click(trigger);
+      let menu = document.querySelector<HTMLElement>('[data-model-menu]')!;
+      expect(menu).toBeTruthy();
+      expect(parseFloat(menu.style.bottom)).toBe(844 - 798 + 8);
+      expect(parseFloat(menu.style.maxHeight)).toBe(360);
+
+      vv.height = 460; // 键盘弹起
+      act(() => { vv.dispatch('resize'); });
+      menu = document.querySelector<HTMLElement>('[data-model-menu]')!;
+      const bottom = parseFloat(menu.style.bottom);
+      const maxH = parseFloat(menu.style.maxHeight);
+      expect(844 - bottom).toBeLessThanOrEqual(460 - 8); // 下缘在键盘上沿之上
+      expect(844 - bottom - maxH).toBeGreaterThanOrEqual(8); // 上缘不出屏
+      expect(maxH).toBe(360);
+
+      vv.height = 844; // 键盘收起
+      act(() => { vv.dispatch('resize'); });
+      menu = document.querySelector<HTMLElement>('[data-model-menu]')!;
+      expect(parseFloat(menu.style.bottom)).toBe(844 - 798 + 8);
+    } finally {
+      if (prevVV) Object.defineProperty(window, 'visualViewport', prevVV);
+      else delete (window as unknown as Record<string, unknown>)['visualViewport'];
+      if (prevW) Object.defineProperty(window, 'innerWidth', prevW);
+      if (prevH) Object.defineProperty(window, 'innerHeight', prevH);
+    }
+  });
+
+  it('可视视口很矮（横屏/大键盘 260px）：maxHeight 收窄到可见区，顶部搜索框仍可见', async () => {
+    const vv = fakeVisualViewport({ height: 844, offsetTop: 0 });
+    const prevVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    const prevW = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    const prevH = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+    try {
+      await mountAndLoad();
+      const trigger = screen.getByRole('button', { name: 'qwen4-max' });
+      vi.spyOn(trigger.parentElement!, 'getBoundingClientRect').mockReturnValue({
+        left: 193, right: 303, top: 798, bottom: 822, width: 110, height: 24, x: 193, y: 798,
+        toJSON: () => ({}),
+      } as DOMRect);
+      fireEvent.click(trigger);
+      vv.height = 260;
+      act(() => { vv.dispatch('resize'); });
+      const menu = document.querySelector<HTMLElement>('[data-model-menu]')!;
+      expect(parseFloat(menu.style.maxHeight)).toBe(260 - 16);
+      expect(844 - parseFloat(menu.style.bottom)).toBe(260 - 8);
+    } finally {
+      if (prevVV) Object.defineProperty(window, 'visualViewport', prevVV);
+      else delete (window as unknown as Record<string, unknown>)['visualViewport'];
+      if (prevW) Object.defineProperty(window, 'innerWidth', prevW);
+      if (prevH) Object.defineProperty(window, 'innerHeight', prevH);
+    }
+  });
+});

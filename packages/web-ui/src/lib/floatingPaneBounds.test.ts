@@ -9,6 +9,7 @@ import {
   horizontalBoundsFor,
   placeFloatingDialog,
   placeAnchoredPopup,
+  placeAnchoredPopupVertical,
 } from './floatingPaneBounds.ts';
 
 describe('floatingPaneBounds — 浮窗不出聊天区', () => {
@@ -89,5 +90,55 @@ describe('placeAnchoredPopup — 右缘锚定菜单两侧都不溢出（移动�
     expect(width).toBe(264);
     expect(left).toBe(POPOVER_MARGIN);
     expect(left + width).toBe(280 - POPOVER_MARGIN);
+  });
+});
+
+describe('placeAnchoredPopupVertical — 软键盘弹起后浮窗仍在可见视口内', () => {
+  const base = { layoutHeight: 844, preferredMaxHeight: 360, margin: POPOVER_MARGIN };
+
+  it('无键盘：仍贴在触发按钮上方（与旧公式 innerHeight - top + 8 一致）', () => {
+    const { bottom, maxHeight } = placeAnchoredPopupVertical({
+      ...base, anchorTop: 798, visibleTop: 0, visibleBottom: 844,
+    });
+    expect(bottom).toBe(844 - 798 + POPOVER_MARGIN);
+    expect(maxHeight).toBe(360);
+  });
+
+  it('键盘弹起（visual viewport 0..460）：按钮被盖住 → 贴键盘上沿，整块可见', () => {
+    const { bottom, maxHeight } = placeAnchoredPopupVertical({
+      ...base, anchorTop: 798, visibleTop: 0, visibleBottom: 460,
+    });
+    const topEdge = 844 - bottom - maxHeight;
+    expect(topEdge).toBeGreaterThanOrEqual(POPOVER_MARGIN);
+    expect(844 - bottom).toBeLessThanOrEqual(460 - POPOVER_MARGIN);
+    expect(maxHeight).toBe(360);
+  });
+
+  it('iOS 可视视口被平移（offsetTop 300, height 460 → 可见 300..760）：夹在可见区内', () => {
+    const visibleTop = 300;
+    const visibleBottom = 760;
+    const { bottom, maxHeight } = placeAnchoredPopupVertical({
+      ...base, anchorTop: 798, visibleTop, visibleBottom,
+    });
+    const topEdge = 844 - bottom - maxHeight;
+    const bottomEdge = 844 - bottom;
+    expect(topEdge).toBeGreaterThanOrEqual(visibleTop + POPOVER_MARGIN);
+    expect(bottomEdge).toBeLessThanOrEqual(visibleBottom - POPOVER_MARGIN);
+  });
+
+  it('可见区很矮：收窄 maxHeight（贴可见区下缘，搜索框仍在顶部可见）', () => {
+    const { bottom, maxHeight } = placeAnchoredPopupVertical({
+      ...base, anchorTop: 798, visibleTop: 0, visibleBottom: 260,
+    });
+    expect(maxHeight).toBe(260 - 2 * POPOVER_MARGIN);
+    expect(844 - bottom).toBe(260 - POPOVER_MARGIN);
+  });
+
+  it('按钮仍在可见区但上方空间有限：高度不超过按钮上方到可见区上缘', () => {
+    const { bottom, maxHeight } = placeAnchoredPopupVertical({
+      ...base, anchorTop: 200, visibleTop: 0, visibleBottom: 844,
+    });
+    expect(bottom).toBe(844 - (200 - POPOVER_MARGIN));
+    expect(maxHeight).toBe(200 - 2 * POPOVER_MARGIN);
   });
 });

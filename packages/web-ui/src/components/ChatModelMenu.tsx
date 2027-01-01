@@ -4,7 +4,7 @@ import { api } from '../api';
 import { fetchLlmSettings, invalidateLlmSettings } from '../lib/llmSettingsCache';
 import { notifyAgentModelChanged } from '../lib/agentModelSignals';
 import { isChatCapableModel } from '../lib/modelCapabilities';
-import { floatingPaneBounds, placeAnchoredPopup } from '../lib/floatingPaneBounds.ts';
+import { floatingPaneBounds, placeAnchoredPopup, placeAnchoredPopupVertical } from '../lib/floatingPaneBounds.ts';
 import { Switch } from './Switch';
 
 export interface ChatModelSelection {
@@ -35,6 +35,9 @@ const MODEL_DISPLAY_LIMIT = 80;
 
 /** 模型浮窗的首选宽度（px）；实际宽度 = min(它, 可用屏幕宽度)。 */
 const MODEL_MENU_WIDTH = 300;
+
+/** 模型浮窗的首选最大高度（px）；软键盘弹起后按可见视口收窄。 */
+const MODEL_MENU_MAX_HEIGHT = 360;
 
 /**
  * Media-only endpoints must never reach this picker: binding one (e.g. the local
@@ -109,14 +112,23 @@ export function ChatModelMenu({
    * 被裁掉（Owner 2027-01-01）。这里按屏幕 bounds 两侧夹：left >= 8 且
    * left + width <= 右界（右栏开着时右界 = 右栏左缘）。见 lib/floatingPaneBounds.ts。
    */
-  const [menuPos, setMenuPos] = useState<{ left: number; width: number; bottom: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; width: number; bottom: number; maxHeight: number } | null>(null);
 
   const positionMenu = useCallback(() => {
     const rect = rootRef.current?.getBoundingClientRect();
     if (!rect) return null;
     const { left, width } = placeAnchoredPopup(rect.right, MODEL_MENU_WIDTH, floatingPaneBounds());
-    const bottom = Math.max(8, window.innerHeight - rect.top + 8);
-    return { left, width, bottom };
+    // 垂直方向按**可见视口**摆放：软键盘弹起后 visual viewport 缩小、触发按钮被
+    // 盖住时浮窗改贴键盘上沿（连同顶部搜索框一起可见），不再被键盘压住看不清输入。
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    const { bottom, maxHeight } = placeAnchoredPopupVertical({
+      anchorTop: rect.top,
+      layoutHeight: window.innerHeight,
+      visibleTop: vv?.offsetTop ?? 0,
+      visibleBottom: vv ? vv.offsetTop + vv.height : window.innerHeight,
+      preferredMaxHeight: MODEL_MENU_MAX_HEIGHT,
+    });
+    return { left, width, bottom, maxHeight };
   }, []);
 
   const toggleOpen = () => {
@@ -125,16 +137,26 @@ export function ChatModelMenu({
     setOpen(true);
   };
 
-  // 打开期间窗口尺寸/方向变了（手机横竖屏）重新定位，仍在屏幕内。
+  // 打开期间重新定位：窗口尺寸/方向变了（横竖屏），或软键盘弹起/收起/页面被可视
+  // 视口平移（visualViewport resize/scroll）—— 浮窗始终整块留在可见区域里。
   useEffect(() => {
     if (!open) return;
-    const onResize = () => {
+    const onMove = () => {
       const next = positionMenu();
       if (!next) return;
-      setMenuPos(prev => (prev && prev.left === next.left && prev.width === next.width && prev.bottom === next.bottom ? prev : next));
+      setMenuPos(prev => (prev
+        && prev.left === next.left && prev.width === next.width
+        && prev.bottom === next.bottom && prev.maxHeight === next.maxHeight ? prev : next));
     };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    window.addEventListener('resize', onMove);
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    vv?.addEventListener('resize', onMove);
+    vv?.addEventListener('scroll', onMove);
+    return () => {
+      window.removeEventListener('resize', onMove);
+      vv?.removeEventListener('resize', onMove);
+      vv?.removeEventListener('scroll', onMove);
+    };
   }, [open, positionMenu]);
 
   const loadModels = useCallback(async () => {
@@ -331,8 +353,8 @@ export function ChatModelMenu({
         <div
           onKeyDown={onMenuKeyDown}
           data-model-menu
-          style={{ left: menuPos.left, width: menuPos.width, bottom: menuPos.bottom }}
-          className="fixed max-h-[360px] flex flex-col rounded-xl border border-border-default bg-surface-elevated shadow-xl z-50 overflow-hidden"
+          style={{ left: menuPos.left, width: menuPos.width, bottom: menuPos.bottom, maxHeight: menuPos.maxHeight }}
+          className="fixed flex flex-col rounded-xl border border-border-default bg-surface-elevated shadow-xl z-50 overflow-hidden"
         >
           <div className="p-2 border-b border-border-default/60 space-y-2">
             <input
