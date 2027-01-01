@@ -438,9 +438,9 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
     const provider = this.providers.get(providerName);
     if (!provider) return undefined;
 
-    // Markus / OpenRouter catalogs use vendor/model slugs natively.
+    // Markus / OpenRouter / TrustedRouter catalogs use vendor/model slugs natively.
     if (providerName === 'markus' || provider instanceof MarkusProvider) return requestedModel;
-    if (providerName === 'openrouter') return requestedModel;
+    if (providerName === 'openrouter' || providerName === 'trustedrouter') return requestedModel;
 
     if (provider.model === requestedModel) return requestedModel;
 
@@ -2371,7 +2371,7 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
     for (const [name, p] of this.providers.entries()) {
       providers[name] = { model: p.model, configured: true };
     }
-    for (const name of ['anthropic', 'openai', 'openai-codex', 'google', 'ollama', 'minimax', 'minimax-cn', 'siliconflow', 'siliconflow-intl', 'openrouter', 'zai', 'deepseek', 'markus']) {
+    for (const name of ['anthropic', 'openai', 'openai-codex', 'google', 'ollama', 'minimax', 'minimax-cn', 'siliconflow', 'siliconflow-intl', 'openrouter', 'trustedrouter', 'zai', 'deepseek', 'markus']) {
       if (!providers[name]) {
         providers[name] = { model: '', configured: false };
       }
@@ -2414,7 +2414,7 @@ exists" — it says nothing about whether the endpoint answers. A local daemon
       };
     }
 
-    for (const name of ['anthropic', 'openai', 'openai-codex', 'google', 'ollama', 'minimax', 'minimax-cn', 'siliconflow', 'siliconflow-intl', 'openrouter', 'zai', 'deepseek', 'markus']) {
+    for (const name of ['anthropic', 'openai', 'openai-codex', 'google', 'ollama', 'minimax', 'minimax-cn', 'siliconflow', 'siliconflow-intl', 'openrouter', 'trustedrouter', 'zai', 'deepseek', 'markus']) {
       if (!providers[name]) {
         const oauthProfile = this._profileStore?.getDefaultProfile(name);
         const enrichedModels = this.getProviderModels(name);
@@ -2727,6 +2727,7 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   minimax: 'MiniMax (Global)',
   'minimax-cn': 'MiniMax (中国)',
   openrouter: 'OpenRouter',
+  trustedrouter: 'TrustedRouter',
   zai: 'ZAI (GLM)',
   deepseek: 'DeepSeek',
   xai: 'xAI (Grok)',

@@ -426,7 +426,7 @@ export function registerModelCommand(program: Command) {
   program
     .command('model')
     .description('Configure LLM providers, API keys, model selection, and credential pooling')
-    .option('--provider <name>', 'Provider id (anthropic/openai/google/deepseek/siliconflow/minimax/openrouter/zai/xai/mistral/groq/together_ai/fireworks_ai/perplexity/cohere/moonshot/volcengine/dashscope/ollama)')
+    .option('--provider <name>', 'Provider id (anthropic/openai/google/deepseek/siliconflow/minimax/openrouter/trustedrouter/zai/xai/mistral/groq/together_ai/fireworks_ai/perplexity/cohere/moonshot/volcengine/dashscope/ollama)')
     .option('--api-key <key>', 'API key for the provider')
     .option('--model <model>', 'Model name to use')
     .option('--default', 'Set this provider as the default')

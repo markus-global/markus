@@ -643,6 +643,34 @@ describe('APIServer deep route coverage', () => {
       delete process.env['OPENAI_API_KEY'];
     });
 
+    it('detects a TrustedRouter key in the environment and applies it', async () => {
+      vi.stubEnv('TRUSTEDROUTER_API_KEY', 'env-trustedrouter-key');
+      try {
+        const llmRouter = ctx.server['llmRouter'] as {
+          getProvider: ReturnType<typeof vi.fn>;
+          registerProviderFromConfig: ReturnType<typeof vi.fn>;
+          getEnhancedSettings: ReturnType<typeof vi.fn>;
+        };
+        llmRouter.getProvider = vi.fn(() => null);
+        llmRouter.registerProviderFromConfig = vi.fn();
+        llmRouter.getEnhancedSettings = vi.fn(() => ({}));
+
+        const found = await requestAsync(ctx.server, 'GET', '/api/settings/env-models');
+        expect(found.json.detected).toContainEqual(expect.objectContaining({
+          provider: 'trustedrouter',
+          displayName: 'TrustedRouter',
+          baseUrl: 'https://api.trustedrouter.com/v1',
+        }));
+
+        const res = await requestAsync(ctx.server, 'POST', '/api/settings/env-models', {
+          providers: [{ provider: 'trustedrouter', model: 'google/gemini-3.8-flash', enabled: true }],
+        });
+        expect(res.json.applied).toEqual(['trustedrouter']);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it('POST /api/settings/env-models rejects empty providers', async () => {
       const res = await requestAsync(ctx.server, 'POST', '/api/settings/env-models', { providers: [] });
       expect(res.status).toBe(400);

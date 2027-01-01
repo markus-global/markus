@@ -287,6 +287,63 @@ describe('OpenAIProvider', () => {
   });
 });
 
+describe('OpenAIProvider (trustedrouter)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function captureRequests() {
+    const requests: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string, init: RequestInit) => {
+      requests.push({
+        url,
+        headers: init.headers as Record<string, string>,
+        body: JSON.parse(init.body as string) as Record<string, unknown>,
+      });
+      return Promise.resolve({
+        ok: true,
+        body: new Response('data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}\n').body,
+        json: () => Promise.resolve({
+          choices: [{ message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        }),
+      });
+    }));
+    return requests;
+  }
+
+  function provider(name: string, baseUrl: string): OpenAIProvider {
+    return new OpenAIProvider({ provider: name as never, model: 'deepseek/deepseek-v4-flash', apiKey: 'tr-key', baseUrl });
+  }
+
+  it('sends app attribution to TrustedRouter only, and no OpenRouter-only fields', async () => {
+    const requests = captureRequests();
+    const p = provider('trustedrouter', 'https://api.trustedrouter.com/v1');
+    const messages = [{ role: 'user' as const, content: 'hi' }];
+
+    await p.chat({ messages, reasoningEffort: 'low' });
+    await p.chatStream({ messages, reasoningEffort: 'low' }, () => {});
+
+    expect(requests).toHaveLength(2);
+    for (const { url, headers, body } of requests) {
+      expect(url).toBe('https://api.trustedrouter.com/v1/chat/completions');
+      expect(headers).toMatchObject({
+        Authorization: 'Bearer tr-key',
+        'X-Title': 'Markus',
+        'HTTP-Referer': 'https://markus.global',
+      });
+      expect(body['reasoning_effort']).toBe('low');
+      expect(body).not.toHaveProperty('usage');
+      expect(body).not.toHaveProperty('reasoning');
+    }
+
+    // Other providers still get no attribution headers.
+    await provider('deepseek', 'https://api.deepseek.com').chat({ messages });
+    expect(requests[2]!.headers).not.toHaveProperty('X-Title');
+    expect(requests[2]!.headers).not.toHaveProperty('HTTP-Referer');
+  });
+});
+
 describe('OpenAIProvider (openrouter mode)', () => {
   function openRouterProvider(): OpenAIProvider {
     return new OpenAIProvider({
