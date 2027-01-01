@@ -39,7 +39,6 @@ type Row = {
   note?: string;
   createdAt: number;
   expiresAt: number;
-  once: boolean;
   firedAt?: number;
 };
 
@@ -104,14 +103,12 @@ describe('R9-2: agent_subscriptions table', () => {
       note: 'waiting for the peer',
       createdAt: 1000,
       expiresAt: 61000,
-      once: true,
     });
     repo.save({
       id: 'sub_2',
       agentId: 'agt_b',
       createdAt: 2000,
       expiresAt: 93000,
-      once: false,
       firedAt: 5000,
     });
 
@@ -123,13 +120,11 @@ describe('R9-2: agent_subscriptions table', () => {
       note: 'waiting for the peer',
       createdAt: 1000,
       expiresAt: 61000,
-      once: true,
     });
     expect(loaded[0]!.wakeOn).toEqual({ kind: 'mailbox-type', sourceType: 'a2a_message' });
     // deadline-only wait: no condition at all, and the deadline is still there
     expect(loaded[1]!.wakeOn).toBeUndefined();
     expect(loaded[1]!.expiresAt).toBe(93000);
-    expect(loaded[1]!.once).toBe(false);
     expect(loaded[1]!.firedAt).toBe(5000);
   });
 
@@ -137,8 +132,8 @@ describe('R9-2: agent_subscriptions table', () => {
     const db = storage.openSqlite(dbPath);
     const repo = new (repoCtor())(db);
 
-    repo.save({ id: 'sub_old', agentId: 'agt_a', createdAt: 1000, expiresAt: 61000, once: true });
-    repo.save({ id: 'sub_new', agentId: 'agt_a', createdAt: 2000, expiresAt: 62000, once: true });
+    repo.save({ id: 'sub_old', agentId: 'agt_a', createdAt: 1000, expiresAt: 61000 });
+    repo.save({ id: 'sub_new', agentId: 'agt_a', createdAt: 2000, expiresAt: 62000 });
 
     const rows = db.prepare("SELECT id FROM agent_subscriptions WHERE agent_id = 'agt_a'").all();
     expect(rows).toHaveLength(1);
@@ -149,8 +144,8 @@ describe('R9-2: agent_subscriptions table', () => {
   it('remove deletes only its own row', () => {
     const db = storage.openSqlite(dbPath);
     const repo = new (repoCtor())(db);
-    repo.save({ id: 'sub_1', agentId: 'agt_a', createdAt: 1, expiresAt: 2, once: true });
-    repo.save({ id: 'sub_2', agentId: 'agt_b', createdAt: 1, expiresAt: 2, once: true });
+    repo.save({ id: 'sub_1', agentId: 'agt_a', createdAt: 1, expiresAt: 2 });
+    repo.save({ id: 'sub_2', agentId: 'agt_b', createdAt: 1, expiresAt: 2 });
 
     repo.remove('sub_1');
 
@@ -197,7 +192,6 @@ describe('R9-2: agent_subscriptions table', () => {
       note: 'survive me',
       createdAt: 1000,
       expiresAt: 61000,
-      once: true,
     });
 
     // Independent reader on the same file — no repo, no cache.

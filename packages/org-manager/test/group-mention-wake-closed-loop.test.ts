@@ -126,12 +126,12 @@ describe('T12: group @mention delivery closes the rest(wakeOn) loop', () => {
     expect(subscription.wakeOn?.sourceType).toBe(producedSourceType);
     expect(agent.getSubscriptions()).toHaveLength(1);
 
-    // ── 腿 3：同类型条目到达 ⇒ 等待被消费。 ──
+    // ── 腿 3：同类型条目到达 ⇒ 等待被命中（唤醒），但**不被消费** —— 声明的 deadline 还在。 ──
     agent.enqueueToMailbox(producedSourceType as never, {
       summary: '@mention from Alice',
       content: '@Bob please review the PR',
     });
-    expect(agent.getSubscriptions()).toHaveLength(0);
+    expect(agent.getSubscriptions()).toHaveLength(1);
   });
 
   it('does not wake on a different sourceType (the match is the type, not a tautology)', () => {

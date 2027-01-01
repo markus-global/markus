@@ -9177,7 +9177,6 @@ export interface AgentSubscriptionRow {
   note?: string;
   createdAt: number;
   expiresAt: number;
-  once: boolean;
   firedAt?: number;
 }
 
@@ -9197,9 +9196,11 @@ export class SqliteSubscriptionRepo {
 
   save(sub: AgentSubscriptionRow): void {
     this.db.prepare(
+      // The legacy `once` column is left at its schema default: a wait is a standing
+      // condition (a match wakes, it does not end the wait) — see core's TriggerRegistry.
       `INSERT OR REPLACE INTO agent_subscriptions
-         (agent_id, id, wake_on, note, created_at, expires_at, once, fired_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (agent_id, id, wake_on, note, created_at, expires_at, fired_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       sub.agentId,
       sub.id,
@@ -9207,7 +9208,6 @@ export class SqliteSubscriptionRepo {
       sub.note ?? null,
       sub.createdAt,
       sub.expiresAt,
-      sub.once ? 1 : 0,
       sub.firedAt ?? null,
     );
   }
@@ -9234,7 +9234,6 @@ export class SqliteSubscriptionRepo {
         agentId: r['agent_id'] as string,
         createdAt: r['created_at'] as number,
         expiresAt: r['expires_at'] as number,
-        once: Number(r['once'] ?? 1) === 1,
       };
       const note = r['note'] as string | null;
       if (note !== null && note !== undefined) out.note = note;

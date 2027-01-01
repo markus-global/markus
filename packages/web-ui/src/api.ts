@@ -903,7 +903,6 @@ export interface AgentWaitRecord {
   since: string;
   expiresAt: string | null;
   unbounded: boolean;
-  once: boolean;
   firedAt?: string;
 }
 
