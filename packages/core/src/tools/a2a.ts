@@ -64,11 +64,13 @@ export function createA2ATools(ctx: A2AContext): AgentToolHandler[] {
         const ungrouped = (byTeam.get('__ungrouped__') ?? []).map(shape);
         // JSON, like every other gateway tool — the old prose block was the only
         // tool an agent could not feed into anything (Windows rc.8 report P8).
+        // `teams` / `ungrouped` are always present (possibly empty) so a consumer
+        // can read them without a missing-key branch for a one-member org.
         return JSON.stringify({
           status: 'success',
           count: colleagues.length,
-          ...(teams.length > 0 ? { teams } : {}),
-          ...(ungrouped.length > 0 ? { ungrouped } : {}),
+          teams,
+          ungrouped,
         });
       },
     },
