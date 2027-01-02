@@ -66,12 +66,27 @@ export function formatShortcutKeys(keys: string[], isMac: boolean, bare?: boolea
   if (bare || keys[0] === 'Ctrl' || keys[0] === 'Tab' || keys[0] === 'J / K' || keys[0] === 'H / L') {
     return keys.join(keys[0] === 'Ctrl' ? '+' : ' ');
   }
-  // Single bare letter entries that are vim keys (H/L/J/K alone with bare flag)
-  if (keys.length === 1 && (keys[0] === 'H' || keys[0] === 'L' || keys[0] === 'J' || keys[0] === 'K')) {
-    return keys[0]!;
-  }
+  // `bare` is the ONLY signal that a key is vim-style (no ⌘/Ctrl). A letter
+  // lookup ("single H/L/J/K → bare") used to override it and printed the
+  // right-panel toggles as `L` / `J` — chords that don't exist (Owner
+  // 2027-01-02). One declared fact, one rendering path.
   const mod = isMac ? '⌘' : 'Ctrl';
   return [mod, ...keys].join(isMac ? '' : '+');
+}
+
+/**
+ * Windows/Linux only: does a Ctrl+letter chord landing INSIDE the embedded
+ * terminal belong to the terminal (true) or to the shell (false)?
+ *
+ * The shell keeps exactly the two right-panel toggles: they are the only
+ * keyboard way OUT of a focused terminal — Ctrl+J opens the terminal panel, so
+ * the same chord has to close it again, and Ctrl+L must still reach the browser
+ * panel. Everything else stays with the shell program (PSReadLine: Ctrl+W
+ * delete-word, Ctrl+B back-char, Ctrl+T transpose).
+ */
+export function terminalOwnsCtrlLetter(key: string): boolean {
+  const k = key.toLowerCase();
+  return k !== 'j' && k !== 'l';
 }
 
 export function isEditableTarget(target: EventTarget | null): boolean {
