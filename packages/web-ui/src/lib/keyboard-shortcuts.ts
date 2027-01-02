@@ -47,8 +47,10 @@ export const KEYBOARD_SHORTCUTS: ShortcutDef[] = [
   { id: 'new-conversation', group: 'team', keys: ['N'], label: 'New conversation', labelKey: 'shortcuts.newConversation', page: 'team' },
   // W49：Vimium 式输入模式。列表态 j/k 只移动选中，不抢焦点；
   // I 进输入模式，Esc 退回来继续导航。
-  { id: 'focus-composer', group: 'team', keys: ['I'], label: 'Focus message box (insert mode)', labelKey: 'shortcuts.focusComposer', page: 'team' },
-  { id: 'leave-composer', group: 'team', keys: ['Esc'], label: 'Leave message box → back to list navigation', labelKey: 'shortcuts.leaveComposer', page: 'team' },
+  // 两者都是**裸键**（Team.tsx 的 i 分支直接 `if (e.ctrlKey) return`，Esc 就是 Escape）：
+  // 少了 `bare` 会把说明写成 Ctrl+I / Ctrl+Esc —— 不存在的键位（Owner 2027-01-02 报）。
+  { id: 'focus-composer', group: 'team', keys: ['I'], label: 'Focus message box (insert mode)', labelKey: 'shortcuts.focusComposer', page: 'team', bare: true },
+  { id: 'leave-composer', group: 'team', keys: ['Esc'], label: 'Leave message box → back to list navigation', labelKey: 'shortcuts.leaveComposer', page: 'team', bare: true },
   { id: 'cycle-session-tab', group: 'team', keys: ['Ctrl', 'Tab'], label: 'Next conversation tab', labelKey: 'shortcuts.cycleSessionTab', page: 'team' },
   { id: 'cycle-session-tab-prev', group: 'team', keys: ['Ctrl', 'Shift', 'Tab'], label: 'Previous conversation tab', labelKey: 'shortcuts.cycleSessionTabPrev', page: 'team' },
   { id: 'toggle-browser', group: 'team', keys: ['L'], label: 'Toggle right panel · Browser', labelKey: 'shortcuts.toggleBrowser', page: 'team' },

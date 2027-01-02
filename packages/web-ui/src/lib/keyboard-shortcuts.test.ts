@@ -30,6 +30,21 @@ describe('formatShortcutKeys', () => {
   });
 });
 
+describe('help modal entries match the real bindings', () => {
+  it('insert mode is bare I, leaving it is bare Esc — neither takes a modifier', () => {
+    // Team.tsx: the `i` handler returns early when any modifier is held, and
+    // leaving the composer is a plain Escape. Without `bare` the modal printed
+    // Ctrl+I / Ctrl+Esc — chords that do not exist (Owner 2027-01-02).
+    const byId = new Map(KEYBOARD_SHORTCUTS.map(s => [s.id, s]));
+    const focus = byId.get('focus-composer')!;
+    const leave = byId.get('leave-composer')!;
+    expect(focus.bare).toBe(true);
+    expect(leave.bare).toBe(true);
+    expect(formatShortcutKeys(focus.keys, false, focus.bare)).toBe('I');
+    expect(formatShortcutKeys(leave.keys, false, leave.bare)).toBe('Esc');
+  });
+});
+
 describe('terminalOwnsCtrlLetter', () => {
   it('leaves the editing chords to the shell program', () => {
     expect(terminalOwnsCtrlLetter('w')).toBe(true);
