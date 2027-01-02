@@ -9,6 +9,24 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.13.0-rc.6
+
+**预发布（rc）** — 承接 rc.5 的 Windows / 移动端复验：快捷键与内嵌终端、团队页与键盘面板性能，以及 agent 休眠唤醒的心跳语义。
+
+### 修复
+- **快捷键分平台 + 内嵌终端不再被抢键**（#645）：启动页 / 产出页提示按平台渲染（macOS `⌘`、其他平台 `Ctrl+`），并改正写错的键位（全局搜索是 `⌘P` 不是 `⌘K`，右栏是 `⌘L` 浏览器 / `⌘J` 终端）；Windows/Linux 下终端内的 `Ctrl+W/B/T/J` 不再被全局快捷键截获。
+- **agent 休眠唤醒 = 心跳巡检**（#646）：`rest` 到期时那条 `[REST EXPIRED]` 消息带上该 agent 自己的 `HEARTBEAT.md` 清单（此前被叫醒后只是 `check_mailbox` → 再 `rest`，清单从未被看过）；且**命中不再消费等待** —— 一条 wait 只在到期、被新的 `rest` 取代、`cancel_wait` 或 agent 被移除时结束（此前被 `human_chat` 命中即删除，聊完天该 agent 就没有 deadline 了）。
+- **POSIX shell 帧**（#641）：命令放进以 `/dev/null` 为 stdin 的 brace group，读 stdin 的子进程（`markus tool call x --args-file -`、`cat`）不再吞掉哨兵行、导致 `shell_execute` 等到超时并重置会话。
+- **Windows 内嵌终端 UTF-8**（#642）：ConPTY 启动后自动 `chcp 65001`，中文 Windows（CP936）下 CLI 不再乱码。
+- **移动端**（#647 / #648 / #649）：条目详情改为整页、模型浮层两侧夹住、发送后图片立刻可见；键盘弹起时模型浮层留在可视区内；骨架占位改用自己的主题色 token、探索页改用卡片骨架；底栏总高含 safe-area（`--bottom-nav-height` 单点定义）。
+
+### 性能（web-ui）
+- 团队页冷切 ~2.8s → 空闲时段预热 Team chunk，`agentNames` 按名字内容 memo，markdown 不再整页重解析（#643）。
+- `keyboardPane` 独立 context：点击不再重渲染全体 `useLayout()` 消费者（#644）。
+
+### 升级说明
+- 预发布：npm 走 `next` 标签（`npm i -g @markus-global/cli@next`），GitHub Release 标记为 Pre-release。
+
 ## v0.13.0-rc.5
 
 **预发布（rc）** — 一条文案修正（无行为变化）：`shell_execute` 的 `session_id` 描述此前说「cwd 也跨调用持久」，与实测不符（env / shell 变量持久；cwd 每条命令回到 workspace 或你传的 cwd）。模型读到的工具说明现在与行为一致（#639）。

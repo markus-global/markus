@@ -72,6 +72,18 @@ describe('W10(MB-2) visualViewport 键盘兜底', () => {
   });
 });
 
+/**
+ * 去掉 TS/TSX 的注释，让下面的「不得出现某个类名」断言只看真代码。
+ * 注释里写「别再写回 h-14」是解释，不是违规；不剥注释会把解释当违规。
+ */
+function stripComments(src: string): string {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .filter(line => !/^\s*\/\//.test(line))
+    .join('\n');
+}
+
 describe('W10(MB-2/MB-8) 源码扫描', () => {
   it('TSX 无 calc(100vh-…) 残留（弹出菜单/浮层统一 dvh）', () => {
     const offenders: string[] = [];
@@ -89,9 +101,25 @@ describe('W10(MB-2/MB-8) 源码扫描', () => {
     expect(team).toContain('onBlur={handleComposerBlur}');
   });
 
-  it('App 内容留白 = BottomNav 实高公式（pb 含 safe-area-inset，不再是固定 pb-14）', () => {
-    const app = readFileSync(join(SRC, 'App.tsx'), 'utf8');
-    expect(app).toContain('pb-[calc(3.5rem+env(safe-area-inset-bottom,0px))]');
+  it('App 留白与 BottomNav 总高同源：都只用 index.css 的 --bottom-nav-height（公式只定义一次）', () => {
+    const app = stripComments(readFileSync(join(SRC, 'App.tsx'), 'utf8'));
+    const nav = stripComments(readFileSync(join(SRC, 'components', 'BottomNav.tsx'), 'utf8'));
+    const css = readFileSync(join(SRC, 'index.css'), 'utf8');
+
+    // ① 公式的唯一定义：3.5rem（tab 行）+ env(safe-area-inset-bottom)。
+    const defs = css.match(/--bottom-nav-height:\s*calc\(3\.5rem \+ env\(safe-area-inset-bottom, 0px\)\);/g) ?? [];
+    expect(defs).toHaveLength(1);
+
+    // ② 两个消费方都吃变量，没有第二份手抄的公式。
+    expect(app).toContain('pb-[var(--bottom-nav-height)]');
     expect(app).not.toContain("'pb-14'");
+    expect(app).not.toContain('3.5rem+env(');
+
+    // ③ nav 的总高必须含 inset：`h-14`（= 固定 56px）在 border-box 下会被
+    //    .safe-area-bottom 的 padding 吃掉，总高恒 56 ⇒ tab 被压扁 + 底部空一条。
+    expect(nav).toContain('h-[var(--bottom-nav-height)]');
+    expect(nav).toContain('safe-area-bottom');
+    expect(nav).not.toContain('h-14');
+    expect(nav).not.toContain('3.5rem+env(');
   });
 });

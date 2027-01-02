@@ -1234,10 +1234,11 @@ export function App() {
         </>
       )}
 
-      {/* W10(MB-8)：内容留白 = BottomNav 实高（h-14 + safe-area-inset-bottom；高度事实
-          owner：BottomNav.tsx + index.css .safe-area-bottom）。原固定 pb-14 不含 inset，
-          带 home indicator 的 iPhone 上文档滚到底时最后一行会落在底栏垫高区被遮。 */}
-      <div className={`flex-1 ${docScroll ? '' : 'overflow-hidden'} flex flex-col min-w-0 ${showBottomNav ? 'pb-[calc(3.5rem+env(safe-area-inset-bottom,0px))]' : ''}`}>
+      {/* W10(MB-8)：内容留白 = BottomNav 实高，两者共用 index.css 的 `--bottom-nav-height`
+          （3.5rem + safe-area-inset-bottom）——别再各自抄一遍公式：上一版就是 nav 写 h-14、
+          这里写 3.5rem+inset，border-box 下 nav 恒 56px 而留白 56+inset，带 home indicator
+          的 iPhone 上 tab 被压扁、页面底部多出一条 inset 宽的空带。 */}
+      <div className={`flex-1 ${docScroll ? '' : 'overflow-hidden'} flex flex-col min-w-0 ${showBottomNav ? 'pb-[var(--bottom-nav-height)]' : ''}`}>
         {llmConfigured === false && !llmBannerDismissed && page !== PAGE.SETTINGS && (
           <div className="flex items-center justify-between px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 text-amber-600 text-sm shrink-0">
             <span className={isMobile ? 'text-xs' : ''}>{t('llmBanner.message')}</span>

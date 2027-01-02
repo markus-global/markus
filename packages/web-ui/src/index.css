@@ -807,6 +807,22 @@ html[data-anim-paused='true'] *::after {
 }
 
 /*
+ * 移动端底栏「总高」唯一事实源 = tab 行 3.5rem + 底部安全区。
+ *
+ * 消费方只有两个：BottomNav 的 height（`h-[var(--bottom-nav-height)]`，配
+ * `.safe-area-bottom` 把 inset 放到 padding 里，内容区仍是 56px）与 App 的
+ * 内容留白（`pb-[var(--bottom-nav-height)]`）。
+ *
+ * 为什么必须有这个变量：旧写法 nav 用 `h-14 safe-area-bottom`，Tailwind
+ * preflight 的 `box-sizing: border-box` 让 padding 吃进 height ⇒ 总高恒 56px
+ * 而不是 56+inset；App 的留白却按 56+inset 算。带 home indicator 的 iPhone
+ * 上于是同时出现「tab 被压扁 + 内容底部多出一条 inset 宽的空带」。
+ */
+:root {
+  --bottom-nav-height: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+/*
  * Electron / platform chrome
  *
  * macOS hiddenInset: traffic lights overlay the webview. Pages whose leftmost
