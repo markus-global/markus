@@ -1412,6 +1412,13 @@ describe('APIServer route handlers', () => {
       expect(res.status).toBe(200);
     });
 
+    it('DELETE /api/projects/:id returns 404 when the project does not exist', async () => {
+      const svc = (ctx.server as unknown as { projectService: { deleteProject: ReturnType<typeof vi.fn> } }).projectService;
+      svc.deleteProject.mockImplementationOnce(() => { throw new Error('Project not found: proj-missing'); });
+      const res = await request(ctx.server, 'DELETE', '/api/projects/proj-missing');
+      expect(res.status).toBe(404);
+    });
+
     it('GET /api/requirements', async () => {
       const res = await request(ctx.server, 'GET', '/api/requirements');
       expect(res.status).toBe(200);

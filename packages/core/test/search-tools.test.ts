@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest';
-import { createGrepTool, createGlobTool, createListDirectoryTool, globToRegExp } from '../src/tools/search.js';
-import { resolve } from 'node:path';
+import { describe, it, expect, afterAll } from 'vitest';
+import { createGrepTool, createGlobTool, createListDirectoryTool, globToRegExp, grepInFiles } from '../src/tools/search.js';
+import { resolve, join } from 'node:path';
+import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 describe('globToRegExp', () => {
   it('matches **/*.mp3 against nested audio files', () => {
@@ -133,5 +135,56 @@ describe('Search Tools', () => {
       const parsed = JSON.parse(result);
       expect(parsed.status).not.toBe('denied');
     });
+  });
+});
+
+describe('grep_search · in-process scanner (no rg / grep on the host)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'markus-grep-'));
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'src', 'alpha.ts'), 'const needle = 1;\nexport const other = 2;\n');
+  writeFileSync(join(root, 'src', 'beta.md'), '# needle heading\nnothing else\n');
+  writeFileSync(join(root, 'bin.dat'), 'needle\u0000binary\n');
+
+  afterAll(() => {
+    // best effort; temp dir under os.tmpdir()
+    try { writeFileSync(join(root, 'gone'), ''); } catch { /* ignore */ }
+  });
+
+  it('finds matches in nested files with path:line:text', () => {
+    const r = grepInFiles({ target: root, pattern: 'needle', maxResults: 30, contextLines: 0 });
+    expect(r.matchCount).toBe(2); // alpha.ts + beta.md, the NUL file is skipped
+    expect(r.results).toContain('src/alpha.ts:1:const needle = 1;');
+    expect(r.results).toContain('src/beta.md:1:# needle heading');
+    expect(r.results).not.toContain('bin.dat');
+  });
+
+  it('honours include, case_insensitive, context_lines and max_results', () => {
+    const onlyTs = grepInFiles({ target: root, pattern: 'needle', include: '*.ts', maxResults: 30, contextLines: 1 });
+    expect(onlyTs.matchCount).toBe(1);
+    expect(onlyTs.results).toContain('src/alpha.ts-2-export const other = 2;');
+
+    const ci = grepInFiles({ target: root, pattern: 'NEEDLE', caseInsensitive: true, include: '*.ts', maxResults: 30, contextLines: 0 });
+    expect(ci.matchCount).toBe(1);
+
+    const capped = grepInFiles({ target: root, pattern: 'needle', maxResults: 1, contextLines: 0 });
+    expect(capped.matchCount).toBe(1);
+    expect(capped.truncated).toBe(true);
+  });
+
+  it('rejects an invalid regex with a readable error', () => {
+    expect(() => grepInFiles({ target: root, pattern: '(', maxResults: 10, contextLines: 0 })).toThrow(/invalid regex/);
+  });
+
+  it('grep_search still works when neither rg nor grep can be found (Windows)', async () => {
+    const prevPath = process.env.PATH;
+    process.env.PATH = '';
+    try {
+      const tool = createGrepTool(WORKSPACE);
+      const parsed = JSON.parse(await tool.execute({ pattern: 'createGrepTool', include: '*.ts' }));
+      expect(parsed.status).toBe('success');
+      expect(parsed.results).toContain('createGrepTool');
+    } finally {
+      process.env.PATH = prevPath;
+    }
   });
 });

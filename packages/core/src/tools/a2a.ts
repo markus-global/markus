@@ -33,33 +33,43 @@ export function createA2ATools(ctx: A2AContext): AgentToolHandler[] {
       },
       async execute(): Promise<string> {
         const colleagues = ctx.listColleagues().filter(a => a.id !== ctx.selfId);
-        const byTeam = new Map<string, typeof colleagues>();
+        type Colleague = (typeof colleagues)[number];
+        const shape = (m: Colleague): Record<string, unknown> => ({
+          id: m.id,
+          name: m.name,
+          role: m.role,
+          agentRole: m.agentRole,
+          status: m.status,
+          ...(m.skills?.length ? { skills: m.skills } : {}),
+        });
+        const byTeam = new Map<string, Colleague[]>();
         for (const c of colleagues) {
           const key = c.teamId ?? '__ungrouped__';
-          if (!byTeam.has(key)) byTeam.set(key, []);
-          byTeam.get(key)!.push(c);
+          const list = byTeam.get(key);
+          if (list) list.push(c);
+          else byTeam.set(key, [c]);
         }
-
-        const lines: string[] = [];
-        lines.push(`Organization colleagues: ${colleagues.length} agents\n`);
-
-        for (const [teamId, members] of byTeam) {
-          const manager = members.find(m => m.agentRole === 'manager');
-          const teamLabel = members[0]?.teamName ?? teamId;
-          if (teamId === '__ungrouped__') {
-            lines.push(`── Ungrouped ──`);
-          } else {
-            lines.push(`── Team: ${teamLabel}${manager ? ` (manager: ${manager.name})` : ''} ──`);
-          }
-          const sorted = [...members].sort((a, b) => (a.agentRole === 'manager' ? -1 : b.agentRole === 'manager' ? 1 : 0));
-          for (const m of sorted) {
-            const badge = m.agentRole === 'manager' ? ' [Manager]' : '';
-            const skills = m.skills?.length ? ` | skills: ${m.skills.join(', ')}` : '';
-            lines.push(`  • ${m.name} (${m.id})${badge} — ${m.role} | ${m.status}${skills}`);
-          }
-          lines.push('');
-        }
-        return lines.join('\n');
+        const teams = [...byTeam.entries()]
+          .filter(([teamId]) => teamId !== '__ungrouped__')
+          .map(([teamId, members]) => {
+            const manager = members.find(m => m.agentRole === 'manager');
+            const sorted = [...members].sort((a, b) => (a.agentRole === 'manager' ? -1 : b.agentRole === 'manager' ? 1 : 0));
+            return {
+              teamId,
+              teamName: members[0]?.teamName ?? teamId,
+              manager: manager?.name ?? null,
+              members: sorted.map(shape),
+            };
+          });
+        const ungrouped = (byTeam.get('__ungrouped__') ?? []).map(shape);
+        // JSON, like every other gateway tool — the old prose block was the only
+        // tool an agent could not feed into anything (Windows rc.8 report P8).
+        return JSON.stringify({
+          status: 'success',
+          count: colleagues.length,
+          ...(teams.length > 0 ? { teams } : {}),
+          ...(ungrouped.length > 0 ? { ungrouped } : {}),
+        });
       },
     },
     ...(ctx.sendGroupMessage ? [{

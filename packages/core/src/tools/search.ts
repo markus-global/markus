@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { resolve, relative, basename, sep } from 'node:path';
-import { readdirSync, statSync, existsSync } from 'node:fs';
+import { readdirSync, statSync, existsSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import type { PathAccessPolicy } from '@markus/shared';
 import type { AgentToolHandler } from '../agent.js';
@@ -81,6 +81,101 @@ function walkMatchingFiles(
   }
 }
 
+/** Files bigger than this are skipped by the in-process scanner. */
+const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024;
+/** A NUL byte inside this many leading chars marks a binary file. */
+const BINARY_SNIFF_CHARS = 8000;
+
+export interface JsGrepResult {
+  matchCount: number;
+  results: string;
+  truncated: boolean;
+}
+
+/**
+ * In-process grep — no host binary involved.
+ *
+ * `grep_search` used to fall back to `execFile('grep', …)` when ripgrep was not
+ * installed. Windows ships neither `rg` nor `grep`, so every call there ended in
+ * `spawn grep ENOENT` (rc.8 Windows report P1). The tool must not depend on
+ * what happens to be on PATH: walk the tree, read the files, test each line.
+ *
+ * Output mirrors ripgrep's shape: `path:line:text` for matches and
+ * `path-line-text` for context lines.
+ */
+export function grepInFiles(opts: {
+  target: string;
+  pattern: string;
+  include?: string;
+  caseInsensitive?: boolean;
+  maxResults: number;
+  contextLines: number;
+}): JsGrepResult {
+  const { target, pattern, include, caseInsensitive, maxResults, contextLines } = opts;
+  let re: RegExp;
+  try {
+    re = new RegExp(pattern, caseInsensitive ? 'i' : '');
+  } catch (err) {
+    throw new Error(`invalid regex "${pattern}": ${String(err)}`);
+  }
+  const includeRe = include ? globToRegExp(include) : null;
+
+  let targetStat: ReturnType<typeof statSync>;
+  try {
+    targetStat = statSync(target);
+  } catch {
+    throw new Error(`No such file or directory: ${target}`);
+  }
+
+  let files: string[];
+  if (targetStat.isFile()) {
+    files = [target];
+  } else {
+    files = [];
+    walkMatchingFiles(target, target, (rel, name) => {
+      if (!includeRe) return true;
+      return includeRe.test(rel) || includeRe.test(name);
+    }, Number.MAX_SAFE_INTEGER, files);
+  }
+
+  const out: string[] = [];
+  let matchCount = 0;
+  let truncated = false;
+  const baseDir = targetStat.isFile() ? resolve(target, '..') : target;
+
+  for (const file of files) {
+    if (matchCount >= maxResults) { truncated = true; break; }
+    let size: number;
+    try { size = statSync(file).size; } catch { continue; }
+    if (size > MAX_SCAN_FILE_BYTES) continue;
+    let text: string;
+    try { text = readFileSync(file, 'utf8'); } catch { continue; }
+    if (text.slice(0, BINARY_SNIFF_CHARS).includes('\u0000')) continue;
+    const display = targetStat.isFile()
+      ? basename(file)
+      : relative(baseDir, file).split(sep).join('/');
+    const lines = text.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      if (matchCount >= maxResults) { truncated = true; break; }
+      const line = lines[i]!;
+      if (!re.test(line)) continue;
+      matchCount += 1;
+      if (contextLines > 0) {
+        for (let c = Math.max(0, i - contextLines); c < i; c += 1) {
+          out.push(`${display}-${c + 1}-${lines[c] ?? ''}`);
+        }
+      }
+      out.push(`${display}:${i + 1}:${line}`);
+      if (contextLines > 0) {
+        for (let c = i + 1; c <= Math.min(lines.length - 1, i + contextLines); c += 1) {
+          out.push(`${display}-${c + 1}-${lines[c] ?? ''}`);
+        }
+      }
+    }
+  }
+  return { matchCount, results: out.join('\n'), truncated };
+}
+
 /** Read-only search tools can access any path — no restrictions on reads by design */
 function isPathAccessible(_resolvedPath: string, _workspacePath?: string, _policy?: PathAccessPolicy): boolean {
   return true;
@@ -151,26 +246,21 @@ export function createGrepTool(workspacePath?: string, policy?: PathAccessPolicy
         if (err.code === 1 && !err.stderr) {
           return JSON.stringify({ status: 'success', matchCount: 0, results: '', message: 'No matches found' });
         }
-        // ripgrep not installed, try native grep
+        // ripgrep unavailable (Windows ships neither rg nor grep, so this used
+        // to be `spawn grep ENOENT`): scan in-process instead of shelling out.
         try {
-          const grepArgs = ['-rn', '--color=never'];
-          if (caseInsensitive) grepArgs.push('-i');
-          if (include) grepArgs.push('--include', include);
-          grepArgs.push('-C', String(contextLines), pattern, target);
-          const { stdout } = await execFileAsync('grep', grepArgs, {
-            timeout: 15_000,
-            maxBuffer: 5 * 1024 * 1024,
-          });
-          return JSON.stringify({
-            status: 'success',
-            results: stdout.trim().slice(0, 16_000),
-          });
-        } catch (grepErr) {
-          const ge = grepErr as { code?: number };
-          if (ge.code === 1) {
+          const js = grepInFiles({ target, pattern, include, caseInsensitive, maxResults, contextLines });
+          if (js.matchCount === 0) {
             return JSON.stringify({ status: 'success', matchCount: 0, results: '', message: 'No matches found' });
           }
-          return JSON.stringify({ status: 'error', error: `Search failed: ${String(grepErr)}` });
+          return JSON.stringify({
+            status: 'success',
+            matchCount: js.matchCount,
+            results: js.results.slice(0, 16_000),
+            truncated: js.truncated,
+          });
+        } catch (jsErr) {
+          return JSON.stringify({ status: 'error', error: `Search failed: ${String(jsErr)}` });
         }
       }
     },

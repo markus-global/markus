@@ -197,6 +197,24 @@ describe('delete_project', () => {
     const result = JSON.parse(await tool.execute({ project_id: 'proj_001', reason: 'Cleanup' }));
     expect(result.status).toBe('rejected');
   });
+
+  it('reports not found WITHOUT asking for approval when the project does not exist', async () => {
+    const approval = vi.fn(async () => ({ approved: true }));
+    const deleteProject = vi.fn();
+    const ctx = createMockContext({
+      requestApproval: approval,
+      projectService: {
+        ...createMockContext().projectService!,
+        deleteProject,
+      },
+    });
+    const tool = findTool(ctx, 'delete_project');
+    const result = JSON.parse(await tool.execute({ project_id: 'proj_missing', reason: 'Cleanup' }));
+    expect(result.status).toBe('error');
+    expect(result.error).toContain('Project not found: proj_missing');
+    expect(approval).not.toHaveBeenCalled();
+    expect(deleteProject).not.toHaveBeenCalled();
+  });
 });
 
 describe('project_stats', () => {

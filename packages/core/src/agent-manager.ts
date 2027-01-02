@@ -555,6 +555,27 @@ export class AgentManager {
     agentId: string,
     request: { toolName: string; toolArgs: Record<string, unknown>; reason: string; taskId?: string; sessionId?: string; chatSessionId?: string; signal?: AbortSignal }
   ) => Promise<{ approved: boolean; comment?: string }>;
+
+  /**
+   * Late-bound `ctx.requestApproval` for tools (project tools, package install).
+   *
+   * It MUST resolve the handler at CALL time: agents are restored during
+   * `orgService.loadFromDB` (start.ts:1489) and only afterwards does boot call
+   * `agentManager.setApprovalHandler(...)` (start.ts:2238). Capturing
+   * `this.approvalHandler` while wiring gave every restored agent
+   * `requestApproval: undefined`, so `if (ctx.requestApproval)` skipped the gate
+   * entirely — create_project / update_project / delete_project /
+   * package_install / hub_install all ran without asking (rc.8 Windows report
+   * P4; reproduced on macOS with delete_project). No handler installed (tests,
+   * headless) keeps the old permissive behaviour.
+   */
+  private approvalRequester(agentId: string) {
+    return (request: { toolName: string; toolArgs: Record<string, unknown>; reason: string }) => {
+      const handler = this.approvalHandler;
+      if (!handler) return Promise.resolve({ approved: true });
+      return handler(agentId, request);
+    };
+  }
   private stateChangeHandler?: (
     agentId: string,
     state: { status: string; tokensUsedToday: number; activeTaskIds: string[]; lastError?: string; lastErrorAt?: string; currentActivity?: AgentActivity; lastHeartbeat?: string }
@@ -2143,7 +2164,6 @@ export class AgentManager {
 
     // Project tools — every agent can list/view/create/update/delete projects + knowledge + stats
     if (this.projectService) {
-      const ah = this.approvalHandler;
       const ps = this.projectService;
       const ts = this.taskService;
       const rs = this.requirementService;
@@ -2154,7 +2174,7 @@ export class AgentManager {
         webUiBaseUrl: this.webUiBaseUrl,
         projectService: ps,
         milestoneService: this.buildMilestoneBridge(id),
-        requestApproval: ah ? (req) => ah(id, req) : undefined,
+        requestApproval: this.approvalRequester(id),
         getProjectInfo: async (projectId?: string) => {
           let resolvedId = projectId;
           if (!resolvedId && config.teamId) {
@@ -2278,7 +2298,6 @@ export class AgentManager {
     // Package tools (package_install, package_list, hub_search, hub_install) — available to all agents
     // Uses getter functions (late-binding) so services set after agent creation are still accessible
     {
-      const pkgAh = this.approvalHandler;
       const packageTools = createPackageTools({
         installArtifact: () => this.builderService
           ? (type: 'agent' | 'team' | 'skill', name: string, teamId?: string) => this.builderService!.installArtifact(type, name, teamId)
@@ -2312,7 +2331,7 @@ export class AgentManager {
           : undefined,
         ensureTeam: async (name: string, description?: string) =>
           this.ensureTeam(config.orgId ?? 'default', name, description),
-        requestApproval: pkgAh ? (req) => pkgAh(id, req) : undefined,
+        requestApproval: this.approvalRequester(id),
       });
       for (const tool of packageTools) agent.registerTool(tool);
     }
@@ -2353,13 +2372,20 @@ export class AgentManager {
     if (this.escalationHandler) {
       agent.setEscalationCallback(this.escalationHandler);
     }
-    if (this.approvalHandler) {
-      const ah = this.approvalHandler;
-      agent.setApprovalCallback(
-        async (req: { toolName: string; toolArgs: Record<string, unknown>; reason: string; taskId?: string; sessionId?: string; chatSessionId?: string }) =>
-          ah(id, req)
-      );
-    }
+    // Late-bound: the handler is installed at the END of boot (start.ts
+    // `setApprovalHandler`), while agents are restored earlier
+    // (`orgService.loadFromDB` → `restoreAgent`). A wiring-time
+    // `if (this.approvalHandler)` was false for every restored agent, so no
+    // agent ever got an approval callback and every gate was skipped
+    // (rc.8 Windows report P4 — reproduced on macOS: `delete_project` ran
+    // without asking).
+    agent.setApprovalCallback(
+      async (req: { toolName: string; toolArgs: Record<string, unknown>; reason: string; taskId?: string; sessionId?: string; chatSessionId?: string }) => {
+        const handler = this.approvalHandler;
+        if (!handler) return { approved: true };
+        return handler(id, req);
+      }
+    );
 
     agent.setStateChangeCallback(this.buildStateChangeCallback());
     if (this.activityCallbacks) {
@@ -3037,7 +3063,6 @@ export class AgentManager {
     }
 
     if (this.projectService) {
-      const ah2 = this.approvalHandler;
       const ps2 = this.projectService;
       const ts2 = this.taskService;
       const rs2 = this.requirementService;
@@ -3048,7 +3073,7 @@ export class AgentManager {
         webUiBaseUrl: this.webUiBaseUrl,
         projectService: ps2,
         milestoneService: this.buildMilestoneBridge(id),
-        requestApproval: ah2 ? (req) => ah2(id, req) : undefined,
+        requestApproval: this.approvalRequester(id),
         getProjectInfo: async (projectId?: string) => {
           let resolvedId2 = projectId;
           if (!resolvedId2 && config.teamId) {
@@ -3167,7 +3192,6 @@ export class AgentManager {
     // Package tools (package_install, package_list, hub_search, hub_install) — available to all agents
     // Uses getter functions (late-binding) so services set after agent creation are still accessible
     {
-      const pkgAh2 = this.approvalHandler;
       const packageTools = createPackageTools({
         installArtifact: () => this.builderService
           ? (type: 'agent' | 'team' | 'skill', name: string, teamId?: string) => this.builderService!.installArtifact(type, name, teamId)
@@ -3201,7 +3225,7 @@ export class AgentManager {
           : undefined,
         ensureTeam: async (name: string, description?: string) =>
           this.ensureTeam(config.orgId ?? 'default', name, description),
-        requestApproval: pkgAh2 ? (req) => pkgAh2(id, req) : undefined,
+        requestApproval: this.approvalRequester(id),
       });
       for (const tool of packageTools) agent.registerTool(tool);
     }
@@ -3213,13 +3237,14 @@ export class AgentManager {
     if (this.escalationHandler) {
       agent.setEscalationCallback(this.escalationHandler);
     }
-    if (this.approvalHandler) {
-      const ah = this.approvalHandler;
-      agent.setApprovalCallback(
-        async (req: { toolName: string; toolArgs: Record<string, unknown>; reason: string; taskId?: string; sessionId?: string; chatSessionId?: string }) =>
-          ah(id, req)
-      );
-    }
+    // Late-bound — see the twin block above (this one wires restored agents).
+    agent.setApprovalCallback(
+      async (req: { toolName: string; toolArgs: Record<string, unknown>; reason: string; taskId?: string; sessionId?: string; chatSessionId?: string }) => {
+        const handler = this.approvalHandler;
+        if (!handler) return { approved: true };
+        return handler(id, req);
+      }
+    );
 
     agent.setStateChangeCallback(this.buildStateChangeCallback());
     if (this.activityCallbacks) {

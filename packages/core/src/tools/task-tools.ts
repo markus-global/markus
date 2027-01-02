@@ -258,7 +258,7 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
         'Create a new task in the team task board.',
         'Tasks MUST reference an approved requirement_id.',
         'If you want to propose new work, use requirement_propose instead.',
-        'IMPORTANT: assigned_agent_id and reviewer_id are REQUIRED — every task must have an assignee and a reviewer (agent or human). Call agent_list_colleagues or team_list first to pick both.',
+        'IMPORTANT: assigned_agent_id and reviewer_id are REQUIRED — every task must have an assignee and a reviewer (agent or human). Call agent_list_colleagues (or list_teams) first to pick both.',
         'CRITICAL: When creating multiple tasks for a complex goal, you MUST use `blocked_by` to express ALL dependency relationships between them.',
         'Think carefully about the execution order — a task that needs output from another task MUST list that task ID in its `blocked_by` array.',
         'Tasks without dependencies will execute in parallel; tasks with `blocked_by` will wait for their prerequisites to complete first.',
@@ -290,7 +290,7 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
           },
           assigned_agent_id: {
             type: 'string',
-            description: 'Agent ID to assign this task to. REQUIRED — every task must have a responsible person. Call agent_list_colleagues (or team_list for managers) to find the right agent.',
+            description: 'Agent ID to assign this task to. REQUIRED — every task must have a responsible person. Call agent_list_colleagues (or list_teams) to find the right agent.',
           },
           reviewer_id: {
             type: 'string',
@@ -339,19 +339,19 @@ export function createAgentTaskTools(ctx: AgentTaskContext): AgentToolHandler[] 
           if (!assignedAgentId) {
             return JSON.stringify({
               status: 'error',
-              error: 'assigned_agent_id is required. Every task must have a responsible agent. Call team_list first to find the right agent by role/skills.',
+              error: 'assigned_agent_id is required. Every task must have a responsible agent. Call agent_list_colleagues (or list_teams) first to find the right agent by role/skills.',
             });
           }
           if (!reviewerId?.trim()) {
             return JSON.stringify({
               status: 'error',
-              error: 'reviewer_id is required. Every task must have a designated reviewer (agent or human). Call team_list to pick a reviewer.',
+              error: 'reviewer_id is required. Every task must have a designated reviewer (agent or human). Call agent_list_colleagues (or list_teams) to pick a reviewer.',
             });
           }
           if (reviewerType !== 'human' && reviewerId === assignedAgentId) {
             return JSON.stringify({
               status: 'error',
-              error: 'reviewer_id must differ from assigned_agent_id when both are agents — choose an independent reviewer via team_list.',
+              error: 'reviewer_id must differ from assigned_agent_id when both are agents — choose an independent reviewer via agent_list_colleagues (or list_teams).',
             });
           }
 
