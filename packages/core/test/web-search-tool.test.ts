@@ -43,6 +43,7 @@ describe('WebSearchTool', () => {
     delete process.env['EXA_API_KEY'];
     delete process.env['BOCHA_API_KEY'];
     delete process.env['KEENABLE_API_KEY'];
+    delete process.env['SEARCHAPI_API_KEY'];
     delete process.env['MARKUS_SEARCH_URL'];
     delete process.env['MARKUS_HUB_URL'];
     delete process.env['MARKUS_HUB_TOKEN'];
@@ -584,5 +585,141 @@ describe('WebSearchTool', () => {
     expect(res.ok).toBe(true);
     expect(res.count).toBe(1);
     expect(res.sample).toEqual({ title: 'Hello World', url: 'https://example.com' });
+  });
+
+  describe('SearchApi', () => {
+    const SEARCH_METADATA = { status: 'Success' };
+
+    beforeEach(() => {
+      clearOwnSearchKeys();
+      delete process.env['KEENABLE_API_KEY'];
+      process.env['MARKUS_SEARCH_ENABLED'] = '0';
+      process.env['SEARCHAPI_API_KEY'] = 'sa_test_key';
+    });
+
+    const respondWith = (body: unknown, status = 200) => {
+      const mockFetch = vi.fn(async (_url: string, _init?: RequestInit) =>
+        new Response(typeof body === 'string' ? body : JSON.stringify(body), { status }));
+      vi.stubGlobal('fetch', mockFetch);
+      return mockFetch;
+    };
+    const search = async (maxResults = 5) =>
+      JSON.parse(await WebSearchTool.execute({ query: 'markus & agents', maxResults }));
+
+    it('requests Google results with a Bearer key and maps the organic rows', async () => {
+      process.env['SEARCHAPI_API_KEY'] = 'sa_test_key\n';
+      const mockFetch = respondWith({
+        search_metadata: SEARCH_METADATA,
+        organic_results: [
+          { title: 'Direct', link: 'https://example.com/a', domain: 'example.com', snippet: 'First', date: 'Jul 3, 2025' },
+          { title: 'No snippet', link: 'https://example.com/b' },
+          { title: 'Third', link: 'https://example.com/c', snippet: 'Over the limit' },
+        ],
+      });
+
+      const parsed = await search(2);
+      expect(parsed.status).toBe('success');
+      expect(parsed.results).toEqual([
+        { title: 'Direct', url: 'https://example.com/a', snippet: 'First', date: 'Jul 3, 2025' },
+        { title: 'No snippet', url: 'https://example.com/b', snippet: '' },
+      ]);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [url, init] = mockFetch.mock.calls[0]!;
+      expect(url).toBe('https://www.searchapi.io/api/v1/search?engine=google&q=markus+%26+agents');
+      expect(init?.headers).toEqual({ Authorization: 'Bearer sa_test_key' });
+    });
+
+    it('keeps Google redirect links and names the site in the title when it is known', async () => {
+      respondWith({
+        search_metadata: SEARCH_METADATA,
+        organic_results: [
+          { title: 'Known site', link: 'https://www.google.com/goto?url=abc', domain: 'docs.example.com', snippet: 's' },
+          { title: 'Unknown site', link: 'https://www.google.com/goto?url=def', snippet: 's' },
+        ],
+      });
+
+      expect((await search()).results).toEqual([
+        { title: 'Known site (docs.example.com)', url: 'https://www.google.com/goto?url=abc', snippet: 's' },
+        { title: 'Unknown site', url: 'https://www.google.com/goto?url=def', snippet: 's' },
+      ]);
+    });
+
+    it('skips unusable rows before applying the limit', async () => {
+      respondWith({
+        search_metadata: SEARCH_METADATA,
+        organic_results: [
+          null,
+          { title: 'No link' },
+          { title: 'Bad scheme', link: 'javascript:alert(1)' },
+          { link: 'https://example.com/untitled' },
+          { title: 'Good', link: 'https://example.com/good', snippet: 's' },
+        ],
+      });
+
+      expect((await search(1)).results).toEqual([
+        { title: 'Good', url: 'https://example.com/good', snippet: 's' },
+      ]);
+    });
+
+    it.each([
+      ['the no-results message', { search_metadata: SEARCH_METADATA, error: "Google didn't return any results." }],
+      ['metadata without organic results', { search_metadata: SEARCH_METADATA }],
+      ['metadata with an empty list', { search_metadata: SEARCH_METADATA, organic_results: [] }],
+    ])('treats %s as zero results', async (_name, body) => {
+      respondWith(body);
+      expect((await search()).details).toEqual([{ backend: 'SearchApi', error: 'Returned 0 results' }]);
+    });
+
+    it.each([
+      ['another error in a 200', { search_metadata: SEARCH_METADATA, error: 'raw-payload sa_test_key' }, 200, 'SearchApi reported an error for this search'],
+      ['a body with neither results nor metadata', { message: 'raw-payload' }, 200, 'SearchApi returned an unexpected response'],
+      ['an empty list without metadata', { organic_results: [] }, 200, 'SearchApi returned an unexpected response'],
+      ['a null body', null, 200, 'SearchApi returned an unexpected response'],
+      ['organic results that are not a list', { search_metadata: SEARCH_METADATA, organic_results: { a: 'raw-payload' } }, 200, 'SearchApi returned an unexpected response'],
+      ['a list with no usable row', { search_metadata: SEARCH_METADATA, organic_results: [{ title: 'raw-payload' }] }, 200, 'SearchApi returned no usable results'],
+      ['a body that is not JSON', 'raw-payload', 200, 'SearchApi returned invalid JSON'],
+      ['an HTTP error', { error: 'raw-payload' }, 401, 'HTTP 401'],
+    ])('reports %s as a failure without the payload', async (_name, body, status, error) => {
+      respondWith(body, status);
+      expect((await search()).details).toEqual([{ backend: 'SearchApi', error }]);
+    });
+
+    it('reports a connection that drops while reading the body as a network error', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => { throw new Error('terminated'); } })));
+      expect((await search()).details).toEqual([{ backend: 'SearchApi', error: 'Network error: terminated' }]);
+    });
+
+    it('rejects a key that is not valid in a header without showing it', async () => {
+      process.env['SEARCHAPI_API_KEY'] = 'sa_secret…';
+      const mockFetch = respondWith({});
+      const parsed = await search();
+      expect(parsed.details[0].error).toContain('SEARCHAPI_API_KEY contains characters');
+      expect(JSON.stringify(parsed)).not.toContain('sa_secret');
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('runs after the other configured providers and can be disabled', async () => {
+      process.env['KEENABLE_API_KEY'] = 'kn_test_key';
+      const mockFetch = respondWith({ results: [] });
+      expect((await search()).details.map((d: { backend: string }) => d.backend)).toEqual(['Keenable', 'SearchApi']);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+
+      process.env['SEARCH_DISABLED_PROVIDERS'] = 'searchapi';
+      expect((await search()).details.map((d: { backend: string }) => d.backend)).toEqual(['Keenable']);
+    });
+
+    it('is probed via testSearchProvider', async () => {
+      delete process.env['SEARCHAPI_API_KEY'];
+      const mockFetch = respondWith({
+        search_metadata: SEARCH_METADATA,
+        organic_results: [{ title: 'Hello World', link: 'https://example.com', snippet: 'Sample result' }],
+      });
+
+      const res = await testSearchProvider('searchapi', { SEARCHAPI_API_KEY: 'sa_probe_key' });
+      expect(res).toMatchObject({ ok: true, count: 1, sample: { title: 'Hello World', url: 'https://example.com' } });
+      expect(mockFetch.mock.calls[0]![1]?.headers).toEqual({ Authorization: 'Bearer sa_probe_key' });
+      expect(process.env['SEARCHAPI_API_KEY']).toBeUndefined();
+    });
   });
 });

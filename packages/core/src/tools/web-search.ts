@@ -78,6 +78,7 @@ export const WebSearchTool: AgentToolHandler = {
       { name: 'Exa', fn: searchExa, configured: () => on('exa') && !!process.env['EXA_API_KEY'] },
       { name: 'Bocha', fn: searchBocha, configured: () => on('bocha') && !!process.env['BOCHA_API_KEY'] },
       { name: 'Keenable', fn: searchKeenable, configured: () => on('keenable') && !!process.env['KEENABLE_API_KEY'] },
+      { name: 'SearchApi', fn: searchSearchApi, configured: () => on('searchapi') && !!process.env['SEARCHAPI_API_KEY'] },
     ];
     const markusConfigured =
       on('markus')
@@ -465,6 +466,68 @@ async function searchKeenable(query: string, maxResults: number): Promise<Search
   }));
 }
 
+// ── SearchApi (Google) backend ──────────────────────────────────────────────
+
+const SEARCHAPI_NO_RESULTS = "Google didn't return any results.";
+const GOOGLE_REDIRECT_LINK = /^https?:\/\/(?:www\.)?google\.com\/goto\?/i;
+
+async function searchSearchApi(query: string, maxResults: number): Promise<SearchResult[]> {
+  const apiKey = process.env['SEARCHAPI_API_KEY']?.trim();
+  if (!apiKey) throw new Error('SEARCHAPI_API_KEY not configured');
+  // fetch() quotes an invalid header value in its error, which would expose the key.
+  if (/[^\x20-\x7e]/.test(apiKey)) {
+    throw new Error('SEARCHAPI_API_KEY contains characters that are not valid in an HTTP header');
+  }
+
+  const params = new URLSearchParams({ engine: 'google', q: query });
+  let res: Response;
+  try {
+    res = await proxyFetch(`https://www.searchapi.io/api/v1/search?${params}`, {
+      headers: { 'Authorization': `Bearer ${apiKey}` },
+    });
+  } catch (err: unknown) {
+    throw new Error(`Network error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+  let data: { error?: unknown; search_metadata?: unknown; organic_results?: unknown } | null;
+  try {
+    data = (await res.json()) as typeof data;
+  } catch (err: unknown) {
+    // JSON.parse errors quote the response body, so do not repeat them.
+    if (err instanceof SyntaxError) throw new Error('SearchApi returned invalid JSON');
+    throw new Error(`Network error: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // Failures can also arrive as HTTP 200 with an `error`; only this one means "no results".
+  if (data?.error === SEARCHAPI_NO_RESULTS) return [];
+  if (data?.error) throw new Error('SearchApi reported an error for this search');
+
+  const rows = data?.organic_results ?? [];
+  if (!Array.isArray(rows) || (rows.length === 0 && !data?.search_metadata)) {
+    throw new Error('SearchApi returned an unexpected response');
+  }
+
+  const results = (rows as Array<Record<string, unknown> | null>).flatMap((r): SearchResult[] => {
+    const title = r?.['title'];
+    const url = r?.['link'];
+    if (typeof title !== 'string' || !title || typeof url !== 'string' || !/^https?:\/\//i.test(url)) return [];
+    const { domain, snippet, date } = r as Record<string, unknown>;
+    // Google redirect links hide the destination, so name the site in the title.
+    const site = GOOGLE_REDIRECT_LINK.test(url) && typeof domain === 'string' ? domain : '';
+    return [{
+      title: site ? `${title} (${site})` : title,
+      url,
+      snippet: typeof snippet === 'string' ? snippet : '',
+      date: typeof date === 'string' ? date : undefined,
+    }];
+  });
+  if (rows.length > 0 && results.length === 0) throw new Error('SearchApi returned no usable results');
+
+  return results.slice(0, maxResults);
+}
+
 // ── Markus Cloud search (OpenRouter member key, client-direct) ─────────────
 
 export type MarkusSearchProviderId = 'bocha' | 'tavily';
@@ -666,6 +729,7 @@ const TEST_BACKENDS: Record<string, (query: string, maxResults: number) => Promi
   exa: searchExa,
   bocha: searchBocha,
   keenable: searchKeenable,
+  searchapi: searchSearchApi,
   markus: searchMarkus,
 };
 
