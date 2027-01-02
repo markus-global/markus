@@ -1,12 +1,7 @@
-import { useMemo, useState, useRef, useEffect, useCallback, memo, type ComponentProps } from 'react';
+import { useMemo, useState, useRef, useEffect, useCallback, memo } from 'react';
 import { Icon } from './Icon.tsx';
 import { useTranslation } from 'react-i18next';
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-import remarkBreaks from 'remark-breaks';
-import rehypeKatex from 'rehype-katex';
-import rehypeHighlight from 'rehype-highlight';
+import type { Components } from 'react-markdown';
 import 'katex/dist/katex.min.css';
 import { useLayout } from '../contexts/LayoutContext.tsx';
 // W10(MB-1)：窄视口次轴默认值取断点 token 模块（对齐 Tailwind sm=640，不再手写 640）。
@@ -16,12 +11,10 @@ import {
   preprocessMentions, preprocessEntityLinksInCode, preprocessEntityIds,
   autolinkBareUrls,
 } from './markdown-utils.ts';
+import { normalizeWindowsPathsInMarkdown } from './markdown-links.ts';
 import {
-  decodePercentEscapesToUnicode,
-  isLocalFilesystemPath,
-  normalizeWindowsPathsInMarkdown,
-  rehypeSlugifyHeadings,
-} from './markdown-links.ts';
+  getMarkdownTree, renderMarkdownTree, chatUrlTransform, type MarkdownPipelineId,
+} from './markdownPipeline.ts';
 import { copyPlainText, copyAsHtml } from './markdown-copy.ts';
 import { TypographySettings, loadTypographyConfig, resolveTypographyCSS } from './TypographySettings.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
@@ -32,63 +25,37 @@ import { streamingMarkdownChunks } from '../lib/streamingMarkdown.ts';
 
 // Re-export for external consumers (e.g. Team.tsx)
 export { ImagePreviewModal };
+// chatUrlTransform used to live here; it moved with the pipeline (still
+// exported from this module for existing importers, e.g. chatLocalImageUrl.test).
+export { chatUrlTransform };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const REMARK_PLUGINS: any[] = [remarkGfm, remarkMath, remarkBreaks];
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const REHYPE_PLUGINS: any[] = [
-  rehypeSlugifyHeadings,
-  [rehypeKatex, { strict: 'ignore' }],
-  [rehypeHighlight, { detect: true, ignoreMissing: true }],
-];
-
-// 轻管线（W8 稳定窗口）：流式中丢掉 remarkMath/rehypeKatex/rehypeHighlight ——
-// 半截公式与代码逐 token 闪动；收尾（streaming=false）后全管线补全。
-// remarkGfm/remarkBreaks/slugify 保留：列表与换行结构在流式中不能跳。
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const REMARK_PLUGINS_LIGHT: any[] = [remarkGfm, remarkBreaks];
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const REHYPE_PLUGINS_LIGHT: any[] = [rehypeSlugifyHeadings];
-
-// URL transform: allow internal entity schemes + local filesystem paths
-//
-// Note the ordering trap: `mdast-util-to-hast` already ran `normalizeUri()` on this
-// destination, so non-ASCII characters arrive percent-encoded (`/…/%E4%B8%80%E5%91%A8…`).
-// Passing that straight through made MarkdownImage re-encode it into a double-escaped
-// path that no longer exists on disk. Decode it back to the real path first.
-export function chatUrlTransform(url: string): string {
-  const CUSTOM_URI_SCHEME_RE = /^(deliverable|task|requirement|project|agent|team|workflow):/i;
-  if (CUSTOM_URI_SCHEME_RE.test(url)) return url;
-  const decoded = decodePercentEscapesToUnicode(url);
-  if (isLocalFilesystemPath(decoded)) return decoded;
-  return defaultUrlTransform(url);
+/**
+ * The markdown body: parse ONCE per source text (the tree is cached in
+ * markdownPipeline), then render it with THIS instance's components.
+ *
+ * `pipeline` replaces the old remark/rehype plugin arrays: 'full' = katex +
+ * highlight (settled text), 'light' = streaming stable window (W8).
+ */
+function MarkdownBody({ text, pipeline, components }: {
+  text: string;
+  pipeline: MarkdownPipelineId;
+  components?: Components;
+}) {
+  return renderMarkdownTree(getMarkdownTree(text, pipeline), components);
 }
-
-type ReactMarkdownProps = ComponentProps<typeof ReactMarkdown>;
 
 /**
  * A completed Markdown block. Memoized on its source text (and the stable
- * plugin/component references) so a streaming append re-parses only the tail.
+ * pipeline/component references) so a streaming append re-parses only the tail.
  */
 const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
-  text, remarkPlugins, rehypePlugins, components, urlTransform,
+  text, pipeline, components,
 }: {
   text: string;
-  remarkPlugins: ReactMarkdownProps['remarkPlugins'];
-  rehypePlugins: ReactMarkdownProps['rehypePlugins'];
-  components: ReactMarkdownProps['components'];
-  urlTransform: ReactMarkdownProps['urlTransform'];
+  pipeline: MarkdownPipelineId;
+  components?: Components;
 }) {
-  return (
-    <ReactMarkdown
-      remarkPlugins={remarkPlugins}
-      rehypePlugins={rehypePlugins}
-      components={components}
-      urlTransform={urlTransform}
-    >
-      {text}
-    </ReactMarkdown>
-  );
+  return <MarkdownBody text={text} pipeline={pipeline} components={components} />;
 });
 
 interface Props {
@@ -389,9 +356,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
   const contentPadding = COPY_VARIANT_CONTENT_PADDING[copyVariant];
 
   // 稳定窗口（W8）：流式中用轻管线（关 katex/highlight），收尾后全管线补全。
-  // 两组插件数组都是模块级常量 —— 引用稳定，无需 useMemo。
-  const remarkPlugins = streaming ? REMARK_PLUGINS_LIGHT : REMARK_PLUGINS;
-  const rehypePlugins = streaming ? REHYPE_PLUGINS_LIGHT : REHYPE_PLUGINS;
+  const pipeline: MarkdownPipelineId = streaming ? 'light' : 'full';
 
   const components = useMarkdownComponents({
     onMentionClick,
@@ -437,9 +402,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
                 </summary>
                 <div className="px-3 pb-3 border-t border-border-default/50">
                   <div className="mt-2 pl-3 border-l-2 border-brand-500/40 text-xs text-fg-secondary leading-relaxed">
-                    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={chatUrlTransform}>
-                      {processedThinking}
-                    </ReactMarkdown>
+                    <MarkdownBody text={processedThinking} pipeline={pipeline} components={components} />
                   </div>
                 </div>
               </details>
@@ -451,20 +414,14 @@ export const MarkdownMessage = memo(function MarkdownMessage({ content, classNam
                 <MemoMarkdownBlock
                   key={i}
                   text={chunk}
-                  remarkPlugins={remarkPlugins}
-                  rehypePlugins={rehypePlugins}
+                  pipeline={pipeline}
                   components={components}
-                  urlTransform={chatUrlTransform}
                 />
               ))}
-              <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={chatUrlTransform}>
-                {streamingChunks.tail}
-              </ReactMarkdown>
+              <MarkdownBody text={streamingChunks.tail} pipeline={pipeline} components={components} />
             </>
           ) : (
-            <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={chatUrlTransform}>
-              {processedRest}
-            </ReactMarkdown>
+            <MarkdownBody text={processedRest} pipeline={pipeline} components={components} />
           )}
         </div>
         </ErrorBoundary>
