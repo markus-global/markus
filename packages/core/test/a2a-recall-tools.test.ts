@@ -52,6 +52,17 @@ describe('createA2ATools', () => {
     expect(out.teams).toHaveLength(2);
   });
 
+  it('agent_list_colleagues keeps teams/ungrouped as arrays when there are no colleagues', async () => {
+    const ctx = makeA2AContext({ listColleagues: () => [] });
+    const out = JSON.parse(await findA2ATool(ctx, 'agent_list_colleagues').execute({}));
+    expect(out.status).toBe('success');
+    expect(out.count).toBe(0);
+    // Stable shape: a consumer reads `teams` without having to defend against
+    // a missing key just because the org has one member (rc.9 Windows report).
+    expect(out.teams).toEqual([]);
+    expect(out.ungrouped).toEqual([]);
+  });
+
   it('agent_send_group_message sends and handles errors', async () => {
     const ctx = makeA2AContext();
     const ok = JSON.parse(await findA2ATool(ctx, 'agent_send_group_message').execute({
