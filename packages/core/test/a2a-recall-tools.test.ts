@@ -37,12 +37,19 @@ function findA2ATool(ctx: A2AContext, name: string) {
 }
 
 describe('createA2ATools', () => {
-  it('agent_list_colleagues groups by team with manager badge', async () => {
+  it('agent_list_colleagues returns JSON grouped by team (manager first)', async () => {
     const ctx = makeA2AContext();
-    const text = await findA2ATool(ctx, 'agent_list_colleagues').execute({});
-    expect(text).toContain('Team: Alpha');
-    expect(text).toContain('[Manager]');
-    expect(text).toContain('Team: Beta');
+    const out = JSON.parse(await findA2ATool(ctx, 'agent_list_colleagues').execute({}));
+    expect(out.status).toBe('success');
+    expect(out.count).toBe(3); // self is excluded
+    const alpha = out.teams.find((t: { teamId: string }) => t.teamId === 'team_a');
+    expect(alpha.teamName).toBe('Alpha');
+    expect(alpha.manager).toBe('Manager');
+    expect(alpha.members.map((m: { id: string }) => m.id)).toEqual(['agt_mgr', 'agt_peer']);
+    expect(alpha.members[1].skills).toEqual(['search']);
+    const beta = out.teams.find((t: { teamId: string }) => t.teamId === 'team_b');
+    expect(beta.manager).toBeNull();
+    expect(out.teams).toHaveLength(2);
   });
 
   it('agent_send_group_message sends and handles errors', async () => {

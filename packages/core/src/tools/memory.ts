@@ -318,7 +318,12 @@ export function createMemoryTools(ctx: AgentMemoryContext): AgentToolHandler[] {
 
         if (mode === 'delete') {
           if (!ids?.length) {
-            return JSON.stringify({ status: 'error', error: 'Provide ids to delete.', store });
+            return JSON.stringify({
+              status: 'error',
+              error: 'mode="delete" removes observation entries BY ID — pass "ids" (max 20). '
+                + 'To remove a whole curated section from knowledge.md use mode="forget" with the section name.',
+              store,
+            });
           }
           const capped = ids.slice(0, 20);
           const removed = ctx.memory.removeEntries(capped);
