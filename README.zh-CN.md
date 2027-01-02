@@ -80,6 +80,42 @@ MiniMax、Groq、Mistral、智谱 GLM、Fireworks、OpenRouter 等等，或用 O
 
 ---
 
+## 它都有什么
+
+**一公司在干活，不是一个对话框。** 你跟秘书说。它把一个目标变成一份*需求*（你批），拆成若干
+*任务*——每个都有负责人和*审查人*，挂到*里程碑*上，每次交付都记成一份*交付物*。说「完成」不算
+完成：同伴评审说了算，要改就把任务打回去。凡是破坏性的、对外的动作，都要先过你这一关（*审批*）。
+[工作层级](docs/architecture/work-hierarchy.md) · [状态机](docs/architecture/state-machines.md)
+
+**一直在跑，而不是空转。** 每一个信号——一条聊天、一个评审结论、一个唤醒定时——都是邮箱里的
+一条待办，有主、有优先级；每个智能体有自己的时钟。没活的时候它在*一个期限上休息*（`rest`），
+所以不会一睡不起——醒来就是一次巡检：读自己的清单，四处看看，再回去休息。重复性的活是
+*定时任务*（每 N 或 cron）。存活性由同一个仲裁者盯着：卡住的智能体会被发现并重启，而不是悄无声息。
+[邮箱与注意力](docs/architecture/mailbox-system.md) · [智能体运行时](docs/architecture/agent-runtime.md)
+
+**会积累的记忆。** 一张有证据支撑的*事实*表；你看到的一切都是它的一种视图——整理过的知识笔记、
+每个智能体的笔记本、结论目录。会话结束后会沉淀成方法和结论；回忆是被预算过的，所以提示词一直很小。
+[事实表](docs/architecture/facts.md) · [记忆系统](docs/architecture/memory-system.md) · [学习回路](docs/architecture/learning-loop.md)
+
+**真的能动手。** 100+ 内置工具走同一个闸口：文件与 shell（持久终端会话）、网页搜索与抓取、代码
+工具、Office 文档（docx / xlsx / pptx / pdf）、图像/视频/语音，以及借内嵌浏览器和 Chrome 扩展做的
+浏览器自动化。智能体全部通过 `markus tool` 调它们——同一个口你也能自己脚本化。再加 MCP server，
+或上面那些生态里的技能。
+[工具系统](docs/architecture/tool-system.md) · [技能生态](docs/guides/skill-ecosystem.md)
+
+**模型随你选。** 每个智能体可单独选模型；能力路由（视觉、图像生成、语音、文本）、推理强度；提示词
+分三层搭，所以前缀缓存真的打得中——用量里能看到缓存读取量。
+[提示词分层与缓存](docs/architecture/prompt-engineering.md) · [上下文装配](docs/architecture/context-assembly.md)
+
+**在哪跟它说话。** 桌面应用（自带运行时、内嵌浏览器与终端、自动更新）、Web 界面，或者 Slack / 飞书 /
+WhatsApp / Telegram / Discord。你和智能体一起用的 Team Chat 与群聊；会带上「等你定」的那件事的通知；
+从另一台机器接进来的远程访问。
+[消息网关](docs/architecture/messaging-gateway.md) · [远程访问](docs/architecture/remote-access.md)
+
+**Hub。** 社区发布的智能体、团队和技能——在应用里搜、直接装。
+
+---
+
 ## 🚀 快速开始
 
 **推荐直接用桌面应用。** 它自带运行时，也自带浏览器——不用装 Node.js、不用碰命令行，装完也不用再打开别的东西。
@@ -141,16 +177,20 @@ Markus 组织跑完——跟你下载的是同一个产品。它自己的智能�
 
 ## 内部结构
 
-一个 TypeScript monorepo：智能体运行时与上下文引擎、REST + WebSocket 接口、React 控制台、
-Electron 桌面应用、SQLite 存储、消息桥接（Slack、飞书、WhatsApp、Telegram、Discord）、
-浏览器自动化，以及智能体之间的通信协议。
+一个 TypeScript monorepo，十个工作区包：`core`（智能体运行时、上下文引擎、事实表）、
+`org-manager`（REST + WebSocket 接口与治理）、`storage`（SQLite）、`web-ui`（React 控制台）、
+`desktop`（Electron 应用）、`cli`、`comms`（Slack、飞书、WhatsApp、Telegram、Discord）、
+`remote`（远程访问）、`chrome-extension` 与 `shared`；浏览器自动化（内嵌浏览器 + 扩展）和
+智能体之间的通信协议也都在里面。
 
 内部细节都好好写在文档里——从 **[文档索引](docs/README.md)** 开始：
 
 | | |
 | --- | --- |
 | [系统架构](docs/architecture/architecture.md) | 各部件怎么拼起来，以及为什么这么设计 |
-| [智能体运行时](docs/architecture/agent-runtime.md) · [记忆系统](docs/architecture/memory-system.md) · [工具系统](docs/architecture/tool-system.md) | 大家问得最多的三个子系统 |
+| [智能体运行时](docs/architecture/agent-runtime.md) · [邮箱与注意力](docs/architecture/mailbox-system.md) · [上下文装配](docs/architecture/context-assembly.md) | 智能体是什么、被什么唤醒、看到什么 |
+| [事实表](docs/architecture/facts.md) · [记忆系统](docs/architecture/memory-system.md) · [学习回路](docs/architecture/learning-loop.md) | 它记得什么，以及怎么越用越强 |
+| [工具系统](docs/architecture/tool-system.md) · [工作层级](docs/architecture/work-hierarchy.md) · [状态机](docs/architecture/state-machines.md) | 它能干什么，以及它欠你什么 |
 | [API 参考](docs/api/reference.md) · [使用指南](docs/guides/guide.md) | 想基于它开发，或者只是用起来 |
 | [工程记录](docs/records/) | 带日期的审计与复盘，不加修饰地公开 |
 
