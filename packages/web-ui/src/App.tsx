@@ -53,7 +53,7 @@ import { SearchModal } from './components/SearchModal.tsx';
 import { ShortcutsHelpModal } from './components/ShortcutsHelpModal.tsx';
 import { EditProfileModal } from './components/EditProfileModal.tsx';
 import { FilePreviewHost } from './components/FilePathLink.tsx';
-import { isEditableTarget, isXtermTarget } from './lib/keyboard-shortcuts.ts';
+import { isEditableTarget, isXtermTarget, terminalOwnsCtrlLetter } from './lib/keyboard-shortcuts.ts';
 import { applyLessonKeyPress, type LessonKeyEvent } from './lib/shortcut-lessons.ts';
 import { knownTerminalIds, rememberTerminalId } from './lib/known-terminals.ts';
 import { isUserOnboarded, markUserOnboarded, clearUserOnboarded } from './lib/onboarding.ts';
@@ -620,11 +620,19 @@ export function App() {
       if (!mod || e.altKey) return;
 
       // Windows/Linux: a Ctrl+letter chord inside the embedded terminal belongs
-      // to the terminal — PowerShell's PSReadLine (and bash) use Ctrl+W delete
-      // word, Ctrl+B back-char, Ctrl+T transpose, Ctrl+J newline. Only Ctrl+L
-      // used to be let through; the rest were stolen by our shortcuts. On macOS
-      // the terminal's chords are Ctrl+… and ours are ⌘+…, so nothing collides.
-      if (!isMac && isXtermTarget(e.target)) return;
+      // to the terminal (PSReadLine: Ctrl+W delete-word, Ctrl+B back-char,
+      // Ctrl+T transpose) — except the two right-panel toggles, which the shell
+      // keeps: they are the only keyboard way out of a focused terminal, so
+      // Ctrl+J has to close the panel it opened and Ctrl+L must still reach the
+      // browser panel. macOS: terminal chords are Ctrl+…, ours are ⌘+… — no
+      // collision, no exception.
+      if (!isMac && isXtermTarget(e.target)) {
+        // Terminal's own chord (Shift included) → leave the event alone.
+        if (e.shiftKey || terminalOwnsCtrlLetter(e.key)) return;
+        // Ours: swallow it here so xterm does NOT also send ^L / ^J to the
+        // shell (xterm's textarea listener ignores preventDefault).
+        e.stopPropagation();
+      }
 
       // Cmd/Ctrl+/ → shortcuts help (also Cmd+? on US keyboards)
       if (!e.shiftKey && (e.key === '/' || e.code === 'Slash')) {
@@ -687,9 +695,8 @@ export function App() {
         toggleLeftCollapsed();
       } else if (page === PAGE.TEAM && key === 'l') {
         // Team Chat only: browser right panel. Tasks page owns Cmd+L for item detail.
-        // Don't steal Ctrl+L clear-screen from an focused xterm (Cmd+L still toggles on Mac).
-        if (!isMac && isXtermTarget(e.target)) return;
-        if (isMac && isXtermTarget(e.target) && e.ctrlKey) return;
+        // (The xterm guard lives once, at the top of this handler — the panel
+        // toggles are the chords the shell keeps while the terminal is focused.)
         e.preventDefault();
         toggleRightPanel();
       } else if (page === PAGE.TEAM && key === 'j' && toggleTerminalPanel) {
