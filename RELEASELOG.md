@@ -9,6 +9,17 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.13.0-rc.8
+
+**预发布（rc）** — 承接 rc.7 的 Windows 复验：团队页切换卡顿的根因（markdown 每次渲染重解析）与首解析开销。
+
+### 修复
+- **团队页切换慢 = markdown 被重解析**（#654）：`handleMentionClick` 是 `useCallback(…, [agents])`，而 `agents` 每次 `refreshAgents()`（30 s 可见性轮询 + WS 3 s 节流）都换新数组 → 身份变化击穿 `MarkdownMessage` / `AgentMessageBody` 的 memo 比较器 → `react-markdown` 重新解析整屏可见消息（Windows rc.7 profile：4 块 ≈ 2.4 s，inclusive 2415 ms）。改为 `useStableCallback`（身份恒定、闭包读最新值）；`Work.tsx` 同病同修。
+- **markdown 解析缓存**（#654）：`react-markdown` v10 没有内部缓存 —— 每次渲染都 `createProcessor` + `runSync`，还重复注册 highlight 语言。新增 `markdownPipeline.ts`：同一套管线，`post()` 只做一次，按 (text, pipeline) 缓存在有界 LRU（200 条 / 2M 字符）里；渲染仍在每次调用时做（components 带实例 handler）。顺带收紧 highlight 自动识别：候选语言收窄到 13 种（20 行无标注块 53 → 19 ms）；无标注且 >4000 字符的块不再自动识别（800 行 171 → 6 ms；有语言标注的块不受影响）。
+
+### 升级说明
+- 预发布：npm 走 `next` 标签（`npm i -g @markus-global/cli@next`），GitHub Release 标记为 Pre-release。
+
 ## v0.13.0-rc.7
 
 **预发布（rc）** — 承接 rc.6 的 Windows 复验：快捷键弹窗印错的键位，以及内嵌终端里的键盘陷阱。
