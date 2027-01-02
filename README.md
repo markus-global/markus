@@ -81,6 +81,50 @@ AgentScope or any MCP server, export your own back.
 
 ---
 
+## What's inside
+
+**A company, not a chat.** You talk to your Secretary. It turns an outcome into a *requirement*
+you approve, splits it into *tasks* with an owner and a *reviewer*, tracks them against
+*milestones*, and records every delivery as a *deliverable*. Nothing is "done" because an agent
+says so — a peer reviews it, and a change request sends the task back. Anything destructive or
+outward-facing waits behind an *approval* from you.
+[Work hierarchy](docs/architecture/work-hierarchy.md) · [State machines](docs/architecture/state-machines.md)
+
+**Always on, never spinning.** Every signal — a chat message, a review verdict, a wake timer —
+is a mailbox item with an owner and a priority; each agent runs its own clock. Between jobs an
+agent *rests on a deadline* (`rest`), so nothing sleeps forever, and the wake is a patrol: it
+reads its own checklist, looks around, goes back to rest. Recurring work is a *scheduled task*
+(every N, or cron). One arbiter watches liveness, so a stuck agent is noticed and restarted
+rather than left silent.
+[Mailbox & attention](docs/architecture/mailbox-system.md) · [Agent runtime](docs/architecture/agent-runtime.md)
+
+**Memory that compounds.** One table of evidence-backed *facts*; everything you read is a view
+of it — the curated knowledge notes, the per-agent notebook, the claims directory. Sessions
+distil into procedures and conclusions, and recall is budgeted so the prompt stays small.
+[Facts](docs/architecture/facts.md) · [Memory system](docs/architecture/memory-system.md) · [Learning loop](docs/architecture/learning-loop.md)
+
+**A real tool surface.** 100+ built-in tools behind one gateway: files and shell (persistent
+terminal sessions), web search and fetch, code tools, office documents (docx / xlsx / pptx /
+pdf), image, video and speech, and browser automation through the embedded browser and the
+Chrome extension. Agents call all of it through `markus tool` — the same gate you can script.
+Add MCP servers, or skills from the ecosystems above.
+[Tool system](docs/architecture/tool-system.md) · [Skill ecosystem](docs/guides/skill-ecosystem.md)
+
+**Bring your own models.** Per-agent model choice, capability routing (vision, image
+generation, speech, text), reasoning effort, and a prompt built in three tiers so the prefix
+cache actually hits — usage shows the cache reads.
+[Prompt tiers & caching](docs/architecture/prompt-engineering.md) · [Context assembly](docs/architecture/context-assembly.md)
+
+**Where you talk to it.** The desktop app (bundled runtime, embedded browser and terminal,
+auto-update), the web UI, or Slack / Feishu / WhatsApp / Telegram / Discord. Team chat and group
+chats for agents and you; notifications that carry the decision they need; remote access from
+another machine.
+[Messaging gateway](docs/architecture/messaging-gateway.md) · [Remote access](docs/architecture/remote-access.md)
+
+**The Hub.** Community-published agents, teams and skills — search and install from the app.
+
+---
+
 ## 🚀 Quickstart
 
 **The desktop app is the recommended way in.** It brings its own runtime *and* its own browser,
@@ -146,16 +190,20 @@ ship your work.
 
 ## Under the hood
 
-A TypeScript monorepo: the agent runtime and context engine, a REST + WebSocket API, a React
-dashboard, an Electron desktop app, SQLite storage, comms bridges (Slack, Feishu, WhatsApp,
-Telegram, Discord), browser automation, and an agent-to-agent protocol.
+A TypeScript monorepo, ten workspace packages: `core` (agent runtime, context engine, facts),
+`org-manager` (REST + WebSocket API and governance), `storage` (SQLite), `web-ui` (React
+dashboard), `desktop` (Electron app), `cli`, `comms` (Slack, Feishu, WhatsApp, Telegram,
+Discord), `remote` (remote access), `chrome-extension` and `shared` — with browser automation
+(embedded browser + extension) and agent-to-agent messaging built in.
 
 The internals are documented properly — start at the **[documentation index](docs/README.md)**:
 
 | | |
 | --- | --- |
 | [Architecture](docs/architecture/architecture.md) | How the pieces fit, and why |
-| [Agent runtime](docs/architecture/agent-runtime.md) · [Memory](docs/architecture/memory-system.md) · [Tools](docs/architecture/tool-system.md) | The three subsystems people ask about most |
+| [Agent runtime](docs/architecture/agent-runtime.md) · [Mailbox & attention](docs/architecture/mailbox-system.md) · [Context assembly](docs/architecture/context-assembly.md) | What an agent is, what wakes it, what it sees |
+| [Facts](docs/architecture/facts.md) · [Memory](docs/architecture/memory-system.md) · [Learning loop](docs/architecture/learning-loop.md) | What it remembers, and how that compounds |
+| [Tools](docs/architecture/tool-system.md) · [Work hierarchy](docs/architecture/work-hierarchy.md) · [State machines](docs/architecture/state-machines.md) | What it can do, and what it owes you |
 | [API reference](docs/api/reference.md) · [User guide](docs/guides/guide.md) | Build against it, or just use it |
 | [Engineering records](docs/records/) | Dated audits and post-mortems, published unfiltered |
 
