@@ -406,6 +406,20 @@ export function createProjectTools(ctx: ProjectToolsContext): AgentToolHandler[]
               try {
                 const projectId = args['project_id'] as string;
                 const reason = args['reason'] as string;
+                // Existence is decided BEFORE a human is asked: an approval card
+                // for a delete that cannot happen is noise, and "success" for a
+                // project that was never there is a lie. `getProjectInfo` is the
+                // same read `list_projects`/`get_project` use; when it is not
+                // wired the service's own not-found error still surfaces below.
+                if (ctx.getProjectInfo) {
+                  const existing = await ctx.getProjectInfo(projectId);
+                  if (!existing) {
+                    return JSON.stringify({
+                      status: 'error',
+                      error: `Project not found: ${projectId}. Use list_projects to find valid IDs.`,
+                    });
+                  }
+                }
                 if (ctx.requestApproval) {
                   const { approved, comment } = await ctx.requestApproval({
                     toolName: 'delete_project',

@@ -141,6 +141,10 @@ export class ProjectService {
   }
 
   deleteProject(id: string): void {
+    // Same not-found contract as updateProject: the service owns the project map,
+    // so it is the one place that can say whether the id exists. Without this a
+    // delete for a nonexistent id reported success (nothing to delete = success).
+    if (!this.projects.has(id)) throw new Error(`Project not found: ${id}`);
     try {
       this.onBeforeDelete?.(id);
     } catch (err) {

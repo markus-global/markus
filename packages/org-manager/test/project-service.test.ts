@@ -61,6 +61,10 @@ describe('ProjectService', () => {
     it('throws when updating missing project', () => {
       expect(() => service.updateProject('missing', { name: 'X' })).toThrow(/Project not found/);
     });
+
+    it('throws when deleting missing project', () => {
+      expect(() => service.deleteProject('missing')).toThrow(/Project not found/);
+    });
   });
 
   describe('loadFromDB', () => {

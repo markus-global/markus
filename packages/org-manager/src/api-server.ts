@@ -16478,8 +16478,12 @@ EXPLANATION_END`;
         return;
       }
       const projectId = path.split('/')[3]!;
-      this.projectService.deleteProject(projectId);
-      this.json(res, 200, { deleted: true });
+      try {
+        this.projectService.deleteProject(projectId);
+        this.json(res, 200, { deleted: true });
+      } catch (err) {
+        this.json(res, 404, { error: String(err) });
+      }
       return;
     }
 
