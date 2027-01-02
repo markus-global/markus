@@ -9,6 +9,24 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.13.0-rc.9
+
+**预发布（rc）** — 承接 rc.8 的 Windows CLI gateway 冒烟报告：工具不再依赖宿主二进制，审批门禁真的会弹。
+
+### 修复
+- **`grep_search` 在 Windows 上不可用**（#657）：`rg` 之后还兜底 `execFile('grep')`，Windows 两个都没有 → `spawn grep ENOENT`。新增进程内扫描 `grepInFiles`（复用 `walkMatchingFiles` + `globToRegExp`；跳过 `node_modules/.git/dist/build`、>2 MB 文件、含 NUL 的二进制；输出 rg 形状的 `path:line:text` + 上下文行；`include` / `case_insensitive` / `max_results` / `context_lines` 都支持）。有 `rg` 时仍优先用 `rg`。
+- **「需要用户批准」的审批门禁从未触发**（#657，全平台）：`agent-manager` 装配工具时就捕获了 `this.approvalHandler`（那一刻还是 `undefined`——agent 在 `orgService.loadFromDB` 里先恢复，`setApprovalHandler` 之后才装），于是 `create_project` / `update_project`（非描述改动）/ `delete_project` / `package_install`(high) / `hub_install` 全部静默放行；`agent.setApprovalCallback` 同样没装上。改为调用时解析（`approvalRequester`），无 handler（测试 / headless）仍按旧行为放行。
+- **`delete_project` 对不存在的项目报 `success`**（#657）：`ProjectService.deleteProject` 现在对未知 id 抛 `Project not found: <id>`（与 `updateProject` 同契约）；`DELETE /api/projects/:id` 返回 404；工具在**问人之前**先查存在性——不存在的项目不会弹审批卡，直接 `{status:"error", error:"Project not found: …"}`。
+
+### 改进
+- `task_create` 校验文案里的 `team_list` → `agent_list_colleagues (or list_teams)`（#657）。
+- `memory_update mode="delete"` 缺 `ids` 的报错补上「整段删除用 `mode="forget"`」（#657）。
+- `agent_list_colleagues` 从纯文本改为 JSON（`{status, count, teams[], ungrouped?}`），与其它 gateway 工具一致（#657）。
+
+### 升级说明
+- ⚠ 行为变化：`create_project` / `update_project` / `delete_project` / `package_install`(high) / `hub_install` 现在会**真的**弹审批卡等人工确认（它们自己的描述一直这么写）。
+- 预发布：npm 走 `next` 标签（`npm i -g @markus-global/cli@next`），GitHub Release 标记为 Pre-release。
+
 ## v0.13.0-rc.8
 
 **预发布（rc）** — 承接 rc.7 的 Windows 复验：团队页切换卡顿的根因（markdown 每次渲染重解析）与首解析开销。
