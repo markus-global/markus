@@ -152,6 +152,7 @@ import { useUnreadCounts, useAgentUnread } from '../hooks/useUnreadCounts.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
 import { useConversationBuffers, makeConvKey, parseConvKey, isSessionScopedConvKey, NEW_CHAT_PLACEHOLDER_ID } from '../hooks/useConversationBuffers.ts';
 import { useChatStream, type ChatStreamVolatileState } from '../hooks/useChatStream.ts';
+import { useStableCallback } from '../hooks/useStableCallback.ts';
 // (chatStore 的客户端 agent-busy 近似已整体删除 —— 见 lib/sessionStreamState.ts)
 import { Avatar, AvatarUpload } from '../components/Avatar.tsx';
 import { Icon, type IconName } from '../components/Icon.tsx';
@@ -686,13 +687,21 @@ export function TeamPage({ initialAgentId, authUser, previewMode, previewData }:
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isMobile, enterMobileDetail, switchToProfile]);
 
-  const handleMentionClick = useCallback((name: string, event: ReactMouseEvent) => {
+  // Identity MUST be stable: this callback is handed to memoised
+  // MarkdownMessage / AgentMessageBody subtrees, and `agents` is a fresh array
+  // after every refreshAgents() (30 s visibility poll + WS 3 s throttle).
+  // Depending on `agents` broke that memo comparison on every refresh and
+  // re-parsed every visible message's markdown — Windows rc.7 profile
+  // (2026-01-02): 4 visible blocks ≈ 2.4 s (react-markdown inclusive 2415 ms,
+  // runSync 1932 ms). Same disease as the agentNames array right below
+  // (lib/stableNames.ts): a prop's identity must not follow the data's.
+  const handleMentionClick = useStableCallback((name: string, event: ReactMouseEvent) => {
     const agent = agents.find(a => a.name.toLowerCase() === name.toLowerCase());
     if (agent) {
       const rect = (event.target as HTMLElement).getBoundingClientRect();
       setAvatarPopover({ agentId: agent.id, top: rect.bottom, left: rect.left });
     }
-  }, [agents]);
+  });
 
   // Memoise on the NAMES, not on the `agents` array identity: every refresh
   // (mount + the WS-driven 3 s throttle) replaces that array, so the old memo

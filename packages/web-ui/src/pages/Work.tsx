@@ -54,6 +54,7 @@ import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { usePageActive } from '../hooks/usePageActive.ts';
 import { useResizablePanel } from '../hooks/useResizablePanel.ts';
 import { useSwipeTabs } from '../hooks/useSwipeTabs.ts';
+import { useStableCallback } from '../hooks/useStableCallback.ts';
 import { MobileMenuButton } from '../components/MobileMenuButton.tsx';
 import { useLayout, useKeyboardPane } from '../contexts/LayoutContext.tsx';
 import { isEditableTarget } from '../lib/keyboard-shortcuts.ts';
@@ -891,13 +892,16 @@ function CommentBubble({ comment, agents, onReply }: {
   const [logEntries, setLogEntries] = useState<ExecutionStreamEntryUI[]>([]);
   const [logLoading, setLogLoading] = useState(false);
 
-  const handleMentionClick = useCallback((name: string, event: React.MouseEvent) => {
+  // Stable identity (see hooks/useStableCallback.ts): this callback goes to a
+  // memoised MarkdownMessage, and `agents` is a fresh array on every refresh —
+  // depending on it re-parsed the comment markdown on each poll.
+  const handleMentionClick = useStableCallback((name: string, event: React.MouseEvent) => {
     const agent = agents.find(a => a.name.toLowerCase() === name.toLowerCase());
     if (agent) {
       const rect = (event.target as HTMLElement).getBoundingClientRect();
       setMentionPopover({ agent, top: rect.bottom, left: rect.left });
     }
-  }, [agents]);
+  });
 
   const agentNames = useMemo(() => agents.map(a => a.name), [agents]);
 
