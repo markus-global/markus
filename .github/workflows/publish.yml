@@ -424,6 +424,12 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          # R2 is region-agnostic and only accepts its own names ("auto", wnam,
+          # enam, …). Without this the CLI picks up the runner's default
+          # (us-west-2) and R2 rejects multipart uploads with InvalidRegionName
+          # — seen on the v0.13.0-rc.7 publish (upload-to-hub failed once, passed
+          # on re-run).
+          AWS_REGION: auto
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
           VERSION: ${{ needs.publish-npm.outputs.version }}
@@ -478,6 +484,7 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_REGION: auto
           R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           R2_BUCKET: ${{ secrets.R2_BUCKET_NAME }}
           VERSION: ${{ needs.publish-npm.outputs.version }}
