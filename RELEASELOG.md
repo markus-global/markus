@@ -9,6 +9,45 @@
 > - **贡献授权区间（事实记录）**：同日之前的 `CONTRIBUTING.md` 要求贡献按当时生效的 AGPL-3.0 提交。核查 `0bcfad44`（2026-03-15）→ `965e8d94`（2026-08-16）之间的 **983 个提交，全部由版权人本人提交，不含任何第三方贡献**。此处仅记录事实，不构成对任何贡献授权条款的变更、追认或追加主张。
 > - 版本时间分界点见下方 [v0.9.7-rc.0](#v097-rc0) 条目。
 
+## v0.13.0
+
+**正式版** — 自 v0.12.8 以来最大的一次：**`markus tool` CLI 网关成为唯一工具通道**、**等待人类没有期限**、**`rest` 到期即心跳巡检**、**审批门禁真的会弹**（此前从未触发），外加一整轮 **Windows 兼容**（持久 shell / 终端 / 字体 / 快捷键）与**团队页性能**修复。逐条细节见下方 v0.13.0-rc.0 → rc.9 条目与各 PR。
+
+### 相较上一个正式版（v0.12.8）的主要变化
+
+**工具通道**
+- **`markus tool` CLI 网关成为唯一工具传输**（#600）：令牌鉴权的网关是唯一工具模式；工具目录按 agent profile 过滤，分组业务目录由数据驱动注入 system prompt；Desktop 内置 `markus` CLI + PATH shim；系统提示 / skill / 模板统一到 CLI 工具面。
+- **`grep_search` 不再依赖宿主二进制**（#657）：没有 `rg` 时走进程内扫描 `grepInFiles`（跳过 `node_modules` / 二进制 / >2 MB 文件），Windows 上不再 `spawn grep ENOENT`。
+- **审批门禁真的会触发**（#657，全平台）：`create_project` / `update_project`（非描述改动）/ `delete_project` / `package_install`(high) / `hub_install` 此前因启动顺序捕获到 `undefined` 而全部静默放行。`delete_project` 对不存在的项目改报 `Project not found`（不再报 success、也不再弹卡）；`agent_list_colleagues` 改 JSON（恒有 `teams` / `ungrouped` 数组）；`task_create` 校验文案、`memory_update mode="delete"` 的报错同步改正。
+
+**等待、休息与存活**
+- **等待人类没有期限**（#624）：per-worker 记录取代全局布尔标记——停在 `request_user_input` / 工具审批上的回合不会再被不活跃兜底杀掉；取消默认工具迭代上限（`DEFAULT_MAX_TOOL_ITERATIONS` → 无限）。
+- **`rest` 到期唤醒 = 心跳巡检**（#646）：到期那条 `[REST EXPIRED]` 消息带上该 agent 自己的 `HEARTBEAT.md` 清单；**命中不再消费等待**——一条 wait 只在到期、被新的 `rest` 取代、`cancel_wait` 或 agent 被移除时结束（此前一条 `human_chat` 命中就把 8 h 期限吃掉）。
+- 定时任务批量审批遵守 `nextRunAt`（#627）；提问类审批的落点改到 Agent 聊天页（#630）。
+
+**上下文与前缀缓存**
+- 块迁移与续跑不再打断前缀缓存（#613）；三层提示词与用量里的缓存读取量；compaction 解阻与窗口推导上限（#581）；DSH 上下文算法（#569）。
+
+**Windows 兼容（rc.2 → rc.9）**
+- 持久 shell 会话协议改说 cmd.exe（#631）；shell 输出解码改 UTF-8 优先（#634）；`markus doctor` 认 `apiKeyEnv`、遵 `NO_COLOR`；cmd 哨兵与命令同行（#636）；`--args-file -` 区分 TTY 与管道（#637）；内嵌终端 `chcp 65001`（#642）；自托管 Inter / Noto Sans SC + 字号地板 + 关 ClearType 子像素（#632）；快捷键提示按平台渲染、终端内保留 `Ctrl+W/B/T`（#645、#651）。
+
+**性能（web-ui）**
+- 团队页切页卡顿的根因是 markdown 每次渲染都重解析：`handleMentionClick` 的身份被 `refreshAgents()` 击穿 memo（#654）；新增 `markdownPipeline.ts` 有界解析缓存、收窄 highlight 自动识别、无标注且 >4000 字符的代码块不再自动猜语言（#654）；`agentNames` 按内容 memo + Team chunk 空闲预热（#643）；`keyboardPane` 独立 context（#644）。
+
+**桌面端与移动端**
+- 内置浏览器会话与右栏解耦（#628）；`build:electron` 自带 CLI bundle（rc.1 的桌面构建修复）；启动页主题跟随系统（#576）；移动端：条目详情整页、模型浮层夹在可视区、骨架用主题 token、底栏含 safe-area（#647–#649）。
+
+**前端体验**
+- 聊天自动贴底 vs 手动上滑（#623 / #625）；概览「需要你的关注」与「用量与排名」重做（#622）；待办 / 未读消息排序与分组；Work 页 `taskboard:delta` 增量契约与详情 SWR（#610）；会话删除（#611 / #612）；创建项目 / 需求 / 任务的弹窗统一为 FormDialog 壳、弹窗层级统一 portal + z-10050（#602）；工作页空态重做；blocked 按缘由显示具体文案。
+
+**Hub 与其他**
+- Hub 账号连接生命周期（#618）；记忆输出跟随界面语言（#598）；Keenable 搜索 provider（#583，opt-in）。
+
+### 升级说明
+- ⚠ 行为变化：`create_project` / `update_project` / `delete_project` / `package_install`(high) / `hub_install` 现在真的会弹审批卡等人工确认（它们的描述一直这么写）。
+- ⚠ 行为变化：工具统一走 `markus tool` CLI 网关（Desktop 已内置 CLI）；设置里工具迭代上限 `0` 表示不限制；等待人类回答的回合不再有超时兜底。
+- 稳定版用户走 `latest.yml` 自动更新；`install.sh` 与 npm `latest` 解析到 0.13.0。
+
 ## v0.13.0-rc.9
 
 **预发布（rc）** — 承接 rc.8 的 Windows CLI gateway 冒烟报告：工具不再依赖宿主二进制，审批门禁真的会弹。
